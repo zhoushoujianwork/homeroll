@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -9,16 +10,22 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 type Server struct {
 	db  *ledger.DB
+	hub *hruntime.Hub
 	mux *http.ServeMux
 }
 
-func New(db *ledger.DB) *Server {
+func New(db *ledger.DB, hub *hruntime.Hub) *Server {
+	if hub == nil {
+		hub = hruntime.NewHub()
+	}
 	s := &Server{
 		db:  db,
+		hub: hub,
 		mux: http.NewServeMux(),
 	}
 	s.routes()
@@ -55,7 +62,13 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "homeroll-core", "version": "0.1.0"})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":      "ok",
+			"service":     "homeroll-core",
+			"version":     "0.2.0",
+			"mcp_enabled": true,
+			"ui_state":    s.hub.State(),
+		})
 	})
 
 	s.mux.HandleFunc("GET /api/connectors", func(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +91,34 @@ func (s *Server) routes() {
 				limit = n
 			}
 		}
-		assets, err := s.db.ListAssets(limit)
+		mt := r.URL.Query().Get("media_type")
+		cat := r.URL.Query().Get("category")
+		assets, err := s.db.ListAssetsFiltered(mt, cat, limit)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
+	})
+
+	s.mux.HandleFunc("POST /api/assets/category", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AssetID  string               `json:"asset_id"`
+			Category domain.AssetCategory `json:"category"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AssetID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "asset_id and category are required"})
+			return
+		}
+		if err := s.db.SetAssetCategory(req.AssetID, req.Category); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("asset_categorized", "ui", map[string]any{
+			"asset_id": req.AssetID,
+			"category": req.Category,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
 	s.mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +152,12 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"source_id":      stats.SourceID,
+			"source_name":    stats.SourceName,
+			"media_indexed":  stats.MediaIndexed,
+			"duplicate_hits": stats.DuplicateHits,
+		})
 		writeJSON(w, http.StatusOK, stats)
 	})
 
@@ -138,6 +179,80 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		s.hub.RecordPlan(plan.ID, "ui")
 		writeJSON(w, http.StatusOK, plan)
+	})
+
+	// DeskLoop AI-Native UI state & App Actions control plane
+	s.mux.HandleFunc("GET /api/ui/state", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.hub.State())
+	})
+
+	s.mux.HandleFunc("POST /api/ui/state", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ActiveTab       string `json:"active_tab"`
+			SelectedAssetID string `json:"selected_asset_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		st := s.hub.UpdateUIState(req.ActiveTab, req.SelectedAssetID, "ui")
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/app-actions", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Action string         `json:"action"`
+			Actor  string         `json:"actor"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action is required"})
+			return
+		}
+		actor := req.Actor
+		if actor == "" {
+			actor = "cli"
+		}
+		st, err := s.hub.TriggerAppAction(req.Action, actor, req.Params)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	// Server-Sent Events stream so the Tauri/React shell reacts live to MCP tool calls.
+	s.mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+
+		ch, unsub := s.hub.Subscribe()
+		defer unsub()
+
+		initBytes, _ := json.Marshal(s.hub.State())
+		_, _ = fmt.Fprintf(w, "event: state\ndata: %s\n\n", initBytes)
+		flusher.Flush()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				raw, _ := json.Marshal(ev)
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw)
+				flusher.Flush()
+			}
+		}
 	})
 }

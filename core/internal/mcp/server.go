@@ -1,0 +1,504 @@
+package mcp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+)
+
+const ServerVersion = "0.2.0"
+
+var supportedProtocolVersions = map[string]bool{
+	"2024-11-05": true,
+	"2025-03-26": true,
+	"2025-06-18": true,
+	"2025-11-25": true,
+}
+
+type Tool struct {
+	Name        string
+	Description string
+	Properties  map[string]any
+	Required    []string
+	ReadOnly    bool
+	Handler     func(args map[string]any) (any, error)
+}
+
+func (t Tool) Definition() map[string]any {
+	props := t.Properties
+	if props == nil {
+		props = map[string]any{}
+	}
+	req := t.Required
+	if req == nil {
+		req = []string{}
+	}
+	return map[string]any{
+		"name":        t.Name,
+		"description": t.Description,
+		"inputSchema": map[string]any{
+			"type":                 "object",
+			"properties":           props,
+			"required":             req,
+			"additionalProperties": false,
+		},
+		"annotations": map[string]any{
+			"readOnlyHint":    t.ReadOnly,
+			"destructiveHint": false,
+			"openWorldHint":   false,
+		},
+	}
+}
+
+type Router struct {
+	db         *ledger.DB
+	hub        *hruntime.Hub
+	tools      []Tool
+	toolByName map[string]Tool
+}
+
+func NewRouter(db *ledger.DB, hub *hruntime.Hub) *Router {
+	if hub == nil {
+		hub = hruntime.NewHub()
+	}
+	r := &Router{
+		db:         db,
+		hub:        hub,
+		toolByName: map[string]Tool{},
+	}
+	r.registerBuiltins()
+	return r
+}
+
+func (r *Router) register(t Tool) {
+	r.tools = append(r.tools, t)
+	r.toolByName[t.Name] = t
+}
+
+func (r *Router) registerBuiltins() {
+	r.register(Tool{
+		Name:        "homeroll_get_summary",
+		Description: "Return the family photo ledger summary: connected sources, unique assets, physical replicas, duplicate clusters, and reclaimable space.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			return r.db.Summary()
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_connectors",
+		Description: "List HomeRoll's supported storage connectors (Local, Apple Photos, Aliyun OSS/S3, Google Photos, YiKe) and their status.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			return map[string]any{"connectors": connector.BuiltinSpecs()}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_assets",
+		Description: "List deduplicated logical family assets from the SQLite ledger, optionally filtered by media_type or category.",
+		Properties: map[string]any{
+			"media_type": map[string]any{"type": "string", "enum": []string{"photo", "raw", "video", "panorama360"}},
+			"category":   map[string]any{"type": "string", "enum": []string{"family", "non_photo", "screenshot", "unclassified"}},
+			"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			mt, _ := args["media_type"].(string)
+			cat, _ := args["category"].(string)
+			limit := 100
+			if v, ok := args["limit"].(float64); ok && v > 0 {
+				limit = int(v)
+			}
+			assets, err := r.db.ListAssetsFiltered(mt, cat, limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"count": len(assets), "assets": assets}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_duplicates",
+		Description: "List cross-source duplicate clusters with the automatically chosen canonical master replica and redundant copies.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			clusters, err := r.db.ListDuplicateClusters()
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"cluster_count": len(clusters), "clusters": clusters}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_scan_local",
+		Description: "Perform a strictly read-only scan of a local folder, external drive, or YiKe export directory into the family ledger.",
+		Properties: map[string]any{
+			"path":        map[string]any{"type": "string", "description": "Absolute path to directory to scan (read-only)."},
+			"source_name": map[string]any{"type": "string", "description": "Human-friendly source label."},
+			"kind":        map[string]any{"type": "string", "enum": []string{"local", "yike-import"}},
+		},
+		Required: []string{"path"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			path, _ := args["path"].(string)
+			name, _ := args["source_name"].(string)
+			kindStr, _ := args["kind"].(string)
+			if strings.TrimSpace(path) == "" {
+				return nil, fmt.Errorf("path is required")
+			}
+			if name == "" {
+				name = filepath.Base(path)
+			}
+			kind := domain.SourceLocal
+			if kindStr != "" {
+				kind = domain.SourceKind(kindStr)
+			}
+			stats, err := connector.ScanLocalDirectory(r.db, name, kind, path)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
+				"source_id":      stats.SourceID,
+				"source_name":    stats.SourceName,
+				"media_indexed":  stats.MediaIndexed,
+				"duplicate_hits": stats.DuplicateHits,
+			})
+			return stats, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_set_asset_category",
+		Description: "Classify a logical asset as family, non_photo, screenshot, or unclassified for human-in-the-loop review.",
+		Properties: map[string]any{
+			"asset_id": map[string]any{"type": "string"},
+			"category": map[string]any{"type": "string", "enum": []string{"family", "non_photo", "screenshot", "unclassified"}},
+		},
+		Required: []string{"asset_id", "category"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			assetID, _ := args["asset_id"].(string)
+			cat, _ := args["category"].(string)
+			if err := r.db.SetAssetCategory(assetID, domain.AssetCategory(cat)); err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("asset_categorized", "mcp", map[string]any{
+				"asset_id": assetID,
+				"category": cat,
+			})
+			return map[string]any{"ok": true, "asset_id": assetID, "category": cat}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_preview_plan",
+		Description: "Generate a safe, non-destructive Dry-Run archive/sync plan from canonical masters without modifying any source files.",
+		Properties: map[string]any{
+			"target_kind":     map[string]any{"type": "string", "enum": []string{"google-photos", "local", "s3-oss"}},
+			"target_location": map[string]any{"type": "string"},
+			"persist":         map[string]any{"type": "boolean"},
+		},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			tk := domain.SourceGooglePhotos
+			if v, ok := args["target_kind"].(string); ok && v != "" {
+				tk = domain.SourceKind(v)
+			}
+			tl := "GooglePhotos/FamilyArchive"
+			if v, ok := args["target_location"].(string); ok && v != "" {
+				tl = v
+			}
+			persist := true
+			if v, ok := args["persist"].(bool); ok {
+				persist = v
+			}
+			plan, err := planner.BuildArchivePlan(r.db, tk, tl, persist)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordPlan(plan.ID, "mcp")
+			return plan, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_get_ui_state",
+		Description: "Inspect the live HomeRoll desktop UI state (active tab, connected UI count, last AI action, latest plan ID).",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			return r.hub.State(), nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_trigger_app_action",
+		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, refresh_ledger).",
+		Properties: map[string]any{
+			"action": map[string]any{
+				"type": "string",
+				"enum": []string{"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan", "refresh_ledger"},
+			},
+			"asset_id": map[string]any{"type": "string"},
+		},
+		Required: []string{"action"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			action, _ := args["action"].(string)
+			params := map[string]any{}
+			if aid, ok := args["asset_id"].(string); ok && aid != "" {
+				params["asset_id"] = aid
+			}
+			return r.hub.TriggerAppAction(action, "mcp", params)
+		},
+	})
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+// HandleLine processes a single JSON-RPC 2.0 line. Returns nil for notifications (no id).
+func (r *Router) HandleLine(line []byte) []byte {
+	var req rpcRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		return encodeRPCError(json.RawMessage("null"), -32700, "Invalid MCP JSON request.")
+	}
+	if len(req.ID) == 0 {
+		// JSON-RPC notification (e.g. notifications/initialized) produces no reply.
+		return nil
+	}
+
+	switch req.Method {
+	case "initialize":
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &params)
+		ver := "2025-03-26"
+		if supportedProtocolVersions[params.ProtocolVersion] {
+			ver = params.ProtocolVersion
+		}
+		return encodeRPCResult(req.ID, map[string]any{
+			"protocolVersion": ver,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo": map[string]any{
+				"name":    "homeroll",
+				"version": ServerVersion,
+			},
+		})
+
+	case "ping":
+		return encodeRPCResult(req.ID, map[string]any{})
+
+	case "tools/list":
+		defs := make([]map[string]any, 0, len(r.tools))
+		for _, t := range r.tools {
+			defs = append(defs, t.Definition())
+		}
+		return encodeRPCResult(req.ID, map[string]any{"tools": defs})
+
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+			return encodeRPCError(req.ID, -32602, "Invalid tools/call parameters.")
+		}
+		tool, ok := r.toolByName[params.Name]
+		if !ok {
+			return encodeRPCError(req.ID, -32602, fmt.Sprintf("Unknown MCP tool: %s", params.Name))
+		}
+		args := params.Arguments
+		if args == nil {
+			args = map[string]any{}
+		}
+		for _, reqKey := range tool.Required {
+			if _, exists := args[reqKey]; !exists {
+				return encodeRPCError(req.ID, -32602, fmt.Sprintf("Missing required argument: %s", reqKey))
+			}
+		}
+		for k := range args {
+			if tool.Properties == nil {
+				return encodeRPCError(req.ID, -32602, fmt.Sprintf("Unexpected argument: %s", k))
+			}
+			if _, allowed := tool.Properties[k]; !allowed {
+				return encodeRPCError(req.ID, -32602, fmt.Sprintf("Unexpected argument: %s", k))
+			}
+		}
+
+		res, err := tool.Handler(args)
+		if err != nil {
+			return encodeRPCResult(req.ID, map[string]any{
+				"isError": true,
+				"content": []map[string]any{{"type": "text", "text": err.Error()}},
+			})
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		return encodeRPCResult(req.ID, map[string]any{
+			"content": []map[string]any{{"type": "text", "text": string(raw)}},
+		})
+
+	default:
+		return encodeRPCError(req.ID, -32601, fmt.Sprintf("Unknown MCP method: %s", req.Method))
+	}
+}
+
+func encodeRPCResult(id json.RawMessage, result any) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result":  result,
+	})
+	return b
+}
+
+func encodeRPCError(id json.RawMessage, code int, message string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error":   map[string]any{"code": code, "message": message},
+	})
+	return b
+}
+
+// ServeStdio serves JSON-RPC 2.0 MCP messages line-by-line over stdio.
+func (r *Router) ServeStdio(in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 4096), 16*1024*1024)
+	writer := bufio.NewWriter(out)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(strings.TrimSpace(string(line))) == 0 {
+			continue
+		}
+		reply := r.HandleLine(line)
+		if reply == nil {
+			continue
+		}
+		if _, err := writer.Write(append(reply, '\n')); err != nil {
+			return err
+		}
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+// ServeUnixSocket exposes the MCP router over a same-user 0700/0600 Unix domain socket (DeskLoop convention).
+func (r *Router) ServeUnixSocket(socketPath string) (net.Listener, error) {
+	dir := filepath.Dir(socketPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create mcp socket dir: %w", err)
+	}
+	_ = os.Chmod(dir, 0o700)
+	_ = os.Remove(socketPath)
+
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("listen unix socket: %w", err)
+	}
+	_ = os.Chmod(socketPath, 0o600)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = r.ServeStdio(c, c)
+			}(conn)
+		}
+	}()
+	return ln, nil
+}
+
+// ForwardOne forwards a single JSON-RPC line to a live DeskLoop Unix domain socket (16 MB buffer).
+func ForwardOne(socketPath string, line []byte) ([]byte, error) {
+	conn, err := net.DialTimeout("unix", socketPath, 2*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		return nil, err
+	}
+	if _, err := conn.Write(append(append([]byte(nil), line...), '\n')); err != nil {
+		return nil, err
+	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 4096), 16*1024*1024)
+	if scanner.Scan() && json.Valid(scanner.Bytes()) {
+		return append([]byte(nil), scanner.Bytes()...), nil
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("empty or invalid bridge reply")
+}
+
+// ServeSmartStdio tries forwarding each request to a live desktop daemon Unix socket first,
+// and seamlessly falls back to the in-process headless Router when the desktop daemon is not running.
+func (r *Router) ServeSmartStdio(socketPath string, in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 4096), 16*1024*1024)
+	writer := bufio.NewWriter(out)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(strings.TrimSpace(string(line))) == 0 {
+			continue
+		}
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal(line, &req); err != nil {
+			reply := encodeRPCError(json.RawMessage("null"), -32700, "Invalid MCP JSON request.")
+			_, _ = writer.Write(append(reply, '\n'))
+			_ = writer.Flush()
+			continue
+		}
+		if len(req.ID) == 0 {
+			continue
+		}
+
+		var reply []byte
+		if socketPath != "" {
+			if forwarded, err := ForwardOne(socketPath, line); err == nil {
+				reply = forwarded
+			}
+		}
+		if reply == nil {
+			reply = r.HandleLine(line)
+		}
+		if reply == nil {
+			continue
+		}
+		if _, err := writer.Write(append(reply, '\n')); err != nil {
+			return err
+		}
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}

@@ -1,10 +1,10 @@
 {
-  "name": "homeroll-m1-baseline",
-  "target_score": 10.0,
+  "name": "homeroll-ai-native-mcp-baseline",
+  "target_score": 20.0,
   "gates": [
     {
       "id": "go_core_tests",
-      "description": "Go Core unit & multi-source dedupe/plan tests",
+      "description": "Go Core unit, dedupe, plan, and MCP protocol/bridge tests",
       "command": "cd core && go test ./..."
     },
     {
@@ -21,6 +21,11 @@
       "id": "swift_photokit_helper_typecheck",
       "description": "macOS Swift PhotoKit helper typecheck",
       "command": "swiftc -typecheck helpers/apple-photos/Sources/main.swift"
+    },
+    {
+      "id": "plugin_manifest_validation",
+      "description": "Validate 3-harness plugin manifests and agy strict plugin validator",
+      "command": "make -s validate-plugin"
     }
   ],
   "metrics": [
@@ -31,6 +36,16 @@
       "json_path": "duplicate_groups",
       "op": "eq",
       "target": 1,
+      "weight": 10.0,
+      "hard": true
+    },
+    {
+      "id": "mcp_tools_exposed",
+      "description": "Native MCP server exposes all 9 allowlisted HomeRoll tools",
+      "command": "make -s smoke-mcp",
+      "json_path": "result.tools.length",
+      "op": "gte",
+      "target": 9,
       "weight": 10.0,
       "hard": true
     }

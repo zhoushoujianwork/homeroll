@@ -31,6 +31,7 @@ export function App() {
   const [clusters, setClusters] = useState<DedupeCluster[]>([]);
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
+  const [mcpBanner, setMcpBanner] = useState<string>("");
 
   const [scanName, setScanName] = useState("外接硬盘归档");
   const [scanKind, setScanKind] = useState("local");
@@ -59,8 +60,44 @@ export function App() {
     }
   }
 
+  function switchTab(next: Tab) {
+    setTab(next);
+    if (coreOnline) {
+      void api.syncUIState({ active_tab: next }).catch(() => {});
+    }
+  }
+
   useEffect(() => {
     void refreshAll();
+    const es = new EventSource(api.eventsURL());
+    es.addEventListener("app_action", (e) => {
+      try {
+        const ev = JSON.parse((e as MessageEvent).data) as {
+          actor: string;
+          payload?: { action?: string; active_tab?: Tab };
+        };
+        const nextTab = ev.payload?.active_tab;
+        if (nextTab === "overview" || nextTab === "timeline" || nextTab === "dedupe" || nextTab === "plan") {
+          setTab(nextTab);
+        }
+        setMcpBanner(`AI (${ev.actor}) 触发桌面动作：${ev.payload?.action ?? "sync"}`);
+        void refreshAll();
+      } catch {
+        // ignore malformed SSE event
+      }
+    });
+    for (const evName of ["scan_completed", "plan_generated", "asset_categorized"]) {
+      es.addEventListener(evName, (e) => {
+        try {
+          const ev = JSON.parse((e as MessageEvent).data) as { actor: string };
+          setMcpBanner(`收到 ${ev.actor} 实时事件：${evName}，台账已自动刷新`);
+          void refreshAll();
+        } catch {
+          // ignore
+        }
+      });
+    }
+    return () => es.close();
   }, []);
 
   async function handleScan(e: React.FormEvent) {
@@ -115,23 +152,23 @@ export function App() {
         </div>
 
         <nav className="nav">
-          <button className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>
+          <button className={tab === "overview" ? "active" : ""} onClick={() => switchTab("overview")}>
             家庭总览 & 源管理
           </button>
-          <button className={tab === "timeline" ? "active" : ""} onClick={() => setTab("timeline")}>
+          <button className={tab === "timeline" ? "active" : ""} onClick={() => switchTab("timeline")}>
             统一时间线 ({summary?.assets_count ?? 0})
           </button>
-          <button className={tab === "dedupe" ? "active" : ""} onClick={() => setTab("dedupe")}>
+          <button className={tab === "dedupe" ? "active" : ""} onClick={() => switchTab("dedupe")}>
             去重审阅 ({summary?.duplicate_groups ?? 0})
           </button>
-          <button className={tab === "plan" ? "active" : ""} onClick={() => setTab("plan")}>
+          <button className={tab === "plan" ? "active" : ""} onClick={() => switchTab("plan")}>
             Plan / 归档同步
           </button>
         </nav>
 
         <div className="core-pill">
           <span className={`dot ${coreOnline ? "ok" : "err"}`} />
-          <span>{coreOnline ? "Go Core 已连接" : "Go Core 未启动"}</span>
+          <span>{coreOnline ? "Go Core + MCP 就绪" : "Go Core 未启动"}</span>
         </div>
       </aside>
 
@@ -139,7 +176,7 @@ export function App() {
         <header className="topbar">
           <div>
             <h1>{summary?.family_name || "我的家庭"}</h1>
-            <p className="muted">本地优先 · BYOS 多源聚合 · 只读扫描 + Plan 预览安全护栏</p>
+            <p className="muted">本地优先 · BYOS 多源聚合 · AI-Native MCP 协同控制台</p>
           </div>
           <button className="btn-secondary" onClick={() => void refreshAll()}>
             刷新台账
@@ -152,6 +189,7 @@ export function App() {
             <code>make serve-core</code> 或通过 Tauri 启动。
           </div>
         )}
+        {mcpBanner && <div className="banner info">🤖 {mcpBanner}</div>}
         {statusMsg && <div className="banner info">{statusMsg}</div>}
 
         {tab === "overview" && (

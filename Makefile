@@ -1,4 +1,4 @@
-.PHONY: test-core build-core cross-win serve-core smoke-core test-desktop typecheck-swift verify
+.PHONY: test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop typecheck-swift install-plugin verify
 
 test-core:
 	cd core && go test -v ./...
@@ -25,10 +25,23 @@ smoke-core: build-core
 	./core/bin/homeroll-core summary --db "$$tmp/ledger.db"; \
 	rm -rf "$$tmp"
 
+smoke-mcp: build-core
+	@tmp=$$(mktemp -d /tmp/homeroll-mcp-smoke.XXXXXX); \
+	printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | \
+		./core/bin/homeroll-core mcp --standalone --db "$$tmp/ledger.db" | tail -n 1; \
+	rm -rf "$$tmp"
+
+validate-plugin:
+	@python3 -c 'import json, pathlib; [json.loads(pathlib.Path(p).read_text()) for p in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json", "plugins/homeroll/plugin.json", "plugins/homeroll/mcp_config.json", "plugins/homeroll/.claude-plugin/plugin.json", "plugins/homeroll/.codex-plugin/plugin.json"]]; print("validated 6 plugin manifests")'
+	@if command -v agy >/dev/null 2>&1; then agy plugin validate --strict ./plugins/homeroll; fi
+
+install-plugin:
+	./install-plugin.sh
+
 test-desktop:
 	cd desktop && pnpm typecheck && pnpm build
 
 typecheck-swift:
 	swiftc -typecheck helpers/apple-photos/Sources/main.swift
 
-verify: test-core cross-win smoke-core test-desktop typecheck-swift
+verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop typecheck-swift

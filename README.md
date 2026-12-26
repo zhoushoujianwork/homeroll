@@ -12,18 +12,33 @@ Family photos are fragmented across devices and clouds — Apple Photos on Mac/i
 - **Plan → Review → Apply**: dry-run sync & archive plans with human visual confirmation before writing to target storage
 - **Local-first & BYOS**: cross-platform Go Core (`homeroll-core`) + Tauri 2 desktop shell (`macOS`, `Windows`, `Linux`) + lightweight macOS Swift PhotoKit helper
 
-## Architecture (DeskLoop Track 3: Thin Shell + Thick Core)
+## Architecture (DeskLoop Track 3: AI-Native Thin Shell + Thick Core)
 
 ```text
 homeroll/
-├── core/                   # Portable Go Core (CLI + HTTP/RPC daemon + SQLite ledger + connectors)
-├── desktop/                # Tauri 2 + React + TypeScript cross-platform desktop UI
+├── core/                   # Portable Go Core (CLI + HTTP/SSE + Native MCP Server + SQLite ledger)
+├── desktop/                # Tauri 2 + React + TypeScript cross-platform AI-Native desktop UI
 ├── helpers/
 │   └── apple-photos/       # macOS-only Swift PhotoKit read-only bridge
+├── plugins/
+│   └── homeroll/           # 3-Harness AI Plugin (Antigravity + Claude Code + Codex) + MCP config
+├── install-plugin.sh       # One-command build & local plugin install for AGY / Claude / Codex
 ├── docs/                   # Architecture & connector specs
 ├── .agents/skills/         # Project-local verification skill (DeskLoop)
 ├── AGENTS.md               # Single source of truth for AI agent conventions
-└── Makefile                # Build, test, and dev shortcuts
+└── Makefile                # Build, test, MCP smoke, plugin validation, and dev shortcuts
+```
+
+## AI-Native MCP & Companion Plugin
+
+HomeRoll ships with a built-in JSON-RPC 2.0 MCP server (`homeroll-core mcp`) following DeskLoop conventions:
+
+- **Live Desktop Mode**: When `homeroll-core serve` is running (listening on `~/.homeroll/mcp/bridge.sock`), MCP calls automatically bridge into the live daemon and push SSE events to the desktop shell (`homeroll_trigger_app_action`, live ledger refresh).
+- **Headless Fallback Mode**: When the desktop app is closed, `homeroll-core mcp` seamlessly reads/scans the local SQLite ledger directly.
+- **3-Harness Companion Plugin**: Install across Antigravity, Claude Code, and Codex with:
+
+```bash
+./install-plugin.sh
 ```
 
 ## Quickstart

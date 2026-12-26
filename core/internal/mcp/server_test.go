@@ -1,0 +1,127 @@
+package mcp_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+)
+
+func callRPC(t *testing.T, r *mcp.Router, payload map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := r.HandleLine(raw)
+	if reply == nil {
+		t.Fatalf("expected non-nil reply for %v", payload["method"])
+	}
+	var out map[string]any
+	if err := json.Unmarshal(reply, &out); err != nil {
+		t.Fatalf("unmarshal reply: %v (%s)", err, string(reply))
+	}
+	return out
+}
+
+func TestMCPProtocolAndAppActions(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	router := mcp.NewRouter(db, hub)
+
+	// 1. Initialize
+	initRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	resMap := initRes["result"].(map[string]any)
+	if resMap["protocolVersion"] != "2025-03-26" {
+		t.Fatalf("unexpected protocolVersion: %v", resMap["protocolVersion"])
+	}
+
+	// 2. Notification produces nil reply
+	if notif := router.HandleLine([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); notif != nil {
+		t.Fatalf("expected nil reply for notification, got %s", string(notif))
+	}
+
+	// 3. Tools list
+	listRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/list",
+	})
+	tools := listRes["result"].(map[string]any)["tools"].([]any)
+	if len(tools) < 8 {
+		t.Fatalf("expected >= 8 built-in MCP tools, got %d", len(tools))
+	}
+
+	// 4. Scan local sample folder via MCP tool
+	sampleDir := filepath.Join(tmp, "photos")
+	_ = os.MkdirAll(sampleDir, 0o755)
+	_ = os.WriteFile(filepath.Join(sampleDir, "IMG_20260101_000100.HEIC"), []byte("photo-a"), 0o644)
+	_ = os.WriteFile(filepath.Join(sampleDir, "IMG_20260101_copy.jpg"), []byte("photo-a"), 0o644)
+
+	scanRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_scan_local",
+			"arguments": map[string]any{
+				"path":        sampleDir,
+				"source_name": "MCP Sample",
+				"kind":        "local",
+			},
+		},
+	})
+	if scanRes["error"] != nil {
+		t.Fatalf("scan tool error: %v", scanRes["error"])
+	}
+
+	// 5. Trigger DeskLoop allowlisted App Action
+	actionRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_trigger_app_action",
+			"arguments": map[string]any{"action": "navigate_dedupe"},
+		},
+	})
+	if actionRes["error"] != nil {
+		t.Fatalf("app action error: %v", actionRes["error"])
+	}
+	if got := hub.State().ActiveTab; got != "dedupe" {
+		t.Fatalf("expected hub active_tab=dedupe, got %q", got)
+	}
+
+	// 6. Verify Unix Socket bridge forwarding (DeskLoop bridge contract)
+	sockPath := filepath.Join("/tmp", "homeroll-mcp-test-"+filepath.Base(tmp)+".sock")
+	defer os.Remove(sockPath)
+	ln, err := router.ServeUnixSocket(sockPath)
+	if err != nil {
+		t.Fatalf("ServeUnixSocket: %v", err)
+	}
+	defer ln.Close()
+
+	reply, err := mcp.ForwardOne(sockPath, []byte(`{"jsonrpc":"2.0","id":9,"method":"ping"}`))
+	if err != nil {
+		t.Fatalf("ForwardOne: %v", err)
+	}
+	var pingOut map[string]any
+	if err := json.Unmarshal(reply, &pingOut); err != nil || pingOut["error"] != nil {
+		t.Fatalf("unexpected ping reply: %s (%v)", string(reply), err)
+	}
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "homeroll": {
+      "command": "python3",
+      "args": [
+        "-c",
+        "import os, shutil, sys; p = os.path.expanduser('~/.local/bin/homeroll-core'); b = p if os.access(p, os.X_OK) else shutil.which('homeroll-core'); (sys.exit('homeroll-core not found; run ./install-plugin.sh') if not b else os.execv(b, [b, 'mcp']))"
+      ]
+    }
+  }
+}

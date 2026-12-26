@@ -89,7 +89,18 @@ export interface SyncPlan {
   items: SyncPlanItem[];
 }
 
-const CORE_BASE =
+export interface UIState {
+  active_tab: string;
+  selected_asset_id?: string;
+  last_action?: string;
+  last_action_by?: string;
+  last_plan_id?: string;
+  window_title: string;
+  connected_ui: number;
+  updated_at: string;
+}
+
+export const CORE_BASE =
   (import.meta.env.VITE_HOMEROLL_CORE_URL as string | undefined) ??
   "http://127.0.0.1:47891";
 
@@ -106,7 +117,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ status: string; version: string }>("/health"),
+  health: () => request<{ status: string; version: string; mcp_enabled?: boolean }>("/health"),
   connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
   summary: () => request<LedgerSummary>("/api/summary"),
   assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
@@ -120,4 +131,7 @@ export const api = {
     }>("/api/scan/local", { method: "POST", body: JSON.stringify(payload) }),
   previewPlan: (payload: { target_kind: string; target_location: string; persist: boolean }) =>
     request<SyncPlan>("/api/plans/preview", { method: "POST", body: JSON.stringify(payload) }),
+  syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
+    request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
+  eventsURL: () => `${CORE_BASE}/api/events`,
 };

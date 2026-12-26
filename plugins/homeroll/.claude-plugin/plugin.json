@@ -1,0 +1,27 @@
+{
+  "name": "homeroll",
+  "version": "0.2.0",
+  "description": "AI-Native family photo aggregation, deduplication, and safe archive planning plugin driven by HomeRoll MCP.",
+  "author": {
+    "name": "zhoushoujianwork"
+  },
+  "repository": "https://github.com/zhoushoujianwork/homeroll",
+  "license": "MIT",
+  "keywords": [
+    "photos",
+    "family",
+    "deduplication",
+    "mcp",
+    "deskloop",
+    "ai-native"
+  ],
+  "mcpServers": {
+    "homeroll": {
+      "command": "python3",
+      "args": [
+        "-c",
+        "import os, shutil, sys; p = os.path.expanduser('~/.local/bin/homeroll-core'); b = p if os.access(p, os.X_OK) else shutil.which('homeroll-core'); (sys.exit('homeroll-core not found; run ./install-plugin.sh') if not b else os.execv(b, [b, 'mcp']))"
+      ]
+    }
+  }
+}

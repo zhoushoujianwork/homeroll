@@ -1,0 +1,20 @@
+{
+  "name": "homeroll-local",
+  "interface": {
+    "displayName": "HomeRoll"
+  },
+  "plugins": [
+    {
+      "name": "homeroll",
+      "source": {
+        "source": "local",
+        "path": "./plugins/homeroll"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

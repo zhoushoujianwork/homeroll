@@ -417,16 +417,23 @@ func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
 }
 
 func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
+	return db.ListAssetsFiltered("", "", limit)
+}
+
+func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) ([]domain.Asset, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := db.sql.Query(`
+	query := `
 		SELECT id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable,
 		       pair_group, pair_role, category, canonical_replica_id, primary_sha256, created_at
 		FROM assets
+		WHERE (? = '' OR media_type = ?)
+		  AND (? = '' OR category = ?)
 		ORDER BY COALESCE(capture_time, created_at) DESC
 		LIMIT ?
-	`, limit)
+	`
+	rows, err := db.sql.Query(query, mediaType, mediaType, category, category, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -453,6 +460,18 @@ func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
 		assets = append(assets, a)
 	}
 	return assets, rows.Err()
+}
+
+func (db *DB) SetAssetCategory(assetID string, category domain.AssetCategory) error {
+	res, err := db.sql.Exec(`UPDATE assets SET category = ? WHERE id = ?`, string(category), assetID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("asset not found: %s", assetID)
+	}
+	return nil
 }
 
 func (db *DB) GetReplicaByID(replicaID string) (domain.Replica, error) {
