@@ -1,0 +1,34 @@
+# OS & Editors
+.DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Build artifacts
+bin/
+dist/
+build/
+*.app/
+*.dmg
+
+# Go Core
+core/bin/
+core/coverage.out
+*.db
+*.db-shm
+*.db-wal
+
+# Desktop (Node / Vite / Tauri)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/
+
+# Swift Helper
+helpers/apple-photos/.build/
+
+# Local test fixtures & runtime data
+.homeroll/
+tmp/

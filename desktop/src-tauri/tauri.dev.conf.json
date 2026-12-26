@@ -1,0 +1,11 @@
+{
+  "productName": "HomeRoll Dev",
+  "identifier": "com.homeroll.app.dev",
+  "app": {
+    "windows": [
+      {
+        "title": "HomeRoll Dev — 家庭多源照片聚合中枢"
+      }
+    ]
+  }
+}

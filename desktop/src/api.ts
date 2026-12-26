@@ -1,0 +1,123 @@
+export interface Source {
+  id: string;
+  family_id: string;
+  member_id: string;
+  name: string;
+  kind: string;
+  location: string;
+  priority: number;
+  read_only: boolean;
+  last_scan_at?: string;
+}
+
+export interface LedgerSummary {
+  family_name: string;
+  sources_count: number;
+  assets_count: number;
+  replicas_count: number;
+  duplicate_groups: number;
+  reclaimable_bytes: number;
+  by_media_type: Record<string, number>;
+  by_source_kind: Record<string, number>;
+  sources: Source[];
+}
+
+export interface ConnectorSpec {
+  kind: string;
+  display_name: string;
+  status: "ready" | "adapter_ready" | "planned";
+  platforms: string[];
+  capabilities: string[];
+  description: string;
+}
+
+export interface Asset {
+  id: string;
+  media_type: string;
+  capture_time?: string;
+  date_source: string;
+  date_reliable: boolean;
+  pair_group?: string;
+  pair_role?: string;
+  category: string;
+  canonical_replica_id?: string;
+  primary_sha256: string;
+}
+
+export interface Replica {
+  id: string;
+  asset_id: string;
+  source_id: string;
+  uri: string;
+  original_name: string;
+  size_bytes: number;
+  sha256: string;
+  quality_score: number;
+  status: string;
+}
+
+export interface DedupeCluster {
+  sha256: string;
+  asset_id: string;
+  canonical_replica_id: string;
+  replica_count: number;
+  reclaimable_bytes: number;
+  replicas: Replica[];
+}
+
+export interface SyncPlanItem {
+  asset_id: string;
+  replica_id: string;
+  action: "archive_copy" | "skip_duplicate" | "quarantine_nonphoto";
+  source_uri: string;
+  target_rel_path: string;
+  size_bytes: number;
+  reason: string;
+}
+
+export interface SyncPlan {
+  id: string;
+  target_kind: string;
+  target_location: string;
+  status: string;
+  total_items: number;
+  copy_count: number;
+  skip_count: number;
+  quarantine_count: number;
+  total_copy_bytes: number;
+  created_at: string;
+  items: SyncPlanItem[];
+}
+
+const CORE_BASE =
+  (import.meta.env.VITE_HOMEROLL_CORE_URL as string | undefined) ??
+  "http://127.0.0.1:47891";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${CORE_BASE}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const api = {
+  health: () => request<{ status: string; version: string }>("/health"),
+  connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
+  summary: () => request<LedgerSummary>("/api/summary"),
+  assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
+  duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),
+  scanLocal: (payload: { source_name: string; kind: string; path: string }) =>
+    request<{
+      source_id: string;
+      media_indexed: number;
+      new_assets: number;
+      duplicate_hits: number;
+    }>("/api/scan/local", { method: "POST", body: JSON.stringify(payload) }),
+  previewPlan: (payload: { target_kind: string; target_location: string; persist: boolean }) =>
+    request<SyncPlan>("/api/plans/preview", { method: "POST", body: JSON.stringify(payload) }),
+};

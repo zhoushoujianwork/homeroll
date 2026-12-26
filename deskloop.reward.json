@@ -1,0 +1,38 @@
+{
+  "name": "homeroll-m1-baseline",
+  "target_score": 10.0,
+  "gates": [
+    {
+      "id": "go_core_tests",
+      "description": "Go Core unit & multi-source dedupe/plan tests",
+      "command": "cd core && go test ./..."
+    },
+    {
+      "id": "go_core_windows_cross_build",
+      "description": "Verify CGO-free Windows amd64 cross-compilation",
+      "command": "cd core && GOOS=windows GOARCH=amd64 go build -o /tmp/homeroll-win-check.exe ./cmd/homeroll-core && rm -f /tmp/homeroll-win-check.exe"
+    },
+    {
+      "id": "desktop_frontend_build",
+      "description": "Desktop React/TS typecheck and Vite production bundle",
+      "command": "cd desktop && pnpm typecheck && pnpm build"
+    },
+    {
+      "id": "swift_photokit_helper_typecheck",
+      "description": "macOS Swift PhotoKit helper typecheck",
+      "command": "swiftc -typecheck helpers/apple-photos/Sources/main.swift"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "smoke_dedupe_accuracy",
+      "description": "Two-source smoke scan detects exact cross-source duplicate cluster",
+      "command": "make -s smoke-core",
+      "json_path": "duplicate_groups",
+      "op": "eq",
+      "target": 1,
+      "weight": 10.0,
+      "hard": true
+    }
+  ]
+}

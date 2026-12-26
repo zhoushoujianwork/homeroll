@@ -1,0 +1,539 @@
+package ledger
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+)
+
+type DB struct {
+	sql *sql.DB
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return prefix + "_" + hex.EncodeToString(b)
+}
+
+func Open(dbPath string) (*DB, error) {
+	if dbPath != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			return nil, fmt.Errorf("create ledger dir: %w", err)
+		}
+	}
+	conn, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	conn.SetMaxOpenConns(1)
+
+	db := &DB{sql: conn}
+	if err := db.migrate(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if _, _, err := db.EnsureDefaultFamily(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func (db *DB) Close() error {
+	return db.sql.Close()
+}
+
+func (db *DB) migrate() error {
+	const schema = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS families (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS members (
+	id TEXT PRIMARY KEY,
+	family_id TEXT NOT NULL REFERENCES families(id),
+	name TEXT NOT NULL,
+	role TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sources (
+	id TEXT PRIMARY KEY,
+	family_id TEXT NOT NULL REFERENCES families(id),
+	member_id TEXT NOT NULL REFERENCES members(id),
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	location TEXT NOT NULL,
+	priority INTEGER NOT NULL DEFAULT 50,
+	read_only INTEGER NOT NULL DEFAULT 1,
+	config_json TEXT NOT NULL DEFAULT '{}',
+	last_scan_at TEXT,
+	created_at TEXT NOT NULL,
+	UNIQUE(family_id, kind, location)
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+	id TEXT PRIMARY KEY,
+	family_id TEXT NOT NULL REFERENCES families(id),
+	owner_member_id TEXT NOT NULL REFERENCES members(id),
+	media_type TEXT NOT NULL,
+	capture_time TEXT,
+	date_source TEXT NOT NULL,
+	date_reliable INTEGER NOT NULL DEFAULT 0,
+	pair_group TEXT NOT NULL DEFAULT '',
+	pair_role TEXT NOT NULL DEFAULT '',
+	category TEXT NOT NULL DEFAULT 'unclassified',
+	canonical_replica_id TEXT NOT NULL DEFAULT '',
+	primary_sha256 TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	UNIQUE(family_id, primary_sha256)
+);
+
+CREATE TABLE IF NOT EXISTS replicas (
+	id TEXT PRIMARY KEY,
+	asset_id TEXT NOT NULL REFERENCES assets(id),
+	source_id TEXT NOT NULL REFERENCES sources(id),
+	uri TEXT NOT NULL,
+	original_name TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	sha256 TEXT NOT NULL,
+	perceptual_hash TEXT NOT NULL DEFAULT '',
+	width INTEGER NOT NULL DEFAULT 0,
+	height INTEGER NOT NULL DEFAULT 0,
+	quality_score INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'active',
+	discovered_at TEXT NOT NULL,
+	UNIQUE(source_id, uri)
+);
+
+CREATE TABLE IF NOT EXISTS sync_plans (
+	id TEXT PRIMARY KEY,
+	family_id TEXT NOT NULL REFERENCES families(id),
+	target_kind TEXT NOT NULL,
+	target_location TEXT NOT NULL,
+	status TEXT NOT NULL,
+	total_items INTEGER NOT NULL,
+	copy_count INTEGER NOT NULL,
+	skip_count INTEGER NOT NULL,
+	quarantine_count INTEGER NOT NULL,
+	total_copy_bytes INTEGER NOT NULL,
+	items_json TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
+CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
+CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
+`
+	_, err := db.sql.Exec(schema)
+	return err
+}
+
+func (db *DB) EnsureDefaultFamily() (familyID string, memberID string, err error) {
+	err = db.sql.QueryRow(`SELECT id FROM families ORDER BY created_at ASC LIMIT 1`).Scan(&familyID)
+	if err == sql.ErrNoRows {
+		now := time.Now().UTC().Format(time.RFC3339)
+		familyID = "fam_default"
+		memberID = "mem_owner"
+		if _, err = db.sql.Exec(`INSERT INTO families(id, name, created_at) VALUES(?, ?, ?)`, familyID, "我的家庭", now); err != nil {
+			return "", "", err
+		}
+		if _, err = db.sql.Exec(`INSERT INTO members(id, family_id, name, role, created_at) VALUES(?, ?, ?, ?, ?)`, memberID, familyID, "主管理员", "owner", now); err != nil {
+			return "", "", err
+		}
+		return familyID, memberID, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	err = db.sql.QueryRow(`SELECT id FROM members WHERE family_id = ? ORDER BY created_at ASC LIMIT 1`, familyID).Scan(&memberID)
+	if err == sql.ErrNoRows {
+		now := time.Now().UTC().Format(time.RFC3339)
+		memberID = "mem_owner"
+		_, err = db.sql.Exec(`INSERT INTO members(id, family_id, name, role, created_at) VALUES(?, ?, ?, ?, ?)`, memberID, familyID, "主管理员", "owner", now)
+	}
+	return familyID, memberID, err
+}
+
+func (db *DB) UpsertSource(name string, kind domain.SourceKind, location string, priority int) (domain.Source, error) {
+	familyID, memberID, err := db.EnsureDefaultFamily()
+	if err != nil {
+		return domain.Source{}, err
+	}
+
+	var existing domain.Source
+	var readOnlyInt int
+	var createdStr string
+	var lastScan sql.NullString
+	err = db.sql.QueryRow(`
+		SELECT id, family_id, member_id, name, kind, location, priority, read_only, config_json, last_scan_at, created_at
+		FROM sources WHERE family_id = ? AND kind = ? AND location = ?
+	`, familyID, string(kind), location).Scan(
+		&existing.ID, &existing.FamilyID, &existing.MemberID, &existing.Name,
+		&existing.Kind, &existing.Location, &existing.Priority, &readOnlyInt,
+		&existing.ConfigJSON, &lastScan, &createdStr,
+	)
+	if err == nil {
+		existing.ReadOnly = readOnlyInt == 1
+		existing.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+		if lastScan.Valid && lastScan.String != "" {
+			t, _ := time.Parse(time.RFC3339, lastScan.String)
+			existing.LastScanAt = &t
+		}
+		return existing, nil
+	}
+	if err != sql.ErrNoRows {
+		return domain.Source{}, err
+	}
+
+	now := time.Now().UTC()
+	src := domain.Source{
+		ID:         newID("src"),
+		FamilyID:   familyID,
+		MemberID:   memberID,
+		Name:       name,
+		Kind:       kind,
+		Location:   location,
+		Priority:   priority,
+		ReadOnly:   true,
+		ConfigJSON: "{}",
+		CreatedAt:  now,
+	}
+	_, err = db.sql.Exec(`
+		INSERT INTO sources(id, family_id, member_id, name, kind, location, priority, read_only, config_json, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, 1, '{}', ?)
+	`, src.ID, src.FamilyID, src.MemberID, src.Name, string(src.Kind), src.Location, src.Priority, now.Format(time.RFC3339))
+	return src, err
+}
+
+func (db *DB) MarkSourceScanned(sourceID string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := db.sql.Exec(`UPDATE sources SET last_scan_at = ? WHERE id = ?`, now, sourceID)
+	return err
+}
+
+type IngestItem struct {
+	SourceID     string
+	URI          string
+	OriginalName string
+	SizeBytes    int64
+	SHA256       string
+	MediaType    domain.MediaType
+	CaptureTime  time.Time
+	DateSource   domain.DateSource
+	DateReliable bool
+	PairGroup    string
+	PairRole     string
+	Category     domain.AssetCategory
+	QualityScore int
+}
+
+// UpsertAssetReplica deduplicates exact SHA-256 assets across sources and maintains canonical_replica_id.
+func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID string, isDuplicate bool, err error) {
+	familyID, memberID, err := db.EnsureDefaultFamily()
+	if err != nil {
+		return "", "", false, err
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	var captureStr sql.NullString
+	if !item.CaptureTime.IsZero() {
+		captureStr = sql.NullString{String: item.CaptureTime.UTC().Format(time.RFC3339), Valid: true}
+	}
+
+	err = db.sql.QueryRow(`SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?`, familyID, item.SHA256).Scan(&assetID)
+	if err == sql.ErrNoRows {
+		assetID = newID("ast")
+		relInt := 0
+		if item.DateReliable {
+			relInt = 1
+		}
+		_, err = db.sql.Exec(`
+			INSERT INTO assets(
+				id, family_id, owner_member_id, media_type, capture_time,
+				date_source, date_reliable, pair_group, pair_role, category,
+				canonical_replica_id, primary_sha256, created_at
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+		`, assetID, familyID, memberID, string(item.MediaType), captureStr,
+			string(item.DateSource), relInt, item.PairGroup, item.PairRole, string(item.Category),
+			item.SHA256, now)
+		if err != nil {
+			return "", "", false, fmt.Errorf("insert asset: %w", err)
+		}
+	} else if err != nil {
+		return "", "", false, err
+	} else {
+		isDuplicate = true
+	}
+
+	// Upsert replica for (source_id, uri)
+	err = db.sql.QueryRow(`SELECT id FROM replicas WHERE source_id = ? AND uri = ?`, item.SourceID, item.URI).Scan(&replicaID)
+	if err == sql.ErrNoRows {
+		replicaID = newID("rep")
+		_, err = db.sql.Exec(`
+			INSERT INTO replicas(
+				id, asset_id, source_id, uri, original_name, size_bytes,
+				sha256, quality_score, status, discovered_at
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+		`, replicaID, assetID, item.SourceID, item.URI, item.OriginalName, item.SizeBytes,
+			item.SHA256, item.QualityScore, now)
+		if err != nil {
+			return "", "", false, fmt.Errorf("insert replica: %w", err)
+		}
+	} else if err == nil {
+		_, err = db.sql.Exec(`
+			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, quality_score = ?, discovered_at = ?
+			WHERE id = ?
+		`, assetID, item.SizeBytes, item.SHA256, item.QualityScore, now, replicaID)
+		if err != nil {
+			return "", "", false, fmt.Errorf("update replica: %w", err)
+		}
+	} else {
+		return "", "", false, err
+	}
+
+	// Recompute best canonical_replica_id for this asset based on quality_score + source priority.
+	var bestReplicaID string
+	err = db.sql.QueryRow(`
+		SELECT r.id
+		FROM replicas r
+		JOIN sources s ON s.id = r.source_id
+		WHERE r.asset_id = ? AND r.status = 'active'
+		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+		LIMIT 1
+	`, assetID).Scan(&bestReplicaID)
+	if err == nil && bestReplicaID != "" {
+		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+	}
+
+	// Upgrade capture time if newly ingested replica has a reliable capture date while existing asset did not.
+	if item.DateReliable && captureStr.Valid {
+		_, _ = db.sql.Exec(`
+			UPDATE assets SET capture_time = ?, date_source = ?, date_reliable = 1
+			WHERE id = ? AND date_reliable = 0
+		`, captureStr, string(item.DateSource), assetID)
+	}
+
+	return assetID, replicaID, isDuplicate, nil
+}
+
+func (db *DB) ListSources() ([]domain.Source, error) {
+	rows, err := db.sql.Query(`
+		SELECT id, family_id, member_id, name, kind, location, priority, read_only, config_json, last_scan_at, created_at
+		FROM sources ORDER BY priority DESC, created_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.Source
+	for rows.Next() {
+		var s domain.Source
+		var readOnlyInt int
+		var lastScan sql.NullString
+		var createdStr string
+		if err := rows.Scan(&s.ID, &s.FamilyID, &s.MemberID, &s.Name, &s.Kind, &s.Location, &s.Priority, &readOnlyInt, &s.ConfigJSON, &lastScan, &createdStr); err != nil {
+			return nil, err
+		}
+		s.ReadOnly = readOnlyInt == 1
+		s.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+		if lastScan.Valid && lastScan.String != "" {
+			t, _ := time.Parse(time.RFC3339, lastScan.String)
+			s.LastScanAt = &t
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
+	rows, err := db.sql.Query(`
+		SELECT a.id, a.primary_sha256, a.canonical_replica_id, COUNT(r.id) AS cnt
+		FROM assets a
+		JOIN replicas r ON r.asset_id = a.id AND r.status = 'active'
+		GROUP BY a.id
+		HAVING cnt > 1
+		ORDER BY cnt DESC, a.created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var clusters []domain.DedupeCluster
+	for rows.Next() {
+		var c domain.DedupeCluster
+		if err := rows.Scan(&c.AssetID, &c.SHA256, &c.CanonicalID, &c.ReplicaCount); err != nil {
+			return nil, err
+		}
+		clusters = append(clusters, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range clusters {
+		rRows, err := db.sql.Query(`
+			SELECT id, asset_id, source_id, uri, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
+			FROM replicas WHERE asset_id = ? AND status = 'active'
+			ORDER BY quality_score DESC, size_bytes DESC
+		`, clusters[i].AssetID)
+		if err != nil {
+			return nil, err
+		}
+		var reclaim int64
+		for rRows.Next() {
+			var rep domain.Replica
+			var discStr string
+			if err := rRows.Scan(&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes, &rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr); err != nil {
+				_ = rRows.Close()
+				return nil, err
+			}
+			rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+			if rep.ID != clusters[i].CanonicalID {
+				reclaim += rep.SizeBytes
+			}
+			clusters[i].Replicas = append(clusters[i].Replicas, rep)
+		}
+		_ = rRows.Close()
+		clusters[i].ReclaimableSize = reclaim
+	}
+	return clusters, nil
+}
+
+func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := db.sql.Query(`
+		SELECT id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable,
+		       pair_group, pair_role, category, canonical_replica_id, primary_sha256, created_at
+		FROM assets
+		ORDER BY COALESCE(capture_time, created_at) DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var assets []domain.Asset
+	for rows.Next() {
+		var a domain.Asset
+		var capStr sql.NullString
+		var relInt int
+		var createdStr string
+		if err := rows.Scan(
+			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
+			&a.PairGroup, &a.PairRole, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256, &createdStr,
+		); err != nil {
+			return nil, err
+		}
+		a.DateReliable = relInt == 1
+		if capStr.Valid && capStr.String != "" {
+			t, _ := time.Parse(time.RFC3339, capStr.String)
+			a.CaptureTime = &t
+		}
+		a.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+		assets = append(assets, a)
+	}
+	return assets, rows.Err()
+}
+
+func (db *DB) GetReplicaByID(replicaID string) (domain.Replica, error) {
+	var rep domain.Replica
+	var discStr string
+	err := db.sql.QueryRow(`
+		SELECT id, asset_id, source_id, uri, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
+		FROM replicas WHERE id = ?
+	`, replicaID).Scan(
+		&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes,
+		&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+	)
+	if err == nil {
+		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+	}
+	return rep, err
+}
+
+func (db *DB) Summary() (domain.LedgerSummary, error) {
+	summary := domain.LedgerSummary{
+		ByMediaType:  map[string]int{},
+		BySourceKind: map[string]int{},
+	}
+	_ = db.sql.QueryRow(`SELECT name FROM families ORDER BY created_at ASC LIMIT 1`).Scan(&summary.FamilyName)
+	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM sources`).Scan(&summary.SourcesCount)
+	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM assets`).Scan(&summary.AssetsCount)
+	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM replicas WHERE status = 'active'`).Scan(&summary.ReplicasCount)
+
+	mRows, err := db.sql.Query(`SELECT media_type, COUNT(*) FROM assets GROUP BY media_type`)
+	if err == nil {
+		for mRows.Next() {
+			var k string
+			var v int
+			if mRows.Scan(&k, &v) == nil {
+				summary.ByMediaType[k] = v
+			}
+		}
+		_ = mRows.Close()
+	}
+
+	sRows, err := db.sql.Query(`
+		SELECT s.kind, COUNT(r.id)
+		FROM sources s
+		LEFT JOIN replicas r ON r.source_id = s.id AND r.status = 'active'
+		GROUP BY s.kind
+	`)
+	if err == nil {
+		for sRows.Next() {
+			var k string
+			var v int
+			if sRows.Scan(&k, &v) == nil {
+				summary.BySourceKind[k] = v
+			}
+		}
+		_ = sRows.Close()
+	}
+
+	clusters, err := db.ListDuplicateClusters()
+	if err == nil {
+		summary.DuplicateGroups = len(clusters)
+		for _, c := range clusters {
+			summary.ReclaimableByte += c.ReclaimableSize
+		}
+	}
+
+	sources, err := db.ListSources()
+	if err == nil {
+		summary.Sources = sources
+	}
+	return summary, nil
+}
+
+func (db *DB) SavePlan(plan domain.SyncPlan, itemsJSON string) error {
+	_, err := db.sql.Exec(`
+		INSERT INTO sync_plans(
+			id, family_id, target_kind, target_location, status,
+			total_items, copy_count, skip_count, quarantine_count, total_copy_bytes,
+			items_json, created_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, plan.ID, plan.FamilyID, string(plan.TargetKind), plan.TargetLocation, plan.Status,
+		plan.TotalItems, plan.CopyCount, plan.SkipCount, plan.QuarantineCount, plan.TotalCopyBytes,
+		itemsJSON, plan.CreatedAt.UTC().Format(time.RFC3339))
+	return err
+}
