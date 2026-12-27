@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -648,13 +650,20 @@ func (db *DB) ListSources() ([]domain.Source, error) {
 }
 
 func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
+	// Keep each asset's copies together, including when several groups have
+	// equal counts and creation timestamps. Avoid one SQL query per group.
 	rows, err := db.sql.Query(`
-		SELECT a.id, a.primary_sha256, a.canonical_replica_id, COUNT(r.id) AS cnt
-		FROM assets a
-		JOIN replicas r ON r.asset_id = a.id AND r.status = 'active'
-		GROUP BY a.id
-		HAVING cnt > 1
-		ORDER BY cnt DESC, a.created_at DESC
+		WITH duplicates AS (
+			SELECT asset_id, COUNT(*) AS cnt FROM replicas
+			WHERE status='active' GROUP BY asset_id HAVING COUNT(*) > 1
+		)
+		SELECT a.primary_sha256, a.canonical_replica_id, d.cnt,
+		       r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
+		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
+		FROM duplicates d
+		JOIN assets a ON a.id=d.asset_id
+		JOIN replicas r ON r.asset_id=d.asset_id AND r.status='active'
+		ORDER BY d.cnt DESC, a.created_at DESC, a.id, r.quality_score DESC, r.size_bytes DESC, r.rowid
 	`)
 	if err != nil {
 		return nil, err
@@ -663,43 +672,28 @@ func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
 
 	var clusters []domain.DedupeCluster
 	for rows.Next() {
-		var c domain.DedupeCluster
-		if err := rows.Scan(&c.AssetID, &c.SHA256, &c.CanonicalID, &c.ReplicaCount); err != nil {
+		var sha, canonical, discStr string
+		var count int
+		var rep domain.Replica
+		if err := rows.Scan(&sha, &canonical, &count, &rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI,
+			&rep.OriginalName, &rep.SizeBytes, &rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height,
+			&rep.QualityScore, &rep.Status, &discStr); err != nil {
 			return nil, err
 		}
-		clusters = append(clusters, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	for i := range clusters {
-		rRows, err := db.sql.Query(`
-			SELECT id, asset_id, source_id, uri, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
-			FROM replicas WHERE asset_id = ? AND status = 'active'
-			ORDER BY quality_score DESC, size_bytes DESC
-		`, clusters[i].AssetID)
-		if err != nil {
-			return nil, err
+		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+		if len(clusters) == 0 || clusters[len(clusters)-1].AssetID != rep.AssetID {
+			clusters = append(clusters, domain.DedupeCluster{
+				AssetID: rep.AssetID, SHA256: sha, CanonicalID: canonical, ReplicaCount: count,
+				Replicas: make([]domain.Replica, 0, count),
+			})
 		}
-		var reclaim int64
-		for rRows.Next() {
-			var rep domain.Replica
-			var discStr string
-			if err := rRows.Scan(&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes, &rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr); err != nil {
-				_ = rRows.Close()
-				return nil, err
-			}
-			rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
-			if rep.ID != clusters[i].CanonicalID {
-				reclaim += rep.SizeBytes
-			}
-			clusters[i].Replicas = append(clusters[i].Replicas, rep)
+		group := &clusters[len(clusters)-1]
+		group.Replicas = append(group.Replicas, rep)
+		if rep.ID != group.CanonicalID {
+			group.ReclaimableSize += rep.SizeBytes
 		}
-		_ = rRows.Close()
-		clusters[i].ReclaimableSize = reclaim
 	}
-	return clusters, nil
+	return clusters, rows.Err()
 }
 
 func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
@@ -785,12 +779,18 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		_ = sRows.Close()
 	}
 
-	clusters, err := db.ListDuplicateClusters()
-	if err == nil {
-		summary.DuplicateGroups = len(clusters)
-		for _, c := range clusters {
-			summary.ReclaimableByte += c.ReclaimableSize
-		}
+	// Match the detail view's active-only, non-canonical byte calculation
+	// without materializing paths, hashes or full replica lists.
+	err = db.sql.QueryRow(`
+		SELECT COUNT(*), COALESCE(SUM(reclaim), 0) FROM (
+			SELECT SUM(CASE WHEN r.id <> a.canonical_replica_id THEN r.size_bytes ELSE 0 END) AS reclaim
+			FROM assets a JOIN replicas r ON r.asset_id = a.id
+			WHERE r.status = 'active'
+			GROUP BY a.id HAVING COUNT(*) > 1
+		)
+	`).Scan(&summary.DuplicateGroups, &summary.ReclaimableByte)
+	if err != nil {
+		return summary, err
 	}
 
 	members, err := db.ListMembers()
@@ -861,6 +861,16 @@ func (db *DB) AssetHasSourceKind(assetID string, kind domain.SourceKind) (bool, 
 	return cnt > 0, err
 }
 
+// Same validation as media.HammingDistanceHex, once per row rather than
+// once per comparison. All-zero is a valid dHash, not a missing value.
+func parseDHash(value string) (uint64, bool) {
+	if len(value) != 16 {
+		return 0, false
+	}
+	h, err := strconv.ParseUint(value, 16, 64)
+	return h, err == nil
+}
+
 // ListSimilarClusters finds distinct assets whose canonical replicas are visually similar by 64-bit dHash.
 func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, error) {
 	if maxDistance <= 0 {
@@ -880,6 +890,7 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 	defer rows.Close()
 
 	var reps []domain.Replica
+	var hashes []uint64
 	for rows.Next() {
 		var rep domain.Replica
 		var discStr string
@@ -889,6 +900,11 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 		); err != nil {
 			return nil, err
 		}
+		hash, valid := parseDHash(rep.PerceptualHash)
+		if !valid {
+			continue
+		}
+		hashes = append(hashes, hash)
 		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
 		reps = append(reps, rep)
 	}
@@ -901,71 +917,69 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 		return []domain.SimilarCluster{}, nil
 	}
 
+	// A negative root entry holds the component size. Keep hashes contiguous
+	// in the pairwise loop and only touch the larger replica records for matches.
 	parent := make([]int, n)
 	for i := range parent {
-		parent[i] = i
+		parent[i] = -1
 	}
-	var find func(int) int
-	find = func(x int) int {
-		for parent[x] != x {
-			parent[x] = parent[parent[x]]
+	find := func(x int) int {
+		for parent[x] >= 0 {
 			x = parent[x]
 		}
 		return x
 	}
-	union := func(a, b int) {
-		ra, rb := find(a), find(b)
-		if ra != rb {
-			parent[rb] = ra
-		}
-	}
-
-	for i := 0; i < n; i++ {
+	for i, hash := range hashes {
 		for j := i + 1; j < n; j++ {
-			if reps[i].AssetID == reps[j].AssetID {
+			if bits.OnesCount64(hash^hashes[j]) > maxDistance || reps[i].AssetID == reps[j].AssetID {
 				continue
 			}
-			d, err := media.HammingDistanceHex(reps[i].PerceptualHash, reps[j].PerceptualHash)
-			if err == nil && d <= maxDistance {
-				union(i, j)
+			ra, rb := find(i), find(j)
+			if ra != rb {
+				if parent[ra] > parent[rb] {
+					ra, rb = rb, ra
+				}
+				parent[ra] += parent[rb]
+				parent[rb] = ra
 			}
 		}
 	}
 
-	groups := map[int][]domain.Replica{}
-	for i := 0; i < n; i++ {
-		r := find(i)
-		groups[r] = append(groups[r], reps[i])
+	groups := map[int][]int{}
+	for i := range parent {
+		if parent[i] == -1 {
+			continue
+		}
+		root := find(i)
+		groups[root] = append(groups[root], i)
 	}
 
 	clusters := []domain.SimilarCluster{}
 	for _, list := range groups {
-		if len(list) < 2 {
-			continue
-		}
 		sort.Slice(list, func(i, j int) bool {
-			if list[i].QualityScore != list[j].QualityScore {
-				return list[i].QualityScore > list[j].QualityScore
+			a, b := &reps[list[i]], &reps[list[j]]
+			if a.QualityScore != b.QualityScore {
+				return a.QualityScore > b.QualityScore
 			}
-			pixI := list[i].Width * list[i].Height
-			pixJ := list[j].Width * list[j].Height
+			pixI := a.Width * a.Height
+			pixJ := b.Width * b.Height
 			if pixI != pixJ {
 				return pixI > pixJ
 			}
-			return list[i].SizeBytes > list[j].SizeBytes
+			return a.SizeBytes > b.SizeBytes
 		})
 
-		master := list[0]
+		master := reps[list[0]]
 		cluster := domain.SimilarCluster{
 			ClusterID:          "sim_" + master.PerceptualHash[:10],
 			CanonicalAssetID:   master.AssetID,
 			CanonicalReplicaID: master.ID,
 			Members:            make([]domain.SimilarMember, 0, len(list)),
 		}
-		for idx, rep := range list {
-			dist := 0
+		for idx, i := range list {
+			rep := reps[i]
+			dist := bits.OnesCount64(hashes[list[0]] ^ hashes[i])
 			if idx > 0 {
-				dist, _ = media.HammingDistanceHex(master.PerceptualHash, rep.PerceptualHash)
 				if dist > cluster.MaxDistance {
 					cluster.MaxDistance = dist
 				}

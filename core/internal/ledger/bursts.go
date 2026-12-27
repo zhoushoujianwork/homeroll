@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"database/sql"
+	"math/bits"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
 var reCameraSeq = regexp.MustCompile(`^(.*?)(\d{3,6})$`)
@@ -35,23 +35,35 @@ func extractCameraSeq(filename string) (prefix string, num int, ok bool) {
 	return strings.ToLower(m[1]), n, true
 }
 
-func sameFolder(uriA, uriB string) bool {
-	if strings.HasPrefix(uriA, "apple-photos://") && strings.HasPrefix(uriB, "apple-photos://") {
-		return true
-	}
-	if strings.Contains(uriA, "://") || strings.Contains(uriB, "://") {
-		return false
-	}
-	return filepath.Dir(uriA) == filepath.Dir(uriB)
+// A day-only timestamp can put thousands of frames in one time window.
+// Decode their comparison keys once, outside both pairwise passes.
+type burstKey struct {
+	hash        uint64
+	validHash   bool
+	folder      string
+	prefix      string
+	sequence    int
+	hasSequence bool
 }
 
-func sameCalendarDay(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return false
+func comparisonKey(row *burstRow) burstKey {
+	var key burstKey
+	key.hash, key.validHash = parseDHash(row.perceptualHash)
+	uri := row.asset.CanonicalURI
+	switch {
+	case strings.HasPrefix(uri, "apple-photos://"):
+		key.folder = "apple-photos://"
+	case !strings.Contains(uri, "://"):
+		key.folder = filepath.Dir(uri)
 	}
-	ay, am, ad := a.UTC().Date()
-	by, bm, bd := b.UTC().Date()
-	return ay == by && am == bm && ad == bd
+	if key.folder != "" && row.asset.CaptureTime != nil {
+		key.prefix, key.sequence, key.hasSequence = extractCameraSeq(row.asset.OriginalName)
+	}
+	return key
+}
+
+func (a *burstKey) matches(b *burstKey, distance int) bool {
+	return a.validHash && b.validHash && bits.OnesCount64(a.hash^b.hash) <= distance
 }
 
 // ListBurstStacks automatically groups burst photo sequences into collapsible Apple-Photos-style stacks:
@@ -139,8 +151,11 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 	}
 
 	// Signal 1: Exact native burst_id (iPhone PhotoKit burstIdentifier or BURST filename)
+	keys := make([]burstKey, n)
 	byBurstID := map[string]int{}
-	for i, it := range items {
+	for i := range items {
+		it := &items[i]
+		keys[i] = comparisonKey(it)
 		if it.asset.BurstID == "" {
 			continue
 		}
@@ -174,27 +189,23 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 			if items[i].asset.MediaType != items[j].asset.MediaType {
 				continue
 			}
-			// 2a. Visual similarity within burst window
-			if len(items[i].perceptualHash) == 16 && len(items[j].perceptualHash) == 16 {
-				if d, err := media.HammingDistanceHex(items[i].perceptualHash, items[j].perceptualHash); err == nil && d <= maxDistance {
-					union(i, j, "连拍相似组图")
-					continue
-				}
-			}
-			// 2b. Consecutive camera sequence numbers within 5s in the same source/folder
-			if diff <= seqDur && sameFolder(items[i].asset.CanonicalURI, items[j].asset.CanonicalURI) {
-				p1, n1, ok1 := extractCameraSeq(items[i].asset.OriginalName)
-				p2, n2, ok2 := extractCameraSeq(items[j].asset.OriginalName)
-				if ok1 && ok2 && p1 == p2 && n2 > n1 && (n2-n1) <= 3 {
-					union(i, j, "快速连拍序列")
-				}
+			a, b := &keys[i], &keys[j]
+			if a.matches(b, maxDistance) {
+				union(i, j, "连拍相似组图")
+			} else if diff <= seqDur && a.hasSequence && b.hasSequence &&
+				a.folder == b.folder && a.prefix == b.prefix &&
+				b.sequence > a.sequence && b.sequence-a.sequence <= 3 {
+				union(i, j, "快速连拍序列")
 			}
 		}
 	}
 
 	// Signal 3: Same-folder + same-day visually similar takes (dHash <= 10) for local exported libraries
 	folderBuckets := map[string][]int{}
-	for i, it := range items {
+	for i := range items {
+		it := &items[i]
+		// Preserve the original 400-row bucket cutoff, including malformed
+		// 16-byte fingerprints that never produce a visual match.
 		if len(it.perceptualHash) != 16 || strings.Contains(it.asset.CanonicalURI, "://") {
 			continue
 		}
@@ -202,7 +213,7 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 		if it.asset.CaptureTime != nil {
 			dayKey = it.asset.CaptureTime.UTC().Format("2006-01-02")
 		}
-		key := filepath.Dir(it.asset.CanonicalURI) + "|" + dayKey
+		key := keys[i].folder + "|" + dayKey
 		folderBuckets[key] = append(folderBuckets[key], i)
 	}
 	for _, idxs := range folderBuckets {
@@ -216,11 +227,7 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 				if items[ia].asset.MediaType != items[ib].asset.MediaType {
 					continue
 				}
-				if items[ia].asset.CaptureTime != nil && items[ib].asset.CaptureTime != nil &&
-					!sameCalendarDay(items[ia].asset.CaptureTime, items[ib].asset.CaptureTime) {
-					continue
-				}
-				if d, err := media.HammingDistanceHex(items[ia].perceptualHash, items[ib].perceptualHash); err == nil && d <= 10 {
+				if keys[ia].matches(&keys[ib], 10) {
 					union(ia, ib, "同场景连拍组图")
 				}
 			}
