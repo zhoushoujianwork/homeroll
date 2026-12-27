@@ -51,7 +51,7 @@ type PairingQRPayload struct {
 // MobileSyncConfig exposes non-secret desktop archive & inbox settings to paired mobile clients
 // so scanning the QR code automatically mirrors the family's archival configuration without leaking credentials.
 type MobileSyncConfig struct {
-	ArchiveMode        string `json:"archive_mode"`         // "local" | "s3-oss" | "both"
+	ArchiveMode        string `json:"archive_mode"` // "local" | "s3-oss" | "both"
 	ArchiveConfigured  bool   `json:"archive_configured"`
 	ArchiveTargetLabel string `json:"archive_target_label"` // TargetLocation or CloudLocation
 	ScreenshotMode     string `json:"screenshot_mode"`      // "compress" | "original" | "skip"
@@ -141,6 +141,13 @@ func (m *PairingManager) SetNowFunc(fn func() time.Time) {
 	} else {
 		m.nowFn = fn
 	}
+}
+
+// DiscardPendingSessions invalidates outstanding pairing codes when LAN reception stops.
+func (m *PairingManager) DiscardPendingSessions() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.sessions)
 }
 
 // StartSession creates a fresh single-use ephemeral X25519 LAN pairing session and renders its QR SVG.
