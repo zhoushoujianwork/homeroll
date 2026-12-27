@@ -247,11 +247,11 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
-		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_settings, refresh_ledger).",
+		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_settings, navigate_ai, refresh_ledger).",
 		Properties: map[string]any{
 			"action": map[string]any{
 				"type": "string",
-				"enum": []string{"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan", "navigate_settings", "refresh_ledger"},
+				"enum": []string{"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan", "navigate_settings", "navigate_ai", "refresh_ledger"},
 			},
 			"asset_id": map[string]any{"type": "string"},
 		},
@@ -521,7 +521,7 @@ func (r *Router) registerBuiltins() {
 		Description: "Capture a zero-permission in-process PNG screenshot of the live HomeRoll desktop window (optional tab switch and window width/height for responsive visual verification).",
 		Properties: map[string]any{
 			"include_image": map[string]any{"type": "boolean", "description": "Include base64 PNG image block in MCP response (default true)."},
-			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "timeline_bursts", "dedupe", "overview", "plan", "family", "settings"}},
+			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "timeline_bursts", "dedupe", "overview", "plan", "family", "settings", "ai"}},
 			"width":         map[string]any{"type": "integer", "minimum": 640, "maximum": 3840},
 			"height":        map[string]any{"type": "integer", "minimum": 420, "maximum": 2400},
 		},
