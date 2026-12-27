@@ -20,14 +20,14 @@ import (
 // CloudSyncConfig configures a BYOS S3-compatible bucket (Aliyun OSS, Tencent COS,
 // Cloudflare R2, AWS S3, MinIO) as a serverless multi-device family ledger sync backend.
 type CloudSyncConfig struct {
-	Endpoint        string `json:"endpoint"`
-	Region          string `json:"region"`
-	Bucket          string `json:"bucket"`
-	Prefix          string `json:"prefix"`
-	AccessKeyID     string `json:"access_key_id"`
-	SecretAccessKey string `json:"secret_access_key"`
-	DeviceName      string `json:"device_name"`
-	PathStyle       bool   `json:"path_style"`
+	Endpoint        string       `json:"endpoint"`
+	Region          string       `json:"region"`
+	Bucket          string       `json:"bucket"`
+	Prefix          string       `json:"prefix"`
+	AccessKeyID     string       `json:"access_key_id"`
+	SecretAccessKey string       `json:"secret_access_key"`
+	DeviceName      string       `json:"device_name"`
+	PathStyle       bool         `json:"path_style"`
 	HTTPClient      *http.Client `json:"-"`
 }
 
@@ -91,18 +91,25 @@ func buildS3ObjectURL(cfg CloudSyncConfig, key string) (string, error) {
 	return u.String(), nil
 }
 
+func validateSnapshotTarget(cfg CloudSyncConfig) error {
+	if _, err := ArchiveS3Location(cfg); err != nil {
+		return err
+	}
+	if (cfg.AccessKeyID == "") != (cfg.SecretAccessKey == "") {
+		return fmt.Errorf("incomplete S3 credentials")
+	}
+	return nil
+}
+
 // PushSnapshotToS3 uploads this device's deduplicated family ledger snapshot to the BYOS cloud bucket.
 func PushSnapshotToS3(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig) (string, int, error) {
-	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
-		return "", 0, fmt.Errorf("endpoint and bucket are required")
+	if err := validateSnapshotTarget(cfg); err != nil {
+		return "", 0, err
 	}
 	if cfg.Region == "" {
 		cfg.Region = "oss-cn-hangzhou"
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client := s3Client(cfg.HTTPClient, 30*time.Second)
 
 	device := sanitizeDeviceName(cfg.DeviceName)
 	snap, err := db.ExportSnapshot(device)
@@ -135,24 +142,20 @@ func PushSnapshotToS3(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig) (
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return "", 0, fmt.Errorf("put snapshot failed (HTTP %d): %s", resp.StatusCode, string(body))
+		return "", 0, fmt.Errorf("put snapshot failed (HTTP %d)", resp.StatusCode)
 	}
 	return key, len(payload), nil
 }
 
 // PullSnapshotsFromS3 downloads all family device snapshots from the BYOS cloud bucket and merges them idempotently.
 func PullSnapshotsFromS3(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig) (CloudSyncResult, error) {
-	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
-		return CloudSyncResult{}, fmt.Errorf("endpoint and bucket are required")
+	if err := validateSnapshotTarget(cfg); err != nil {
+		return CloudSyncResult{}, err
 	}
 	if cfg.Region == "" {
 		cfg.Region = "oss-cn-hangzhou"
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client := s3Client(cfg.HTTPClient, 30*time.Second)
 
 	syncPrefix := normalizeSyncPrefix(cfg.Prefix)
 	scanCfg := S3ScanConfig{
@@ -179,7 +182,8 @@ func PullSnapshotsFromS3(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig
 			return res, err
 		}
 		for _, obj := range page.Contents {
-			if !strings.HasSuffix(strings.ToLower(obj.Key), ".json") {
+			if !strings.HasPrefix(obj.Key, syncPrefix) || strings.Contains(strings.TrimPrefix(obj.Key, syncPrefix), "/") ||
+				!strings.HasSuffix(strings.ToLower(obj.Key), ".json") {
 				continue
 			}
 			// Skip our own snapshot file when pulling to avoid unnecessary self-merge.
@@ -258,12 +262,12 @@ func getSnapshotFromS3(ctx context.Context, client *http.Client, cfg CloudSyncCo
 		return domain.LedgerSnapshot{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return domain.LedgerSnapshot{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return domain.LedgerSnapshot{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return domain.LedgerSnapshot{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
 	}
 	var snap domain.LedgerSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
