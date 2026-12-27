@@ -8,12 +8,14 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 const (
@@ -32,10 +34,26 @@ type autoStatus struct {
 	State          string     `json:"state"`
 	Pending        int        `json:"pending"`
 	Reserve        int64      `json:"reserve_bytes"`
+	Concurrency    int        `json:"concurrency,omitempty"`
 	MaxConcurrency int        `json:"max_concurrency,omitempty"`
+	PacingReason   string     `json:"pacing_reason,omitempty"`
 	Next           *time.Time `json:"next_check_at,omitempty"`
 	Error          string     `json:"last_error,omitempty"`
 	JobID          string     `json:"job_id,omitempty"`
+}
+
+func autoTargetMaxConcurrency(target string) int {
+	if strings.TrimSpace(target) == "" {
+		return planner.DefaultAutoArchiveConcurrency
+	}
+	snap := hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+		Kind:       hruntime.WorkloadLocalAuto,
+		TargetPath: target,
+	}).Snapshot()
+	if snap.MaxConcurrency > 0 {
+		return snap.MaxConcurrency
+	}
+	return planner.DefaultAutoArchiveConcurrency
 }
 
 // Only an explicit disposition or this complete authorization is stored in
@@ -183,7 +201,14 @@ func (a *archiveScheduler) startLocked(s *Server, grant *autoAuthorization, pend
 	default:
 	}
 	next := time.Now().UTC().Add(a.first)
-	a.status = autoStatus{Enabled: true, State: "waiting", Pending: pending, Reserve: grant.Reserve, MaxConcurrency: planner.DefaultAutoArchiveConcurrency, Next: &next}
+	a.status = autoStatus{
+		Enabled:        true,
+		State:          "waiting",
+		Pending:        pending,
+		Reserve:        grant.Reserve,
+		MaxConcurrency: autoTargetMaxConcurrency(grant.Settings.TargetLocation),
+		Next:           &next,
+	}
 	a.workers.Add(1)
 	go func() { defer a.workers.Done(); s.runAutoArchive(ctx, grant) }()
 }

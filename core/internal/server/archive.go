@@ -255,8 +255,21 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 	final := hruntime.JobCompleted
 	var cause error
 	var failures []string
+	var activeLimiter *hruntime.AdaptiveLimiter
 	publish := func(name string) {
-		s.hub.UpdateJob(id, func(j *hruntime.ScanJob) { updateTargets(j, targets); j.CurrentFile = name })
+		var snap hruntime.PacingSnapshot
+		if activeLimiter != nil {
+			snap = activeLimiter.Snapshot()
+		}
+		s.hub.UpdateJob(id, func(j *hruntime.ScanJob) {
+			updateTargets(j, targets)
+			j.CurrentFile = name
+			if snap.MaxConcurrency > 0 {
+				j.Concurrency = snap.Concurrency
+				j.MaxConcurrency = snap.MaxConcurrency
+				j.PacingReason = snap.Reason
+			}
+		})
 		if onUpdate != nil {
 			onUpdate(targets)
 		}
@@ -266,6 +279,30 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 			if ctx.Err() != nil {
 				break
 			}
+			legCtx := ctx
+			legLimiter := hruntime.AdaptiveLimiterFromContext(ctx)
+			if legLimiter == nil {
+				switch p.TargetKind {
+				case domain.SourceLocal:
+					legLimiter = hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+						Kind:            hruntime.WorkloadLocalManual,
+						TargetPath:      p.TargetLocation,
+						TotalItems:      len(p.Items),
+						OtherActiveJobs: func() int { return s.hub.ActiveJobCount(id) },
+					})
+				case domain.SourceS3OSS:
+					legLimiter = hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+						Kind:            hruntime.WorkloadCloudS3,
+						TargetPath:      p.TargetLocation,
+						TotalItems:      len(p.Items),
+						OtherActiveJobs: func() int { return s.hub.ActiveJobCount(id) },
+					})
+				}
+				if legLimiter != nil {
+					legCtx = hruntime.WithAdaptiveLimiter(ctx, legLimiter)
+				}
+			}
+			activeLimiter = legLimiter
 			target := &targets[i]
 			target.Status = hruntime.JobRunning
 			publish("")
@@ -288,13 +325,13 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 					err = errors.New("local archive volume is offline")
 					break
 				}
-				result, err = planner.ApplyLocalTarget(ctx, s.db, p, true, func(v planner.ApplyProgress) {
+				result, err = planner.ApplyLocalTarget(legCtx, s.db, p, true, func(v planner.ApplyProgress) {
 					progress(v.ProcessedItems, v.CurrentFile, domain.ApplyResult{CopiedCount: v.CopiedCount, CompressedCount: v.CompressedCount,
 						SkippedArchived: v.SkippedArchived, SkippedExisting: v.SkippedExisting, SkippedNonLocal: v.SkippedNonLocal,
 						BytesWritten: v.BytesWritten, BytesSaved: v.BytesSaved})
 				})
 			case domain.SourceS3OSS:
-				result, err = connector.ArchiveToS3(ctx, s.db, p, dest, true, progress)
+				result, err = connector.ArchiveToS3(legCtx, s.db, p, dest, true, progress)
 			}
 			if err == nil && len(result.Errors) > 0 {
 				err = errors.New(result.Errors[0])

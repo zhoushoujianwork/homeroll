@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/places"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 type coordinates struct {
@@ -153,12 +156,21 @@ func BackfillPhotoMetadata(ctx context.Context, db *ledger.DB, report func(Metad
 	}
 	progress.Total = total
 	report(progress)
+	limiter := hruntime.AdaptiveLimiterFromContext(ctx)
+	if limiter != nil {
+		limiter.SetRemaining(total)
+	}
 	var cursor string
 	type change struct {
 		candidate ledger.MetadataCandidate
 		metadata  domain.PhotoMetadata
 		taken     time.Time
 		source    domain.DateSource
+	}
+	type rowOutcome struct {
+		symlink bool
+		ok      bool
+		change  change
 	}
 	last := time.Now()
 	for progress.Processed < total {
@@ -170,37 +182,92 @@ func BackfillPhotoMetadata(ctx context.Context, db *ledger.DB, report func(Metad
 			return progress, err
 		}
 		batch := make([]change, 0, len(rows))
-		for _, c := range rows {
+		if limiter == nil || limiter.Max() <= 1 || len(rows) <= 1 {
+			for _, c := range rows {
+				if err := ctx.Err(); err != nil {
+					return progress, err
+				}
+				cursor = c.ReplicaID
+				progress.Processed++
+				if time.Since(last) > 350*time.Millisecond {
+					report(progress)
+					last = time.Now()
+				}
+				info, err := os.Lstat(c.URI)
+				// Previous scans could register a link with its target's hash.
+				// Never follow it or keep offering a retry on every app launch.
+				if err == nil && info.Mode()&os.ModeSymlink != 0 {
+					if err := db.SkipMetadataLink(c); err != nil {
+						return progress, err
+					}
+					continue
+				}
+				if err != nil || !info.Mode().IsRegular() || info.Size() != c.SizeBytes || dataless(info) {
+					continue
+				}
+				meta, t, source, _ := fileMetadata(c.URI, c.Kind, info.ModTime())
+				if meta == nil {
+					continue
+				}
+				current, err := os.Lstat(c.URI)
+				if err != nil || !os.SameFile(info, current) || !info.ModTime().Equal(current.ModTime()) || current.Size() != info.Size() {
+					continue
+				}
+				batch = append(batch, change{c, *meta, t, source})
+			}
+		} else {
+			outcomes := make([]rowOutcome, len(rows))
+			baseProcessed := progress.Processed
+			var doneInPage atomic.Int64
+			var wg sync.WaitGroup
+			for idx, c := range rows {
+				if err := limiter.Acquire(ctx); err != nil {
+					break
+				}
+				wg.Add(1)
+				go func(idx int, c ledger.MetadataCandidate) {
+					defer wg.Done()
+					start := time.Now()
+					var bytesRead int64
+					info, err := os.Lstat(c.URI)
+					if err == nil && info.Mode()&os.ModeSymlink != 0 {
+						outcomes[idx] = rowOutcome{symlink: true}
+					} else if err == nil && info.Mode().IsRegular() && info.Size() == c.SizeBytes && !dataless(info) {
+						bytesRead = info.Size()
+						meta, t, source, _ := fileMetadata(c.URI, c.Kind, info.ModTime())
+						if meta != nil {
+							current, err2 := os.Lstat(c.URI)
+							if err2 == nil && os.SameFile(info, current) && info.ModTime().Equal(current.ModTime()) && current.Size() == info.Size() {
+								outcomes[idx] = rowOutcome{ok: true, change: change{c, *meta, t, source}}
+							}
+						}
+					}
+					done := int(doneInPage.Add(1))
+					limiter.SetRemaining(max(0, total-(baseProcessed+done)))
+					limiter.Release(bytesRead, time.Since(start), nil)
+				}(idx, c)
+			}
+			wg.Wait()
 			if err := ctx.Err(); err != nil {
 				return progress, err
 			}
-			cursor = c.ReplicaID
-			progress.Processed++
-			if time.Since(last) > 350*time.Millisecond {
+			for idx, c := range rows {
+				cursor = c.ReplicaID
+				progress.Processed++
+				if outcomes[idx].symlink {
+					if err := db.SkipMetadataLink(c); err != nil {
+						return progress, err
+					}
+					continue
+				}
+				if outcomes[idx].ok {
+					batch = append(batch, outcomes[idx].change)
+				}
+			}
+			if time.Since(last) > 350*time.Millisecond || progress.Processed >= total {
 				report(progress)
 				last = time.Now()
 			}
-			info, err := os.Lstat(c.URI)
-			// Previous scans could register a link with its target's hash.
-			// Never follow it or keep offering a retry on every app launch.
-			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				if err := db.SkipMetadataLink(c); err != nil {
-					return progress, err
-				}
-				continue
-			}
-			if err != nil || !info.Mode().IsRegular() || info.Size() != c.SizeBytes || dataless(info) {
-				continue
-			}
-			meta, t, source, _ := fileMetadata(c.URI, c.Kind, info.ModTime())
-			if meta == nil {
-				continue
-			}
-			current, err := os.Lstat(c.URI)
-			if err != nil || !os.SameFile(info, current) || !info.ModTime().Equal(current.ModTime()) || current.Size() != info.Size() {
-				continue
-			}
-			batch = append(batch, change{c, *meta, t, source})
 		}
 		if len(batch) == 0 {
 			continue
@@ -222,6 +289,10 @@ func BackfillPhotoMetadata(ctx context.Context, db *ledger.DB, report func(Metad
 			return progress, err
 		}
 		progress.Indexed += written
+		if time.Since(last) > 350*time.Millisecond {
+			report(progress)
+			last = time.Now()
+		}
 	}
 	return progress, ctx.Err()
 }

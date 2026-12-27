@@ -187,13 +187,13 @@ func TestAutoArchiveAuthorization(t *testing.T) {
 	req["reserve_bytes"] = 50_000_000_000
 	var status autoStatus
 	f.call("archive/auto", req, 200, &status)
-	if !status.Enabled || status.State != "waiting" || status.Pending != 1 || status.Reserve != 50_000_000_000 || status.MaxConcurrency != planner.DefaultAutoArchiveConcurrency || status.Next == nil {
+	if !status.Enabled || status.State != "waiting" || status.Pending != 1 || status.Reserve != 50_000_000_000 || status.MaxConcurrency < planner.DefaultAutoArchiveConcurrency || status.Next == nil {
 		t.Fatal(status)
 	}
 	f.call("jobs/archive", autoBody{"preview_id": p.ID, "confirm": true}, 409, nil)
 	f.call("archive/auto", req, 409, nil)
 	f.restart()
-	if status := f.status(); !status.Enabled || status.State != "waiting" || status.Reserve != 50_000_000_000 || status.MaxConcurrency != planner.DefaultAutoArchiveConcurrency {
+	if status := f.status(); !status.Enabled || status.State != "waiting" || status.Reserve != 50_000_000_000 || status.MaxConcurrency < planner.DefaultAutoArchiveConcurrency {
 		t.Fatal(status)
 	}
 	f.call("archive/auto", autoBody{"enabled": false, "confirm": true}, 200, nil)
@@ -212,8 +212,8 @@ func TestAutoArchiveContinuousAndNewPhotos(t *testing.T) {
 	defer stop()
 	var enabledStatus autoStatus
 	f.call("archive/auto", autoEnable(p.AutoID), 200, &enabledStatus)
-	if enabledStatus.MaxConcurrency != 1 {
-		t.Fatalf("expected MaxConcurrency=1, got %+v", enabledStatus)
+	if enabledStatus.MaxConcurrency < planner.DefaultAutoArchiveConcurrency {
+		t.Fatalf("expected MaxConcurrency>=1, got %+v", enabledStatus)
 	}
 	select {
 	case ev := <-events:
@@ -225,8 +225,8 @@ func TestAutoArchiveContinuousAndNewPhotos(t *testing.T) {
 		t.Fatal("no archive event")
 	}
 	idleStatus := f.wait("idle", 0)
-	if idleStatus.MaxConcurrency != 1 {
-		t.Fatalf("expected MaxConcurrency=1 while idle, got %+v", idleStatus)
+	if idleStatus.MaxConcurrency < planner.DefaultAutoArchiveConcurrency {
+		t.Fatalf("expected MaxConcurrency>=1 while idle, got %+v", idleStatus)
 	}
 	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 35 || cfg.LastPlanID == "" {
 		t.Fatal(cfg, err)
@@ -528,7 +528,7 @@ func TestAutoArchivePartialSpaceContinuous(t *testing.T) {
 
 	f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
 	s := f.wait("low_space", 1)
-	if !s.Enabled || s.Error != autoLowSpace || s.MaxConcurrency != 1 {
+	if !s.Enabled || s.Error != autoLowSpace || s.MaxConcurrency < planner.DefaultAutoArchiveConcurrency {
 		t.Fatalf("unexpected low_space status: %+v", s)
 	}
 	jobs := f.hub.ListJobs()

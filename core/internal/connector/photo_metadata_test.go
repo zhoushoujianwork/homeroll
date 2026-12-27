@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 func TestMetadataSkipsLinksButRetriesOfflineFiles(t *testing.T) {
@@ -83,5 +85,59 @@ func TestMetadataSkipsLinksButRetriesOfflineFiles(t *testing.T) {
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != "outside" {
 		t.Fatal("target changed")
+	}
+}
+
+func TestBackfillPhotoMetadataAdaptiveParallel(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	db, err := ledger.Open(filepath.Join(outside, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	src, err := db.UpsertSource("local", domain.SourceLocal, dir, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		name := fmt.Sprintf("IMG_202501%02d_120000.jpg", i+1)
+		full := filepath.Join(dir, name)
+		data := []byte(fmt.Sprintf("not-a-real-exif-payload-%d", i))
+		if err := os.WriteFile(full, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sha, err := media.HashFileSHA256(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+			SourceID:     src.ID,
+			URI:          full,
+			OriginalName: name,
+			SizeBytes:    int64(len(data)),
+			SHA256:       sha,
+			MediaType:    domain.MediaPhoto,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	lim := hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+		Kind:       hruntime.WorkloadMetadata,
+		TotalItems: 10,
+		ProbeSystem: func() hruntime.SystemMetrics {
+			return hruntime.SystemMetrics{NumCPU: 12, LoadRatio: 0.1, BatteryPercent: -1}
+		},
+		ProbeStorage: func(string) hruntime.StorageKind { return hruntime.StorageSSD },
+	})
+	ctx := hruntime.WithAdaptiveLimiter(context.Background(), lim)
+
+	prog, err := BackfillPhotoMetadata(ctx, db, func(MetadataProgress) {})
+	if err != nil {
+		t.Fatalf("BackfillPhotoMetadata parallel: %v", err)
+	}
+	if prog.Total != 10 || prog.Processed != 10 || prog.Indexed != 10 {
+		t.Fatalf("unexpected parallel metadata progress: %+v", prog)
 	}
 }

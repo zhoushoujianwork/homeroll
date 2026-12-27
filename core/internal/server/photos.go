@@ -91,12 +91,24 @@ func (s *Server) photoRoutes() {
 }
 
 func (s *Server) indexPhotos(ctx context.Context, id string) {
+	pending, _ := s.db.PendingPhotoMetadataCount()
+	limiter := hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+		Kind:            hruntime.WorkloadMetadata,
+		TotalItems:      pending,
+		OtherActiveJobs: func() int { return s.hub.ActiveJobCount(id) },
+	})
+	ctx = hruntime.WithAdaptiveLimiter(ctx, limiter)
+
 	var progress connector.MetadataProgress
 	update := func(j *hruntime.ScanJob) {
+		snap := limiter.Snapshot()
 		j.TotalItems = progress.Total
 		j.ProcessedItems = progress.Processed
 		j.ScannedFiles = progress.Processed
 		j.MediaIndexed = progress.Indexed
+		j.Concurrency = snap.Concurrency
+		j.MaxConcurrency = snap.MaxConcurrency
+		j.PacingReason = snap.Reason
 	}
 	progress, err := connector.BackfillPhotoMetadata(ctx, s.db, func(p connector.MetadataProgress) {
 		progress = p

@@ -23,6 +23,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 func TestArchiveS3Location(t *testing.T) {
@@ -306,5 +307,66 @@ func TestSharedCloudProfileIsolation(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "test-") || redirected.Load() {
 			t.Fatalf("unsafe snapshot %s: %v", action, err)
 		}
+	}
+}
+
+func TestArchiveToS3AdaptiveParallel(t *testing.T) {
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		body, exists := objects[r.URL.Path]
+		mu.Unlock()
+		switch r.Method {
+		case http.MethodHead:
+			if !exists {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			digest := sha256.Sum256(body)
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			w.Header().Set("x-amz-checksum-sha256", base64.StdEncoding.EncodeToString(digest[:]))
+		case http.MethodPut:
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, "read error", 500)
+				return
+			}
+			mu.Lock()
+			objects[r.URL.Path] = data
+			mu.Unlock()
+		}
+	}))
+	defer server.Close()
+
+	payloads := make([][]byte, 8)
+	for i := range payloads {
+		payloads[i] = []byte(fmt.Sprintf("parallel-s3-payload-%02d", i))
+	}
+	db, plan, cfg := archiveFixture(t, server, payloads...)
+	lim := hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+		Kind:       hruntime.WorkloadCloudS3,
+		TotalItems: len(plan.Items),
+		ProbeSystem: func() hruntime.SystemMetrics {
+			return hruntime.SystemMetrics{NumCPU: 8, LoadRatio: 0.1, BatteryPercent: -1}
+		},
+	})
+	ctx := hruntime.WithAdaptiveLimiter(context.Background(), lim)
+
+	var maxProcessed int
+	res, err := connector.ArchiveToS3(ctx, db, plan, cfg, true, func(n int, _ string, _ domain.ApplyResult) {
+		if n > maxProcessed {
+			maxProcessed = n
+		}
+	})
+	if err != nil {
+		t.Fatalf("ArchiveToS3 parallel: %v", err)
+	}
+	if res.CopiedCount != 8 || maxProcessed != 8 || len(res.Errors) != 0 {
+		t.Fatalf("unexpected parallel S3 result: res=%+v maxProcessed=%d", res, maxProcessed)
+	}
+	recs, _, err := db.ListArchivedAssetIDsForTarget(plan.TargetLocation)
+	if err != nil || len(recs) != 8 {
+		t.Fatalf("expected 8 archived S3 records, got %d (%v)", len(recs), err)
 	}
 }

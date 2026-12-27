@@ -15,11 +15,13 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
 // ArchiveToS3 runs only the writes authorized by a confirmed preview. Each
@@ -44,49 +46,208 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 	}
 	cfg.HTTPClient = s3Client(cfg.HTTPClient, 30*time.Minute)
 	res := domain.ApplyResult{PlanID: plan.ID, TargetLocation: location, Status: "applied"}
-	var last time.Time
-	for i, item := range plan.Items {
-		if err := ctx.Err(); err != nil {
-			res.Status = "cancelled"
-			return res, err
+	limiter := hruntime.AdaptiveLimiterFromContext(ctx)
+
+	if limiter == nil || limiter.Max() <= 1 || len(plan.Items) <= 1 {
+		var last time.Time
+		for i, item := range plan.Items {
+			if err := ctx.Err(); err != nil {
+				res.Status = "cancelled"
+				return res, err
+			}
+			var outcome s3ItemOutcome
+			start := time.Now()
+			var itemErr error
+			switch item.Action {
+			case domain.ActionSkipNonLocal:
+				res.SkippedNonLocal++
+			case domain.ActionSkipArchived:
+				res.SkippedArchived++
+			case domain.ActionSkipDuplicate:
+				res.SkippedDuplicates++
+			case domain.ActionSkipBurst:
+				res.SkippedBurst++
+			case domain.ActionSkipScreenshot:
+			case domain.ActionArchiveCopy, domain.ActionArchiveCompress, domain.ActionQuarantine:
+				if strings.Contains(item.SourceURI, "://") {
+					res.SkippedNonLocal++
+				} else {
+					outcome, itemErr = uploadArchiveItem(ctx, db, cfg, plan.ID, location, item)
+					if itemErr == nil {
+						applyS3Outcome(&res, item.Action, outcome)
+					}
+					if limiter != nil {
+						limiter.SetRemaining(len(plan.Items) - (i + 1))
+						limiter.Release(outcome.writtenBytes, time.Since(start), itemErr)
+					}
+				}
+			default:
+				itemErr = errors.New("unsupported S3 archive action")
+			}
+			if ctx.Err() != nil {
+				res.Status = "cancelled"
+				return res, ctx.Err()
+			}
+			if itemErr != nil {
+				res.Status = "failed"
+				if progress != nil {
+					progress(i, path.Base(item.TargetRelPath), res)
+				}
+				res.Errors = append(res.Errors, itemErr.Error())
+				return res, fmt.Errorf("S3 archive item %d: %w", i+1, itemErr)
+			}
+			if progress != nil && (i+1 == len(plan.Items) || time.Since(last) >= 120*time.Millisecond) {
+				progress(i+1, path.Base(item.TargetRelPath), res)
+				last = time.Now()
+			}
 		}
+		return res, nil
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	var (
+		resMu        sync.Mutex
+		wg           sync.WaitGroup
+		processed    int
+		lastEmit     time.Time
+		firstErr     error
+		firstErrIdx  int
+		failedName   string
+		failedRawErr string
+	)
+	recordErr := func(idx int, name string, err error) {
+		resMu.Lock()
+		if firstErr == nil || idx < firstErrIdx {
+			firstErr = fmt.Errorf("S3 archive item %d: %w", idx+1, err)
+			firstErrIdx = idx
+			failedName = name
+			failedRawErr = err.Error()
+		}
+		resMu.Unlock()
+		cancelRun()
+	}
+
+	total := len(plan.Items)
+	for i, item := range plan.Items {
+		if runCtx.Err() != nil {
+			break
+		}
+		var handled bool
+		var unsupported bool
+		resMu.Lock()
 		switch item.Action {
 		case domain.ActionSkipNonLocal:
 			res.SkippedNonLocal++
+			handled = true
 		case domain.ActionSkipArchived:
 			res.SkippedArchived++
+			handled = true
 		case domain.ActionSkipDuplicate:
 			res.SkippedDuplicates++
+			handled = true
 		case domain.ActionSkipBurst:
 			res.SkippedBurst++
+			handled = true
 		case domain.ActionSkipScreenshot:
+			handled = true
 		case domain.ActionArchiveCopy, domain.ActionArchiveCompress, domain.ActionQuarantine:
 			if strings.Contains(item.SourceURI, "://") {
 				res.SkippedNonLocal++
-			} else {
-				err = uploadArchiveItem(ctx, db, cfg, item, &res)
+				handled = true
 			}
 		default:
-			err = errors.New("unsupported S3 archive action")
+			unsupported = true
 		}
-		if ctx.Err() != nil {
-			res.Status = "cancelled"
-			return res, ctx.Err()
-		}
-		if err != nil {
-			res.Status = "failed"
-			if progress != nil {
-				progress(i, path.Base(item.TargetRelPath), res)
+		if handled {
+			processed++
+			limiter.SetRemaining(total - processed)
+			if progress != nil && (processed == total || time.Since(lastEmit) >= 120*time.Millisecond) {
+				progress(processed, path.Base(item.TargetRelPath), res)
+				lastEmit = time.Now()
 			}
-			res.Errors = append(res.Errors, err.Error())
-			return res, fmt.Errorf("S3 archive item %d: %w", i+1, err)
 		}
-		if progress != nil && (i+1 == len(plan.Items) || time.Since(last) >= 120*time.Millisecond) {
-			progress(i+1, path.Base(item.TargetRelPath), res)
-			last = time.Now()
+		resMu.Unlock()
+		if unsupported {
+			recordErr(i, path.Base(item.TargetRelPath), errors.New("unsupported S3 archive action"))
+			break
 		}
+		if handled {
+			continue
+		}
+
+		if err := limiter.Acquire(runCtx); err != nil {
+			break
+		}
+		wg.Add(1)
+		go func(idx int, item domain.SyncPlanItem) {
+			defer wg.Done()
+			start := time.Now()
+			outcome, err := uploadArchiveItem(runCtx, db, cfg, plan.ID, location, item)
+			elapsed := time.Since(start)
+			if err != nil {
+				if ctx.Err() == nil && runCtx.Err() == nil {
+					recordErr(idx, path.Base(item.TargetRelPath), err)
+				}
+				limiter.Release(0, elapsed, err)
+				return
+			}
+			resMu.Lock()
+			applyS3Outcome(&res, item.Action, outcome)
+			processed++
+			limiter.SetRemaining(total - processed)
+			if progress != nil && (processed == total || time.Since(lastEmit) >= 120*time.Millisecond) {
+				progress(processed, path.Base(item.TargetRelPath), res)
+				lastEmit = time.Now()
+			}
+			resMu.Unlock()
+			limiter.Release(outcome.writtenBytes, elapsed, nil)
+		}(i, item)
+	}
+
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		res.Status = "cancelled"
+		return res, ctx.Err()
+	}
+	if firstErr != nil {
+		res.Status = "failed"
+		if progress != nil {
+			progress(processed, failedName, res)
+		}
+		res.Errors = append(res.Errors, failedRawErr)
+		return res, firstErr
+	}
+	if progress != nil {
+		progress(total, "", res)
 	}
 	return res, nil
+}
+
+type s3ItemOutcome struct {
+	existing     bool
+	compressed   bool
+	writtenBytes int64
+	savedBytes   int64
+}
+
+func applyS3Outcome(res *domain.ApplyResult, action domain.PlanActionKind, outcome s3ItemOutcome) {
+	if outcome.existing {
+		res.SkippedExisting++
+		return
+	}
+	res.BytesWritten += outcome.writtenBytes
+	res.BytesSaved += outcome.savedBytes
+	switch {
+	case outcome.compressed:
+		res.CompressedCount++
+	case action == domain.ActionQuarantine:
+		res.QuarantinedCount++
+	default:
+		res.CopiedCount++
+	}
 }
 
 // A signed request must never be redirected to a different location.
@@ -139,51 +300,51 @@ func archiveFileDigest(ctx context.Context, f *os.File) (archiveDigest, error) {
 	}, nil
 }
 
-func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, item domain.SyncPlanItem, res *domain.ApplyResult) error {
+func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, planID, targetLocation string, item domain.SyncPlanItem) (s3ItemOutcome, error) {
 	if item.TargetRelPath == "." || !fs.ValidPath(item.TargetRelPath) || strings.Contains(item.TargetRelPath, "\\") {
-		return errors.New("invalid S3 archive relative path")
+		return s3ItemOutcome{}, errors.New("invalid S3 archive relative path")
 	}
 	rep, err := db.GetReplicaByID(item.ReplicaID)
 	if err != nil || rep.Status != "active" || rep.AssetID != item.AssetID || rep.URI != item.SourceURI || !filepath.IsAbs(rep.URI) {
-		return errors.New("S3 archive source unavailable or changed; rescan and preview again")
+		return s3ItemOutcome{}, errors.New("S3 archive source unavailable or changed; rescan and preview again")
 	}
 	info, err := os.Lstat(rep.URI)
 	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("S3 archive source must be an accessible regular file")
+		return s3ItemOutcome{}, errors.New("S3 archive source must be an accessible regular file")
 	}
 	f, err := os.Open(rep.URI)
 	if err != nil {
-		return errors.New("cannot open S3 archive source")
+		return s3ItemOutcome{}, errors.New("cannot open S3 archive source")
 	}
 	defer f.Close()
 	digest, err := archiveFileDigest(ctx, f)
 	if err != nil {
-		return err
+		return s3ItemOutcome{}, err
 	}
 	if digest.sha256 != rep.SHA256 || digest.size != rep.SizeBytes || digest.size != item.SizeBytes {
-		return errors.New("S3 archive source changed since indexing; rescan and preview again")
+		return s3ItemOutcome{}, errors.New("S3 archive source changed since indexing; rescan and preview again")
 	}
 
 	compressed := false
 	if item.Action == domain.ActionArchiveCompress {
 		tmp, err := os.MkdirTemp("", "homeroll-s3-*")
 		if err != nil {
-			return errors.New("cannot allocate temporary screenshot folder")
+			return s3ItemOutcome{}, errors.New("cannot allocate temporary screenshot folder")
 		}
 		defer os.RemoveAll(tmp) // Only the private, generated encoding.
 		jpeg := filepath.Join(tmp, "screenshot.jpg")
 		_, compressed, err = media.CompressImageToJPEG(rep.URI, jpeg, item.Quality, item.MaxEdge)
 		if err != nil {
-			return errors.New("S3 archive screenshot compression failed")
+			return s3ItemOutcome{}, errors.New("S3 archive screenshot compression failed")
 		}
 		f, err = os.Open(jpeg)
 		if err != nil {
-			return errors.New("cannot open compressed screenshot")
+			return s3ItemOutcome{}, errors.New("cannot open compressed screenshot")
 		}
 		defer f.Close()
 		digest, err = archiveFileDigest(ctx, f)
 		if err != nil {
-			return err
+			return s3ItemOutcome{}, err
 		}
 	}
 	// Separate distinct photos even if two cameras chose the same filename.
@@ -192,41 +353,32 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 	key := archiveRoot(cfg) + "/" + rel
 	objURL, err := buildS3ObjectURL(cfg, key)
 	if err != nil || len(key) > 1024 {
-		return errors.New("invalid S3 object key")
+		return s3ItemOutcome{}, errors.New("invalid S3 object key")
 	}
 	existing, err := ensureS3Object(ctx, cfg, objURL, f, digest)
 	if err != nil {
-		return err
+		return s3ItemOutcome{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return s3ItemOutcome{}, err
 	}
 	saved := max(int64(0), rep.SizeBytes-digest.size)
 	err = db.UpsertArchivedRecord(domain.ArchivedRecord{
 		AssetID: rep.AssetID, ReplicaID: rep.ID, PrimarySHA256: rep.SHA256,
-		TargetKind: domain.SourceS3OSS, TargetLocation: res.TargetLocation,
+		TargetKind: domain.SourceS3OSS, TargetLocation: targetLocation,
 		DestRelPath: rel, DestAbsPath: "s3://" + cfg.Bucket + "/" + key,
 		Compressed: compressed, SourceBytes: rep.SizeBytes, WrittenBytes: digest.size,
-		SavedBytes: saved, PlanID: res.PlanID,
+		SavedBytes: saved, PlanID: planID,
 	})
 	if err != nil {
-		return errors.New("S3 object verified but archive index update failed")
+		return s3ItemOutcome{}, errors.New("S3 object verified but archive index update failed")
 	}
-	if existing {
-		res.SkippedExisting++
-		return nil
-	}
-	res.BytesWritten += digest.size
-	res.BytesSaved += saved
-	switch {
-	case compressed:
-		res.CompressedCount++
-	case item.Action == domain.ActionQuarantine:
-		res.QuarantinedCount++
-	default:
-		res.CopiedCount++
-	}
-	return nil
+	return s3ItemOutcome{
+		existing:     existing,
+		compressed:   compressed,
+		writtenBytes: digest.size,
+		savedBytes:   saved,
+	}, nil
 }
 
 // The initial HEAD also protects against overwrites on compatible backends

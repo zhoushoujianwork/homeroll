@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
@@ -76,7 +77,7 @@ func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
 			State:          state,
 			Pending:        pending,
 			Reserve:        grant.Reserve,
-			MaxConcurrency: planner.DefaultAutoArchiveConcurrency,
+			MaxConcurrency: autoTargetMaxConcurrency(grant.Settings.TargetLocation),
 			Next:           &next,
 			Error:          msg,
 		}
@@ -151,6 +152,18 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, pendin
 	}
 
 	targets := []hruntime.ArchiveTarget{{TargetKind: string(work.TargetKind), TargetLocation: work.TargetLocation, TotalItems: len(work.Items), Status: "pending"}}
+	var activeJobID atomic.Value
+	limiter := hruntime.NewAdaptiveLimiter(hruntime.AdaptiveOptions{
+		Kind:       hruntime.WorkloadLocalAuto,
+		TargetPath: cfg.TargetLocation,
+		TotalItems: len(work.Items),
+		OtherActiveJobs: func() int {
+			id, _ := activeJobID.Load().(string)
+			return s.hub.ActiveJobCount(id)
+		},
+	})
+	initSnap := limiter.Snapshot()
+
 	a.mu.Lock()
 	if ctx.Err() != nil || a.grant != grant {
 		a.mu.Unlock()
@@ -159,13 +172,22 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, pendin
 	job, jobCtx, busy := s.hub.StartJobWithProgress("archive_align", "自动归档", "archive-targets", func(j *hruntime.ScanJob) {
 		j.ArchiveAuto = true
 		j.PlanID = work.ID
+		j.Concurrency = initSnap.Concurrency
+		j.MaxConcurrency = initSnap.MaxConcurrency
+		j.PacingReason = initSnap.Reason
 		updateTargets(j, targets)
 	})
 	if busy {
 		a.mu.Unlock()
 		return "waiting"
 	}
-	a.status.State, a.status.Pending, a.status.JobID = "running", total, job.ID
+	activeJobID.Store(job.ID)
+	a.status.State = "running"
+	a.status.Pending = total
+	a.status.JobID = job.ID
+	a.status.Concurrency = initSnap.Concurrency
+	a.status.MaxConcurrency = initSnap.MaxConcurrency
+	a.status.PacingReason = initSnap.Reason
 	a.mu.Unlock()
 
 	// Cancel the current I/O on disable, a settings edit, or service shutdown.
@@ -176,15 +198,20 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, pendin
 	}
 	preview := archivePreview{ID: work.ID, Plans: []domain.SyncPlan{work}, settings: cfg}
 	jobCtx = planner.WithAutoReserve(jobCtx, grant.Reserve, a.space)
+	jobCtx = hruntime.WithAdaptiveLimiter(jobCtx, limiter)
 	onUpdate := func(cur []hruntime.ArchiveTarget) {
 		if len(cur) == 0 {
 			return
 		}
 		t := cur[0]
 		rem := max(0, total-t.CopiedCount-t.CompressedCount-t.SkippedExisting-t.SkippedArchived)
+		live := limiter.Snapshot()
 		a.mu.Lock()
 		if a.grant == grant && a.status.JobID == job.ID {
 			a.status.Pending = rem
+			a.status.Concurrency = live.Concurrency
+			a.status.MaxConcurrency = live.MaxConcurrency
+			a.status.PacingReason = live.Reason
 		}
 		a.mu.Unlock()
 	}
