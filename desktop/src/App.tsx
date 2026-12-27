@@ -850,6 +850,8 @@ function LightboxVideoPlayer({
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.tagName === "BUTTON" ||
+          target.tagName === "SUMMARY" ||
+          target.tagName === "A" ||
           target.isContentEditable)
       ) {
         return;
@@ -863,8 +865,8 @@ function LightboxVideoPlayer({
         video.pause();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   if (loading) {
@@ -2515,6 +2517,7 @@ export function App() {
               payload?: {
                 action?: string;
                 active_tab?: Tab;
+                asset_id?: string;
                 preview?: Record<string, unknown> | null;
                 open_popover?: boolean;
                 [key: string]: unknown;
@@ -2522,6 +2525,10 @@ export function App() {
             };
             const action = ev.payload?.action;
             const nextTab = ev.payload?.active_tab;
+            const actionAssetId =
+              typeof ev.payload?.asset_id === "string" && ev.payload.asset_id.trim()
+                ? ev.payload.asset_id.trim()
+                : "";
             if (action === "navigate_family") {
               navigateTab("family", true);
             } else if (action === "check_updates") {
@@ -2563,6 +2570,9 @@ export function App() {
               nextTab === "settings"
             ) {
               navigateTab(nextTab, true);
+              if (actionAssetId) {
+                setLightboxAssetId(actionAssetId);
+              }
             }
             if (
               action !== "set_update_preview" &&

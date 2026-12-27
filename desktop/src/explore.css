@@ -131,14 +131,24 @@
 /* Leave room for the expanded capture details, tags and action buttons. */
 .lightbox-card.capture-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(130px, 1fr) auto auto auto;
   height: 88vh;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
+.capture-card > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .capture-card .lightbox-stage, .capture-card .lightbox-stage.video-stage,
-.capture-card .lightbox-video-wrap, .capture-card .lightbox-video {
+.capture-card .lightbox-video-wrap, .capture-card .lightbox-video,
+.capture-card .video-loading-overlay, .capture-card .video-error-fallback {
+  min-width: 0;
   min-height: 0;
+  max-width: 100%;
   max-height: 100%;
   overflow: hidden;
 }
@@ -148,7 +158,13 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.capture-card .lightbox-stage .thumb-img { max-height: 100%; }
+.capture-card .lightbox-stage .thumb-media-wrap,
+.capture-card .lightbox-stage .thumb-img {
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+}
 
 .capture-info {
   padding: 8px 18px;
