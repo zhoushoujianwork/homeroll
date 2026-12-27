@@ -227,7 +227,15 @@ def main() -> int:
 
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 22, f"expected 22 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 24, f"expected 24 MCP tools, got {tools_cnt}"
+
+            r_cln = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 16,
+                "method": "tools/call",
+                "params": {"name": "homeroll_preview_cleanup", "arguments": {"scope": "all"}},
+            })
+            assert "error" not in r_cln, r_cln
 
             r_disc = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

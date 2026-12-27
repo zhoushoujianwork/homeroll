@@ -646,6 +646,77 @@ func (r *Router) registerBuiltins() {
 			return report, nil
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_preview_cleanup",
+		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256 and/or visually similar (dHash) duplicate groups, listing the recommended master and redundant local copies that can be safely moved to Trash.",
+		Properties: map[string]any{
+			"scope":        map[string]any{"type": "string", "enum": []string{"all", "exact", "similar"}},
+			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 16},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			scope := strArg(args, "scope")
+			if scope == "" {
+				scope = "all"
+			}
+			maxDist := 8
+			if v, ok := args["max_distance"].(float64); ok && v > 0 {
+				maxDist = int(v)
+			}
+			return planner.BuildCleanupPlan(r.db, scope, maxDist, nil)
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_trash_duplicates",
+		Description: "Safely move approved redundant local duplicate files to macOS Trash / reversible .HomeRoll-Trash (NEVER permanently deletes; verifies kept master exists first; requires confirm=true and explicit replica_id/keep_replica_id pairs).",
+		Properties: map[string]any{
+			"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
+			"items": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"replica_id":      map[string]any{"type": "string"},
+						"keep_replica_id": map[string]any{"type": "string"},
+						"reason":          map[string]any{"type": "string"},
+					},
+					"required": []string{"replica_id", "keep_replica_id"},
+				},
+			},
+		},
+		Required: []string{"confirm", "items"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			confirm, _ := args["confirm"].(bool)
+			rawItems, ok := args["items"].([]any)
+			if !ok || len(rawItems) == 0 {
+				return nil, fmt.Errorf("items array is required")
+			}
+			items := make([]planner.CleanupActionItem, 0, len(rawItems))
+			for _, elem := range rawItems {
+				m, ok := elem.(map[string]any)
+				if !ok {
+					continue
+				}
+				items = append(items, planner.CleanupActionItem{
+					ReplicaID:     strArg(m, "replica_id"),
+					KeepReplicaID: strArg(m, "keep_replica_id"),
+					Reason:        strArg(m, "reason"),
+				})
+			}
+			res, err := planner.ExecuteTrashCleanup(r.db, items, confirm)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("cleanup_executed", "mcp", map[string]any{
+				"trashed_count":   res.TrashedCount,
+				"reclaimed_bytes": res.ReclaimedByte,
+			})
+			return res, nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {

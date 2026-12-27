@@ -5,6 +5,9 @@ import {
   api,
   ApplyResult,
   Asset,
+  CleanupActionItem,
+  CleanupAdviceResponse,
+  CleanupLog,
   DedupeCluster,
   LedgerSummary,
   LocalCandidate,
@@ -48,6 +51,10 @@ interface GlobalSettings {
   applePhotosLimit: number;
   deviceName: string;
   defaultArchiveDir: string;
+  aiBaseUrl: string;
+  aiApiKey: string;
+  aiModel: string;
+  aiSendThumbnails: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = "homeroll_global_settings_v1";
@@ -62,6 +69,10 @@ function loadGlobalSettings(): GlobalSettings {
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
     defaultArchiveDir: "/Volumes/1TB/HomeRoll-Archive",
+    aiBaseUrl: "http://127.0.0.1:11434/v1",
+    aiApiKey: "",
+    aiModel: "qwen2.5vl:7b",
+    aiSendThumbnails: false,
   };
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -378,6 +389,16 @@ export function App() {
   const [toast, setToast] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<ScanJob[]>([]);
+  const [cleanupLogs, setCleanupLogs] = useState<CleanupLog[]>([]);
+  const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
+  const [pendingCleanup, setPendingCleanup] = useState<{
+    title: string;
+    items: CleanupActionItem[];
+    totalBytes: number;
+  } | null>(null);
+  const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [mcpClientTab, setMcpClientTab] = useState<"codex" | "claude">("codex");
   const lastLiveRefreshRef = useRef<number>(0);
 
   // Filters, search, zoom & overlays
@@ -453,18 +474,20 @@ export function App() {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, assetRes, dupRes, simRes, jobRes] = await Promise.all([
+      const [sum, assetRes, dupRes, simRes, jobRes, clnRes] = await Promise.all([
         api.summary(),
         api.assets(300),
         api.duplicates(),
         api.similar(8),
         api.listJobs().catch(() => ({ jobs: [] })),
+        api.cleanupLogs().catch(() => ({ logs: [] })),
       ]);
       setSummary(sum);
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
       setJobs(jobRes.jobs ?? []);
+      setCleanupLogs(clnRes.logs ?? []);
       if (announce) showToast("已刷新照片台账");
     } catch {
       setCoreOnline(false);
@@ -633,6 +656,182 @@ export function App() {
       }
       return [job, ...prev].slice(0, 16);
     });
+  }
+
+  async function handleConfirmCleanup() {
+    if (!pendingCleanup || pendingCleanup.items.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await api.executeCleanup({ items: pendingCleanup.items, confirm: true });
+      setPendingCleanup(null);
+      if (res.trashed_count > 0) {
+        showToast(
+          `已安全移入废纸篓 ${res.trashed_count} 项（释放 ${formatBytes(res.reclaimed_bytes)}），下方随时可一键恢复`
+        );
+      } else {
+        showToast(res.errors?.[0] || "没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）");
+      }
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreCleanup(logId: string, name: string) {
+    setBusy(true);
+    try {
+      await api.restoreCleanupLog(logId);
+      showToast(`已将「${name}」恢复回原目录并重新加入台账`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function queueExactClusterCleanup(c: DedupeCluster) {
+    const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
+    const localRedundant = c.replicas.filter((r) => r.id !== keepId && !r.uri.includes("://"));
+    if (localRedundant.length === 0) {
+      showToast("该组没有可移入废纸篓的本地冗余文件（远程/苹果图库原片仅在归档时跳过）");
+      return;
+    }
+    setPendingCleanup({
+      title: `清理本组 ${localRedundant.length} 份完全重复副本`,
+      items: localRedundant.map((r) => ({
+        replica_id: r.id,
+        keep_replica_id: keepId,
+        reason: "精确重复一键清理",
+      })),
+      totalBytes: localRedundant.reduce((acc, r) => acc + r.size_bytes, 0),
+    });
+  }
+
+  function queueSimilarClusterCleanup(sc: SimilarCluster) {
+    const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
+    const localRedundant = sc.members
+      .map((m) => m.replica)
+      .filter((r) => r.id !== keepId && !r.uri.includes("://"));
+    if (localRedundant.length === 0) {
+      showToast("该组没有可移入废纸篓的本地相似副本");
+      return;
+    }
+    setPendingCleanup({
+      title: `清理本组 ${localRedundant.length} 张视觉相似冗余副本`,
+      items: localRedundant.map((r) => ({
+        replica_id: r.id,
+        keep_replica_id: keepId,
+        reason: "视觉相似一键清理",
+      })),
+      totalBytes: localRedundant.reduce((acc, r) => acc + r.size_bytes, 0),
+    });
+  }
+
+  function queueAllCurrentModeCleanup() {
+    const items: CleanupActionItem[] = [];
+    let totalBytes = 0;
+    if (dedupeMode === "exact") {
+      for (const c of clusters) {
+        const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
+        for (const r of c.replicas) {
+          if (r.id !== keepId && !r.uri.includes("://")) {
+            items.push({ replica_id: r.id, keep_replica_id: keepId, reason: "批量精确重复清理" });
+            totalBytes += r.size_bytes;
+          }
+        }
+      }
+    } else {
+      for (const sc of similarClusters) {
+        const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
+        for (const m of sc.members) {
+          if (m.replica.id !== keepId && !m.replica.uri.includes("://")) {
+            items.push({
+              replica_id: m.replica.id,
+              keep_replica_id: keepId,
+              reason: "批量视觉相似清理",
+            });
+            totalBytes += m.replica.size_bytes;
+          }
+        }
+      }
+    }
+    if (items.length === 0) {
+      showToast("当前页没有可移入废纸篓的本地冗余文件");
+      return;
+    }
+    setPendingCleanup({
+      title: `一键清理当前全部 ${items.length} 份冗余副本`,
+      items,
+      totalBytes,
+    });
+  }
+
+  async function handleTestBYOK() {
+    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
+      showToast("请先填写模型 Base URL 和 Model 名称");
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const res = await api.testAI({
+        base_url: globalSettings.aiBaseUrl.trim(),
+        api_key: globalSettings.aiApiKey.trim(),
+        model: globalSettings.aiModel.trim(),
+        send_thumbnails: globalSettings.aiSendThumbnails,
+      });
+      showToast(`模型连接成功（${res.model}）：${res.reply.slice(0, 48)}`);
+    } catch (err) {
+      showToast(`模型连接失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function handleRunBYOKAdvisor() {
+    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
+      navigateTab("settings", true);
+      showToast("请先在「设置与权限 → AI 协同接入中心」配置自带模型（支持本地 Ollama / OpenAI / Gemini / DeepSeek）");
+      return;
+    }
+    setAiBusy(true);
+    showToast(`正在调用 ${globalSettings.aiModel} 审阅当前重复与相似照片...`);
+    try {
+      const res = await api.adviseCleanup({
+        base_url: globalSettings.aiBaseUrl.trim(),
+        api_key: globalSettings.aiApiKey.trim(),
+        model: globalSettings.aiModel.trim(),
+        send_thumbnails: globalSettings.aiSendThumbnails,
+        scope: dedupeMode,
+        max_distance: 8,
+      });
+      setAiAdvice(res);
+      const nextOverrides: Record<string, string> = {};
+      for (const adv of res.advices ?? []) {
+        if (adv.cluster_id && adv.recommended_keep_replica_id) {
+          nextOverrides[adv.cluster_id] = adv.recommended_keep_replica_id;
+        }
+      }
+      if (Object.keys(nextOverrides).length > 0) {
+        setKeepOverrides((prev) => ({ ...prev, ...nextOverrides }));
+      }
+      showToast(`AI 审图完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组给出保留建议`);
+    } catch (err) {
+      showToast(`AI 审图失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function copyTextToClipboard(text: string, label: string) {
+    if (navigator.clipboard) {
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => showToast(`已复制 ${label} 配置到剪贴板`))
+        .catch(() => showToast("复制失败，请手动选中文本复制"));
+    }
   }
 
   async function handleCancelJob(jobId: string) {
@@ -950,6 +1149,8 @@ export function App() {
         for (const evName of [
           "scan_completed",
           "source_removed",
+          "cleanup_executed",
+          "cleanup_restored",
           "plan_generated",
           "plan_applied",
           "asset_categorized",
@@ -2001,9 +2202,60 @@ export function App() {
             </div>
           )}
 
-          {/* 重复项目 */}
+          {/* 重复项目（支持切换主原件、安全移入废纸篓一键清理、撤销恢复与 BYOK AI 审图） */}
           {tab === "dedupe" && (
             <div className="page-stack">
+              {((dedupeMode === "exact" && clusters.length > 0) ||
+                (dedupeMode === "similar" && similarClusters.length > 0)) && (
+                <div className="cleanup-bar">
+                  <div className="cleanup-bar-left">
+                    <strong>
+                      {dedupeMode === "exact"
+                        ? `${clusters.length} 组完全重复`
+                        : `${similarClusters.length} 组视觉相似`}
+                    </strong>
+                    <span className="muted">
+                      预计可释放{" "}
+                      {formatBytes(
+                        dedupeMode === "exact"
+                          ? clusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
+                          : similarClusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
+                      )}
+                      {" · "}点任意照片可切换「保留原图」
+                    </span>
+                  </div>
+                  <div className="header-actions">
+                    <button
+                      className="mini-btn"
+                      onClick={() => void handleRunBYOKAdvisor()}
+                      disabled={aiBusy || !coreOnline}
+                      title="使用「设置与权限」中配置的模式 B 自带模型辅助审图挑原件"
+                    >
+                      {aiBusy ? "AI 审图中..." : "AI 参谋审图"}
+                    </button>
+                    <button
+                      className="apple-btn primary compact-btn"
+                      onClick={queueAllCurrentModeCleanup}
+                      disabled={busy || !coreOnline}
+                    >
+                      一键清理全部冗余 → 废纸篓
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {aiAdvice && (
+                <div className="ai-advice-banner">
+                  <div className="row-main">
+                    <div className="row-title">AI 审图建议（{aiAdvice.model}）</div>
+                    <div className="row-sub">{aiAdvice.summary}</div>
+                  </div>
+                  <button className="mini-btn" onClick={() => setAiAdvice(null)}>
+                    收起
+                  </button>
+                </div>
+              )}
+
               {dedupeMode === "exact" ? (
                 clusters.length === 0 ? (
                   <div className="empty-card">
@@ -2012,36 +2264,62 @@ export function App() {
                     <p className="empty-desc">接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。</p>
                   </div>
                 ) : (
-                  clusters.map((c) => (
-                    <div className="dedupe-card" key={c.asset_id}>
-                      <div className="dedupe-card-head">
-                        <span>{c.replica_count} 份完全一致副本</span>
-                        <span className="muted">可节省 {formatBytes(c.reclaimable_bytes)}</span>
-                      </div>
-                      <div className="dedupe-grid">
-                        {c.replicas.map((r) => {
-                          const isMaster = r.id === c.canonical_replica_id;
-                          return (
-                            <div className={`dedupe-item ${isMaster ? "master" : ""}`} key={r.id}>
-                              <div className="dedupe-thumb">
-                                <MediaThumb replicaId={r.id} name={r.original_name} uri={r.uri} />
-                              </div>
-                              <div className="dedupe-info">
-                                <div className="dedupe-top">
-                                  <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
-                                    {isMaster ? "主原件" : "冗余副本"}
-                                  </span>
-                                  <span className="muted">{formatBytes(r.size_bytes)}</span>
+                  clusters.map((c) => {
+                    const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
+                    const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
+                    return (
+                      <div className="dedupe-card" key={c.asset_id}>
+                        <div className="dedupe-card-head">
+                          <div className="dedupe-head-left">
+                            <span>{c.replica_count} 份完全一致副本</span>
+                            <span className="muted">可节省 {formatBytes(c.reclaimable_bytes)}</span>
+                            {adv && <span className="pill info">AI：{adv.reason}</span>}
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            onClick={() => queueExactClusterCleanup(c)}
+                            disabled={busy}
+                          >
+                            清理本组冗余
+                          </button>
+                        </div>
+                        <div className="dedupe-grid">
+                          {c.replicas.map((r) => {
+                            const isMaster = r.id === keepId;
+                            return (
+                              <div
+                                className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                                key={r.id}
+                                onClick={() =>
+                                  setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
+                                }
+                                title={isMaster ? "当前将保留此原图" : "点击设为保留主原件"}
+                              >
+                                <div className="dedupe-thumb">
+                                  <MediaThumb
+                                    replicaId={r.id}
+                                    name={r.original_name}
+                                    uri={r.uri}
+                                    appleAuthorized={isAppleAuthorized}
+                                  />
                                 </div>
-                                <div className="row-title">{r.original_name}</div>
-                                <div className="row-sub mono">{r.uri}</div>
+                                <div className="dedupe-info">
+                                  <div className="dedupe-top">
+                                    <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
+                                      {isMaster ? "保留主原件" : "冗余副本 · 点此改保留"}
+                                    </span>
+                                    <span className="muted">{formatBytes(r.size_bytes)}</span>
+                                  </div>
+                                  <div className="row-title">{r.original_name}</div>
+                                  <div className="row-sub mono">{r.uri}</div>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )
               ) : similarClusters.length === 0 ? (
                 <div className="empty-card">
@@ -2050,45 +2328,103 @@ export function App() {
                   <p className="empty-desc">当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。</p>
                 </div>
               ) : (
-                similarClusters.map((sc) => (
-                  <div className="dedupe-card" key={sc.cluster_id}>
-                    <div className="dedupe-card-head">
-                      <span>{sc.members.length} 张视觉相似照片 · 汉明距离 ≤ {sc.max_distance}</span>
-                      <span className="muted">预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
-                    </div>
-                    <div className="dedupe-grid">
-                      {sc.members.map((m) => (
-                        <div
-                          className={`dedupe-item ${m.is_recommended_master ? "master" : ""}`}
-                          key={m.replica.id}
+                similarClusters.map((sc) => {
+                  const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
+                  const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
+                  return (
+                    <div className="dedupe-card" key={sc.cluster_id}>
+                      <div className="dedupe-card-head">
+                        <div className="dedupe-head-left">
+                          <span>{sc.members.length} 张视觉相似照片 · 汉明距离 ≤ {sc.max_distance}</span>
+                          <span className="muted">预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
+                          {adv && <span className="pill info">AI：{adv.reason}</span>}
+                        </div>
+                        <button
+                          className="mini-btn danger"
+                          onClick={() => queueSimilarClusterCleanup(sc)}
+                          disabled={busy}
                         >
-                          <div className="dedupe-thumb">
-                            <MediaThumb
-                              replicaId={m.replica.id}
-                              name={m.replica.original_name}
-                              uri={m.replica.uri}
-                            />
-                          </div>
-                          <div className="dedupe-info">
-                            <div className="dedupe-top">
-                              <span className={`pill ${m.is_recommended_master ? "ok" : "warn"}`}>
-                                {m.is_recommended_master ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
-                              </span>
-                              <span className="muted">
-                                {m.replica.width && m.replica.height
-                                  ? `${m.replica.width}×${m.replica.height} · `
-                                  : ""}
-                                {formatBytes(m.replica.size_bytes)}
-                              </span>
+                          清理本组冗余
+                        </button>
+                      </div>
+                      <div className="dedupe-grid">
+                        {sc.members.map((m) => {
+                          const isMaster = m.replica.id === keepId;
+                          return (
+                            <div
+                              className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                              key={m.replica.id}
+                              onClick={() =>
+                                setKeepOverrides((prev) => ({
+                                  ...prev,
+                                  [sc.cluster_id]: m.replica.id,
+                                }))
+                              }
+                              title={isMaster ? "当前将保留此原图" : "点击设为保留主原件"}
+                            >
+                              <div className="dedupe-thumb">
+                                <MediaThumb
+                                  replicaId={m.replica.id}
+                                  name={m.replica.original_name}
+                                  uri={m.replica.uri}
+                                  appleAuthorized={isAppleAuthorized}
+                                />
+                              </div>
+                              <div className="dedupe-info">
+                                <div className="dedupe-top">
+                                  <span className={`pill ${isMaster ? "ok" : "warn"}`}>
+                                    {isMaster ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
+                                  </span>
+                                  <span className="muted">
+                                    {m.replica.width && m.replica.height
+                                      ? `${m.replica.width}×${m.replica.height} · `
+                                      : ""}
+                                    {formatBytes(m.replica.size_bytes)}
+                                  </span>
+                                </div>
+                                <div className="row-title">{m.replica.original_name}</div>
+                                <div className="row-sub mono">{m.replica.uri}</div>
+                              </div>
                             </div>
-                            <div className="row-title">{m.replica.original_name}</div>
-                            <div className="row-sub mono">{m.replica.uri}</div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {/* 安全废纸篓撤销恢复区 */}
+              {cleanupLogs.length > 0 && (
+                <div className="group-section">
+                  <div className="group-header">
+                    最近移入废纸篓 ({cleanupLogs.length}) · 随时可一键恢复原处
+                  </div>
+                  <div className="inset-list">
+                    {cleanupLogs.slice(0, 12).map((log) => (
+                      <div className="list-row" key={log.id}>
+                        <div className="row-main">
+                          <div className="row-title">
+                            {log.original_name} · {formatBytes(log.size_bytes)}
+                          </div>
+                          <div className="row-sub mono">
+                            原路径：{log.original_uri}
                           </div>
                         </div>
-                      ))}
-                    </div>
+                        <div className="row-meta">
+                          <span className="pill subtle">废纸篓</span>
+                          <button
+                            className="mini-btn"
+                            onClick={() => void handleRestoreCleanup(log.id, log.original_name)}
+                            disabled={busy}
+                          >
+                            撤销恢复
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))
+                </div>
               )}
             </div>
           )}
@@ -2603,6 +2939,182 @@ export function App() {
                   </div>
                 </div>
               </div>
+
+              {/* AI 协同接入中心：模式 A（外部 MCP / Codex CLI） + 模式 B（内置 BYOK 自带模型） */}
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">模式 A · 外部 AI MCP 接入（Codex CLI / Claude Code / Antigravity）</span>
+                  <div className="header-actions">
+                    <button
+                      className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
+                      onClick={() => setMcpClientTab("codex")}
+                    >
+                      Codex CLI
+                    </button>
+                    <button
+                      className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
+                      onClick={() => setMcpClientTab("claude")}
+                    >
+                      Claude / Antigravity
+                    </button>
+                  </div>
+                </div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    已暴露 24 个原生 MCP 工具（含 <code>homeroll_preview_cleanup</code> 与可撤销的{" "}
+                    <code>homeroll_trash_duplicates</code>）。复制到对应客户端即可用任意开源 CLI + 模型接管清理。
+                  </p>
+                  <pre className="code-snippet">
+                    {mcpClientTab === "codex"
+                      ? `[mcp_servers.homeroll]\ncommand = "/Users/${
+                          globalSettings.deviceName ? "你的用户名" : "you"
+                        }/.local/bin/homeroll-core"\nargs = ["mcp"]`
+                      : `{\n  "mcpServers": {\n    "homeroll": {\n      "command": "homeroll-core",\n      "args": ["mcp"]\n    }\n  }\n}`}
+                  </pre>
+                  <div className="form-row" style={{ marginTop: 8 }}>
+                    <button
+                      className="mini-btn primary-lite"
+                      onClick={() =>
+                        copyTextToClipboard(
+                          mcpClientTab === "codex"
+                            ? `[mcp_servers.homeroll]\ncommand = "homeroll-core"\nargs = ["mcp"]\n`
+                            : JSON.stringify(
+                                { mcpServers: { homeroll: { command: "homeroll-core", args: ["mcp"] } } },
+                                null,
+                                2
+                              ),
+                          mcpClientTab === "codex" ? "Codex CLI (~/.codex/config.toml)" : "MCP JSON"
+                        )
+                      }
+                    >
+                      一键复制配置
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        copyTextToClipboard(
+                          "用 homeroll_preview_cleanup 查看我的重复和视觉相似照片，帮我评估每组该保留哪张原图并给出清理建议，确认后再调用 homeroll_trash_duplicates 移入废纸篓。",
+                          "AI 清理指令示例"
+                        )
+                      }
+                    >
+                      复制 AI 清理提示词
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">模式 B · App 内置自带模型（BYOK · 兼容 App Store 与本地 Ollama）</span>
+                  <div className="header-actions">
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "http://127.0.0.1:11434/v1",
+                          aiModel: "qwen2.5vl:7b",
+                          aiApiKey: "",
+                        })
+                      }
+                    >
+                      本地 Ollama
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://api.openai.com/v1",
+                          aiModel: "gpt-4.1-mini",
+                        })
+                      }
+                    >
+                      OpenAI
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                          aiModel: "gemini-2.5-flash",
+                        })
+                      }
+                    >
+                      Gemini
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://api.deepseek.com/v1",
+                          aiModel: "deepseek-chat",
+                        })
+                      }
+                    >
+                      DeepSeek
+                    </button>
+                  </div>
+                </div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    不依赖外部 CLI，由 HomeRoll 直接调用你自己的模型接口给出每组保留建议（严格只读参谋，最终清理仍需你点确认）。
+                  </p>
+                  <div className="form-row" style={{ marginBottom: 8 }}>
+                    <input
+                      className="apple-input grow"
+                      value={globalSettings.aiBaseUrl}
+                      onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
+                      placeholder="Base URL（如 http://127.0.0.1:11434/v1）"
+                    />
+                    <input
+                      className="apple-input"
+                      value={globalSettings.aiModel}
+                      onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
+                      placeholder="模型名（如 gpt-4.1-mini）"
+                    />
+                  </div>
+                  <div className="form-row" style={{ marginBottom: 10 }}>
+                    <input
+                      className="apple-input grow"
+                      type="password"
+                      value={globalSettings.aiApiKey}
+                      onChange={(e) => updateGlobalSettings({ aiApiKey: e.target.value })}
+                      placeholder="API Key（本地 Ollama 可留空）"
+                    />
+                    <button
+                      className={`mini-btn ${globalSettings.aiSendThumbnails ? "active-toggle" : ""}`}
+                      type="button"
+                      onClick={() =>
+                        updateGlobalSettings({ aiSendThumbnails: !globalSettings.aiSendThumbnails })
+                      }
+                      title="开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张"
+                    >
+                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "仅传元数据"}
+                    </button>
+                  </div>
+                  <div className="form-row">
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleTestBYOK()}
+                      disabled={aiBusy || !coreOnline}
+                    >
+                      {aiBusy ? "测试中..." : "测试模型连接"}
+                    </button>
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => {
+                        navigateTab("dedupe", true);
+                        void handleRunBYOKAdvisor();
+                      }}
+                      disabled={aiBusy || !coreOnline}
+                    >
+                      前往重复项目试跑 AI 审图
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </main>
@@ -2873,6 +3385,45 @@ export function App() {
                   关闭 (Esc)
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 安全移入废纸篓确认弹窗（绝不永久删除，随时可撤销恢复） */}
+      {pendingCleanup && (
+        <div className="sheet-backdrop" onClick={() => setPendingCleanup(null)}>
+          <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2>{pendingCleanup.title}</h2>
+              <button className="sheet-close" onClick={() => setPendingCleanup(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="sheet-note">
+              将把 <strong>{pendingCleanup.items.length}</strong> 份冗余副本（共{" "}
+              <strong>{formatBytes(pendingCleanup.totalBytes)}</strong>）移入 macOS 废纸篓 / 同盘可恢复隔离区。
+              <div style={{ marginTop: 6 }}>
+                • 每组选中的主原件会先校验存在且完好，<strong>绝不会被触碰</strong>。<br />
+                • 绝不执行永久删除，清理后可随时在页面底部点击「撤销恢复」一键放回原处。
+              </div>
+            </div>
+            <div className="sheet-actions">
+              <button
+                className="apple-btn secondary"
+                type="button"
+                onClick={() => setPendingCleanup(null)}
+              >
+                取消
+              </button>
+              <button
+                className="apple-btn primary"
+                type="button"
+                onClick={() => void handleConfirmCleanup()}
+                disabled={busy}
+              >
+                {busy ? "正在安全移入..." : "确认移入废纸篓"}
+              </button>
             </div>
           </div>
         </div>

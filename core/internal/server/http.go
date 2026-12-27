@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
@@ -733,6 +734,105 @@ func (s *Server) routes() {
 			"copied_count": res.CopiedCount,
 			"status":       res.Status,
 		})
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	// Safe reversible Trash cleanup + 1-click Undo endpoints
+	s.mux.HandleFunc("POST /api/cleanup/preview", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Scope         string            `json:"scope"`
+			MaxDistance   int               `json:"max_distance"`
+			KeepOverrides map[string]string `json:"keep_overrides"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		plan, err := planner.BuildCleanupPlan(s.db, req.Scope, req.MaxDistance, req.KeepOverrides)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, plan)
+	})
+
+	s.mux.HandleFunc("POST /api/cleanup/execute", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Items   []planner.CleanupActionItem `json:"items"`
+			Confirm bool                        `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		res, err := planner.ExecuteTrashCleanup(s.db, req.Items, req.Confirm)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("cleanup_executed", "ui", map[string]any{
+			"trashed_count":   res.TrashedCount,
+			"reclaimed_bytes": res.ReclaimedByte,
+		})
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	s.mux.HandleFunc("GET /api/cleanup/logs", func(w http.ResponseWriter, r *http.Request) {
+		logs, err := s.db.ListCleanupLogs(60)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
+	})
+
+	s.mux.HandleFunc("POST /api/cleanup/restore", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			LogID string `json:"log_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LogID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "log_id is required"})
+			return
+		}
+		entry, err := planner.RestoreTrashedItem(s.db, req.LogID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("cleanup_restored", "ui", map[string]any{
+			"log_id":       entry.ID,
+			"original_uri": entry.OriginalURI,
+		})
+		writeJSON(w, http.StatusOK, entry)
+	})
+
+	// Mode B Extension: Built-in BYOK OpenAI-compatible AI Photo Advisor (read-only recommendation)
+	s.mux.HandleFunc("POST /api/ai/test", func(w http.ResponseWriter, r *http.Request) {
+		var req ai.BYOKConfig
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		reply, err := ai.TestBYOKConnection(r.Context(), req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "model": req.Model, "reply": reply})
+	})
+
+	s.mux.HandleFunc("POST /api/ai/advise-cleanup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ai.BYOKConfig
+			Scope       string `json:"scope"`
+			MaxDistance int    `json:"max_distance"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		res, err := ai.AdviseCleanup(r.Context(), s.db, req.BYOKConfig, req.Scope, req.MaxDistance)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusOK, res)
 	})
 

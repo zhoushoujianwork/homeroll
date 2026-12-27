@@ -1,0 +1,388 @@
+package planner
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+)
+
+type CleanupCandidate struct {
+	ClusterID     string `json:"cluster_id"`
+	ClusterKind   string `json:"cluster_kind"` // exact | similar
+	ReplicaID     string `json:"replica_id"`
+	KeepReplicaID string `json:"keep_replica_id"`
+	OriginalName  string `json:"original_name"`
+	URI           string `json:"uri"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	SizeBytes     int64  `json:"size_bytes"`
+	Distance      int    `json:"hamming_distance,omitempty"`
+	Action        string `json:"action"` // move_to_trash | skip_non_local
+	Reason        string `json:"reason"`
+}
+
+type CleanupGroup struct {
+	ClusterID        string             `json:"cluster_id"`
+	ClusterKind      string             `json:"cluster_kind"`
+	KeepReplicaID    string             `json:"keep_replica_id"`
+	KeepOriginalName string             `json:"keep_original_name"`
+	KeepURI          string             `json:"keep_uri"`
+	KeepWidth        int                `json:"keep_width,omitempty"`
+	KeepHeight       int                `json:"keep_height,omitempty"`
+	KeepSizeBytes    int64              `json:"keep_size_bytes"`
+	ReclaimableBytes int64              `json:"reclaimable_bytes"`
+	Redundant        []CleanupCandidate `json:"redundant"`
+}
+
+type CleanupPlan struct {
+	Scope              string         `json:"scope"`
+	MaxDistance        int            `json:"max_distance"`
+	GroupCount         int            `json:"group_count"`
+	TrashableCount     int            `json:"trashable_count"`
+	SkippedRemoteCount int            `json:"skipped_remote_count"`
+	ReclaimableBytes   int64          `json:"reclaimable_bytes"`
+	Groups             []CleanupGroup `json:"groups"`
+}
+
+type CleanupActionItem struct {
+	ReplicaID     string `json:"replica_id"`
+	KeepReplicaID string `json:"keep_replica_id"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+type CleanupResult struct {
+	TrashedCount  int                 `json:"trashed_count"`
+	SkippedCount  int                 `json:"skipped_count"`
+	ReclaimedByte int64               `json:"reclaimed_bytes"`
+	Logs          []ledger.CleanupLog `json:"logs"`
+	Errors        []string            `json:"errors,omitempty"`
+}
+
+func isLocalTrashableURI(uri string) bool {
+	return uri != "" && !strings.Contains(uri, "://")
+}
+
+// BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact and/or visually similar clusters.
+func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverrides map[string]string) (CleanupPlan, error) {
+	if scope == "" {
+		scope = "all"
+	}
+	if maxDistance <= 0 {
+		maxDistance = 8
+	}
+	plan := CleanupPlan{
+		Scope:       scope,
+		MaxDistance: maxDistance,
+		Groups:      []CleanupGroup{},
+	}
+
+	if scope == "all" || scope == "exact" {
+		exactClusters, err := db.ListDuplicateClusters()
+		if err != nil {
+			return plan, err
+		}
+		for _, c := range exactClusters {
+			keepID := c.CanonicalID
+			if ov, ok := keepOverrides[c.AssetID]; ok && ov != "" {
+				for _, r := range c.Replicas {
+					if r.ID == ov {
+						keepID = ov
+						break
+					}
+				}
+			}
+			var keepRep domain.Replica
+			for _, r := range c.Replicas {
+				if r.ID == keepID {
+					keepRep = r
+					break
+				}
+			}
+			grp := CleanupGroup{
+				ClusterID:        c.AssetID,
+				ClusterKind:      "exact",
+				KeepReplicaID:    keepRep.ID,
+				KeepOriginalName: keepRep.OriginalName,
+				KeepURI:          keepRep.URI,
+				KeepWidth:        keepRep.Width,
+				KeepHeight:       keepRep.Height,
+				KeepSizeBytes:    keepRep.SizeBytes,
+				Redundant:        []CleanupCandidate{},
+			}
+			for _, r := range c.Replicas {
+				if r.ID == keepRep.ID {
+					continue
+				}
+				cand := CleanupCandidate{
+					ClusterID:     c.AssetID,
+					ClusterKind:   "exact",
+					ReplicaID:     r.ID,
+					KeepReplicaID: keepRep.ID,
+					OriginalName:  r.OriginalName,
+					URI:           r.URI,
+					Width:         r.Width,
+					Height:        r.Height,
+					SizeBytes:     r.SizeBytes,
+				}
+				if isLocalTrashableURI(r.URI) {
+					cand.Action = "move_to_trash"
+					cand.Reason = "SHA-256 完全一致冗余副本（可安全移入废纸篓）"
+					grp.ReclaimableBytes += r.SizeBytes
+					plan.TrashableCount++
+					plan.ReclaimableBytes += r.SizeBytes
+				} else {
+					cand.Action = "skip_non_local"
+					cand.Reason = "远程或苹果系统图库副本，归档时自动跳过，不直接删源文件"
+					plan.SkippedRemoteCount++
+				}
+				grp.Redundant = append(grp.Redundant, cand)
+			}
+			if len(grp.Redundant) > 0 {
+				plan.Groups = append(plan.Groups, grp)
+			}
+		}
+	}
+
+	if scope == "all" || scope == "similar" {
+		simClusters, err := db.ListSimilarClusters(maxDistance)
+		if err != nil {
+			return plan, err
+		}
+		for _, sc := range simClusters {
+			keepID := sc.CanonicalReplicaID
+			if ov, ok := keepOverrides[sc.ClusterID]; ok && ov != "" {
+				for _, m := range sc.Members {
+					if m.Replica.ID == ov {
+						keepID = ov
+						break
+					}
+				}
+			}
+			var keepRep domain.Replica
+			for _, m := range sc.Members {
+				if m.Replica.ID == keepID {
+					keepRep = m.Replica
+					break
+				}
+			}
+			grp := CleanupGroup{
+				ClusterID:        sc.ClusterID,
+				ClusterKind:      "similar",
+				KeepReplicaID:    keepRep.ID,
+				KeepOriginalName: keepRep.OriginalName,
+				KeepURI:          keepRep.URI,
+				KeepWidth:        keepRep.Width,
+				KeepHeight:       keepRep.Height,
+				KeepSizeBytes:    keepRep.SizeBytes,
+				Redundant:        []CleanupCandidate{},
+			}
+			for _, m := range sc.Members {
+				r := m.Replica
+				if r.ID == keepRep.ID {
+					continue
+				}
+				cand := CleanupCandidate{
+					ClusterID:     sc.ClusterID,
+					ClusterKind:   "similar",
+					ReplicaID:     r.ID,
+					KeepReplicaID: keepRep.ID,
+					OriginalName:  r.OriginalName,
+					URI:           r.URI,
+					Width:         r.Width,
+					Height:        r.Height,
+					SizeBytes:     r.SizeBytes,
+					Distance:      m.Distance,
+				}
+				if isLocalTrashableURI(r.URI) {
+					cand.Action = "move_to_trash"
+					cand.Reason = fmt.Sprintf("视觉相似副本（汉明距离 %d），保留主原件后可安全移入废纸篓", m.Distance)
+					grp.ReclaimableBytes += r.SizeBytes
+					plan.TrashableCount++
+					plan.ReclaimableBytes += r.SizeBytes
+				} else {
+					cand.Action = "skip_non_local"
+					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
+					plan.SkippedRemoteCount++
+				}
+				grp.Redundant = append(grp.Redundant, cand)
+			}
+			if len(grp.Redundant) > 0 {
+				plan.Groups = append(plan.Groups, grp)
+			}
+		}
+	}
+
+	plan.GroupCount = len(plan.Groups)
+	return plan, nil
+}
+
+func resolveTrashDirForPath(srcPath string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("resolve home dir: %w", err)
+	}
+	absSrc, err := filepath.Abs(srcPath)
+	if err != nil {
+		return "", err
+	}
+	// On macOS, external volumes (/Volumes/<Name>/...) live on a separate filesystem from ~/.Trash;
+	// keep reversible trash on the same volume so rename is atomic, instant, and never copies/deletes.
+	if runtime.GOOS == "darwin" && strings.HasPrefix(absSrc, "/Volumes/") {
+		parts := strings.Split(strings.TrimPrefix(absSrc, "/Volumes/"), string(os.PathSeparator))
+		if len(parts) >= 2 && parts[0] != "" {
+			volTrash := filepath.Join("/Volumes", parts[0], ".HomeRoll-Trash", time.Now().Format("2006-01-02"))
+			if mkErr := os.MkdirAll(volTrash, 0o755); mkErr == nil {
+				return volTrash, nil
+			}
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		macTrash := filepath.Join(home, ".Trash")
+		if st, sErr := os.Stat(macTrash); sErr == nil && st.IsDir() {
+			return macTrash, nil
+		}
+	}
+	fallback := filepath.Join(home, ".homeroll", "trash", time.Now().Format("2006-01-02"))
+	if err := os.MkdirAll(fallback, 0o755); err != nil {
+		return "", err
+	}
+	return fallback, nil
+}
+
+func moveToSafeTrash(srcPath string) (string, error) {
+	trashDir, err := resolveTrashDirForPath(srcPath)
+	if err != nil {
+		return "", err
+	}
+	base := filepath.Base(srcPath)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	dst := filepath.Join(trashDir, base)
+	if _, statErr := os.Stat(dst); statErr == nil {
+		dst = filepath.Join(trashDir, fmt.Sprintf("%s_homeroll_%d%s", stem, time.Now().UnixNano()%1_000_000, ext))
+	}
+	if err := os.Rename(srcPath, dst); err != nil {
+		// Cross-device rename fallback: move into a same-volume sibling .HomeRoll-Trash directory
+		fallbackDir := filepath.Join(filepath.Dir(srcPath), ".HomeRoll-Trash")
+		if mkErr := os.MkdirAll(fallbackDir, 0o755); mkErr != nil {
+			return "", fmt.Errorf("move to trash failed: %w", err)
+		}
+		dst = filepath.Join(fallbackDir, filepath.Base(dst))
+		if err2 := os.Rename(srcPath, dst); err2 != nil {
+			return "", fmt.Errorf("move to trash failed: %w", err2)
+		}
+	}
+	return dst, nil
+}
+
+// ExecuteTrashCleanup safely moves approved redundant local replicas into macOS Trash / .HomeRoll-Trash.
+// It NEVER permanently deletes files, requires confirm=true, and verifies the kept master replica exists first.
+func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool) (CleanupResult, error) {
+	if !confirm {
+		return CleanupResult{}, fmt.Errorf("refusing cleanup without explicit confirm=true")
+	}
+	if len(items) == 0 {
+		return CleanupResult{}, fmt.Errorf("items list is empty")
+	}
+
+	res := CleanupResult{Logs: []ledger.CleanupLog{}}
+	seen := map[string]bool{}
+	for _, it := range items {
+		if it.ReplicaID == "" || seen[it.ReplicaID] {
+			continue
+		}
+		seen[it.ReplicaID] = true
+
+		if it.KeepReplicaID == "" || it.KeepReplicaID == it.ReplicaID {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: keep_replica_id required and must differ from %s", it.ReplicaID))
+			continue
+		}
+
+		rep, err := db.GetReplicaByID(it.ReplicaID)
+		if err != nil {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("replica not found: %s", it.ReplicaID))
+			continue
+		}
+		if rep.Status != "active" {
+			res.SkippedCount++
+			continue
+		}
+		if !isLocalTrashableURI(rep.URI) {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("non-local replica skipped: %s", rep.OriginalName))
+			continue
+		}
+
+		keepRep, err := db.GetReplicaByID(it.KeepReplicaID)
+		if err != nil || keepRep.Status != "active" {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master replica %s is missing or inactive", it.KeepReplicaID))
+			continue
+		}
+		if isLocalTrashableURI(keepRep.URI) {
+			if _, statErr := os.Stat(keepRep.URI); statErr != nil {
+				res.SkippedCount++
+				res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master file not accessible on disk: %s", keepRep.OriginalName))
+				continue
+			}
+		}
+
+		if _, statErr := os.Stat(rep.URI); statErr != nil {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("file already missing on disk: %s", rep.OriginalName))
+			continue
+		}
+
+		trashedPath, err := moveToSafeTrash(rep.URI)
+		if err != nil {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", rep.OriginalName, err))
+			continue
+		}
+		reason := it.Reason
+		if reason == "" {
+			reason = "保留主原件 " + keepRep.OriginalName
+		}
+		logEntry, err := db.MarkReplicaTrashed(rep, trashedPath, reason)
+		if err != nil {
+			// Roll back file move if DB update failed
+			_ = os.Rename(trashedPath, rep.URI)
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("ledger update failed for %s: %v", rep.OriginalName, err))
+			continue
+		}
+		res.TrashedCount++
+		res.ReclaimedByte += rep.SizeBytes
+		res.Logs = append(res.Logs, logEntry)
+	}
+	return res, nil
+}
+
+// RestoreTrashedItem moves a previously trashed file back to its exact original path and reactivates it in SQLite.
+func RestoreTrashedItem(db *ledger.DB, logID string) (ledger.CleanupLog, error) {
+	entry, err := db.GetCleanupLogByID(logID)
+	if err != nil {
+		return ledger.CleanupLog{}, fmt.Errorf("cleanup log not found: %w", err)
+	}
+	if entry.Status == "restored" {
+		return entry, nil
+	}
+	if _, err := os.Stat(entry.TrashedURI); err != nil {
+		return ledger.CleanupLog{}, fmt.Errorf("trashed file no longer exists at %s: %w", entry.TrashedURI, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(entry.OriginalURI), 0o755); err != nil {
+		return ledger.CleanupLog{}, err
+	}
+	if err := os.Rename(entry.TrashedURI, entry.OriginalURI); err != nil {
+		return ledger.CleanupLog{}, fmt.Errorf("restore file failed: %w", err)
+	}
+	return db.MarkCleanupLogRestored(logID)
+}

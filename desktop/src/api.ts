@@ -177,6 +177,54 @@ export interface ScanJob {
   finished_at?: string;
 }
 
+export interface CleanupLog {
+  id: string;
+  replica_id: string;
+  asset_id: string;
+  original_name: string;
+  original_uri: string;
+  trashed_uri: string;
+  size_bytes: number;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export interface CleanupActionItem {
+  replica_id: string;
+  keep_replica_id: string;
+  reason?: string;
+}
+
+export interface CleanupResult {
+  trashed_count: number;
+  skipped_count: number;
+  reclaimed_bytes: number;
+  logs: CleanupLog[];
+  errors?: string[];
+}
+
+export interface BYOKConfig {
+  base_url: string;
+  api_key: string;
+  model: string;
+  send_thumbnails: boolean;
+}
+
+export interface ClusterAdvice {
+  cluster_id: string;
+  recommended_keep_replica_id: string;
+  confidence: string;
+  reason: string;
+  suggest_trash_redundant: boolean;
+}
+
+export interface CleanupAdviceResponse {
+  model: string;
+  summary: string;
+  advices: ClusterAdvice[];
+}
+
 export interface UIState {
   active_tab: string;
   selected_asset_id?: string;
@@ -241,6 +289,27 @@ export const api = {
     request<ScanJob>("/api/jobs/rescan", {
       method: "POST",
       body: JSON.stringify({ source_id: sourceId }),
+    }),
+  cleanupLogs: () => request<{ logs: CleanupLog[] }>("/api/cleanup/logs"),
+  executeCleanup: (payload: { items: CleanupActionItem[]; confirm: boolean }) =>
+    request<CleanupResult>("/api/cleanup/execute", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  restoreCleanupLog: (logId: string) =>
+    request<CleanupLog>("/api/cleanup/restore", {
+      method: "POST",
+      body: JSON.stringify({ log_id: logId }),
+    }),
+  testAI: (cfg: BYOKConfig) =>
+    request<{ ok: boolean; model: string; reply: string }>("/api/ai/test", {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    }),
+  adviseCleanup: (payload: BYOKConfig & { scope?: string; max_distance?: number }) =>
+    request<CleanupAdviceResponse>("/api/ai/advise-cleanup", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   summary: () => request<LedgerSummary>("/api/summary"),
   assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),

@@ -158,6 +158,19 @@ CREATE TABLE IF NOT EXISTS sync_plans (
 	created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cleanup_logs (
+	id TEXT PRIMARY KEY,
+	replica_id TEXT NOT NULL,
+	asset_id TEXT NOT NULL,
+	original_name TEXT NOT NULL,
+	original_uri TEXT NOT NULL,
+	trashed_uri TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	reason TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'trashed',
+	created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
@@ -545,7 +558,8 @@ func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) (
 		       COALESCE(r.width, 0), COALESCE(r.height, 0), a.created_at
 		FROM assets a
 		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
-		WHERE (? = '' OR a.media_type = ?)
+		WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')
+		  AND (? = '' OR a.media_type = ?)
 		  AND (? = '' OR a.category = ?)
 		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
 		LIMIT ?
@@ -616,7 +630,7 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 	_ = db.sql.QueryRow(`SELECT name FROM families ORDER BY created_at ASC LIMIT 1`).Scan(&summary.FamilyName)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM members`).Scan(&summary.MembersCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM sources`).Scan(&summary.SourcesCount)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM assets`).Scan(&summary.AssetsCount)
+	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM assets a WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')`).Scan(&summary.AssetsCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM replicas WHERE status = 'active'`).Scan(&summary.ReplicasCount)
 
 	mRows, err := db.sql.Query(`SELECT media_type, COUNT(*) FROM assets GROUP BY media_type`)
@@ -843,4 +857,125 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 		return clusters[i].ReclaimableSize > clusters[j].ReclaimableSize
 	})
 	return clusters, nil
+}
+
+type CleanupLog struct {
+	ID           string    `json:"id"`
+	ReplicaID    string    `json:"replica_id"`
+	AssetID      string    `json:"asset_id"`
+	OriginalName string    `json:"original_name"`
+	OriginalURI  string    `json:"original_uri"`
+	TrashedURI   string    `json:"trashed_uri"`
+	SizeBytes    int64     `json:"size_bytes"`
+	Reason       string    `json:"reason"`
+	Status       string    `json:"status"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func (db *DB) recomputeCanonical(assetID string) {
+	var bestReplicaID string
+	err := db.sql.QueryRow(`
+		SELECT r.id
+		FROM replicas r
+		JOIN sources s ON s.id = r.source_id
+		WHERE r.asset_id = ? AND r.status = 'active'
+		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+		LIMIT 1
+	`, assetID).Scan(&bestReplicaID)
+	if err == nil && bestReplicaID != "" {
+		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+	}
+}
+
+// MarkReplicaTrashed records a reversible Trash move in cleanup_logs and marks the replica status='trashed'.
+func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) (CleanupLog, error) {
+	now := time.Now().UTC()
+	entry := CleanupLog{
+		ID:           newID("cln"),
+		ReplicaID:    rep.ID,
+		AssetID:      rep.AssetID,
+		OriginalName: rep.OriginalName,
+		OriginalURI:  rep.URI,
+		TrashedURI:   trashedURI,
+		SizeBytes:    rep.SizeBytes,
+		Reason:       reason,
+		Status:       "trashed",
+		CreatedAt:    now,
+	}
+	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'trashed' WHERE id = ?`, rep.ID); err != nil {
+		return CleanupLog{}, err
+	}
+	_, err := db.sql.Exec(`
+		INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
+	`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, now.Format(time.RFC3339))
+	if err != nil {
+		return CleanupLog{}, err
+	}
+	db.recomputeCanonical(rep.AssetID)
+	return entry, nil
+}
+
+func (db *DB) GetCleanupLogByID(logID string) (CleanupLog, error) {
+	var entry CleanupLog
+	var createdStr string
+	err := db.sql.QueryRow(`
+		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
+		FROM cleanup_logs WHERE id = ?
+	`, logID).Scan(
+		&entry.ID, &entry.ReplicaID, &entry.AssetID, &entry.OriginalName, &entry.OriginalURI,
+		&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr,
+	)
+	if err == nil {
+		entry.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+	}
+	return entry, err
+}
+
+func (db *DB) MarkCleanupLogRestored(logID string) (CleanupLog, error) {
+	entry, err := db.GetCleanupLogByID(logID)
+	if err != nil {
+		return CleanupLog{}, err
+	}
+	if _, err := db.sql.Exec(`UPDATE cleanup_logs SET status = 'restored' WHERE id = ?`, logID); err != nil {
+		return CleanupLog{}, err
+	}
+	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'active' WHERE id = ?`, entry.ReplicaID); err != nil {
+		return CleanupLog{}, err
+	}
+	db.recomputeCanonical(entry.AssetID)
+	entry.Status = "restored"
+	return entry, nil
+}
+
+func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := db.sql.Query(`
+		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
+		FROM cleanup_logs
+		WHERE status = 'trashed'
+		ORDER BY created_at DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []CleanupLog{}
+	for rows.Next() {
+		var entry CleanupLog
+		var createdStr string
+		if err := rows.Scan(
+			&entry.ID, &entry.ReplicaID, &entry.AssetID, &entry.OriginalName, &entry.OriginalURI,
+			&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr,
+		); err != nil {
+			return nil, err
+		}
+		entry.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+		out = append(out, entry)
+	}
+	return out, rows.Err()
 }

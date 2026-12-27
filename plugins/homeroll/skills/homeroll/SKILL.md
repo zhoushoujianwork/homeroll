@@ -9,7 +9,7 @@ metadata:
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (22)
+## Available MCP Tools (24)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_scan_takeout` | Read-only scan | Index an extracted Google Photos Takeout directory, recovering timestamps from sidecar JSON |
 | `homeroll_scan_apple_photos` | Read-only scan | Index Mac Apple Photos metadata safely through the native Swift PhotoKit helper |
 | `homeroll_set_asset_category` | Ledger tag update | Classify an asset as `family`, `non_photo`, `screenshot`, or `unclassified` |
+| `homeroll_preview_cleanup` | Dry-Run cleanup | Preview exact + visually similar duplicate groups with recommended masters and local trashable redundant files |
+| `homeroll_trash_duplicates` | Reversible Trash | Safely move approved redundant local copies to macOS Trash / `.HomeRoll-Trash` (requires `confirm: true`; verifies kept master exists; 1-click undoable) |
 | `homeroll_preview_plan` | Dry-Run | Build a `SyncPlan` showing canonical copies, skipped duplicates, and quarantined non-photos |
 | `homeroll_apply_plan` | Confirmed copy | Execute an approved Dry-Run archive plan locally (`confirm: true`; sources remain read-only) |
 | `homeroll_sync_google_photos` | Confirmed upload | Upload approved canonical family assets via official `photoslibrary.appendonly` API (`confirm: true`, idempotent) |
