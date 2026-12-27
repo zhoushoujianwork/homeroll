@@ -158,7 +158,7 @@ mod macos_capture {
         let (tx, rx) = mpsc::channel::<Result<String, String>>();
         let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
         unsafe { homeroll_photos_thumbnail_b64(c_id.as_ptr(), max_px as c_int, ctx, string_trampoline) };
-        rx.recv_timeout(std::time::Duration::from_secs(6))
+        rx.recv_timeout(std::time::Duration::from_secs(12))
             .map_err(|_| "thumbnail fetch timed out".to_string())?
     }
 
@@ -429,11 +429,12 @@ async fn apple_photos_authorize_and_list(limit: Option<i32>) -> Result<serde_jso
 }
 
 #[tauri::command]
-async fn apple_photos_thumbnail(local_identifier: String) -> Result<String, String> {
+async fn apple_photos_thumbnail(local_identifier: String, max_px: Option<i32>) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
+        let side = max_px.unwrap_or(480).clamp(160, 2400);
         let b64 = tauri::async_runtime::spawn_blocking(move || {
-            macos_capture::thumbnail_b64(&local_identifier, 360)
+            macos_capture::thumbnail_b64(&local_identifier, side)
         })
         .await
         .map_err(|e| format!("task join error: {e}"))??;
@@ -441,7 +442,7 @@ async fn apple_photos_thumbnail(local_identifier: String) -> Result<String, Stri
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = local_identifier;
+        let _ = (local_identifier, max_px);
         Err("only available on macOS".to_string())
     }
 }

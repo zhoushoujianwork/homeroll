@@ -219,7 +219,8 @@ const appleThumbQueue: Array<() => void> = [];
 let appleThumbInFlight = 0;
 const APPLE_THUMB_MAX_CONCURRENCY = 4;
 
-function enqueueAppleThumb(localId: string, onDone: (dataUrl: string) => void): () => void {
+function enqueueAppleThumb(localId: string, maxPx: number, onDone: (dataUrl: string) => void): () => void {
+  const cacheKey = `${localId}@${maxPx}`;
   let cancelled = false;
   const runNext = () => {
     while (appleThumbInFlight < APPLE_THUMB_MAX_CONCURRENCY && appleThumbQueue.length > 0) {
@@ -232,17 +233,17 @@ function enqueueAppleThumb(localId: string, onDone: (dataUrl: string) => void): 
       runNext();
       return;
     }
-    const cached = appleThumbCache.get(localId);
+    const cached = appleThumbCache.get(cacheKey);
     if (cached) {
       onDone(cached);
       runNext();
       return;
     }
     appleThumbInFlight++;
-    void invoke<string>("apple_photos_thumbnail", { localIdentifier: localId })
+    void invoke<string>("apple_photos_thumbnail", { localIdentifier: localId, maxPx })
       .then((dataUrl) => {
         if (dataUrl) {
-          appleThumbCache.set(localId, dataUrl);
+          appleThumbCache.set(cacheKey, dataUrl);
           if (!cancelled) onDone(dataUrl);
         }
       })
@@ -264,25 +265,29 @@ function MediaThumb({
   name,
   uri,
   mediaType,
+  highRes = false,
 }: {
   replicaId?: string;
   name?: string;
   uri?: string;
   mediaType?: string;
+  highRes?: boolean;
 }) {
+  const maxPx = highRes ? 1600 : 480;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(highRes);
   const [appleDataUrl, setAppleDataUrl] = useState<string>(() => {
     if (uri && uri.startsWith("apple-photos://")) {
-      return appleThumbCache.get(uri.slice("apple-photos://".length)) ?? "";
+      const id = uri.slice("apple-photos://".length);
+      return appleThumbCache.get(`${id}@${maxPx}`) ?? appleThumbCache.get(`${id}@480`) ?? "";
     }
     return "";
   });
   const isAppleURI = Boolean(uri && uri.startsWith("apple-photos://"));
 
   useEffect(() => {
-    if (!isAppleURI || appleDataUrl || !hostRef.current) return;
+    if (!isAppleURI || !uri || highRes || !hostRef.current) return;
     if (typeof IntersectionObserver === "undefined") {
       setVisible(true);
       return;
@@ -298,20 +303,21 @@ function MediaThumb({
     );
     observer.observe(hostRef.current);
     return () => observer.disconnect();
-  }, [isAppleURI, appleDataUrl]);
+  }, [isAppleURI, uri, highRes]);
 
   useEffect(() => {
     if (!isAppleURI || !uri || !visible || !isTauriRuntime()) return;
     const localId = uri.slice("apple-photos://".length);
-    const cached = appleThumbCache.get(localId);
+    const cacheKey = `${localId}@${maxPx}`;
+    const cached = appleThumbCache.get(cacheKey);
     if (cached) {
       setAppleDataUrl(cached);
       return;
     }
-    return enqueueAppleThumb(localId, (dataUrl) => {
+    return enqueueAppleThumb(localId, maxPx, (dataUrl) => {
       setAppleDataUrl(dataUrl);
     });
-  }, [isAppleURI, uri, visible]);
+  }, [isAppleURI, uri, visible, maxPx]);
 
   if (appleDataUrl && !failed) {
     return (
@@ -2754,6 +2760,7 @@ export function App() {
                 name={lightboxAsset.original_name}
                 uri={lightboxAsset.canonical_uri}
                 mediaType={lightboxAsset.media_type}
+                highRes
               />
             </div>
             <div className="lightbox-bar">

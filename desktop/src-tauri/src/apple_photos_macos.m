@@ -139,31 +139,35 @@ void homeroll_photos_thumbnail_b64(const char *local_id_cstr, int max_px, void *
         return;
     }
     PHImageRequestOptions *opts = [[PHImageRequestOptions alloc] init];
-    opts.deliveryMode = PHImageRequestOptionsDeliveryModeFastFormat;
-    opts.resizeMode = PHImageRequestOptionsResizeModeFast;
-    opts.networkAccessAllowed = NO;
+    opts.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
+    opts.resizeMode = PHImageRequestOptionsResizeModeExact;
+    opts.networkAccessAllowed = YES;
     opts.synchronous = NO;
 
-    CGFloat side = max_px > 0 ? (CGFloat)max_px : 360.0;
+    CGFloat side = max_px > 0 ? (CGFloat)max_px : 480.0;
+    PHImageContentMode mode = (side >= 1000.0) ? PHImageContentModeAspectFit : PHImageContentModeAspectFill;
     __block BOOL done = NO;
     [[PHImageManager defaultManager] requestImageForAsset:asset
                                                targetSize:CGSizeMake(side, side)
-                                              contentMode:PHImageContentModeAspectFill
+                                              contentMode:mode
                                                   options:opts
                                             resultHandler:^(NSImage * _Nullable image, NSDictionary * _Nullable info) {
-        (void)info;
+        if ([info[PHImageResultIsDegradedKey] boolValue]) {
+            return;
+        }
         if (done) return;
         done = YES;
         if (image == nil) {
             cb(ctx, 0, "no local thumbnail available");
             return;
         }
-        // Encode JPEG on a background worker queue so WKWebView main thread never stalls.
+        // Encode crisp JPEG on a background worker queue so WKWebView main thread never stalls.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             @autoreleasepool {
                 NSData *tiff = [image TIFFRepresentation];
                 NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
-                NSData *jpeg = rep ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @(0.76)}] : nil;
+                CGFloat quality = (side >= 1000.0) ? 0.88 : 0.84;
+                NSData *jpeg = rep ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @(quality)}] : nil;
                 if (jpeg == nil) {
                     cb(ctx, 0, "failed to encode jpeg");
                     return;
