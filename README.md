@@ -31,15 +31,20 @@ homeroll/
 
 ## AI-Native MCP & Companion Plugin
 
-HomeRoll ships with a built-in JSON-RPC 2.0 MCP server (`homeroll-core mcp`) following DeskLoop conventions:
+HomeRoll ships with a built-in JSON-RPC 2.0 MCP server (`homeroll-core mcp`, 19 tools including zero-permission `homeroll_capture_window`) following DeskLoop conventions:
 
-- **Live Desktop Mode**: When `homeroll-core serve` is running (listening on `~/.homeroll/mcp/bridge.sock`), MCP calls automatically bridge into the live daemon and push SSE events to the desktop shell (`homeroll_trigger_app_action`, live ledger refresh).
+- **Live Desktop Mode**: When `homeroll-core serve` is running (listening on `~/.homeroll/mcp/bridge.sock`), MCP calls automatically bridge into the live daemon and push SSE events to the desktop shell (`homeroll_trigger_app_action`, `homeroll_capture_window`, live ledger refresh).
 - **Headless Fallback Mode**: When the desktop app is closed, `homeroll-core mcp` seamlessly reads/scans the local SQLite ledger directly.
 - **3-Harness Companion Plugin**: Install across Antigravity, Claude Code, and Codex with:
 
 ```bash
 ./install-plugin.sh
 ```
+
+## CI/CD & Main-Branch Releases
+
+- **CI (`.github/workflows/ci.yml`)**: Runs Go Core tests on macOS, Windows, and Linux plus frontend shortcut tests, 8-stage E2E, macOS Swift PhotoKit helper build, Tauri 2 `cargo check`, and 3-harness plugin validation on every PR and push to `dev`.
+- **Release (`.github/workflows/release.yml`)**: Merging verified `dev` into `main` runs pre-release gates, cross-compiles `homeroll-core` (macOS/Windows/Linux) + Tauri 2 installers (macOS `.dmg` & Windows `.exe`) + plugin tarball, tags `v<version>`, and publishes a GitHub Release automatically.
 
 ## Quickstart
 

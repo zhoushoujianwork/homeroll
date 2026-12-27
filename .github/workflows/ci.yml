@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+
+jobs:
+  core-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: core/go.sum
+
+      - name: Run Go Core tests
+        working-directory: core
+        run: go test -v ./...
+
+      - name: Build Go Core binary
+        working-directory: core
+        run: go build ./cmd/homeroll-core
+
+  desktop-and-e2e:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: core/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend shortcuts tests, typecheck, and build
+        run: make test-desktop
+
+      - name: Run 8-stage functional E2E suite
+        run: make e2e-functional
+
+      - name: Compile macOS Swift PhotoKit helper
+        run: make build-swift
+
+      - name: Check Tauri 2 Rust shell
+        working-directory: desktop/src-tauri
+        run: cargo check
+
+      - name: Validate 3-harness plugin manifests
+        run: make validate-plugin

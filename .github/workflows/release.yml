@@ -1,0 +1,173 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-version:
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      exists: ${{ steps.meta.outputs.exists }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: core/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Pre-release verification gate
+        run: |
+          cd desktop && pnpm install --frozen-lockfile && cd ..
+          make test-core test-desktop e2e-functional build-swift validate-plugin
+
+      - name: Resolve semantic version from plugin.json
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(python3 -c 'import json; print(json.load(open("plugins/homeroll/plugin.json"))["version"])')"
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-core-and-plugin:
+    needs: verify-and-version
+    if: needs.verify-and-version.outputs.exists == 'false'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: core/go.sum
+
+      - name: Cross-compile homeroll-core, PhotoKit helper, and plugin tarball
+        run: |
+          mkdir -p release-assets
+          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "../release-assets/homeroll-core-darwin-arm64" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "../release-assets/homeroll-core-darwin-amd64" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "../release-assets/homeroll-core-windows-amd64.exe" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "../release-assets/homeroll-core-linux-amd64" ./cmd/homeroll-core)
+          swiftc -O helpers/apple-photos/Sources/main.swift -o release-assets/homeroll-apple-photos-darwin-arm64
+          tar -czf "release-assets/homeroll-plugin-${{ needs.verify-and-version.outputs.tag }}.tar.gz" \
+            plugins/homeroll .claude-plugin .agents install-plugin.sh README.md
+
+      - name: Upload core & plugin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-and-plugin
+          path: release-assets/*
+
+  build-desktop:
+    needs: verify-and-version
+    if: needs.verify-and-version.outputs.exists == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: desktop-macos
+            bundle_args: "--bundles dmg"
+          - os: windows-latest
+            artifact: desktop-windows
+            bundle_args: "--bundles nsis"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Tauri 2 desktop installer
+        working-directory: desktop
+        run: pnpm tauri build ${{ matrix.bundle_args }}
+
+      - name: Upload desktop installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            desktop/src-tauri/target/release/bundle/nsis/*.exe
+
+  publish-release:
+    needs: [verify-and-version, build-core-and-plugin, build-desktop]
+    if: needs.verify-and-version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Tag main and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TAG="${{ needs.verify-and-version.outputs.tag }}"
+          if ! git rev-parse "${TAG}" >/dev/null 2>&1; then
+            git tag -a "${TAG}" -m "Release ${TAG}"
+            git push origin "${TAG}"
+          fi
+          gh release create "${TAG}" dist/* \
+            --title "HomeRoll ${TAG}" \
+            --generate-notes
