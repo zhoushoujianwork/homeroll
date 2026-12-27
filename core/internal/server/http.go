@@ -66,6 +66,8 @@ type Server struct {
 	photoIndexTask     photoTaskSlot
 	autoArchive        archiveScheduler
 	archivePreview     atomic.Pointer[archivePreview]
+	s3AlignPreview     atomic.Pointer[s3AlignPreviewState]
+	googleArchivePreview atomic.Pointer[googleArchivePreviewState]
 	db                 *ledger.DB
 	hub                *hruntime.Hub
 	updater            *updater.Manager
@@ -76,6 +78,15 @@ type Server struct {
 	appleVideoPaths    map[string]string
 	ioSem              chan struct{}
 	aiSem              chan struct{}
+
+	googleOAuthMu        sync.Mutex
+	googleSecretStore    *connector.GoogleSecretStore
+	googleOAuthSessions  map[string]*connector.GoogleOAuthSession
+	googleOAuthEndpoints connector.GoogleOAuthEndpoints
+	googlePickerBaseURL  string
+	googlePhotosBaseURL  string
+	googleHTTPClient     *http.Client
+	googleLastError      string
 
 	mobilePairing     *mobile.PairingManager
 	mobileBonjour     *mobile.BonjourAdvertiser
@@ -141,9 +152,11 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		updater:          upd,
 		mux:              http.NewServeMux(),
 		appleVideoPaths:  make(map[string]string),
-		ioSem:            make(chan struct{}, 1),
-		aiSem:            make(chan struct{}, 1),
-		mobilePairing:    mobile.NewPairingManager(),
+		ioSem:               make(chan struct{}, 1),
+		aiSem:               make(chan struct{}, 1),
+		googleSecretStore:   &connector.GoogleSecretStore{},
+		googleOAuthSessions: make(map[string]*connector.GoogleOAuthSession),
+		mobilePairing:       mobile.NewPairingManager(),
 		mobileListenAddr: defaultMobileListenAddr(),
 		mobileInboxDir:   defaultMobileInboxDir(),
 	}
@@ -203,7 +216,14 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if r.Method == http.MethodPost && !allowedOrigin(origin) &&
-			(strings.HasPrefix(r.URL.Path, "/api/archive/") || strings.HasPrefix(r.URL.Path, "/api/mobile/") || r.URL.Path == "/api/jobs/archive" || r.URL.Path == "/api/sync/cloud") {
+			(strings.HasPrefix(r.URL.Path, "/api/archive/") ||
+				strings.HasPrefix(r.URL.Path, "/api/mobile/") ||
+				strings.HasPrefix(r.URL.Path, "/api/s3/") ||
+				strings.HasPrefix(r.URL.Path, "/api/google-photos/") ||
+				strings.HasPrefix(r.URL.Path, "/api/jobs/google-photos/") ||
+				r.URL.Path == "/api/jobs/scan/s3" ||
+				r.URL.Path == "/api/jobs/archive" ||
+				r.URL.Path == "/api/sync/cloud") {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "untrusted request origin"})
 			return
 		}
@@ -242,6 +262,8 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 
 func (s *Server) routes() {
 	s.archiveRoutes()
+	s.s3AlignRoutes()
+	s.googlePhotosRoutes()
 	s.photoTaskRoutes()
 	s.photoReviewRoutes()
 	s.discoveryRoutes()

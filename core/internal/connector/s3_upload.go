@@ -440,6 +440,15 @@ func verifyS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, wan
 	if head.StatusCode != http.StatusOK {
 		return false, fmt.Errorf("S3 object check failed (HTTP %d)", head.StatusCode)
 	}
+	storageClass := strings.TrimSpace(head.Header.Get("x-oss-storage-class"))
+	if storageClass == "" {
+		storageClass = strings.TrimSpace(head.Header.Get("x-amz-storage-class"))
+	}
+	restoreHeader := strings.TrimSpace(head.Header.Get("x-oss-restore"))
+	if restoreHeader == "" {
+		restoreHeader = strings.TrimSpace(head.Header.Get("x-amz-restore"))
+	}
+
 	mismatch := errors.New("S3 object content mismatch; existing object was not replaced")
 	if head.ContentLength >= 0 && head.ContentLength != want.size {
 		return false, mismatch
@@ -452,6 +461,12 @@ func verifyS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, wan
 	}
 	if head.ContentLength == want.size && strings.EqualFold(strings.Trim(head.Header.Get("ETag"), `"`), want.etag) {
 		return true, nil
+	}
+
+	// Never issue a GET against an un-restored Archive/ColdArchive/Glacier object:
+	// it would fail with InvalidObjectState or risk costly restore/retrieval fees.
+	if IsColdStorageClass(storageClass) && !IsRestoredInfo(restoreHeader) {
+		return false, fmt.Errorf("S3 object is in cold storage class (%s) and cannot be read back without restore", storageClass)
 	}
 
 	// Encrypted objects and some providers have opaque ETags. Never treat

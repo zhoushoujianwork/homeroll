@@ -134,11 +134,14 @@ type Replica struct {
 	OriginalName   string    `json:"original_name"`
 	SizeBytes      int64     `json:"size_bytes"`
 	SHA256         string    `json:"sha256"`
+	MD5            string    `json:"md5,omitempty"`
 	PerceptualHash string    `json:"perceptual_hash,omitempty"`
 	Width          int       `json:"width"`
 	Height         int       `json:"height"`
 	QualityScore   int       `json:"quality_score"`
 	Status         string    `json:"status"`
+	StorageClass   string    `json:"storage_class,omitempty"`
+	RestoreStatus  string    `json:"restore_status,omitempty"`
 	DiscoveredAt   time.Time `json:"discovered_at"`
 }
 
@@ -313,6 +316,7 @@ type ArchivedRecord struct {
 	TargetLocation string     `json:"target_location"`
 	DestRelPath    string     `json:"dest_rel_path"`
 	DestAbsPath    string     `json:"dest_abs_path"`
+	StorageClass   string     `json:"storage_class,omitempty"`
 	Compressed     bool       `json:"compressed"`
 	SourceBytes    int64      `json:"source_bytes"`
 	WrittenBytes   int64      `json:"written_bytes"`

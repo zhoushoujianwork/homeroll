@@ -301,6 +301,21 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 	if err := db.ensureColumn("replicas", "origin_dir", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := db.ensureColumn("replicas", "md5", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("replicas", "storage_class", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("replicas", "restore_status", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("archived_records", "storage_class", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := db.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_replicas_size_md5 ON replicas(size_bytes, md5)`); err != nil {
+		return err
+	}
 	if err := db.migrateArchiveTargets(); err != nil {
 		return err
 	}
@@ -513,6 +528,7 @@ type IngestItem struct {
 	OriginalName   string
 	SizeBytes      int64
 	SHA256         string
+	MD5            string
 	PerceptualHash string
 	Width          int
 	Height         int
@@ -525,6 +541,8 @@ type IngestItem struct {
 	BurstID        string
 	Category       domain.AssetCategory
 	QualityScore   int
+	StorageClass   string
+	RestoreStatus  string
 }
 
 // UpsertAssetReplica deduplicates exact SHA-256 assets across sources and maintains canonical_replica_id.
@@ -627,7 +645,7 @@ func (s *ingestStmts) Close() {
 const (
 	sqlFindExisting  = `SELECT COALESCE((SELECT id FROM replicas WHERE source_id = ? AND uri = ?), ''), COALESCE((SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?), '')`
 	sqlInsertAsset   = `INSERT INTO assets(id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable, pair_group, pair_role, burst_id, category, canonical_replica_id, primary_sha256, created_at, photo_metadata) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	sqlInsertReplica = `INSERT INTO replicas(id, asset_id, source_id, uri, origin_dir, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at, metadata_indexed) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+	sqlInsertReplica = `INSERT INTO replicas(id, asset_id, source_id, uri, origin_dir, original_name, size_bytes, sha256, md5, perceptual_hash, width, height, quality_score, status, storage_class, restore_status, discovered_at, metadata_indexed) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
 	sqlUpsertOrigin  = `INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END`
 	sqlInsertRuleTag = `INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at) VALUES(?, ?, 'rule', 0.9, ?)`
 )
@@ -768,13 +786,16 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 	}
 
 	originDir := NormalizeOriginDir(item.OriginDir)
+	md5Val := strings.ToLower(strings.TrimSpace(item.MD5))
+	storageClass := strings.TrimSpace(item.StorageClass)
+	restoreStatus := strings.TrimSpace(item.RestoreStatus)
 	if newReplica {
 		if stmts != nil {
 			_, err = stmts.insertReplica.Exec(replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
-				item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
+				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil)
 		} else {
 			_, err = db.sql.Exec(sqlInsertReplica, replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
-				item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
+				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil)
 		}
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
@@ -784,11 +805,21 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		}
 	} else {
 		_, err = db.sql.Exec(`
-			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?,
+			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?,
+				md5 = CASE WHEN ? <> '' THEN ? ELSE md5 END,
+				perceptual_hash = ?, width = ?, height = ?, quality_score = ?,
+				storage_class = CASE WHEN ? <> '' THEN ? ELSE storage_class END,
+				restore_status = CASE WHEN ? <> '' THEN ? ELSE restore_status END,
+				discovered_at = ?,
 				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END,
 				origin_dir = CASE WHEN ? <> '' THEN ? ELSE origin_dir END
 			WHERE id = ?
-		`, assetID, item.SizeBytes, item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now,
+		`, assetID, item.SizeBytes, item.SHA256,
+			md5Val, md5Val,
+			item.PerceptualHash, item.Width, item.Height, item.QualityScore,
+			storageClass, storageClass,
+			restoreStatus, restoreStatus,
+			now,
 			item.Metadata != nil, assetID, item.SizeBytes, item.SHA256, originDir, originDir, replicaID)
 		if err != nil {
 			return "", "", false, fmt.Errorf("update replica: %w", err)
@@ -993,11 +1024,11 @@ func (db *DB) GetReplicaByIDContext(ctx context.Context, replicaID string) (doma
 	var rep domain.Replica
 	var discStr string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, asset_id, source_id, uri, COALESCE(origin_dir, ''), original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
+		SELECT id, asset_id, source_id, uri, COALESCE(origin_dir, ''), original_name, size_bytes, sha256, COALESCE(md5, ''), perceptual_hash, width, height, quality_score, status, COALESCE(storage_class, ''), COALESCE(restore_status, ''), discovered_at
 		FROM replicas WHERE id = ?
 	`, replicaID).Scan(
 		&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginDir, &rep.OriginalName, &rep.SizeBytes,
-		&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+		&rep.SHA256, &rep.MD5, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &rep.StorageClass, &rep.RestoreStatus, &discStr,
 	)
 	if err == nil {
 		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
