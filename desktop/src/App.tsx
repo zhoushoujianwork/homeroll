@@ -5033,7 +5033,7 @@ export function App() {
         </header>
 
         {toast && !settingsSection && (
-          <div className="apple-toast" onClick={() => setToast("")}>
+          <div className="apple-toast" role="status" onClick={() => setToast("")}>
             {toast}
           </div>
         )}

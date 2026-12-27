@@ -302,11 +302,6 @@
   flex-shrink: 0;
 }
 
-.preferences .apple-toast {
-  max-width: 80vw;
-  overflow-wrap: anywhere;
-}
-
 /* Appearance Pane (Language & Theme) */
 .appearance-pane {
   display: grid;

@@ -1247,18 +1247,24 @@ body,
   margin-top: 6px;
 }
 
-/* Floating Toast — always above modals and backdrops */
+/* Anchor to the bottom of the content pane or the active settings dialog. */
 .apple-toast {
-  position: fixed;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: absolute;
+  inset-inline: 16px;
+  inset-block-end: 18px;
+  inline-size: fit-content;
+  max-inline-size: min(540px, calc(100% - 32px));
+  max-block-size: 28vh;
+  margin-inline: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
   background: rgba(29, 29, 31, 0.92);
   color: #fff;
   padding: 8px 18px;
-  border-radius: 999px;
+  border-radius: 16px;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.45;
   backdrop-filter: blur(14px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
   cursor: pointer;
