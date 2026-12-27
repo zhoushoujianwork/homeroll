@@ -558,6 +558,9 @@ func buildCleanupPlan(ctx context.Context, db *ledger.DB, opts CleanupPreviewOpt
 				Redundant:        []CleanupCandidate{},
 			}
 			for _, a := range stack.Assets {
+				if err := ctx.Err(); err != nil {
+					return plan, err
+				}
 				repID := a.CanonicalReplicaID
 				if repID == "" || repID == keepRep.ID {
 					continue
