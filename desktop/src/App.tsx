@@ -49,6 +49,8 @@ import {
   IconTerminal,
   IconUsers,
 } from "./icons";
+import { OllamaPanel, useOllama } from "./OllamaPanel";
+import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
 import {
   applyUpdatePreview,
@@ -106,7 +108,7 @@ function loadGlobalSettings(): GlobalSettings {
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
     defaultArchiveDir: "/Volumes/1TB/HomeRoll-Archive",
-    aiBaseUrl: "http://127.0.0.1:11434/v1",
+    aiBaseUrl: LOCAL_OLLAMA_URL,
     aiApiKey: "",
     aiModel: "qwen2.5vl:7b",
     aiSendThumbnails: false,
@@ -275,7 +277,7 @@ const FALLBACK_AI_PROVIDERS: AIProviderPreset[] = [
     name: "本地 Ollama",
     badge: "本地零 Key",
     region: "local",
-    base_url: "http://127.0.0.1:11434/v1",
+    base_url: LOCAL_OLLAMA_URL,
     default_model: "qwen2.5vl:7b",
     requires_key: false,
     supports_vision: true,
@@ -306,6 +308,8 @@ function inferAIProviderId(
   providers: AIProviderPreset[],
   cfg?: { provider_id?: string; base_url?: string }
 ): string {
+  // A previously edited Ollama endpoint belongs in the custom provider.
+  if (cfg?.provider_id === "ollama" && cfg.base_url && cfg.base_url !== LOCAL_OLLAMA_URL) return "custom";
   if (cfg?.provider_id && providers.some((p) => p.id === cfg.provider_id)) {
     return cfg.provider_id;
   }
@@ -314,7 +318,7 @@ function inferAIProviderId(
     for (const p of providers) {
       if (p.id === "custom" || !p.base_url) continue;
       const presetUrl = p.base_url.trim().replace(/\/+$/, "").toLowerCase();
-      if (normalized === presetUrl || normalized.startsWith(presetUrl)) {
+      if (normalized === presetUrl || (p.id !== "ollama" && normalized.startsWith(presetUrl))) {
         return p.id;
       }
     }
@@ -325,9 +329,6 @@ function inferAIProviderId(
     if (normalized.includes("api.deepseek.com")) return "deepseek";
     if (normalized.includes("siliconflow")) return "siliconflow";
     if (normalized.includes("openrouter.ai")) return "openrouter";
-    if (normalized.includes("127.0.0.1:11434") || normalized.includes("localhost:11434")) {
-      return "ollama";
-    }
     if (providers.some((p) => p.id === "custom")) return "custom";
   }
   return providers[0]?.id ?? "qwen";
@@ -1051,6 +1052,7 @@ export function App() {
   const [useCustomModelInput, setUseCustomModelInput] = useState(false);
   const aiKeyInputRef = useRef<HTMLInputElement | null>(null);
   const aiConfigHydratedRef = useRef(false);
+  const providerChangeRef = useRef(0);
   const aiProvidersRef = useRef<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
   aiProvidersRef.current = aiProviders;
   const [harnessReport, setHarnessReport] = useState<HarnessReport | null>(null);
@@ -1212,6 +1214,13 @@ export function App() {
       }
     }
   }
+
+  const ollama = useOllama(
+    selectedProviderId === "ollama" && (tab === "ai" || tab === "dedupe"),
+    coreOnline,
+    savedAIConfig,
+    config => hydrateAIConfig(config, aiProvidersRef.current, true)
+  );
 
   function hydrateArchiveConfig(cfg: ArchiveConfig, vols: StorageVolume[], force = false) {
     setArchiveConfig(cfg);
@@ -1869,13 +1878,18 @@ export function App() {
   }
 
   function handleSelectAIProvider(p: AIProviderPreset) {
+    providerChangeRef.current++;
+    aiConfigHydratedRef.current = true;
     setSelectedProviderId(p.id);
     setFetchedModels([]);
     setUseCustomModelInput(p.id === "custom");
     setShowAdvancedAI(p.id === "custom");
-    const nextModel =
-      p.default_model ||
-      (p.id === "ollama" && p.local_models && p.local_models.length > 0 ? p.local_models[0] : "");
+    // Keep local selections as drafts until a successful run has saved them.
+    if (p.id === "ollama") {
+      ollama.refresh();
+      return;
+    }
+    const nextModel = p.default_model || "";
     const nextKey =
       !p.requires_key
         ? ""
@@ -2025,7 +2039,15 @@ export function App() {
   async function handleRunBYOKAdvisor(
     scopeOverride?: "all" | "bursts" | "exact" | "similar"
   ) {
-    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
+    const local = selectedProviderId === "ollama";
+    if (local && !ollama.ready) {
+      navigateTab("ai", true);
+      showToast("请先在「AI 助手」中选择并运行本机模型");
+      return;
+    }
+    const model = local ? ollama.id : globalSettings.aiModel.trim();
+    const baseUrl = local ? LOCAL_OLLAMA_URL : globalSettings.aiBaseUrl.trim();
+    if (!baseUrl || !model) {
       navigateTab("ai", true);
       showToast("请先在「AI 助手」一键配置 AI 模型供应商（通义千问 / Gemini / OpenAI / Ollama 等）");
       return;
@@ -2035,15 +2057,15 @@ export function App() {
     setAiBusy(true);
     showToast(
       targetScope === "bursts"
-        ? `正在调用 ${globalSettings.aiModel} 挑选连拍最佳照片...`
-        : `正在调用 ${globalSettings.aiModel} 审阅当前重复与相似照片...`
+        ? `正在调用 ${model} 挑选连拍最佳照片...`
+        : `正在调用 ${model} 审阅当前重复与相似照片...`
     );
     try {
       const res = await api.adviseCleanup({
-        base_url: globalSettings.aiBaseUrl.trim(),
-        api_key: globalSettings.aiApiKey.trim(),
-        model: globalSettings.aiModel.trim(),
-        send_thumbnails: globalSettings.aiSendThumbnails,
+        base_url: baseUrl,
+        api_key: local ? "" : globalSettings.aiApiKey.trim(),
+        model,
+        send_thumbnails: local ? ollama.sendThumbnails : globalSettings.aiSendThumbnails,
         scope: targetScope,
         max_distance: targetScope === "bursts" ? 14 : 8,
       });
@@ -2634,10 +2656,12 @@ export function App() {
             .catch(() => {});
         });
         es.addEventListener("ai_config_updated", () => {
+          const revision = providerChangeRef.current;
           void Promise.all([
             api.aiProviders().catch(() => null),
             api.getAIConfig().catch(() => null),
           ]).then(([provRes, cfg]) => {
+            if (providerChangeRef.current !== revision) return;
             const nextProviders =
               provRes?.providers && provRes.providers.length > 0
                 ? provRes.providers
@@ -5239,7 +5263,7 @@ export function App() {
                     <button
                       className="mini-btn"
                       onClick={() => void handleRunBYOKAdvisor()}
-                      disabled={aiBusy || !coreOnline}
+                      disabled={aiBusy || ollama.busy || !coreOnline}
                       title="使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件"
                     >
                       {aiBusy ? "AI 审图中..." : "AI 参谋审图"}
@@ -6444,14 +6468,18 @@ export function App() {
                 <div className="group-header-row">
                   <div className="group-header-left">
                     <span className="group-header">模式 B · 一键配置 AI 模型供应商 (BYOK)</span>
-                    {savedAIConfig?.verified_at ? (
+                    {selectedProviderId === "ollama" ? (
+                      <span className={`pill provider-status-pill ${ollama.ready ? "ok" : "subtle"}`}>
+                        {ollama.ready ? `已验证 · ${ollama.id}` : "本机推理"}
+                      </span>
+                    ) : savedAIConfig?.provider_id === selectedProviderId && savedAIConfig.verified_at ? (
                       <span
                         className="pill ok provider-status-pill"
                         title={`已验证连通：${savedAIConfig.model}`}
                       >
                         已连通 · {savedAIConfig.model}
                       </span>
-                    ) : savedAIConfig?.configured ? (
+                    ) : savedAIConfig?.provider_id === selectedProviderId && savedAIConfig.configured ? (
                       <span className="pill info provider-status-pill">已配置</span>
                     ) : (
                       <span className="pill subtle provider-status-pill">未配置</span>
@@ -6463,9 +6491,11 @@ export function App() {
                 <div className="provider-grid" role="radiogroup" aria-label="AI 模型供应商">
                   {aiProviders.map((p) => {
                     const isSelected = p.id === activeAIProvider.id;
-                    const isOllamaRunning = p.id === "ollama" && Boolean(p.local_detected);
+                    const localStatus = isSelected && p.id === "ollama" ? ollama.status : null;
+                    const isOllamaRunning = p.id === "ollama" && (localStatus?.online ?? p.local_detected);
+                    const localCount = localStatus?.models.filter(m => m.installed).length ?? p.local_models?.length ?? 0;
                     const badgeText = isOllamaRunning
-                      ? `本机已运行 (${p.local_models?.length ?? 0})`
+                      ? `本机服务已启动 · ${localCount} 个模型`
                       : p.badge;
                     return (
                       <button
@@ -6473,6 +6503,7 @@ export function App() {
                         type="button"
                         role="radio"
                         aria-checked={isSelected}
+                        disabled={ollama.busy || aiBusy || fetchingModels}
                         className={`provider-card ${isSelected ? "selected" : ""}`}
                         onClick={() => handleSelectAIProvider(p)}
                         title={`${p.name} · ${badgeText}${p.default_model ? ` · 推荐 ${p.default_model}` : ""}`}
@@ -6491,7 +6522,14 @@ export function App() {
                   })}
                 </div>
 
-                {/* Step 2 & Step 3 · 跳转官网获取 Key + 一键粘贴测试保存 + 立即使用 AI 审图 */}
+                {selectedProviderId === "ollama" ? (
+                  <OllamaPanel
+                    state={ollama}
+                    advising={aiBusy}
+                    openDownload={() => void handleOpenAIProviderConsole(activeAIProvider)}
+                    advise={scope => void handleRunBYOKAdvisor(scope)}
+                  />
+                ) : (
                 <div className="inset-panel provider-config-panel">
                   <div className="provider-key-guide">
                     <div className="provider-key-guide-hint">
@@ -6506,13 +6544,7 @@ export function App() {
                         disabled={!coreOnline}
                         title={activeAIProvider.console_url}
                       >
-                        <span>
-                          {activeAIProvider.id === "ollama" && !activeAIProvider.local_detected
-                            ? "下载安装 Ollama"
-                            : activeAIProvider.id === "ollama"
-                            ? "Ollama 官网"
-                            : `前往 ${activeAIProvider.name} 获取 Key`}
-                        </span>
+                        <span>前往 {activeAIProvider.name} 获取 Key</span>
                         <IconExternalLink />
                       </button>
                     )}
@@ -6703,6 +6735,7 @@ export function App() {
                     </div>
                   )}
                 </div>
+                )}
               </div>
             </div>
           )}
