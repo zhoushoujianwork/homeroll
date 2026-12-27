@@ -807,33 +807,7 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, sum)
 	})
 
-	s.mux.HandleFunc("GET /api/assets", func(w http.ResponseWriter, r *http.Request) {
-		limit := 200
-		if q := r.URL.Query().Get("limit"); q != "" {
-			if n, err := strconv.Atoi(q); err == nil && n > 0 {
-				limit = n
-			}
-		}
-		q := r.URL.Query()
-		exclRaw := strings.ToLower(strings.TrimSpace(q.Get("exclude_clutter")))
-		exclArchRaw := strings.ToLower(strings.TrimSpace(q.Get("exclude_archived")))
-		onlyArchRaw := strings.ToLower(strings.TrimSpace(q.Get("only_archived")))
-		assets, err := s.db.SearchAssets(ledger.AssetQuery{
-			MediaType:       q.Get("media_type"),
-			Category:        q.Get("category"),
-			Tag:             q.Get("tag"),
-			Query:           q.Get("q"),
-			ExcludeClutter:  exclRaw == "1" || exclRaw == "true",
-			ExcludeArchived: exclArchRaw == "1" || exclArchRaw == "true",
-			OnlyArchived:    onlyArchRaw == "1" || onlyArchRaw == "true",
-			Limit:           limit,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
-	})
+	s.photoRoutes()
 
 	s.mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
 		exclRaw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("exclude_clutter")))

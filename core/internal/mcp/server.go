@@ -578,7 +578,7 @@ func (r *Router) registerBuiltins() {
 		Description: "Capture a zero-permission in-process PNG screenshot of the live HomeRoll desktop window (optional tab switch and window width/height for responsive visual verification).",
 		Properties: map[string]any{
 			"include_image": map[string]any{"type": "boolean", "description": "Include base64 PNG image block in MCP response (default true)."},
-			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "timeline_bursts", "dedupe", "overview", "plan", "family", "settings", "ai", "ai_models"}},
+			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "timeline_bursts", "explore", "explore_places", "dedupe", "overview", "plan", "family", "settings", "ai", "ai_models"}},
 			"width":         map[string]any{"type": "integer", "minimum": 640, "maximum": 3840},
 			"height":        map[string]any{"type": "integer", "minimum": 420, "maximum": 2400},
 		},
