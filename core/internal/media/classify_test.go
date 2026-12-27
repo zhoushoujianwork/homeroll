@@ -31,8 +31,14 @@ func TestExtractCaptureDate(t *testing.T) {
 	fallback := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 
 	got, src, reliable := ExtractCaptureDate("IMG_20240917_183022.JPG", fallback)
-	if !reliable || src != domain.DateSourceFilename || got.Format("2006-01-02") != "2024-09-17" {
+	if !reliable || src != domain.DateSourceFilename || got.Format(time.RFC3339) != "2024-09-17T18:30:22Z" {
 		t.Fatalf("unexpected filename date result: got=%v src=%v reliable=%v", got, src, reliable)
+	}
+
+	for _, name := range []string{"VID_20240917183022.mp4", "2024-09-17 18.30.22.jpg", "2024_09_17T18-30-22.heic"} {
+		if tm, _, _ := ExtractCaptureDate(name, fallback); !tm.Equal(got) {
+			t.Errorf("filename %s: %v", name, tm)
+		}
 	}
 
 	got, src, reliable = ExtractCaptureDate("random_photo.jpg", fallback)

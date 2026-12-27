@@ -17,11 +17,11 @@ import (
 var (
 	photoExts = map[string]bool{
 		".jpg": true, ".jpeg": true, ".heic": true, ".heif": true,
-		".png": true, ".bmp": true, ".tif": true, ".tiff": true,
+		".png": true, ".avif": true, ".bmp": true, ".tif": true, ".tiff": true,
 		".gif": true, ".webp": true,
 	}
 	rawExts = map[string]bool{
-		".arw": true, ".gpr": true, ".dng": true, ".cr2": true,
+		".arw": true, ".pef": true, ".gpr": true, ".dng": true, ".cr2": true,
 		".cr3": true, ".nef": true, ".raf": true, ".rw2": true, ".orf": true,
 	}
 	videoExts = map[string]bool{
@@ -31,7 +31,7 @@ var (
 		".insv": true, ".lrv": true, ".360": true,
 	}
 
-	reDateFull = regexp.MustCompile(`(?i)(?:^|[^0-9])(19\d{2}|20\d{2})[-_]?([01]\d)[-_]?([0-3]\d)(?:[^0-9]|$)`)
+	reDateFull = regexp.MustCompile(`(?i)(?:^|[^0-9])(19\d{2}|20\d{2})[-_]?([01]\d)[-_]?([0-3]\d)(?:[T _-]?([0-2]\d)[.:_-]?([0-5]\d)[.:_-]?([0-5]\d))?(?:[^0-9]|$)`)
 	reBurstTag = regexp.MustCompile(`(?i)(burst[-_]?\d{6,14})`)
 )
 
@@ -76,12 +76,15 @@ func DetectCategory(filename string) domain.AssetCategory {
 // ExtractCaptureDate resolves capture date from filename first, falling back to file mtime.
 func ExtractCaptureDate(filename string, modTime time.Time) (time.Time, domain.DateSource, bool) {
 	nowYear := time.Now().Year()
-	if m := reDateFull.FindStringSubmatch(filename); len(m) == 4 {
+	if m := reDateFull.FindStringSubmatch(filename); len(m) == 7 {
 		y, _ := strconv.Atoi(m[1])
 		mo, _ := strconv.Atoi(m[2])
 		d, _ := strconv.Atoi(m[3])
 		if y >= 1990 && y <= nowYear+1 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
-			t := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
+			h, _ := strconv.Atoi(m[4])
+			minute, _ := strconv.Atoi(m[5])
+			second, _ := strconv.Atoi(m[6])
+			t := time.Date(y, time.Month(mo), d, h, minute, second, 0, time.UTC)
 			if t.Year() == y && int(t.Month()) == mo && t.Day() == d {
 				return t, domain.DateSourceFilename, true
 			}
