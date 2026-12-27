@@ -52,6 +52,7 @@ type Hub struct {
 	state           UIState
 	subs            map[chan Event]struct{}
 	pendingCaptures map[string]chan CaptureResult
+	jobs            map[string]*managedJob
 }
 
 func NewHub() *Hub {
@@ -63,6 +64,7 @@ func NewHub() *Hub {
 		},
 		subs:            make(map[chan Event]struct{}),
 		pendingCaptures: make(map[string]chan CaptureResult),
+		jobs:            make(map[string]*managedJob),
 	}
 }
 

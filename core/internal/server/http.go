@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -127,6 +130,192 @@ func (s *Server) routes() {
 			"removed_replicas":      remRep,
 			"removed_orphan_assets": remOrphans,
 		})
+	})
+
+	// Non-blocking background scan jobs with real-time SSE progress & cancellation
+	s.mux.HandleFunc("GET /api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": s.hub.ListJobs()})
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			JobID string `json:"job_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.JobID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "job_id is required"})
+			return
+		}
+		job, err := s.hub.CancelJob(req.JobID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, job)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/scan/local", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName string            `json:"source_name"`
+			Kind       domain.SourceKind `json:"kind"`
+			Path       string            `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+			return
+		}
+		absPath, err := filepath.Abs(req.Path)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		name := strings.TrimSpace(req.SourceName)
+		if name == "" {
+			name = filepath.Base(absPath)
+		}
+		kind := req.Kind
+		if kind == "" {
+			kind = domain.SourceLocal
+		}
+		job, ctx, already := s.hub.StartJob(string(kind), name, absPath)
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+
+		go func() {
+			stats, scanErr := connector.ScanLocalDirectoryWithProgress(ctx, s.db, name, kind, absPath, func(p connector.ScanProgress) {
+				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+					j.ScannedFiles = p.ScannedFiles
+					j.MediaIndexed = p.MediaIndexed
+					j.NewAssets = p.NewAssets
+					j.DuplicateHits = p.DuplicateHits
+					j.SkippedUnchanged = p.SkippedUnchanged
+					j.BytesHashed = p.BytesHashed
+					j.CurrentFile = p.CurrentFile
+				})
+			})
+			finalStatus := hruntime.JobCompleted
+			errMsg := ""
+			if errors.Is(scanErr, context.Canceled) {
+				finalStatus = hruntime.JobCancelled
+			} else if scanErr != nil {
+				finalStatus = hruntime.JobFailed
+				errMsg = scanErr.Error()
+			}
+			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
+				j.ScannedFiles = stats.ScannedFiles
+				j.MediaIndexed = stats.MediaIndexed
+				j.NewAssets = stats.NewAssets
+				j.DuplicateHits = stats.DuplicateHits
+				j.SkippedUnchanged = stats.SkippedUnchanged
+				j.BytesHashed = stats.TotalBytesHashed
+			})
+			if stats.MediaIndexed > 0 || finalStatus == hruntime.JobCompleted {
+				s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+					"job_id":         job.ID,
+					"source_id":      stats.SourceID,
+					"source_name":    stats.SourceName,
+					"media_indexed":  stats.MediaIndexed,
+					"new_assets":     stats.NewAssets,
+					"duplicate_hits": stats.DuplicateHits,
+				})
+			}
+		}()
+
+		writeJSON(w, http.StatusAccepted, job)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/scan/takeout", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName string `json:"source_name"`
+			Path       string `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+			return
+		}
+		absPath, err := filepath.Abs(req.Path)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		name := strings.TrimSpace(req.SourceName)
+		if name == "" {
+			name = "Google Takeout"
+		}
+		job, _, already := s.hub.StartJob(string(domain.SourceGooglePhotos), name, absPath)
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+		go func() {
+			stats, scanErr := connector.ScanGoogleTakeoutDirectory(s.db, name, absPath)
+			status := hruntime.JobCompleted
+			errMsg := ""
+			if scanErr != nil {
+				status = hruntime.JobFailed
+				errMsg = scanErr.Error()
+			}
+			s.hub.FinishJob(job.ID, status, errMsg, func(j *hruntime.ScanJob) {
+				j.ScannedFiles = stats.ScannedFiles
+				j.MediaIndexed = stats.MediaIndexed
+				j.NewAssets = stats.NewAssets
+				j.DuplicateHits = stats.DuplicateHits
+				j.BytesHashed = stats.TotalBytesHashed
+			})
+			if scanErr == nil {
+				s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+					"job_id":        job.ID,
+					"source_id":     stats.SourceID,
+					"source_name":   stats.SourceName,
+					"media_indexed": stats.MediaIndexed,
+				})
+			}
+		}()
+		writeJSON(w, http.StatusAccepted, job)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/rescan", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceID string `json:"source_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		loc := req.SourceID
+		label := "全部本地目录增量重扫"
+		if loc == "" {
+			loc = "all-local"
+		} else if src, err := s.db.GetSourceByID(loc); err == nil {
+			label = "增量重扫 · " + src.Name
+		}
+		job, _, already := s.hub.StartJob("rescan", label, loc)
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+		go func() {
+			report, scanErr := connector.RescanLocalSources(s.db, req.SourceID)
+			status := hruntime.JobCompleted
+			errMsg := ""
+			if scanErr != nil {
+				status = hruntime.JobFailed
+				errMsg = scanErr.Error()
+			}
+			s.hub.FinishJob(job.ID, status, errMsg, func(j *hruntime.ScanJob) {
+				j.MediaIndexed = report.MediaIndexed
+				j.NewAssets = report.NewAssets
+				j.DuplicateHits = report.DuplicateHits
+				j.SkippedUnchanged = report.SkippedUnchanged
+			})
+			if scanErr == nil {
+				s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+					"job_id":            job.ID,
+					"sources_rescanned": report.SourcesRescanned,
+					"new_assets":        report.NewAssets,
+					"skipped_unchanged": report.SkippedUnchanged,
+				})
+			}
+		}()
+		writeJSON(w, http.StatusAccepted, job)
 	})
 
 	s.mux.HandleFunc("GET /api/connectors", func(w http.ResponseWriter, r *http.Request) {

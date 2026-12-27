@@ -8,6 +8,7 @@ import {
   DedupeCluster,
   LedgerSummary,
   LocalCandidate,
+  ScanJob,
   SimilarCluster,
   SyncPlan,
 } from "./api";
@@ -376,6 +377,8 @@ export function App() {
   const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
   const [toast, setToast] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [jobs, setJobs] = useState<ScanJob[]>([]);
+  const lastLiveRefreshRef = useRef<number>(0);
 
   // Filters, search, zoom & overlays
   const [timelineFilter, setTimelineFilter] = useState<"all" | "family" | "clutter">("all");
@@ -450,16 +453,18 @@ export function App() {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, assetRes, dupRes, simRes] = await Promise.all([
+      const [sum, assetRes, dupRes, simRes, jobRes] = await Promise.all([
         api.summary(),
         api.assets(300),
         api.duplicates(),
         api.similar(8),
+        api.listJobs().catch(() => ({ jobs: [] })),
       ]);
       setSummary(sum);
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
+      setJobs(jobRes.jobs ?? []);
       if (announce) showToast("已刷新照片台账");
     } catch {
       setCoreOnline(false);
@@ -618,6 +623,27 @@ export function App() {
     }
   }
 
+  function upsertJobState(job: ScanJob) {
+    setJobs((prev) => {
+      const idx = prev.findIndex((j) => j.id === job.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = job;
+        return next;
+      }
+      return [job, ...prev].slice(0, 16);
+    });
+  }
+
+  async function handleCancelJob(jobId: string) {
+    try {
+      await api.cancelJob(jobId);
+      showToast("正在停止该后台扫描任务（已索引的照片会保留）");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleScanSingleCandidate(c: LocalCandidate) {
     if (c.kind === "apple-photos") {
       if (isAppleAuthorized) {
@@ -627,21 +653,15 @@ export function App() {
       }
       return;
     }
-    setBusy(true);
     try {
-      if (c.kind === "google-photos") {
-        const res = await api.scanTakeout({ source_name: c.name, path: c.path });
-        showToast(`已接入「${c.name}」：索引 ${res.media_indexed} 项`);
-      } else {
-        const res = await api.scanLocal({ source_name: c.name, kind: c.kind, path: c.path });
-        showToast(`已接入「${c.name}」：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
-      }
-      await refreshAll();
-      await runDiscoverLocal(true);
+      const job =
+        c.kind === "google-photos"
+          ? await api.startTakeoutScanJob({ source_name: c.name, path: c.path })
+          : await api.startLocalScanJob({ source_name: c.name, kind: c.kind, path: c.path });
+      upsertJobState(job);
+      showToast(`已加入后台扫描：「${c.name}」，可继续自由浏览或其他操作`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -650,50 +670,30 @@ export function App() {
       (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
     );
     if (chosen.length === 0) return;
-    setBusy(true);
-    let totalIndexed = 0;
-    let totalNew = 0;
-    let totalDup = 0;
     try {
       for (const c of chosen) {
-        if (c.kind === "google-photos") {
-          const res = await api.scanTakeout({ source_name: c.name, path: c.path });
-          totalIndexed += res.media_indexed;
-          totalNew += res.new_assets;
-          totalDup += res.duplicate_hits;
-        } else {
-          const res = await api.scanLocal({ source_name: c.name, kind: c.kind, path: c.path });
-          totalIndexed += res.media_indexed;
-          totalNew += res.new_assets;
-          totalDup += res.duplicate_hits;
-        }
+        const job =
+          c.kind === "google-photos"
+            ? await api.startTakeoutScanJob({ source_name: c.name, path: c.path })
+            : await api.startLocalScanJob({ source_name: c.name, kind: c.kind, path: c.path });
+        upsertJobState(job);
       }
-      showToast(`批量接入 ${chosen.length} 个目录完成：索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`);
-      await refreshAll();
-      await runDiscoverLocal(true);
+      setSelectedCandidates({});
+      showToast(`已将 ${chosen.length} 个目录加入后台独立扫描，无需等待`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   }
 
   async function handleRescanSources(sourceId = "", silent = false) {
-    setBusy(true);
     try {
-      const report = await api.rescanSources(sourceId);
+      const job = await api.startRescanJob(sourceId);
+      upsertJobState(job);
       if (!silent) {
-        showToast(
-          `增量扫描完成（${report.sources_rescanned} 个源）：新增 ${report.new_assets}，去重 ${report.duplicate_hits}，极速跳过未变更 ${report.skipped_unchanged}`
-        );
-      } else if (report.new_assets > 0) {
-        showToast(`后台自动扫描发现 ${report.new_assets} 张新照片`);
+        showToast(`已在后台启动「${job.source_name}」，未变更文件自动极速跳过`);
       }
-      await refreshAll();
     } catch (err) {
       if (!silent) showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -911,6 +911,42 @@ export function App() {
             }
           })();
         });
+        es.addEventListener("job_progress", (e) => {
+          try {
+            const ev = JSON.parse((e as MessageEvent).data) as { payload?: { job?: ScanJob } };
+            const job = ev.payload?.job;
+            if (!job) return;
+            upsertJobState(job);
+            const now = Date.now();
+            if (now - lastLiveRefreshRef.current > 2400) {
+              lastLiveRefreshRef.current = now;
+              void refreshAll();
+            }
+          } catch {
+            // ignore
+          }
+        });
+        es.addEventListener("job_completed", (e) => {
+          try {
+            const ev = JSON.parse((e as MessageEvent).data) as { payload?: { job?: ScanJob } };
+            const job = ev.payload?.job;
+            if (!job) return;
+            upsertJobState(job);
+            if (job.status === "completed") {
+              showToast(
+                `后台扫描完成「${job.source_name}」：索引 ${job.media_indexed} 项（新增 ${job.new_assets}，去重 ${job.duplicate_hits}）`
+              );
+            } else if (job.status === "cancelled") {
+              showToast(`已停止扫描「${job.source_name}」（已保存 ${job.media_indexed} 项索引）`);
+            } else if (job.status === "failed") {
+              showToast(`扫描失败「${job.source_name}」：${job.error || "未知错误"}`);
+            }
+            void refreshAll();
+            void runDiscoverLocal(true);
+          } catch {
+            // ignore
+          }
+        });
         for (const evName of [
           "scan_completed",
           "source_removed",
@@ -921,7 +957,6 @@ export function App() {
           "snapshot_merged",
         ]) {
           es.addEventListener(evName, () => {
-            showToast("照片台账已同步");
             void refreshAll();
           });
         }
@@ -1152,40 +1187,34 @@ export function App() {
             : [];
         if (pathsToScan.length === 0) return;
         const kind = activeSheet === "yike" ? "yike-import" : "local";
-        let totalIndexed = 0;
-        let totalNew = 0;
-        let totalDup = 0;
         for (const p of pathsToScan) {
           const fallbackName =
             activeSheet === "yike"
               ? "一刻相册导出"
               : p.split("/").filter(Boolean).pop() || "本地文件夹";
-          const res = await api.scanLocal({
+          const job = await api.startLocalScanJob({
             source_name: pathsToScan.length === 1 && scanName.trim() ? scanName.trim() : fallbackName,
             kind,
             path: p,
           });
-          totalIndexed += res.media_indexed;
-          totalNew += res.new_assets;
-          totalDup += res.duplicate_hits;
+          upsertJobState(job);
         }
         showToast(
           pathsToScan.length > 1
-            ? `已批量接入 ${pathsToScan.length} 个目录：索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`
-            : `已索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`
+            ? `已将 ${pathsToScan.length} 个目录加入后台独立扫描，无需等待`
+            : "已加入后台独立扫描，可继续浏览照片或接入其他源"
         );
         setPickedPaths([]);
         setActiveSheet(null);
-        await runDiscoverLocal(true);
       } else if (activeSheet === "takeout") {
         if (!scanPath.trim()) return;
-        const res = await api.scanTakeout({
+        const job = await api.startTakeoutScanJob({
           source_name: scanName.trim() || "Google Takeout",
           path: scanPath.trim(),
         });
-        showToast(`Takeout 导入完成：${res.media_indexed} 项`);
+        upsertJobState(job);
+        showToast("已将 Google Takeout 加入后台扫描");
         setActiveSheet(null);
-        await runDiscoverLocal(true);
       } else if (activeSheet === "s3") {
         if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
         const res = await api.scanS3({
@@ -1385,6 +1414,9 @@ export function App() {
   );
   const permAttentionCount = (needsPhotoAuth ? 1 : 0) + (!coreOnline ? 1 : 0);
 
+  const runningJobs = useMemo(() => jobs.filter((j) => j.status === "running"), [jobs]);
+  const runningLocations = useMemo(() => new Set(runningJobs.map((j) => j.location)), [runningJobs]);
+
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
   return (
@@ -1461,10 +1493,21 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="footer-status">
-            <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
-            <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
-          </div>
+          {runningJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => navigateTab("overview")}
+              title="点击查看后台扫描进度"
+            >
+              <span className="status-dot scanning" />
+              <span>后台扫描 ({runningJobs.length})</span>
+            </button>
+          ) : (
+            <div className="footer-status">
+              <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
+              <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
+            </div>
+          )}
           <button
             className="kbd-trigger"
             onClick={() => setShowShortcuts(true)}
@@ -1711,6 +1754,40 @@ export function App() {
                 </div>
               </div>
 
+              {/* 后台独立运行中的扫描任务（不阻塞界面，可随时停止） */}
+              {runningJobs.length > 0 && (
+                <div className="group-section">
+                  <div className="group-header">后台扫描任务 ({runningJobs.length}) · 不阻塞界面，可自由切换页面</div>
+                  <div className="inset-list">
+                    {runningJobs.map((job) => (
+                      <div className="list-row" key={job.id}>
+                        <div className="row-main">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">{job.source_name}</span>
+                            <span className="pill info">后台运行中</span>
+                          </div>
+                          <div className="row-sub mono">
+                            已索引 {job.media_indexed} 项（新增 {job.new_assets} · 去重 {job.duplicate_hits} · 跳过{" "}
+                            {job.skipped_unchanged}）
+                            {job.bytes_hashed > 0 ? ` · 已读取 ${formatBytes(job.bytes_hashed)}` : ""}
+                            {job.current_file ? ` · ${job.current_file}` : ""}
+                          </div>
+                        </div>
+                        <div className="row-meta">
+                          <button
+                            className="mini-btn danger"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            停止
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {filteredSources.length > 0 && (
                 <div className="group-section">
                   <div className="group-header-row">
@@ -1827,11 +1904,12 @@ export function App() {
                   <div className="inset-list">
                     {(showAllCandidates ? candidates : candidates.slice(0, 5)).map((c) => {
                       const isApple = c.kind === "apple-photos";
+                      const isRunningThis = runningLocations.has(c.path);
                       const checked = Boolean(selectedCandidates[c.path]);
                       return (
                         <div className="list-row" key={c.path}>
                           <div className="discover-left">
-                            {!isApple && !c.already_connected ? (
+                            {!isApple && !c.already_connected && !isRunningThis ? (
                               <input
                                 type="checkbox"
                                 className="discover-check"
@@ -1844,7 +1922,7 @@ export function App() {
                                 }
                               />
                             ) : (
-                              <span className="discover-dot" />
+                              <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
                             )}
                             <div className="row-main">
                               <div className="row-title">{c.name}</div>
@@ -1863,15 +1941,17 @@ export function App() {
                             <span className={`pill ${isApple && isAppleAuthorized ? "ok" : "subtle"}`}>
                               {isApple && isAppleAuthorized ? "已授权" : c.tag}
                             </span>
-                            {c.already_connected ? (
+                            {isRunningThis ? (
+                              <span className="pill info">后台扫描中…</span>
+                            ) : c.already_connected ? (
                               <span className="pill ok">已接入</span>
                             ) : (
                               <button
                                 className="mini-btn primary-lite"
                                 onClick={() => void handleScanSingleCandidate(c)}
-                                disabled={busy || !coreOnline}
+                                disabled={(isApple && busy) || !coreOnline}
                               >
-                                {isApple && !isAppleAuthorized ? "去授权" : busy ? "接入中..." : "一键接入"}
+                                {isApple && !isAppleAuthorized ? "去授权" : isApple && busy ? "接入中..." : "一键接入"}
                               </button>
                             )}
                           </div>

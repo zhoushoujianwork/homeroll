@@ -158,6 +158,25 @@ export interface RescanReport {
   errors?: string[];
 }
 
+export interface ScanJob {
+  id: string;
+  kind: string;
+  source_name: string;
+  location: string;
+  status: "running" | "completed" | "cancelled" | "failed";
+  scanned_files: number;
+  media_indexed: number;
+  new_assets: number;
+  duplicate_hits: number;
+  skipped_unchanged: number;
+  bytes_hashed: number;
+  current_file?: string;
+  error?: string;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string;
+}
+
 export interface UIState {
   active_tab: string;
   selected_asset_id?: string;
@@ -202,6 +221,27 @@ export const api = {
         body: JSON.stringify({ source_id: sourceId }),
       }
     ),
+  listJobs: () => request<{ jobs: ScanJob[] }>("/api/jobs"),
+  cancelJob: (jobId: string) =>
+    request<ScanJob>("/api/jobs/cancel", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId }),
+    }),
+  startLocalScanJob: (payload: { source_name: string; kind: string; path: string }) =>
+    request<ScanJob>("/api/jobs/scan/local", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startTakeoutScanJob: (payload: { source_name: string; path: string }) =>
+    request<ScanJob>("/api/jobs/scan/takeout", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startRescanJob: (sourceId = "") =>
+    request<ScanJob>("/api/jobs/rescan", {
+      method: "POST",
+      body: JSON.stringify({ source_id: sourceId }),
+    }),
   summary: () => request<LedgerSummary>("/api/summary"),
   assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
   duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),

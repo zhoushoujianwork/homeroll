@@ -1,16 +1,28 @@
 package connector
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
+
+type ScanProgress struct {
+	ScannedFiles     int    `json:"scanned_files"`
+	MediaIndexed     int    `json:"media_indexed"`
+	NewAssets        int    `json:"new_assets"`
+	DuplicateHits    int    `json:"duplicate_hits"`
+	SkippedUnchanged int    `json:"skipped_unchanged"`
+	BytesHashed      int64  `json:"bytes_hashed"`
+	CurrentFile      string `json:"current_file"`
+}
 
 type ScanStats struct {
 	SourceID         string `json:"source_id"`
@@ -27,6 +39,21 @@ type ScanStats struct {
 
 // ScanLocalDirectory performs a strictly read-only walk over a directory (local drive or YiKe export folder).
 func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind, rootPath string) (ScanStats, error) {
+	return ScanLocalDirectoryWithProgress(context.Background(), db, sourceName, kind, rootPath, nil)
+}
+
+// ScanLocalDirectoryWithProgress walks rootPath read-only with cancellation and throttled progress callbacks.
+func ScanLocalDirectoryWithProgress(
+	ctx context.Context,
+	db *ledger.DB,
+	sourceName string,
+	kind domain.SourceKind,
+	rootPath string,
+	onProgress func(ScanProgress),
+) (ScanStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	absRoot, err := filepath.Abs(rootPath)
 	if err != nil {
 		return ScanStats{}, err
@@ -58,7 +85,30 @@ func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind
 		Kind:       string(src.Kind),
 	}
 
+	lastReport := time.Time{}
+	reportProgress := func(currentName string, force bool) {
+		if onProgress == nil {
+			return
+		}
+		if !force && !lastReport.IsZero() && time.Since(lastReport) < 320*time.Millisecond {
+			return
+		}
+		lastReport = time.Now()
+		onProgress(ScanProgress{
+			ScannedFiles:     stats.ScannedFiles,
+			MediaIndexed:     stats.MediaIndexed,
+			NewAssets:        stats.NewAssets,
+			DuplicateHits:    stats.DuplicateHits,
+			SkippedUnchanged: stats.SkippedUnchanged,
+			BytesHashed:      stats.TotalBytesHashed,
+			CurrentFile:      currentName,
+		})
+	}
+
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if walkErr != nil {
 			return nil
 		}
@@ -87,8 +137,10 @@ func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind
 		if prevSize, prevSHA, ok := db.GetReplicaQuickCheck(src.ID, path); ok && prevSize == fInfo.Size() && prevSHA != "" {
 			stats.MediaIndexed++
 			stats.SkippedUnchanged++
+			reportProgress(name, false)
 			return nil
 		}
+		reportProgress(name, false)
 		hash, err := media.HashFileSHA256(path)
 		if err != nil {
 			return nil
@@ -135,8 +187,10 @@ func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind
 		} else {
 			stats.NewAssets++
 		}
+		reportProgress(name, false)
 		return nil
 	})
+	reportProgress("", true)
 	if err != nil {
 		return stats, err
 	}
