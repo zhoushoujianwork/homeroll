@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type MobilePairingSession, type MobileStatus } from "./api";
+import {
+  api,
+  type CleanupPlan,
+  type CleanupResult,
+  type MobilePairingSession,
+  type MobileStatus,
+} from "./api";
 import { tr } from "./i18n";
 
 export function useMobileReceiver(online: boolean) {
@@ -9,6 +15,10 @@ export function useMobileReceiver(online: boolean) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState<"listener" | "pairing" | null>(null);
+  const [releasePreview, setReleasePreview] = useState<CleanupPlan | null>(null);
+  const [releaseResult, setReleaseResult] = useState<CleanupResult | null>(null);
+  const [releaseBusy, setReleaseBusy] = useState<"preview" | "apply" | null>(null);
+  const [releaseError, setReleaseError] = useState("");
   const request = useRef(0);
   const session = useRef<MobilePairingSession | null>(null);
 
@@ -47,7 +57,12 @@ export function useMobileReceiver(online: boolean) {
   }, [completePairing, showPairing]);
 
   useEffect(() => {
-    if (online) void refresh(true);
+    if (online) {
+      void refresh(true);
+    } else {
+      setReleasePreview(null);
+      setReleaseError("");
+    }
   }, [online, refresh]);
 
   useEffect(() => {
@@ -90,9 +105,76 @@ export function useMobileReceiver(online: boolean) {
     }
   }
 
+  async function previewInboxRelease(deviceId?: string): Promise<CleanupPlan | null> {
+    if (!online || releaseBusy) return null;
+    setReleaseBusy("preview");
+    setReleaseError("");
+    setReleaseResult(null);
+    try {
+      const plan = await api.previewMobileInboxRelease(deviceId);
+      setReleasePreview(plan);
+      return plan;
+    } catch (err) {
+      setReleasePreview(null);
+      setReleaseError(
+        tr("预览释放已归档暂存失败：{0}", err instanceof Error ? err.message : String(err))
+      );
+      return null;
+    } finally {
+      setReleaseBusy(null);
+    }
+  }
+
+  async function applyInboxRelease(confirm: true, deviceId?: string): Promise<CleanupResult | null> {
+    if (!online || releaseBusy || !confirm || !releasePreview) return null;
+    setReleaseBusy("apply");
+    setReleaseError("");
+    try {
+      const result = await api.applyMobileInboxRelease(true, deviceId);
+      setReleasePreview(null);
+      setReleaseResult(result);
+      await refresh();
+      return result;
+    } catch (err) {
+      setReleaseError(
+        tr("释放已归档暂存失败：{0}", err instanceof Error ? err.message : String(err))
+      );
+      await refresh();
+      return null;
+    } finally {
+      setReleaseBusy(null);
+    }
+  }
+
+  const clearReleasePreview = useCallback(() => {
+    setReleasePreview(null);
+    setReleaseError("");
+  }, []);
+
+  const clearReleaseResult = useCallback(() => {
+    setReleaseResult(null);
+  }, []);
+
   return {
-    status, loading, action, error, pairing, pairedName,
-    refresh, setEnabled, startPairing, closePairing: () => showPairing(null), completePairing,
+    status,
+    loading,
+    action,
+    error,
+    pairing,
+    pairedName,
+    releasePreview,
+    releaseResult,
+    releaseBusy,
+    releaseError,
+    refresh,
+    setEnabled,
+    startPairing,
+    closePairing: () => showPairing(null),
+    completePairing,
+    previewInboxRelease,
+    applyInboxRelease,
+    clearReleasePreview,
+    clearReleaseResult,
   };
 }
 
@@ -100,9 +182,14 @@ export type MobileReceiver = ReturnType<typeof useMobileReceiver>;
 
 export {
   isMobileListenerStalled,
+  mobileArchiveStagePill,
+  mobileInboxSummary,
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
+  type MobileArchiveStagePill,
+  type MobileInboxSummary,
+  type MobilePipelineStatus,
   type MobileReceiverNotice,
   type MobileReceiverStatus,
   type MobileReceiverTone,

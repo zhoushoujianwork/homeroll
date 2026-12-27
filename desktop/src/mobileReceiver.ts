@@ -75,3 +75,59 @@ export function mobileReceiverNotice(
     canRetry: true,
   };
 }
+
+export type MobilePipelineStatus = Pick<
+  MobileStatus,
+  | "archive_configured"
+  | "archive_target_label"
+  | "auto_archive_enabled"
+  | "auto_archive_state"
+  | "inbox_staging_count"
+  | "inbox_staging_bytes"
+  | "inbox_releasable_count"
+  | "inbox_releasable_bytes"
+>;
+
+export interface MobileArchiveStagePill {
+  label: string;
+  tone: MobileReceiverTone;
+}
+
+export function mobileArchiveStagePill(
+  status: MobilePipelineStatus | null
+): MobileArchiveStagePill {
+  if (!status?.archive_configured) {
+    return { label: tr("未配置归档目录"), tone: "warn" };
+  }
+  if (status.auto_archive_enabled) {
+    return { label: tr("自动归档已开启"), tone: "ok" };
+  }
+  return { label: tr("手动归档"), tone: "subtle" };
+}
+
+export interface MobileInboxSummary {
+  stagingCount: number;
+  stagingBytes: number;
+  releasableCount: number;
+  releasableBytes: number;
+  pendingArchiveCount: number;
+  hasStagingOrReleasable: boolean;
+}
+
+export function mobileInboxSummary(
+  status: MobilePipelineStatus | null
+): MobileInboxSummary {
+  const stagingCount = Math.max(0, status?.inbox_staging_count ?? 0);
+  const stagingBytes = Math.max(0, status?.inbox_staging_bytes ?? 0);
+  const releasableCount = Math.max(0, status?.inbox_releasable_count ?? 0);
+  const releasableBytes = Math.max(0, status?.inbox_releasable_bytes ?? 0);
+  const pendingArchiveCount = Math.max(0, stagingCount - releasableCount);
+  return {
+    stagingCount,
+    stagingBytes,
+    releasableCount,
+    releasableBytes,
+    pendingArchiveCount,
+    hasStagingOrReleasable: stagingCount > 0 || releasableCount > 0,
+  };
+}
