@@ -505,9 +505,45 @@ export function App() {
     }
   }
 
+  const isAppleAuthorized =
+    (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
+    (permissions?.photos_status ?? appleAuthStatus) === "limited";
+
+  async function scanApplePhotosDirect() {
+    if (!isTauriRuntime()) {
+      openSourceConfig("apple");
+      return;
+    }
+    setBusy(true);
+    showToast(`正在只读索引 Mac 苹果相册（上限 ${globalSettings.applePhotosLimit} 项）...`);
+    try {
+      const records = await invoke<unknown[]>("apple_photos_authorize_and_list", {
+        limit: globalSettings.applePhotosLimit,
+      });
+      await invoke("ensure_core_running").catch(() => {});
+      const res = await api.ingestApplePhotos({
+        source_name: "Mac 苹果相册",
+        records,
+      });
+      showToast(`Mac 苹果相册接入完成：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+      await refreshAll();
+      await runDiscoverLocal(true);
+      navigateTab("timeline", true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`苹果相册索引失败：${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleScanSingleCandidate(c: LocalCandidate) {
     if (c.kind === "apple-photos") {
-      openSourceConfig("apple");
+      if (isAppleAuthorized) {
+        await scanApplePhotosDirect();
+      } else {
+        openSourceConfig("apple");
+      }
       return;
     }
     setBusy(true);
@@ -1701,7 +1737,9 @@ export function App() {
                             <div className="row-main">
                               <div className="row-title">{c.name}</div>
                               <div className="row-sub mono">
-                                {c.note
+                                {isApple && isAppleAuthorized
+                                  ? "已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库"
+                                  : c.note
                                   ? c.note
                                   : `${c.path} · 约 ${c.media_count}${c.has_more ? "+" : ""} 项 (${formatBytes(
                                       c.total_bytes
@@ -1710,7 +1748,9 @@ export function App() {
                             </div>
                           </div>
                           <div className="row-meta">
-                            <span className="pill subtle">{c.tag}</span>
+                            <span className={`pill ${isApple && isAppleAuthorized ? "ok" : "subtle"}`}>
+                              {isApple && isAppleAuthorized ? "已授权" : c.tag}
+                            </span>
                             {c.already_connected ? (
                               <span className="pill ok">已接入</span>
                             ) : (
@@ -1719,7 +1759,7 @@ export function App() {
                                 onClick={() => void handleScanSingleCandidate(c)}
                                 disabled={busy || !coreOnline}
                               >
-                                {isApple ? "去授权" : "一键接入"}
+                                {isApple && !isAppleAuthorized ? "去授权" : busy ? "接入中..." : "一键接入"}
                               </button>
                             )}
                           </div>
@@ -2187,10 +2227,11 @@ export function App() {
                       ) : (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
                         (permissions?.photos_status ?? appleAuthStatus) === "limited" ? (
                         <button
-                          className="mini-btn"
-                          onClick={() => openSourceConfig("apple")}
+                          className="mini-btn primary-lite"
+                          onClick={() => void scanApplePhotosDirect()}
+                          disabled={busy || !coreOnline}
                         >
-                          去扫描图库
+                          {busy ? "索引中..." : "一键索引图库"}
                         </button>
                       ) : (
                         <button
