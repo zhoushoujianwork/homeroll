@@ -62,9 +62,15 @@ The first launch uses Simplified Chinese and follows the system theme.
 
 在 **归档同步** 选择 **本地**、**云端** 或 **双备份**，设置截图与连拍规则后先预览，再确认写入。双备份会向本地目录和 S3 兼容存储各写一份，两个目标都已记账的照片才会标为已归档。中断后重新预览即可补齐未完成的项目。切换目标会保留旧副本，源文件保持不变。仅有云端或系统图库索引、缺少可读本地副本的照片会列为跳过。
 
+**本地自动归档** 在完整预览中确认开启一次即可。HomeRoll 运行时分批处理当前来源中已入库的本地文件，后续入库的项目也会按相同规则归档。每批最多 32 项，源文件合计约 256 MiB，更大的单个文件独立处理。两批之间等待约 10 秒，空闲时约每 5 分钟检查一次。退出后停止，重新打开时继续。归档只写入目标目录，保留原片，不会自动清理。
+
+可选择在目标盘预留 10 GB 或 50 GB。磁盘离线或可用空间不足时自动等待。更换磁盘、来源或归档规则后需要重新预览确认。停用会停止后续写入，已经归档的文件保留。试归档、云端和双备份仍需单次确认。
+
 **家庭空间** 共用归档同步中保存的云端设置。即使照片只归档到本地，也可以单独同步家庭台账。台账包含设备、照片和副本信息，不传原片。密钥仅在本次应用运行中使用。
 
 **Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside HomeRoll does not invalidate that index.
+
+**Automatic local archiving** requires one full preview and approval. While HomeRoll is running it processes existing and newly indexed items from those sources, in small verified batches. It waits for the same disk to return or for enough space above the selected 10 GB or 50 GB reserve. Relaunch to resume after quitting. Changing the sources, destination or rules requires a new approval. No cleanup is scheduled. Trials, cloud transfers and dual backups remain manual.
 
 **Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Enter credentials once per app session. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
 
