@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
+  AppInfo,
   ApplyResult,
   ArchiveConfig,
   Asset,
@@ -11,17 +13,20 @@ import {
   CleanupAdviceResponse,
   CleanupLog,
   DedupeCluster,
+  getCoreBase,
   HarnessReport,
   HarnessStatus,
   LedgerSummary,
   LocalCandidate,
   ScanJob,
+  setCoreBase,
   SimilarCluster,
   StorageVolume,
   SyncPlan,
   SyncPlanItem,
   TagListResponse,
   TagSummary,
+  UpdateState,
 } from "./api";
 import {
   BrandLogo,
@@ -40,6 +45,16 @@ import {
   IconUsers,
 } from "./icons";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
+import {
+  applyUpdatePreview,
+  formatChannelLabel,
+  formatCheckedAt,
+  formatToolbarBadge,
+  formatUpdateBytes,
+  formatVersionDetail,
+  formatVersionTag,
+  shouldConfirmBeforeQuit,
+} from "./updater";
 
 type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
@@ -474,11 +489,59 @@ function MediaThumb({
 
 export function App() {
   const [tab, setTab] = useState<Tab>("timeline");
+  const tabRef = useRef<Tab>("timeline");
   const historyRef = useRef<Tab[]>(["timeline"]);
   const historyIdxRef = useRef<number>(0);
   const [isDevBuild, setIsDevBuild] = useState<boolean>(
     () => document.title.includes("Dev") || Boolean(import.meta.env.DEV)
   );
+  const [appInfo, setAppInfo] = useState<AppInfo>(() => {
+    const dev = document.title.includes("Dev") || Boolean(import.meta.env.DEV);
+    return {
+      name: dev ? "HomeRoll Dev" : "HomeRoll",
+      version: "0.9.0",
+      build: 9,
+      channel: dev ? "dev" : "release",
+      prerelease: dev,
+      bundle_id: dev ? "com.homeroll.app.dev" : "com.homeroll.app",
+      bundle_path: "",
+      os_version: "",
+      platform: "darwin-aarch64",
+      min_macos: "13.0",
+      core_url: getCoreBase(),
+      core_reachable: false,
+    };
+  });
+  const appInfoRef = useRef<AppInfo>(appInfo);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const updateStateRef = useRef<UpdateState | null>(null);
+  const [updatePreview, setUpdatePreview] = useState<UpdateState | null>(null);
+  const [updatePopoverOpen, setUpdatePopoverOpen] = useState(false);
+  const updatePopoverOpenRef = useRef(false);
+  const [updateActionBusy, setUpdateActionBusy] = useState(false);
+  const [confirmRestartWithJobs, setConfirmRestartWithJobs] = useState(false);
+  const [feedUrlInput, setFeedUrlInput] = useState("");
+  const feedUrlHydratedRef = useRef(false);
+  const versionPopoverWrapRef = useRef<HTMLDivElement | null>(null);
+  const checkInFlightRef = useRef<Promise<void> | null>(null);
+  const launchUpdateCheckDoneRef = useRef(false);
+  const runningJobsCountRef = useRef(0);
+
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+
+  useEffect(() => {
+    appInfoRef.current = appInfo;
+  }, [appInfo]);
+
+  useEffect(() => {
+    updateStateRef.current = updateState;
+  }, [updateState]);
+
+  useEffect(() => {
+    updatePopoverOpenRef.current = updatePopoverOpen;
+  }, [updatePopoverOpen]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -731,8 +794,244 @@ export function App() {
     }
   }
 
+  function syncAppUIState(overrides?: { active_tab?: Tab; update_popover_open?: boolean }) {
+    const info = appInfoRef.current;
+    const nextTab = overrides?.active_tab ?? tabRef.current;
+    const nextPopover = overrides?.update_popover_open ?? updatePopoverOpenRef.current;
+    void api
+      .syncUIState({
+        active_tab: nextTab,
+        update_popover_open: nextPopover,
+        app_version: info.version,
+        app_build: info.build,
+        app_channel: info.channel,
+        bundle_id: info.bundle_id,
+      })
+      .catch(() => {});
+  }
+
+  function setPopoverOpen(nextOpen: boolean) {
+    updatePopoverOpenRef.current = nextOpen;
+    setUpdatePopoverOpen(nextOpen);
+    if (!nextOpen) {
+      setConfirmRestartWithJobs(false);
+    }
+    syncAppUIState({ update_popover_open: nextOpen });
+  }
+
+  function applyIncomingUpdateState(st: UpdateState) {
+    setUpdateState(st);
+    updateStateRef.current = st;
+    if (!feedUrlHydratedRef.current && typeof st.feed_url === "string") {
+      feedUrlHydratedRef.current = true;
+      setFeedUrlInput(st.feed_url);
+    }
+  }
+
+  async function handleCheckUpdates(manual = true, force = false) {
+    if (checkInFlightRef.current) {
+      return checkInFlightRef.current;
+    }
+    const run = (async () => {
+      setUpdateActionBusy(true);
+      setConfirmRestartWithJobs(false);
+      if (manual) {
+        setUpdatePreview(null);
+      }
+      try {
+        const st = await api.checkUpdates(manual, force);
+        applyIncomingUpdateState(st);
+        if (manual) {
+          if (st.phase === "available") {
+            showToast(`发现新版本 ${formatVersionTag(st.target_version)}，可点击下载更新`);
+          } else if (st.phase === "up_to_date") {
+            showToast(`当前已是最新版本（${formatVersionDetail(st.current_version, st.current_build)}）`);
+          } else if (st.phase === "disabled") {
+            showToast("Dev 通道默认关闭自更新，可在「软件更新设置」中填写测试 Feed URL");
+          } else if (st.phase === "error" && st.error) {
+            showToast(`检查更新失败：${st.error}`);
+          }
+        }
+      } catch (err) {
+        if (manual) {
+          showToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        setUpdateActionBusy(false);
+        checkInFlightRef.current = null;
+      }
+    })();
+    checkInFlightRef.current = run;
+    return run;
+  }
+
+  async function handleDownloadUpdate() {
+    if (updatePreview) {
+      setUpdatePreview((prev) =>
+        prev
+          ? {
+              ...prev,
+              phase: "downloading",
+              progress: prev.progress ?? 42,
+              downloaded_bytes: prev.downloaded_bytes ?? 5242880,
+              total_bytes: prev.total_bytes ?? 12478054,
+            }
+          : prev
+      );
+      return;
+    }
+    setUpdateActionBusy(true);
+    setConfirmRestartWithJobs(false);
+    try {
+      const st = await api.downloadUpdate(false);
+      applyIncomingUpdateState(st);
+      if (st.phase === "ready") {
+        showToast(`${formatVersionTag(st.target_version)} 已校验就绪，可重启并安装`);
+      } else if (st.phase === "downloading" || st.phase === "verifying") {
+        showToast(`正在后台下载 ${formatVersionTag(st.target_version)}…`);
+      } else if (st.phase === "error" && st.error) {
+        showToast(`下载更新失败：${st.error}`);
+      }
+    } catch (err) {
+      showToast(`下载更新失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdateActionBusy(false);
+    }
+  }
+
+  async function handleDeferUpdate() {
+    const targetVer = (updatePreview ?? updateState)?.target_version ?? "";
+    if (updatePreview) {
+      setUpdatePreview(null);
+      setPopoverOpen(false);
+      return;
+    }
+    setUpdateActionBusy(true);
+    try {
+      const st = await api.deferUpdate(targetVer);
+      applyIncomingUpdateState(st);
+      setPopoverOpen(false);
+      showToast("已暂缓本次更新提醒，可随时在版本徽章中再次查看");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdateActionBusy(false);
+    }
+  }
+
+  async function handleInstallNow(force = false) {
+    if (!force && shouldConfirmBeforeQuit(runningJobsCountRef.current)) {
+      setConfirmRestartWithJobs(true);
+      return;
+    }
+    setConfirmRestartWithJobs(false);
+    if (updatePreview) {
+      showToast("当前为 Dev 更新预览态，不会执行真实重启替换");
+      return;
+    }
+    const active = updateStateRef.current;
+    const artifactPath = active?.artifact_path;
+    if (!artifactPath) {
+      showToast("未找到已验证的更新包路径，请重新下载更新");
+      return;
+    }
+    if (!isTauriRuntime()) {
+      showToast("原位重启并安装仅在 macOS 桌面端应用中可用");
+      return;
+    }
+    setUpdateActionBusy(true);
+    try {
+      await invoke("stage_update_install", { artifactPath, mode: "restart" });
+      showToast("签名校验通过，正在重启并安装更新…");
+    } catch (err) {
+      showToast(`安装失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdateActionBusy(false);
+    }
+  }
+
+  async function handleToggleInstallOnQuit(enabled: boolean) {
+    setConfirmRestartWithJobs(false);
+    if (updatePreview) {
+      setUpdatePreview((prev) => (prev ? { ...prev, install_on_quit: enabled } : prev));
+      return;
+    }
+    const active = updateStateRef.current;
+    setUpdateActionBusy(true);
+    try {
+      if (enabled) {
+        if (isTauriRuntime()) {
+          const artifactPath = active?.artifact_path;
+          if (!artifactPath) {
+            showToast("未找到已验证的更新包路径，请重新下载更新");
+            return;
+          }
+          await invoke("stage_update_install", { artifactPath, mode: "on_quit" });
+        }
+        const st = await api.setInstallOnQuit(true);
+        applyIncomingUpdateState(st);
+        showToast("已预约退出 HomeRoll 时自动安装更新");
+      } else {
+        if (isTauriRuntime()) {
+          await invoke("cancel_install_on_quit").catch(() => {});
+        }
+        const st = await api.setInstallOnQuit(false);
+        applyIncomingUpdateState(st);
+        showToast("已取消退出时安装预约");
+      }
+    } catch (err) {
+      showToast(`设置退出时安装失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdateActionBusy(false);
+    }
+  }
+
+  async function handleRetryUpdate() {
+    if (updatePreview) {
+      setUpdatePreview(null);
+      return;
+    }
+    setUpdateActionBusy(true);
+    try {
+      const resetState = await api.resetUpdateError();
+      applyIncomingUpdateState(resetState);
+    } catch {
+      // continue to re-check
+    } finally {
+      setUpdateActionBusy(false);
+    }
+    await handleCheckUpdates(true, true);
+  }
+
+  async function handleUpdatePrefs(patch: {
+    auto_check?: boolean;
+    auto_download?: boolean;
+    feed_url?: string;
+  }) {
+    setUpdateActionBusy(true);
+    try {
+      const st = await api.configureUpdater(patch);
+      applyIncomingUpdateState(st);
+      if (typeof st.feed_url === "string") {
+        setFeedUrlInput(st.feed_url);
+      }
+      if (patch.feed_url !== undefined) {
+        showToast(patch.feed_url ? "已保存自定义更新源 Feed URL" : "已恢复默认更新源设置");
+      } else if (patch.auto_check !== undefined) {
+        showToast(patch.auto_check ? "已开启自动检查更新" : "已关闭自动检查更新");
+      } else if (patch.auto_download !== undefined) {
+        showToast(patch.auto_download ? "已开启自动下载更新" : "已关闭自动下载更新");
+      }
+    } catch (err) {
+      showToast(`保存更新设置失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdateActionBusy(false);
+    }
+  }
+
   function navigateTab(next: Tab, recordHistory = true) {
     setTab(next);
+    tabRef.current = next;
     if (recordHistory) {
       const curr = historyRef.current[historyIdxRef.current];
       if (curr !== next) {
@@ -741,7 +1040,7 @@ export function App() {
       }
     }
     if (coreOnline) {
-      void api.syncUIState({ active_tab: next }).catch(() => {});
+      syncAppUIState({ active_tab: next });
     }
   }
 
@@ -1339,18 +1638,115 @@ export function App() {
 
     const connect = async () => {
       try {
+        let resolvedInfo = appInfoRef.current;
+        if (isTauriRuntime()) {
+          try {
+            const realInfo = await invoke<AppInfo>("app_info");
+            if (!active) return;
+            if (realInfo.core_url) {
+              setCoreBase(realInfo.core_url);
+            }
+            resolvedInfo = realInfo;
+            appInfoRef.current = realInfo;
+            setAppInfo(realInfo);
+            setIsDevBuild(realInfo.channel === "dev" || Boolean(realInfo.prerelease));
+          } catch {
+            // fallback to initial appInfo
+          }
+        }
         await api.health();
         if (!active) return;
         await refreshAll();
+
+        try {
+          const configured = await api.configureUpdater({
+            current_version: resolvedInfo.version,
+            current_build: resolvedInfo.build,
+            channel: resolvedInfo.channel,
+            platform: resolvedInfo.platform,
+            os_version: resolvedInfo.os_version,
+            bundle_id: resolvedInfo.bundle_id,
+          });
+          if (active) {
+            applyIncomingUpdateState(configured);
+            if (
+              !launchUpdateCheckDoneRef.current &&
+              configured.auto_check &&
+              (configured.channel !== "dev" || Boolean(configured.feed_url)) &&
+              configured.phase !== "downloading" &&
+              configured.phase !== "verifying" &&
+              configured.phase !== "ready"
+            ) {
+              launchUpdateCheckDoneRef.current = true;
+              void handleCheckUpdates(false, false);
+            }
+          }
+        } catch {
+          const fallbackSt = await api.getUpdateState().catch(() => null);
+          if (active && fallbackSt) {
+            applyIncomingUpdateState(fallbackSt);
+          }
+        }
+
+        syncAppUIState({
+          active_tab: tabRef.current,
+          update_popover_open: updatePopoverOpenRef.current,
+        });
+
         es = new EventSource(api.eventsURL());
+        es.addEventListener("update_state", (e) => {
+          try {
+            const ev = JSON.parse((e as MessageEvent).data) as {
+              payload?: UpdateState & { state?: UpdateState };
+            };
+            const st = ev.payload?.state ?? (ev.payload?.phase ? (ev.payload as UpdateState) : null);
+            if (st) {
+              applyIncomingUpdateState(st);
+            }
+          } catch {
+            // ignore
+          }
+        });
         es.addEventListener("app_action", (e) => {
           try {
             const ev = JSON.parse((e as MessageEvent).data) as {
               actor: string;
-              payload?: { action?: string; active_tab?: Tab };
+              payload?: {
+                action?: string;
+                active_tab?: Tab;
+                preview?: Record<string, unknown> | null;
+                open_popover?: boolean;
+                [key: string]: unknown;
+              };
             };
+            const action = ev.payload?.action;
             const nextTab = ev.payload?.active_tab;
-            if (
+            if (action === "navigate_family") {
+              navigateTab("family", true);
+            } else if (action === "check_updates") {
+              setPopoverOpen(true);
+              void handleCheckUpdates(true, false);
+            } else if (action === "open_update_popover") {
+              setPopoverOpen(true);
+            } else if (action === "close_update_popover") {
+              setPopoverOpen(false);
+            } else if (action === "set_update_preview") {
+              if (appInfoRef.current.channel === "dev" || !isTauriRuntime()) {
+                const rawPreview =
+                  ev.payload && "preview" in ev.payload
+                    ? ((ev.payload.preview ?? null) as Record<string, unknown> | null)
+                    : (ev.payload as Record<string, unknown>);
+                const nextPreview = applyUpdatePreview(
+                  updateStateRef.current,
+                  appInfoRef.current,
+                  rawPreview
+                );
+                setUpdatePreview(nextPreview);
+                if (typeof ev.payload?.open_popover === "boolean") {
+                  setPopoverOpen(ev.payload.open_popover);
+                }
+              }
+            } else if (
               nextTab === "overview" ||
               nextTab === "timeline" ||
               nextTab === "dedupe" ||
@@ -1361,8 +1757,14 @@ export function App() {
             ) {
               navigateTab(nextTab, true);
             }
-            showToast(`AI 协同 · ${ev.payload?.action ?? "已更新视图"}`);
-            void refreshAll();
+            if (
+              action !== "set_update_preview" &&
+              action !== "open_update_popover" &&
+              action !== "close_update_popover"
+            ) {
+              showToast(`AI 协同 · ${action ?? "已更新视图"}`);
+              void refreshAll();
+            }
           } catch {
             // ignore
           }
@@ -1549,6 +1951,55 @@ export function App() {
       es?.close();
     };
   }, []);
+
+  // Native macOS App Menu ("检查更新…") listener -> routes through the exact same controller
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    void listen("homeroll://check-for-updates", () => {
+      setPopoverOpen(true);
+      void handleCheckUpdates(true, false);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // Periodic 4-hour quiet update check when auto_check is enabled
+  useEffect(() => {
+    if (!coreOnline || !updateState?.auto_check) return;
+    if (updateState.channel === "dev" && !updateState.feed_url) return;
+    const timer = window.setInterval(() => {
+      const cur = updateStateRef.current;
+      if (
+        cur &&
+        cur.phase !== "downloading" &&
+        cur.phase !== "verifying" &&
+        cur.phase !== "ready"
+      ) {
+        void handleCheckUpdates(false, false);
+      }
+    }, 4 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [coreOnline, updateState?.auto_check, updateState?.channel, updateState?.feed_url]);
+
+  // Close update popover on outside click
+  useEffect(() => {
+    if (!updatePopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        versionPopoverWrapRef.current &&
+        e.target instanceof Node &&
+        !versionPopoverWrapRef.current.contains(e.target)
+      ) {
+        setPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [updatePopoverOpen]);
 
   // Launch permission check + first-run onboarding trigger + auto re-check on window focus
   useEffect(() => {
@@ -1974,7 +2425,9 @@ export function App() {
           setShowShortcuts((v) => !v);
           break;
         case "escape":
-          if (pendingCleanup) {
+          if (updatePopoverOpen) {
+            setPopoverOpen(false);
+          } else if (pendingCleanup) {
             setPendingCleanup(null);
           } else if (activeBurstId) {
             setActiveBurstId(null);
@@ -1993,7 +2446,9 @@ export function App() {
           }
           break;
         case "close_or_dismiss":
-          if (pendingCleanup) {
+          if (updatePopoverOpen) {
+            setPopoverOpen(false);
+          } else if (pendingCleanup) {
             setPendingCleanup(null);
           } else if (activeBurstId) {
             setActiveBurstId(null);
@@ -2033,7 +2488,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, activeTag, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, coreOnline]);
+  }, [activeSheet, activeTag, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
@@ -2429,6 +2884,35 @@ export function App() {
   const permAttentionCount = (needsPhotoAuth ? 1 : 0) + (!coreOnline ? 1 : 0);
 
   const runningJobs = useMemo(() => jobs.filter((j) => j.status === "running"), [jobs]);
+  useEffect(() => {
+    runningJobsCountRef.current = runningJobs.length;
+  }, [runningJobs.length]);
+
+  const effectiveUpdate = updatePreview ?? updateState;
+  const effectiveInstalledVersion = effectiveUpdate?.current_version || appInfo.version;
+  const effectiveInstalledBuild = effectiveUpdate?.current_build || appInfo.build;
+  const effectiveInstalledChannel = effectiveUpdate?.channel || appInfo.channel;
+  const badgeView = useMemo(
+    () => formatToolbarBadge(appInfo, effectiveUpdate),
+    [appInfo, effectiveUpdate]
+  );
+  const updatePhase = effectiveUpdate?.phase ?? "idle";
+  const updateBusyNow =
+    updateActionBusy ||
+    updatePhase === "checking" ||
+    updatePhase === "downloading" ||
+    updatePhase === "verifying";
+  const activeReleaseNotes = useMemo(() => {
+    if (
+      updatePhase === "available" ||
+      updatePhase === "downloading" ||
+      updatePhase === "verifying" ||
+      updatePhase === "ready"
+    ) {
+      return effectiveUpdate?.release_notes ?? [];
+    }
+    return effectiveUpdate?.current_release_notes ?? [];
+  }, [effectiveUpdate, updatePhase]);
   const runningAlignJobs = useMemo(
     () => runningJobs.filter((j) => j.kind === "archive_align"),
     [runningJobs]
@@ -2708,6 +3192,313 @@ export function App() {
                 </button>
               )}
             </div>
+
+            <div className="version-badge-anchor" ref={versionPopoverWrapRef}>
+              <button
+                type="button"
+                className={`version-badge tone-${badgeView.tone}${updatePopoverOpen ? " open" : ""}`}
+                aria-label={badgeView.ariaLabel}
+                aria-expanded={updatePopoverOpen}
+                aria-haspopup="dialog"
+                title={badgeView.title}
+                onClick={() => setPopoverOpen(!updatePopoverOpen)}
+              >
+                {badgeView.showDot && <span className={`version-dot tone-${badgeView.tone}`} aria-hidden="true" />}
+                <span className="version-badge-text">{badgeView.label}</span>
+              </button>
+
+              {updatePopoverOpen && (
+                <div
+                  className="update-popover"
+                  role="dialog"
+                  aria-label="版本信息与软件更新"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="update-pop-head">
+                    <div className="update-pop-brand">
+                      <BrandLogo size={26} />
+                      <div className="update-pop-identity">
+                        <div className="update-pop-title-row">
+                          <span className="update-pop-appname">HomeRoll</span>
+                          <span
+                            className={`pill ${
+                              formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease) === "Dev"
+                                ? "info"
+                                : "subtle"
+                            }`}
+                          >
+                            {formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease)}
+                          </span>
+                        </div>
+                        <div className="update-pop-version">
+                          {formatVersionDetail(
+                            effectiveInstalledVersion,
+                            effectiveInstalledBuild,
+                            effectiveInstalledChannel
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="sheet-close"
+                      aria-label="关闭版本与更新面板"
+                      onClick={() => setPopoverOpen(false)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="update-pop-body">
+                    {(updatePhase === "idle" || updatePhase === "up_to_date") && (
+                      <div className="update-status-card ok">
+                        <div className="update-status-title">已是最新版本</div>
+                        <div className="update-status-sub">
+                          上次检查：{formatCheckedAt(effectiveUpdate?.last_checked_at)}
+                        </div>
+                      </div>
+                    )}
+
+                    {updatePhase === "disabled" && (
+                      <div className="update-status-card subtle">
+                        <div className="update-status-title">Dev 通道默认关闭自更新</div>
+                        <div className="update-status-sub">
+                          开发版本不自动接入生产更新源；如需调试升级流程，可在「软件更新设置」中配置本地测试 Feed URL。
+                        </div>
+                      </div>
+                    )}
+
+                    {updatePhase === "checking" && (
+                      <div className="update-status-card info">
+                        <div className="update-status-row">
+                          <span className="update-spinner" aria-hidden="true" />
+                          <span className="update-status-title">正在检查更新…</span>
+                        </div>
+                        <div className="update-status-sub">正在核对当前通道的签名发布清单。</div>
+                      </div>
+                    )}
+
+                    {updatePhase === "available" && (
+                      <div className="update-status-card info">
+                        <div className="update-status-row">
+                          <span className="update-status-title">
+                            发现新版本{" "}
+                            {formatVersionDetail(
+                              effectiveUpdate?.target_version,
+                              effectiveUpdate?.target_build
+                            )}
+                          </span>
+                          <span className="pill info">可更新</span>
+                        </div>
+                        <div className="update-status-sub">
+                          确认后将下载更新包并自动执行 Ed25519 签名与 SHA-256 校验。
+                        </div>
+                        <div className="update-pop-actions">
+                          <button
+                            type="button"
+                            className="apple-btn primary compact-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleDownloadUpdate()}
+                          >
+                            下载更新
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleDeferUpdate()}
+                          >
+                            稍后
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(updatePhase === "downloading" || updatePhase === "verifying") && (() => {
+                      const pct = Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)));
+                      return (
+                        <div className="update-status-card info">
+                          <div className="update-status-row">
+                            <span className="update-status-title">
+                              {updatePhase === "verifying" ? "正在校验签名…" : "正在下载更新…"}
+                            </span>
+                            <span className="update-progress-num">
+                              {updatePhase === "verifying" ? "100%" : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="update-status-sub">
+                            目标版本：
+                            {formatVersionDetail(
+                              effectiveUpdate?.target_version,
+                              effectiveUpdate?.target_build
+                            )}
+                            {effectiveUpdate?.total_bytes
+                              ? ` · ${formatUpdateBytes(effectiveUpdate.downloaded_bytes)} / ${formatUpdateBytes(
+                                  effectiveUpdate.total_bytes
+                                )}`
+                              : ""}
+                          </div>
+                          <div className="update-progress-track">
+                            <div
+                              className={`update-progress-fill${
+                                updatePhase === "verifying" ? " verifying" : ""
+                              }`}
+                              style={{ width: `${updatePhase === "verifying" ? 100 : pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {updatePhase === "ready" && (
+                      <div className="update-status-card ok">
+                        <div className="update-status-row">
+                          <span className="update-status-title">
+                            {formatVersionDetail(
+                              effectiveUpdate?.target_version,
+                              effectiveUpdate?.target_build
+                            )}{" "}
+                            已就绪
+                          </span>
+                          <span className="pill ok">已验证</span>
+                        </div>
+                        <div className="update-status-sub">
+                          Ed25519 签名与 SHA-256 已通过，安装过程支持失败自动回滚。
+                        </div>
+
+                        {confirmRestartWithJobs && (
+                          <div className="update-quit-warn">
+                            <div className="update-quit-warn-text">
+                              当前仍有 {runningJobs.length} 项后台任务运行中（扫描/对齐/标签识别），立即重启将中断当前任务。
+                            </div>
+                            <div className="update-pop-actions">
+                              <button
+                                type="button"
+                                className="apple-btn primary compact-btn"
+                                disabled={updateActionBusy}
+                                onClick={() => void handleInstallNow(true)}
+                              >
+                                仍然重启安装
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                onClick={() => setConfirmRestartWithJobs(false)}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="update-pop-actions">
+                          <button
+                            type="button"
+                            className="apple-btn primary compact-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleInstallNow(false)}
+                          >
+                            立即重启并安装
+                          </button>
+                          {effectiveUpdate?.install_on_quit ? (
+                            <>
+                              <span className="pill ok">已预约退出时安装</span>
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                disabled={updateActionBusy}
+                                onClick={() => void handleToggleInstallOnQuit(false)}
+                              >
+                                取消预约
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="mini-btn"
+                              disabled={updateActionBusy}
+                              onClick={() => void handleToggleInstallOnQuit(true)}
+                            >
+                              退出时安装
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleDeferUpdate()}
+                          >
+                            稍后
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {updatePhase === "error" && (
+                      <div className="update-status-card warn">
+                        <div className="update-status-row">
+                          <span className="update-status-title">更新失败</span>
+                          <span className="pill warn">未改动当前安装</span>
+                        </div>
+                        <div className="update-status-sub">
+                          {effectiveUpdate?.error || "检查或下载更新时出现错误，当前运行版本完好无损。"}
+                        </div>
+                        <div className="update-pop-actions">
+                          <button
+                            type="button"
+                            className="apple-btn primary compact-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleRetryUpdate()}
+                          >
+                            重试
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeReleaseNotes.length > 0 && (
+                      <div className="update-notes-box">
+                        <div className="update-notes-heading">
+                          {updatePhase === "available" ||
+                          updatePhase === "downloading" ||
+                          updatePhase === "verifying" ||
+                          updatePhase === "ready"
+                            ? `${formatVersionTag(effectiveUpdate?.target_version)} 更新内容`
+                            : `${formatVersionTag(effectiveInstalledVersion)} 版本说明`}
+                        </div>
+                        <ul className="update-notes-list">
+                          {activeReleaseNotes.map((line, idx) => (
+                            <li key={idx}>{line}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="update-pop-foot">
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={updateBusyNow || !coreOnline}
+                      onClick={() => void handleCheckUpdates(true, true)}
+                    >
+                      {updatePhase === "checking" ? "检查中…" : "检查更新…"}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        navigateTab("settings", true);
+                      }}
+                    >
+                      软件更新设置…
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               className="icon-btn"
               title="刷新 (⌘R)"
@@ -4827,9 +5618,271 @@ export function App() {
             </div>
           )}
 
-          {/* 设置与权限：全局配置 + 随时补检查授权 */}
+          {/* 设置与权限：软件更新 + 全局配置 + 随时补检查授权 */}
           {tab === "settings" && (
             <div className="page-stack">
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">软件更新</span>
+                  <div className="header-actions">
+                    <button
+                      type="button"
+                      className="mini-btn primary-lite"
+                      disabled={updateBusyNow || !coreOnline}
+                      onClick={() => void handleCheckUpdates(true, true)}
+                    >
+                      {updatePhase === "checking" ? "检查中…" : "检查更新…"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="inset-list">
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">
+                        HomeRoll{" "}
+                        {formatVersionDetail(
+                          effectiveInstalledVersion,
+                          effectiveInstalledBuild,
+                          effectiveInstalledChannel
+                        )}
+                      </div>
+                      <div className="row-sub mono">
+                        通道：{formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease)} ·{" "}
+                        {appInfo.bundle_id}
+                        {appInfo.platform ? ` · ${appInfo.platform}` : ""}
+                        {effectiveUpdate?.last_checked_at
+                          ? ` · 上次检查：${formatCheckedAt(effectiveUpdate.last_checked_at)}`
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      {updatePhase === "available" && (
+                        <>
+                          <span className="pill info">
+                            新版本 {formatVersionTag(effectiveUpdate?.target_version)}
+                          </span>
+                          <button
+                            type="button"
+                            className="mini-btn primary-lite"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleDownloadUpdate()}
+                          >
+                            下载更新
+                          </button>
+                        </>
+                      )}
+                      {(updatePhase === "downloading" || updatePhase === "verifying") && (
+                        <span className="pill info">
+                          {updatePhase === "verifying"
+                            ? "校验签名中…"
+                            : `下载中 ${Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)))}%`}
+                        </span>
+                      )}
+                      {updatePhase === "ready" && (
+                        <>
+                          <button
+                            type="button"
+                            className="mini-btn primary-lite"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleInstallNow(false)}
+                          >
+                            立即重启并安装
+                          </button>
+                          {effectiveUpdate?.install_on_quit ? (
+                            <button
+                              type="button"
+                              className="mini-btn active-toggle"
+                              disabled={updateActionBusy}
+                              onClick={() => void handleToggleInstallOnQuit(false)}
+                            >
+                              取消退出时安装
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="mini-btn"
+                              disabled={updateActionBusy}
+                              onClick={() => void handleToggleInstallOnQuit(true)}
+                            >
+                              退出时安装
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {updatePhase === "error" && (
+                        <>
+                          <span className="pill warn">更新失败</span>
+                          <button
+                            type="button"
+                            className="mini-btn primary-lite"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleRetryUpdate()}
+                          >
+                            重试
+                          </button>
+                        </>
+                      )}
+                      {(updatePhase === "idle" || updatePhase === "up_to_date") && (
+                        <span className="pill ok">已是最新</span>
+                      )}
+                      {updatePhase === "disabled" && (
+                        <span className="pill subtle">Dev 默认关闭</span>
+                      )}
+                      {updatePhase === "checking" && (
+                        <span className="pill info">检查中…</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {(updatePhase === "downloading" || updatePhase === "verifying") && (() => {
+                    const pct = Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)));
+                    return (
+                      <div className="list-row settings-update-detail-row">
+                        <div className="row-main">
+                          <div className="update-status-row">
+                            <span className="row-title">
+                              {updatePhase === "verifying"
+                                ? "正在执行 Ed25519 签名与 SHA-256 校验…"
+                                : `正在下载 ${formatVersionTag(effectiveUpdate?.target_version)}`}
+                            </span>
+                            <span className="update-progress-num">
+                              {updatePhase === "verifying" ? "100%" : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="update-progress-track" style={{ marginTop: 6 }}>
+                            <div
+                              className={`update-progress-fill${
+                                updatePhase === "verifying" ? " verifying" : ""
+                              }`}
+                              style={{ width: `${updatePhase === "verifying" ? 100 : pct}%` }}
+                            />
+                          </div>
+                          {effectiveUpdate?.total_bytes ? (
+                            <div className="row-sub">
+                              {formatUpdateBytes(effectiveUpdate.downloaded_bytes)} /{" "}
+                              {formatUpdateBytes(effectiveUpdate.total_bytes)}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {updatePhase === "error" && (
+                    <div className="list-row settings-update-detail-row">
+                      <div className="row-main">
+                        <div className="row-title" style={{ color: "var(--orange)" }}>
+                          {effectiveUpdate?.error || "软件更新失败，当前运行版本未受影响"}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {confirmRestartWithJobs && updatePhase === "ready" && (
+                    <div className="list-row settings-update-detail-row">
+                      <div className="row-main">
+                        <div className="row-title" style={{ color: "var(--orange)" }}>
+                          当前有 {runningJobs.length} 项后台任务正在运行，立即重启将中断这些任务。
+                        </div>
+                      </div>
+                      <div className="row-meta">
+                        <button
+                          type="button"
+                          className="mini-btn primary-lite"
+                          disabled={updateActionBusy}
+                          onClick={() => void handleInstallNow(true)}
+                        >
+                          仍然重启安装
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => setConfirmRestartWithJobs(false)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">自动检查更新</div>
+                      <div className="row-sub">
+                        启动时静默检查并在后台每 4 小时核对一次新版本，不打扰浏览。
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        type="button"
+                        className={`mini-btn ${
+                          (effectiveUpdate?.auto_check ?? true) ? "active-toggle" : ""
+                        }`}
+                        disabled={updateActionBusy || !coreOnline}
+                        onClick={() =>
+                          void handleUpdatePrefs({
+                            auto_check: !(effectiveUpdate?.auto_check ?? true),
+                          })
+                        }
+                      >
+                        {(effectiveUpdate?.auto_check ?? true) ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">自动下载更新</div>
+                      <div className="row-sub">
+                        发现新版本后自动在后台下载并校验签名，安装仍由你决定重启或退出时执行。
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        type="button"
+                        className={`mini-btn ${
+                          effectiveUpdate?.auto_download ? "active-toggle" : ""
+                        }`}
+                        disabled={updateActionBusy || !coreOnline}
+                        onClick={() =>
+                          void handleUpdatePrefs({
+                            auto_download: !Boolean(effectiveUpdate?.auto_download),
+                          })
+                        }
+                      >
+                        {effectiveUpdate?.auto_download ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">更新源 Feed URL（可选 / Dev 联调用）</div>
+                      <div className="row-sub">
+                        留空使用当前通道默认发布源；在 Dev 通道填写受控测试 URL 可端到端验证升级。
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <input
+                        className="apple-input compact-input update-feed-input"
+                        value={feedUrlInput}
+                        onChange={(e) => setFeedUrlInput(e.target.value)}
+                        placeholder="https://…/latest.json"
+                      />
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        disabled={updateActionBusy || !coreOnline}
+                        onClick={() => void handleUpdatePrefs({ feed_url: feedUrlInput.trim() })}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="group-section">
                 <div className="group-header-row">
                   <span className="group-header">系统权限体检与补检查授权</span>

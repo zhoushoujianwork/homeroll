@@ -399,6 +399,64 @@ export interface LaunchTerminalResult {
   command: string;
 }
 
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "error"
+  | "disabled";
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  build: number;
+  channel: "dev" | "release" | string;
+  prerelease: boolean;
+  bundle_id: string;
+  bundle_path: string;
+  os_version: string;
+  platform: string;
+  min_macos: string;
+  core_url: string;
+  core_reachable: boolean;
+}
+
+export interface UpdateState {
+  phase: UpdatePhase;
+  current_version: string;
+  current_build: number;
+  channel: "dev" | "release" | string;
+  platform?: string;
+  os_version?: string;
+  bundle_id?: string;
+  feed_url?: string;
+  auto_check: boolean;
+  auto_download: boolean;
+  last_checked_at?: string;
+  target_version?: string;
+  target_build?: number;
+  release_notes?: string[];
+  current_release_notes?: string[];
+  release_url?: string;
+  published_at?: string;
+  download_url?: string;
+  artifact_path?: string;
+  artifact_sha256?: string;
+  signature_verified?: boolean;
+  downloaded_bytes?: number;
+  total_bytes?: number;
+  progress?: number;
+  install_on_quit?: boolean;
+  deferred_version?: string;
+  error?: string;
+  error_code?: string;
+  updated_at?: string;
+}
+
 export interface UIState {
   active_tab: string;
   selected_asset_id?: string;
@@ -408,14 +466,33 @@ export interface UIState {
   window_title: string;
   connected_ui: number;
   updated_at: string;
+  app_version?: string;
+  app_build?: number;
+  app_channel?: string;
+  bundle_id?: string;
+  update_popover_open?: boolean;
+  updater?: UpdateState;
 }
 
 export const CORE_BASE =
   (import.meta.env.VITE_HOMEROLL_CORE_URL as string | undefined) ??
   "http://127.0.0.1:47891";
 
+let runtimeCoreBase = CORE_BASE;
+
+export function setCoreBase(url: string) {
+  const cleaned = url.trim().replace(/\/+$/, "");
+  if (cleaned) {
+    runtimeCoreBase = cleaned;
+  }
+}
+
+export function getCoreBase(): string {
+  return runtimeCoreBase;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${CORE_BASE}${path}`, {
+  const res = await fetch(`${runtimeCoreBase}${path}`, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
@@ -629,7 +706,56 @@ export const api = {
     request<ScanJob>("/api/jobs/apply-plan", { method: "POST", body: JSON.stringify(payload) }),
   applyPlan: (payload: { plan_id: string; confirm: boolean }) =>
     request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
-  syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
+  getUpdateState: () => request<UpdateState>("/api/updater/state"),
+  configureUpdater: (payload: {
+    current_version?: string;
+    current_build?: number;
+    channel?: string;
+    platform?: string;
+    os_version?: string;
+    bundle_id?: string;
+    feed_url?: string;
+    auto_check?: boolean;
+    auto_download?: boolean;
+  }) =>
+    request<UpdateState>("/api/updater/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  checkUpdates: (manual = false, force = false) =>
+    request<UpdateState>("/api/updater/check", {
+      method: "POST",
+      body: JSON.stringify({ manual, force }),
+    }),
+  downloadUpdate: (wait = false) =>
+    request<UpdateState>("/api/updater/download", {
+      method: "POST",
+      body: JSON.stringify({ wait }),
+    }),
+  deferUpdate: (version = "") =>
+    request<UpdateState>("/api/updater/defer", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    }),
+  setInstallOnQuit: (enabled: boolean) =>
+    request<UpdateState>("/api/updater/install-on-quit", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  resetUpdateError: () =>
+    request<UpdateState>("/api/updater/reset-error", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  syncUIState: (payload: {
+    active_tab: string;
+    selected_asset_id?: string;
+    update_popover_open?: boolean;
+    app_version?: string;
+    app_build?: number;
+    app_channel?: string;
+    bundle_id?: string;
+  }) =>
     request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
   submitCaptureResult: (payload: {
     request_id: string;
@@ -667,6 +793,6 @@ export const api = {
       cross_device_duplicates: number;
     }>("/api/sync/cloud", { method: "POST", body: JSON.stringify(payload) }),
   mediaFileURL: (replicaId?: string) =>
-    replicaId ? `${CORE_BASE}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
-  eventsURL: () => `${CORE_BASE}/api/events`,
+    replicaId ? `${runtimeCoreBase}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
+  eventsURL: () => `${runtimeCoreBase}/api/events`,
 };
