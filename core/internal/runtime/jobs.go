@@ -39,6 +39,7 @@ type ScanJob struct {
 	SkippedNonLocal  int        `json:"skipped_non_local,omitempty"`
 	BytesWritten     int64      `json:"bytes_written,omitempty"`
 	BytesSaved       int64      `json:"bytes_saved,omitempty"`
+	TaggedCount      int        `json:"tagged_count,omitempty"`
 	CurrentFile      string     `json:"current_file,omitempty"`
 	Error            string     `json:"error,omitempty"`
 	StartedAt        time.Time  `json:"started_at"`

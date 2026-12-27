@@ -611,14 +611,206 @@ func (s *Server) routes() {
 				limit = n
 			}
 		}
-		mt := r.URL.Query().Get("media_type")
-		cat := r.URL.Query().Get("category")
-		assets, err := s.db.ListAssetsFiltered(mt, cat, limit)
+		q := r.URL.Query()
+		exclRaw := strings.ToLower(strings.TrimSpace(q.Get("exclude_clutter")))
+		assets, err := s.db.SearchAssets(ledger.AssetQuery{
+			MediaType:      q.Get("media_type"),
+			Category:       q.Get("category"),
+			Tag:            q.Get("tag"),
+			Query:          q.Get("q"),
+			ExcludeClutter: exclRaw == "1" || exclRaw == "true",
+			Limit:          limit,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
+	})
+
+	s.mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
+		exclRaw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("exclude_clutter")))
+		excludeClutter := exclRaw == "1" || exclRaw == "true"
+		tags, totalTagged, untaggedLocal, err := s.db.ListTagSummaries(excludeClutter)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"total_tagged_assets":   totalTagged,
+			"untagged_local_assets": untaggedLocal,
+			"vision_available":      connector.CheckVisionTaggerAvailable(""),
+			"tags":                  tags,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/assets/tags", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AssetID string   `json:"asset_id"`
+			Add     []string `json:"add"`
+			Remove  []string `json:"remove"`
+			Source  string   `json:"source"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.AssetID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "asset_id is required"})
+			return
+		}
+		source := strings.TrimSpace(req.Source)
+		if source == "" {
+			source = "user"
+		}
+		tags, err := s.db.SetAssetTags(req.AssetID, req.Add, req.Remove, source, 1.0)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("asset_tagged", "ui", map[string]any{
+			"asset_id": req.AssetID,
+			"tags":     tags,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"asset_id": req.AssetID,
+			"tags":     tags,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/tag-index", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Mode      string `json:"mode"`
+			Limit     int    `json:"limit"`
+			Reprocess bool   `json:"reprocess"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mode := strings.ToLower(strings.TrimSpace(req.Mode))
+		if mode == "" {
+			mode = "smart"
+		}
+		limit := req.Limit
+		if limit <= 0 {
+			limit = 300
+		}
+
+		job, ctx, already := s.hub.StartJob("tag_index", "智能内容标签索引", "all-assets")
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+
+		go func() {
+			scanned, ruleTagged, jobErr := s.db.IndexRuleTags()
+			totalItems := 0
+			processed := 0
+			taggedCount := ruleTagged
+
+			s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+				j.ScannedFiles = scanned
+				j.TaggedCount = taggedCount
+			})
+
+			if jobErr == nil && ctx.Err() == nil && mode != "rules" {
+				helperBin := connector.ResolveVisionTaggerHelper("")
+				if connector.CheckVisionTaggerAvailable(helperBin) {
+					items, listErr := s.db.ListLocalPhotosForVision(limit, req.Reprocess)
+					if listErr != nil {
+						jobErr = listErr
+					} else if len(items) > 0 {
+						totalItems = len(items)
+						s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+							j.TotalItems = totalItems
+							j.ProcessedItems = 0
+							j.TaggedCount = taggedCount
+						})
+
+						const chunkSize = 16
+						for start := 0; start < len(items); start += chunkSize {
+							if ctx.Err() != nil {
+								jobErr = ctx.Err()
+								break
+							}
+							end := start + chunkSize
+							if end > len(items) {
+								end = len(items)
+							}
+							chunk := items[start:end]
+
+							results, batchErr := connector.RunVisionTaggerBatch(ctx, helperBin, chunk)
+							if batchErr != nil {
+								jobErr = batchErr
+								break
+							}
+
+							chunkTagged := 0
+							writeErr := s.db.WithBatchTx(func() error {
+								for _, res := range results {
+									if res.AssetID == "" || res.Error != "" {
+										continue
+									}
+									wrote := false
+									if len(res.Tags) > 0 {
+										if err := s.db.AddVisionTags(res.AssetID, res.Tags, 0.85); err != nil {
+											return err
+										}
+										wrote = true
+									}
+									if strings.TrimSpace(res.OCRSnippet) != "" {
+										if err := s.db.SetAssetOCRSnippet(res.AssetID, res.OCRSnippet); err != nil {
+											return err
+										}
+										wrote = true
+									}
+									if wrote {
+										chunkTagged++
+									}
+								}
+								return nil
+							})
+							if writeErr != nil {
+								jobErr = writeErr
+								break
+							}
+
+							processed += len(chunk)
+							taggedCount += chunkTagged
+							lastFile := filepath.Base(chunk[len(chunk)-1].Path)
+							s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+								j.TotalItems = totalItems
+								j.ProcessedItems = processed
+								j.TaggedCount = taggedCount
+								j.CurrentFile = lastFile
+							})
+						}
+					}
+				}
+			}
+
+			finalStatus := hruntime.JobCompleted
+			errMsg := ""
+			if errors.Is(jobErr, context.Canceled) || ctx.Err() != nil {
+				finalStatus = hruntime.JobCancelled
+			} else if jobErr != nil {
+				finalStatus = hruntime.JobFailed
+				errMsg = jobErr.Error()
+			}
+			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
+				j.ScannedFiles = scanned
+				j.TotalItems = totalItems
+				j.ProcessedItems = processed
+				j.TaggedCount = taggedCount
+			})
+			if finalStatus == hruntime.JobCompleted {
+				s.hub.RecordLedgerMutation("tags_indexed", "core", map[string]any{
+					"job_id":          job.ID,
+					"mode":            mode,
+					"scanned_files":   scanned,
+					"total_items":     totalItems,
+					"processed_items": processed,
+					"tagged_count":    taggedCount,
+				})
+			}
+		}()
+
+		writeJSON(w, http.StatusAccepted, job)
 	})
 
 	s.mux.HandleFunc("POST /api/assets/category", func(w http.ResponseWriter, r *http.Request) {

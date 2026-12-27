@@ -63,8 +63,8 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 27 {
-		t.Fatalf("expected 27 built-in MCP tools, got %d", len(tools))
+	if len(tools) != 30 {
+		t.Fatalf("expected 30 built-in MCP tools, got %d", len(tools))
 	}
 
 	// 3b. Verify new storage volume & archive config MCP tools
@@ -137,6 +137,93 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	})
 	if scanRes["error"] != nil {
 		t.Fatalf("scan tool error: %v", scanRes["error"])
+	}
+
+	// 4b. Test new Smart Tags & Search MCP tools (homeroll_set_asset_tags, homeroll_list_tags, homeroll_search_assets)
+	assets, err := db.ListAssets(10)
+	if err != nil || len(assets) == 0 {
+		t.Fatalf("expected scanned asset in db, err=%v len=%d", err, len(assets))
+	}
+	targetAssetID := assets[0].ID
+
+	setTagsRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      31,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_set_asset_tags",
+			"arguments": map[string]any{
+				"asset_id": targetAssetID,
+				"add":      []string{"证件", "护照备份"},
+				"source":   "user",
+			},
+		},
+	})
+	if setTagsRes["error"] != nil {
+		t.Fatalf("homeroll_set_asset_tags error: %v", setTagsRes["error"])
+	}
+	if err := db.SetAssetOCRSnippet(targetAssetID, "PASSPORT NO E88990011"); err != nil {
+		t.Fatal(err)
+	}
+
+	listTagsRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      32,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_list_tags",
+			"arguments": map[string]any{},
+		},
+	})
+	if listTagsRes["error"] != nil {
+		t.Fatalf("homeroll_list_tags error: %v", listTagsRes["error"])
+	}
+	listTagsContent := listTagsRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var listTagsPayload struct {
+		TotalTaggedAssets int `json:"total_tagged_assets"`
+		Tags              []struct {
+			Tag   string `json:"tag"`
+			Group string `json:"group"`
+			Count int    `json:"count"`
+		} `json:"tags"`
+	}
+	if err := json.Unmarshal([]byte(listTagsContent), &listTagsPayload); err != nil {
+		t.Fatalf("unmarshal homeroll_list_tags output: %v", err)
+	}
+	if listTagsPayload.TotalTaggedAssets != 1 || len(listTagsPayload.Tags) != 2 {
+		t.Fatalf("unexpected homeroll_list_tags payload: %+v", listTagsPayload)
+	}
+
+	searchRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      33,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_search_assets",
+			"arguments": map[string]any{
+				"query": "e88990011",
+				"tag":   "证件",
+				"limit": 10,
+			},
+		},
+	})
+	if searchRes["error"] != nil {
+		t.Fatalf("homeroll_search_assets error: %v", searchRes["error"])
+	}
+	searchContent := searchRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var searchPayload struct {
+		Count  int `json:"count"`
+		Assets []struct {
+			ID         string   `json:"id"`
+			Tags       []string `json:"tags"`
+			OCRSnippet string   `json:"ocr_snippet"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal([]byte(searchContent), &searchPayload); err != nil {
+		t.Fatalf("unmarshal homeroll_search_assets output: %v", err)
+	}
+	if searchPayload.Count != 1 || searchPayload.Assets[0].ID != targetAssetID || len(searchPayload.Assets[0].Tags) != 2 {
+		t.Fatalf("unexpected homeroll_search_assets payload: %+v", searchPayload)
 	}
 
 	// 5. Trigger DeskLoop allowlisted App Action
