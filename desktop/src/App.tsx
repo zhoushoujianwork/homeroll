@@ -59,6 +59,7 @@ import { PhotoReviewPanel, usePhotoReview } from "./PhotoReviewPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
 import { photoDate } from "./explore";
+import { burstWithPick, currentJob, removeFromBursts } from "./libraryRefresh";
 import {
   loadSingleKeyShortcutsEnabled,
   resolveShortcut,
@@ -1087,6 +1088,8 @@ export function App() {
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const providerSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
+  const refreshIdRef = useRef(0);
+  const finishedCleanupRef = useRef("");
 
   // Filters, search, tags, zoom & overlays
   const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "tags" | "clutter">("all");
@@ -1318,20 +1321,36 @@ export function App() {
     }
   }
 
+  // Publish the timeline independently of duplicate analysis, storage probes and AI setup.
+  async function refreshTimeline(requestId: number, excludeArchived: boolean) {
+    const [sum, normal, screenshots, other, bursts] = await Promise.all([
+      api.summary(),
+      api.assets({ limit: 300, exclude_clutter: true, exclude_archived: excludeArchived }),
+      api.assets({ limit: 200, category: "screenshot", exclude_archived: excludeArchived })
+        .catch(() => ({ assets: [] })),
+      api.assets({ limit: 100, category: "non_photo", exclude_archived: excludeArchived })
+        .catch(() => ({ assets: [] })),
+      api.bursts(8, 14).catch(() => null),
+    ]);
+    if (requestId !== refreshIdRef.current) return;
+    setSummary(sum);
+    setAssets(mergeAssetsById(normal.assets ?? [], screenshots.assets ?? [], other.assets ?? []));
+    if (bursts) setBurstStacks(bursts.stacks ?? []);
+    setQueryRefreshTick(n => n + 1);
+  }
+
   async function refreshAll(announce = false, hideArchivedOverride?: boolean) {
+    const requestId = ++refreshIdRef.current;
     try {
       await api.health();
+      if (requestId !== refreshIdRef.current) return;
       setCoreOnline(true);
       const excludeArchived = hideArchivedOverride ?? hideArchivedRef.current;
+      const timeline = refreshTimeline(requestId, excludeArchived);
       const [
-        sum,
-        normalAssetRes,
-        screenshotRes,
-        nonPhotoRes,
         tagRes,
         dupRes,
         simRes,
-        burstRes,
         jobRes,
         clnRes,
         volRes,
@@ -1340,18 +1359,9 @@ export function App() {
         aiProvidersRes,
         aiCfgRes,
       ] = await Promise.all([
-        api.summary(),
-        api.assets({ limit: 300, exclude_clutter: true, exclude_archived: excludeArchived }),
-        api
-          .assets({ limit: 200, category: "screenshot", exclude_archived: excludeArchived })
-          .catch(() => ({ assets: [] })),
-        api
-          .assets({ limit: 100, category: "non_photo", exclude_archived: excludeArchived })
-          .catch(() => ({ assets: [] })),
         api.tags(false).catch(() => null),
         api.duplicates(),
         api.similar(8),
-        api.bursts(8, 14).catch(() => ({ count: 0, stacks: [] })),
         api.listJobs().catch(() => ({ jobs: [] })),
         api.cleanupLogs().catch(() => ({ logs: [] })),
         api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
@@ -1359,23 +1369,16 @@ export function App() {
         api.harnesses(false).catch(() => null),
         api.aiProviders().catch(() => null),
         api.getAIConfig().catch(() => null),
+        timeline,
       ]);
+      if (requestId !== refreshIdRef.current) return;
       const vols = volRes.volumes ?? [];
-      setSummary(sum);
-      setAssets(
-        mergeAssetsById(
-          normalAssetRes.assets ?? [],
-          screenshotRes.assets ?? [],
-          nonPhotoRes.assets ?? []
-        )
-      );
       if (tagRes) {
         setTagData(tagRes);
       }
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
-      setBurstStacks(burstRes.stacks ?? []);
-      setJobs(jobRes.jobs ?? []);
+      setJobs(prev => (jobRes.jobs ?? []).map(job => currentJob(prev.find(j => j.id === job.id), job)));
       setCleanupLogs(clnRes.logs ?? []);
       setStorageVolumes(vols);
       if (cfgRes) {
@@ -1394,10 +1397,9 @@ export function App() {
       if (aiCfgRes || aiProvidersRes) {
         hydrateAIConfig(aiCfgRes, nextProviders, false);
       }
-      setQueryRefreshTick((n) => n + 1);
       if (announce) showToast(tr("已刷新照片台账"));
     } catch {
-      setCoreOnline(false);
+      if (requestId === refreshIdRef.current) setCoreOnline(false);
     }
   }
 
@@ -1850,7 +1852,7 @@ export function App() {
       const idx = prev.findIndex((j) => j.id === job.id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = job;
+        next[idx] = currentJob(prev[idx], job);
         return next;
       }
       return [job, ...prev].slice(0, 16);
@@ -1866,9 +1868,9 @@ export function App() {
       const job = await api.startCleanupJob({ items, confirm: true, label });
       setPendingCleanup(null);
       upsertJobState(job);
-      showToast(
-        tr("已加入后台低占用清理队列（{0} 份），可自由切换页面浏览照片", items.length)
-      );
+      if (finishedCleanupRef.current !== job.id) {
+        showToast(tr("已加入后台低占用清理队列（{0} 份），可自由切换页面浏览照片", items.length));
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2451,6 +2453,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     let retryTimer: number | undefined;
+    let cleanupRefreshTimer: number | undefined;
     let es: EventSource | null = null;
 
     const connect = async () => {
@@ -2511,8 +2514,14 @@ export function App() {
         });
 
         es = new EventSource(api.eventsURL());
-        // Hydrate large photo ledgers without blocking SSE, updater, or MCP readiness.
+        // Don't block startup on SSE. Reconcile changes missed during a disconnect.
         void refreshAll();
+        let disconnected = false;
+        es.addEventListener("error", () => { disconnected = true; });
+        es.addEventListener("open", () => {
+          if (disconnected) void refreshAll();
+          disconnected = false;
+        });
         es.addEventListener("update_state", (e) => {
           try {
             const ev = JSON.parse((e as MessageEvent).data) as {
@@ -2678,7 +2687,7 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            if (job.kind === "photo_metadata") return;
+            if (job.kind === "photo_metadata" || job.kind === "cleanup_trash") return;
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2708,6 +2717,7 @@ export function App() {
                 showToast(tr("后台对齐失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.kind === "cleanup_trash") {
+              finishedCleanupRef.current = job.id;
               if (job.status === "completed") {
                 if ((job.trashed_count ?? 0) > 0) {
                   showToast(
@@ -2724,6 +2734,13 @@ export function App() {
                 showToast(tr("后台清理失败：{0}", job.error || tr("未知错误")));
               }
               void loadPostAlignCleanupPreview({ silent: true });
+              // cleanup_executed follows immediately for actual moves. Fall back
+              // to a snapshot if that event was dropped by the stream.
+              if (job.trashed_count) {
+                window.clearTimeout(cleanupRefreshTimer);
+                cleanupRefreshTimer = window.setTimeout(() => void refreshAll(), 250);
+              }
+              return;
             } else if (job.kind === "ai_advise") {
               if (job.status === "completed") {
                 const res = job.advice_result;
@@ -2825,10 +2842,30 @@ export function App() {
             }
           });
         });
+        es.addEventListener("cleanup_executed", (e) => {
+          window.clearTimeout(cleanupRefreshTimer);
+          try {
+            const ev = JSON.parse((e as MessageEvent).data) as { payload?: { removed_asset_ids?: string[] } };
+            const removed = new Set(ev.payload?.removed_asset_ids);
+            if (removed.size) {
+              // Invalidate even a search still in its debounce window.
+              ++searchReqIdRef.current;
+              const remaining = (list: Asset[]) => list.filter(asset => !removed.has(asset.id));
+              setAssets(remaining);
+              setQueryAssets(prev => prev && remaining(prev));
+              explorer.setAssets(remaining);
+              setBurstStacks(prev => removeFromBursts(prev, removed));
+              setSummary(prev => prev && { ...prev, assets_count: Math.max(0, prev.assets_count - removed.size) });
+              setLightboxAssetId(id => id && removed.has(id) ? null : id);
+            }
+          } catch {
+            // Reconcile from Core even when no incremental result is available.
+          }
+          void refreshAll();
+        });
         for (const evName of [
           "scan_completed",
           "source_removed",
-          "cleanup_executed",
           "cleanup_restored",
           "plan_generated",
           "plan_applied",
@@ -2854,6 +2891,7 @@ export function App() {
     return () => {
       active = false;
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      window.clearTimeout(cleanupRefreshTimer);
       es?.close();
     };
   }, []);
@@ -2991,6 +3029,7 @@ export function App() {
 
   // Debounced full-library SQLite search & tag query (searches filename, tags, and OCR text)
   useEffect(() => {
+    const reqId = ++searchReqIdRef.current;
     const trimmedQ = searchQuery.trim();
     if (!coreOnline || tab !== "timeline" || (!trimmedQ && !activeTag)) {
       prevActiveTagRef.current = activeTag;
@@ -3004,7 +3043,7 @@ export function App() {
     const delayMs = tagChanged ? 0 : 220;
 
     const timer = window.setTimeout(() => {
-      const reqId = ++searchReqIdRef.current;
+      if (reqId !== searchReqIdRef.current) return;
       setQueryLoading(true);
       void api
         .assets({
@@ -3138,7 +3177,7 @@ export function App() {
       assets.filter((a) => isClutterCategory(a.category)).map((a) => a.id)
     );
     const archivedIds = new Set(assets.filter((a) => a.archived).map((a) => a.id));
-    return burstStacks.filter((st) => {
+    return burstStacks.map(st => burstWithPick(st, keepOverrides)).filter((st) => {
       const cover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
       if (!cover) return false;
       if (isClutterCategory(cover.category) || clutterIds.has(cover.id)) return false;
@@ -3151,7 +3190,7 @@ export function App() {
       }
       return true;
     });
-  }, [burstStacks, assets, globalSettings.hideArchived]);
+  }, [burstStacks, keepOverrides, assets, globalSettings.hideArchived]);
 
   const burstByAssetId = useMemo(() => {
     const map = new Map<string, BurstStack>();
@@ -3251,7 +3290,7 @@ export function App() {
   }
 
   function queueBurstKeepBest(stack: BurstStack) {
-    const best = stack.assets.find((a) => a.id === stack.cover_asset_id) ?? stack.assets[0];
+    const best = stack.assets.find((a) => a.id === stack.cover_asset_id);
     if (!best) return;
     const keepRepId = best.canonical_replica_id;
     if (!keepRepId) return;
@@ -3288,7 +3327,7 @@ export function App() {
   async function handleBatchBurstKeepBest() {
     setBusy(true);
     try {
-      const res = await api.previewCleanup({ scope: "bursts" });
+      const res = await api.previewCleanup({ scope: "bursts", keep_overrides: keepOverrides });
       const items: CleanupActionItem[] = [];
       for (const g of res.groups ?? []) {
         for (const cand of g.redundant ?? []) {
@@ -5013,6 +5052,7 @@ export function App() {
                           <button
                             className="tile-action burst-keep-btn"
                             type="button"
+                            disabled={!burst.cover_asset_id || runningCleanupJobs.length > 0}
                             onClick={(e) => {
                               e.stopPropagation();
                               queueBurstKeepBest(burst);
@@ -5410,7 +5450,7 @@ export function App() {
                             className="apple-btn primary compact-btn"
                             type="button"
                             onClick={() => void handleBatchBurstKeepBest()}
-                            disabled={busy || !coreOnline}
+                            disabled={busy || !coreOnline || runningCleanupJobs.length > 0}
                           >
                             {tr("一键保留全部最佳")}
                           </button>
@@ -8411,10 +8451,11 @@ export function App() {
                 <div className="row-meta">
                   {hasLocalTrashable ? (
                     <>
-                      {!isRecommended && (
+                      {!isRecommended && activeBurst.cover_asset_id && (
                         <button
                           className="apple-btn secondary"
                           type="button"
+                          disabled={runningCleanupJobs.length > 0}
                           onClick={() => queueBurstKeepBest(activeBurst)}
                         >
                           {tr("一键保留推荐最佳")}
@@ -8423,6 +8464,7 @@ export function App() {
                       <button
                         className="apple-btn primary"
                         type="button"
+                        disabled={runningCleanupJobs.length > 0}
                         onClick={() => queueBurstKeepSelectedCleanup(activeBurst, cur)}
                       >
                         {tr("保留此张，其余")} {localRedundantForCur.length} {tr("张移入废纸篓")}
@@ -8656,7 +8698,7 @@ export function App() {
                 className="apple-btn primary"
                 type="button"
                 onClick={() => void handleConfirmCleanup()}
-                disabled={busy}
+                disabled={busy || runningCleanupJobs.length > 0}
               >
                 {busy ? tr("正在加入后台队列...") : tr("确认移入废纸篓")}
               </button>
