@@ -355,6 +355,8 @@ def run_feed_checks(core_bin: pathlib.Path) -> dict[str, Any]:
             env["HOMEROLL_CHANNEL"] = "dev"
             env["HOMEROLL_UPDATE_PUBLIC_KEY"] = pub_key
             env["HOMEROLL_UPDATE_FEED_URL"] = feed.feed_url
+            env["HOMEROLL_MOBILE_DISABLE_LAN"] = "1"
+            env["HOMEROLL_MOBILE_ADDR"] = "off"
 
             proc = subprocess.Popen(
                 [
@@ -973,6 +975,8 @@ def run_signed_upgrade_tests(
         core_env["HOMEROLL_CHANNEL"] = "dev"
         core_env["HOMEROLL_UPDATE_PUBLIC_KEY"] = pub_key
         core_env["HOMEROLL_UPDATE_FEED_URL"] = feed.feed_url
+        core_env["HOMEROLL_MOBILE_DISABLE_LAN"] = "1"
+        core_env["HOMEROLL_MOBILE_ADDR"] = "off"
 
         core_proc = subprocess.Popen(
             [
