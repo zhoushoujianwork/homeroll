@@ -628,6 +628,38 @@ export interface UIState {
   updater?: UpdateState;
 }
 
+export interface MobileDeviceInfo {
+  id: string;
+  name: string;
+  platform: string;
+  app_version: string;
+  created_at: string;
+  last_seen_at: string;
+  uploaded_count: number;
+  revoked: boolean;
+}
+
+export interface MobileStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  listen_addr: string;
+  inbox_dir: string;
+  protocol_version: number;
+  total_ingested: number;
+  devices: MobileDeviceInfo[];
+}
+
+export interface MobilePairingSession {
+  session_id: string;
+  uri: string;
+  qr_svg: string;
+  host: string;
+  port: number;
+  expires_at: number;
+  ttl_seconds: number;
+}
+
 export const CORE_BASE =
   (import.meta.env.VITE_HOMEROLL_CORE_URL as string | undefined) ??
   "http://127.0.0.1:47891";
@@ -1092,6 +1124,17 @@ export const api = {
     request<{ ok: boolean; path: string }>("/api/media/open-external", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  getMobileStatus: () => request<MobileStatus>("/api/mobile/status"),
+  startMobilePairing: () =>
+    request<MobilePairingSession>("/api/mobile/pairing/start", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  revokeMobileDevice: (deviceId: string) =>
+    request<{ ok: boolean; device_id?: string }>("/api/mobile/devices/revoke", {
+      method: "POST",
+      body: JSON.stringify({ device_id: deviceId }),
     }),
   eventsURL: () => `${runtimeCoreBase}/api/events`,
 };
