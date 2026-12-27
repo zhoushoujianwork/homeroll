@@ -2463,7 +2463,10 @@ export function App() {
         es = new EventSource(api.eventsURL());
         // The stream has no replay buffer. Reconcile missed changes on reconnect.
         let disconnected = false;
-        es.addEventListener("error", () => { disconnected = true; });
+        es.addEventListener("error", () => {
+          if (!disconnected) void mobileReceiver.refresh();
+          disconnected = true;
+        });
         es.addEventListener("open", () => {
           if (disconnected) {
             scheduleRefresh();
