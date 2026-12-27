@@ -1,8 +1,111 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="12" y="12" width="104" height="104" rx="24" fill="#1F2421"/>
-  <path d="M64 30L28 58V96H100V58L64 30Z" fill="#C96442"/>
-  <rect x="44" y="60" width="40" height="28" rx="5" fill="#F6F4EF"/>
-  <circle cx="64" cy="74" r="9" fill="#1F2421"/>
-  <circle cx="64" cy="74" r="4.5" fill="#C96442"/>
-  <circle cx="77" cy="66" r="2.5" fill="#1F2421"/>
+  <defs>
+    <clipPath id="sqClip">
+      <path d="M 64 6 C 121.7 6 122 6.3 122 64 C 122 121.7 121.7 122 64 122 C 6.3 122 6 121.7 6 64 C 6 6.3 6.3 6 64 6 Z"/>
+    </clipPath>
+
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2D2724"/>
+      <stop offset="52%" stop-color="#1E1B19"/>
+      <stop offset="100%" stop-color="#131110"/>
+    </linearGradient>
+    <radialGradient id="warmHalo" cx="52%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#E87A4F" stop-opacity="0.22"/>
+      <stop offset="58%" stop-color="#C96442" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#131110" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="32%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.32"/>
+    </linearGradient>
+
+    <linearGradient id="roofGrad" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#F6A274"/>
+      <stop offset="50%" stop-color="#DF6D43"/>
+      <stop offset="100%" stop-color="#BD4F29"/>
+    </linearGradient>
+    <linearGradient id="creamGrad" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="55%" stop-color="#F5EFE6"/>
+      <stop offset="100%" stop-color="#DFD5C7"/>
+    </linearGradient>
+    <linearGradient id="terraGrad" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#F48A5E"/>
+      <stop offset="48%" stop-color="#DA683F"/>
+      <stop offset="100%" stop-color="#B54925"/>
+    </linearGradient>
+    <radialGradient id="lensGlass" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#3F3834"/>
+      <stop offset="45%" stop-color="#1A1716"/>
+      <stop offset="100%" stop-color="#0B0A09"/>
+    </radialGradient>
+    <radialGradient id="amberCore" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#FFE29E"/>
+      <stop offset="48%" stop-color="#F29549"/>
+      <stop offset="100%" stop-color="#C25128"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Continuous Obsidian Squircle -->
+  <path d="M 64 6 C 121.7 6 122 6.3 122 64 C 122 121.7 121.7 122 64 122 C 6.3 122 6 121.7 6 64 C 6 6.3 6.3 6 64 6 Z"
+        fill="url(#bgGrad)"/>
+
+  <g clip-path="url(#sqClip)">
+    <!-- Subtle Warm Radial Glow -->
+    <rect x="6" y="6" width="116" height="116" fill="url(#warmHalo)"/>
+
+    <!-- Subtle 35mm Film Sprocket Ticks on Left & Right Inner Edges -->
+    <g fill="#F6EFE6" opacity="0.12">
+      <rect x="11.4" y="22.6" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="34.4" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="46.3" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="58.1" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="69.9" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="81.7" width="3.2" height="5.4" rx="1"/>
+      <rect x="11.4" y="93.6" width="3.2" height="5.4" rx="1"/>
+
+      <rect x="113.4" y="22.6" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="34.4" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="46.3" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="58.1" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="69.9" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="81.7" width="3.2" height="5.4" rx="1"/>
+      <rect x="113.4" y="93.6" width="3.2" height="5.4" rx="1"/>
+    </g>
+
+    <!-- Warm Terracotta Roof Chevron Crowning the HR Monogram -->
+    <path d="M 26.3 42.3 L 64 19.8 L 101.7 42.3"
+          fill="none" stroke="url(#roofGrad)" stroke-width="6.2"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 26.8 41.5 L 64 19.2 L 101.2 41.5"
+          fill="none" stroke="#FFD6BE" stroke-opacity="0.35" stroke-width="0.9"
+          stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Letter H (Warm Cream): Left Stem & Crossbar -->
+    <rect x="27.7" y="47.7" width="10.7" height="50.7" rx="5.35" fill="url(#creamGrad)"/>
+    <rect x="33.0" y="67.9" width="31.0" height="10.1" rx="5.05" fill="url(#creamGrad)"/>
+
+    <!-- Letter R (Warm Terracotta): Diagonal Leg & Bowl -->
+    <path d="M 81.2 77.8 L 97.2 94.1"
+          fill="none" stroke="url(#terraGrad)" stroke-width="10.7" stroke-linecap="round"/>
+    <path d="M 64.3 47.7 L 83.4 47.7 C 96.4 47.7 104.3 55.0 104.3 64.8 C 104.3 74.7 96.4 82.0 83.4 82.0 L 64.3 82.0 Z"
+          fill="url(#terraGrad)"/>
+
+    <!-- Shared Center Pillar on Top for Crisp H/R Join -->
+    <rect x="58.4" y="47.7" width="10.7" height="50.7" rx="5.35" fill="url(#creamGrad)"/>
+
+    <!-- Sculpted Camera Lens Aperture Nested Inside R Bowl -->
+    <circle cx="84.0" cy="65.4" r="10.6" fill="#0A0807" opacity="0.28"/>
+    <circle cx="84.0" cy="64.8" r="10.1" fill="url(#lensGlass)"/>
+    <circle cx="84.0" cy="64.8" r="9.6" fill="none" stroke="#FFD9C2" stroke-opacity="0.32" stroke-width="0.6"/>
+    <circle cx="84.0" cy="64.8" r="6.2" fill="none" stroke="#F49A6E" stroke-opacity="0.50" stroke-width="0.75"/>
+    <circle cx="84.0" cy="64.8" r="3.7" fill="url(#amberCore)"/>
+    <ellipse cx="81.6" cy="61.7" rx="1.85" ry="1.05" transform="rotate(-32 81.6 61.7)" fill="#FFFFFF" opacity="0.66"/>
+    <circle cx="86.7" cy="67.7" r="0.65" fill="#FFE8C2" opacity="0.60"/>
+
+    <!-- Subtle Inner Glass Bevel Rim -->
+    <path d="M 64 7 C 120.7 7 121 7.3 121 64 C 121 120.7 120.7 121 64 121 C 7.3 121 7 120.7 7 64 C 7 7.3 7.3 7 64 7 Z"
+          fill="none" stroke="url(#rimGrad)" stroke-width="1.2"/>
+  </g>
 </svg>
