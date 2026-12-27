@@ -264,7 +264,10 @@ All extensions below are strictly backward-compatible with v1 clients:
 2. **Device Model & Ownership Provenance**:
    - Clients report `device_name`, `device_model`, `device_model_id`, and `os_version` during pairing and via optional `X-HomeRoll-Device-Name`, `X-HomeRoll-Device-Model`, `X-HomeRoll-Device-Model-ID`, `X-HomeRoll-OS-Version` headers on `/api/v1/mobile/manifest` and `/api/v1/mobile/ingest`.
    - Ingested photos are registered under a device-linked source (`手机直传 · <device_name> (<device_model>)`) with provenance metadata stored in `sources.config_json` so every synced/archived photo retains clear device attribution.
-3. **Bearer-Authenticated Read-Only Family Photo Browsing (`:47892`)**:
-   - `GET /api/v1/mobile/photos?limit=60&offset=0&q=&media_type=` — paginated family photo list with `thumb_url`, `file_url`, metadata, and `source_name`.
+3. **Bearer-Authenticated Family Photo/Video Browsing, Similar Clusters & Reversible Triage (`:47892`)**:
+   - `GET /api/v1/mobile/photos?limit=60&offset=0&q=&media_type=photo|video&filter=all|favorite|discard` — paginated family photo/video list with `thumb_url`, `file_url`, `video_url` (for video assets), `favorite`, `discarded`, `tags`, metadata, and `source_name`.
    - `GET /api/v1/mobile/thumb/{asset_id}` — lightweight JPEG thumbnail.
    - `GET /api/v1/mobile/photo/{asset_id}` — full-resolution display preview.
+   - `GET /api/v1/mobile/video/{asset_id}` — HTTP Range-capable video stream for native mobile playback.
+   - `GET /api/v1/mobile/similar?max_distance=8&limit=40&offset=0` — visual perceptual-hash similar clusters (`cluster_id`, `reclaimable_bytes`, `members` with `hamming_distance` & `relation`).
+   - `POST /api/v1/mobile/photos/{asset_id}/triage` — body `{"action":"favorite"|"unfavorite"|"discard"|"restore"}` updates reversible ledger tags (`favorite` / `discard`) without ever mutating or deleting source files.
