@@ -16,10 +16,14 @@ import (
 )
 
 var cleanupLock sync.Mutex
+var errSequenceFrame = errors.New("序列帧受保护，不能清理或作为保留副本")
 
 // A preview must not read the entire library. Check indexed digests and
 // filesystem metadata here, then re-hash both files on confirmed execution.
 func (dirs cleanupDirs) indexedLocalFile(rep domain.Replica) (os.FileInfo, error) {
+	if media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) {
+		return nil, errSequenceFrame
+	}
 	if err := dirs.checkPath(rep.URI); err != nil {
 		return nil, err
 	}
@@ -62,8 +66,11 @@ func (plan *CleanupPlan) addCheckedCandidate(dirs cleanupDirs, grp *CleanupGroup
 	} else if _, err := dirs.checkPair(rep, keep, grp.ClusterKind == "burst"); err != nil {
 		cand.Action = "skip_unverified"
 		cand.Reason = "无法核实两份独立的本地文件，请检查文件位置或重新扫描"
-		if errors.Is(err, errPhotoLibrary) {
+		switch {
+		case errors.Is(err, errPhotoLibrary):
 			cand.Reason = errPhotoLibrary.Error()
+		case errors.Is(err, errSequenceFrame):
+			cand.Reason = errSequenceFrame.Error()
 		}
 		plan.SkippedOfflineCount++
 	} else {
