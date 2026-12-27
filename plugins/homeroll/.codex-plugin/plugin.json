@@ -1,6 +1,6 @@
 {
   "name": "homeroll",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "AI-Native family photo aggregation, deduplication, and safe archive planning plugin driven by HomeRoll MCP.",
   "author": {
     "name": "zhoushoujianwork"

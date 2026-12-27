@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleShortVersionString</key>
-  <string>0.9.0</string>
-  <key>CFBundleVersion</key>
-  <string>9</string>
-  <key>NSPhotoLibraryUsageDescription</key>
-  <string>HomeRoll 需要只读访问你的苹果相册，以便将多设备照片聚合、去重与整理，不会修改或删除你的原图。</string>
-  <key>NSPhotoLibraryAddUsageDescription</key>
-  <string>HomeRoll 仅在你明确确认归档时才写入相册，默认扫描严格只读。</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.10.0</string>
+	<key>CFBundleVersion</key>
+	<string>10</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>HomeRoll 需要只读访问你的苹果相册，以便将多设备照片聚合、去重与整理，不会修改或删除你的原图。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>HomeRoll 仅在你明确确认归档时才写入相册，默认扫描严格只读。</string>
 </dict>
 </plist>
