@@ -6,7 +6,7 @@ export const preferences: Record<string, string> = {
   "手动配置代码": "Manual Setup",
   "支持手动写入配置文件，已暴露": "Add this to your config file to access",
   "个原生 MCP 工具": "native MCP tools",
-  "Codex CLI 配置": "Codex CLI configuration",
+  "MCP TOML 配置": "MCP TOML configuration",
   "MCP JSON 配置": "MCP JSON configuration",
   "复制代码": "Copy Code",
   "模式 B · 一键配置 AI 模型供应商 (BYOK)": "Mode B · AI Provider (BYOK)",

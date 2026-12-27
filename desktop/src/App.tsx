@@ -1073,8 +1073,7 @@ export function App() {
   const [harnessReport, setHarnessReport] = useState<HarnessReport | null>(null);
   const [harnessBusyId, setHarnessBusyId] = useState<string | null>(null);
   const [showManualMcpCode, setShowManualMcpCode] = useState(false);
-  const [showUndetectedHarnesses, setShowUndetectedHarnesses] = useState(false);
-  const [mcpClientTab, setMcpClientTab] = useState<"codex" | "claude">("codex");
+  const [mcpFormat, setMcpFormat] = useState<"toml" | "json">("toml");
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const providerSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
@@ -2178,14 +2177,16 @@ export function App() {
     try {
       const rep = await api.verifyHarnesses(harnessId);
       setHarnessReport(rep);
-      if (harnessId === "all") {
+      if (rep.detected_count === 0) {
+        showToast(tr("未检测到本机 AI 工具"));
+      } else if (harnessId === "all") {
         showToast(
           tr("运行状态体检完成：{0} / {1} 个 Harness 运行正常（MCP 桥接{2}）", rep.healthy_count, rep.detected_count, rep.bridge_live ? tr("在线") : tr("未连接"))
         );
       } else {
         const target = rep.harnesses.find((h) => h.id === harnessId);
         showToast(
-          target
+          target?.detected
             ? tr("{0}：{1}", target.name, statusText(target.health_detail) || harnessHealthMeta(target.health_status).label)
             : tr("体检完成")
         );
@@ -3404,10 +3405,6 @@ export function App() {
     () => (harnessReport?.harnesses ?? []).filter((h) => h.detected),
     [harnessReport]
   );
-  const undetectedHarnesses: HarnessStatus[] = useMemo(
-    () => (harnessReport?.harnesses ?? []).filter((h) => !h.detected),
-    [harnessReport]
-  );
   const pendingInstallCount = useMemo(
     () =>
       detectedHarnesses.filter(
@@ -3452,8 +3449,8 @@ export function App() {
     return out;
   }, [activeAIProvider, fetchedModels, globalSettings.aiModel, locale]);
   const coreBinCmd = harnessReport?.core_binary || "homeroll-core";
-  const codexTomlSnippet = `[mcp_servers.homeroll]\ncommand = "${coreBinCmd}"\nargs = ["mcp"]`;
-  const claudeJsonSnippet = JSON.stringify(
+  const mcpTomlSnippet = `[mcp_servers.homeroll]\ncommand = "${coreBinCmd}"\nargs = ["mcp"]`;
+  const mcpJsonSnippet = JSON.stringify(
     { mcpServers: { homeroll: { command: coreBinCmd, args: ["mcp"] } } },
     null,
     2
@@ -6235,26 +6232,28 @@ export function App() {
                   onClick={() => {
                     mcpSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }}
-                  title={tr("定位到本机 AI Harness 插件中心")}
+                  title={tr("原生 MCP 工具")}
                 >
                   <div className="metric-num">{harnessReport?.mcp_tool_count || 34}</div>
                   <div className="metric-label">{tr("原生 MCP 工具")}</div>
                 </button>
-                <div className="metric-divider" />
-                <button
-                  type="button"
-                  className="metric-cell clickable"
-                  onClick={() => void handleVerifyHarnesses("all")}
-                  disabled={harnessBusyId !== null || !coreOnline}
-                  title={tr("点击立即实时检测本机 AI Harness 接入与运行状态")}
-                >
-                  <div className="metric-num">
-                    {harnessReport
-                      ? `${harnessReport.healthy_count ?? 0} / ${harnessReport.detected_count ?? 0}`
-                      : "—"}
-                  </div>
-                  <div className="metric-label">{tr("本机已接入 Harness")}</div>
-                </button>
+                {detectedHarnesses.length > 0 && (
+                  <>
+                    <div className="metric-divider" />
+                    <button
+                      type="button"
+                      className="metric-cell clickable"
+                      onClick={() => void handleVerifyHarnesses("all")}
+                      disabled={harnessBusyId !== null || !coreOnline}
+                      title={tr("点击立即实时检测本机 AI Harness 接入与运行状态")}
+                    >
+                      <div className="metric-num">
+                        {harnessReport?.healthy_count ?? 0} / {detectedHarnesses.length}
+                      </div>
+                      <div className="metric-label">{tr("本机已接入 Harness")}</div>
+                    </button>
+                  </>
+                )}
                 <div className="metric-divider" />
                 <button
                   type="button"
@@ -6305,7 +6304,9 @@ export function App() {
               <div className="group-section harness-section" ref={mcpSectionRef}>
                 <div className="group-header-row">
                   <div className="group-header-left">
-                    <span className="group-header">{tr("模式 A · 本机 AI Harness 插件中心")}</span>
+                    <span className="group-header">
+                      {detectedHarnesses.length > 0 ? tr("模式 A · 本机 AI Harness 插件中心") : tr("原生 MCP 工具")}
+                    </span>
                     <span className={`pill ${harnessReport?.bridge_live ? "ok" : "warn"}`}>
                       {harnessReport?.bridge_live ? tr("MCP 桥接在线") : tr("桥接未连接")}
                     </span>
@@ -6334,27 +6335,9 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="inset-list">
-                  {!harnessReport ? (
-                    <div className="list-row">
-                      <div className="row-main">
-                        <div className="row-title">{tr("正在扫描本机已安装的 AI Harness…")}</div>
-                        <div className="row-sub">
-                          {tr("自动检测 Codex CLI、Claude Code、Antigravity、OpenCode 等工具的 MCP 与插件状态")}
-                        </div>
-                      </div>
-                    </div>
-                  ) : detectedHarnesses.length === 0 ? (
-                    <div className="list-row">
-                      <div className="row-main">
-                        <div className="row-title">{tr("暂未检测到本机已安装的 AI CLI / IDE")}</div>
-                        <div className="row-sub">
-                          {tr("安装 Codex CLI、Claude Code、Antigravity 或 OpenCode 后点击「检测运行状态」，或查看下方手动配置代码")}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    detectedHarnesses.map((h) => {
+                {detectedHarnesses.length > 0 && (
+                  <div className="inset-list">
+                    {detectedHarnesses.map((h) => {
                       const meta = harnessHealthMeta(h.health_status);
                       const needsInstall = !h.plugin_installed || h.health_status === "error";
                       const rowTooltip = h.config_path
@@ -6427,62 +6410,9 @@ export function App() {
                           </div>
                         </div>
                       );
-                    })
-                  )}
-
-                  {undetectedHarnesses.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        className="harness-undetected-toggle"
-                        onClick={() => setShowUndetectedHarnesses((v) => !v)}
-                      >
-                        <span className="harness-undetected-label">
-                          {showUndetectedHarnesses
-                            ? tr("收起")
-                            : tr("展开其余 {0} 个未检测到本机安装的 Harness", undetectedHarnesses.length)}
-                        </span>
-                        <span className="harness-undetected-preview">
-                          {showUndetectedHarnesses
-                            ? "▲"
-                            : `${undetectedHarnesses.map((u) => u.name).join(" · ")} ▾`}
-                        </span>
-                      </button>
-                      {showUndetectedHarnesses &&
-                        undetectedHarnesses.map((h) => {
-                          const meta = harnessHealthMeta(h.health_status || "not_detected");
-                          return (
-                            <div className="list-row harness-row harness-undetected-row" key={h.id}>
-                              <div className="row-main">
-                                <div className="harness-title-row">
-                                  <span className="harness-name">{h.name}</span>
-                                  <span className="harness-kind-badge">
-                                    {(h.kind || "cli").toUpperCase()}
-                                  </span>
-                                  <span className={`pill ${meta.tone}`}>{meta.label}</span>
-                                </div>
-                                <div className="row-sub" title={h.config_path || statusText(h.health_detail)}>
-                                  {statusText(h.health_detail) || tr("未在本机 PATH 或默认配置目录发现该工具")}
-                                </div>
-                              </div>
-                              {h.can_install && (
-                                <div className="row-meta">
-                                  <button
-                                    className="mini-btn"
-                                    type="button"
-                                    onClick={() => void handleInstallHarness(h.id, h.name)}
-                                    disabled={harnessBusyId !== null || !coreOnline}
-                                  >
-                                    {tr("预写配置")}
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                    </>
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
 
                 {/* 模式 A 底部快捷工具条 */}
                 <div className="harness-utility-bar">
@@ -6523,26 +6453,26 @@ export function App() {
                       </span>
                       <div className="header-actions">
                         <button
-                          className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
+                          className={`mini-btn ${mcpFormat === "toml" ? "active-toggle" : ""}`}
                           type="button"
-                          onClick={() => setMcpClientTab("codex")}
+                          onClick={() => setMcpFormat("toml")}
                         >
-                          Codex TOML
+                          TOML
                         </button>
                         <button
-                          className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
+                          className={`mini-btn ${mcpFormat === "json" ? "active-toggle" : ""}`}
                           type="button"
-                          onClick={() => setMcpClientTab("claude")}
+                          onClick={() => setMcpFormat("json")}
                         >
-                          Claude / JSON
+                          JSON
                         </button>
                         <button
                           className="mini-btn primary-lite"
                           type="button"
                           onClick={() =>
                             copyTextToClipboard(
-                              mcpClientTab === "codex" ? `${codexTomlSnippet}\n` : claudeJsonSnippet,
-                              mcpClientTab === "codex" ? tr("Codex CLI 配置") : tr("MCP JSON 配置")
+                              mcpFormat === "toml" ? `${mcpTomlSnippet}\n` : mcpJsonSnippet,
+                              mcpFormat === "toml" ? tr("MCP TOML 配置") : tr("MCP JSON 配置")
                             )
                           }
                         >
@@ -6551,7 +6481,7 @@ export function App() {
                       </div>
                     </div>
                     <pre className="code-snippet">
-                      {mcpClientTab === "codex" ? codexTomlSnippet : claudeJsonSnippet}
+                      {mcpFormat === "toml" ? mcpTomlSnippet : mcpJsonSnippet}
                     </pre>
                   </div>
                 )}
