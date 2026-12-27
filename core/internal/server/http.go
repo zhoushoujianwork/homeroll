@@ -22,6 +22,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
@@ -993,7 +994,7 @@ func (s *Server) routes() {
 									if !ok || res.Error != "" {
 										continue
 									}
-									res.Tags = assessPhoto(it, res).Tags
+									res.Tags = photoreview.Assess(it, res).Tags
 									wrote := false
 									if len(res.Tags) > 0 {
 										if err := s.db.AddVisionTags(res.AssetID, res.Tags, 0.85); err != nil {

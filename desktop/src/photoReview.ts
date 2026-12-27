@@ -16,7 +16,7 @@ export interface ReviewItem {
 }
 
 export type ReviewProgress = { stage: "start"; total: number } | { stage: "item"; item: ReviewItem };
-export type ReviewDone = { stage: "done"; preview_id: string; model_calls: number; warning?: string; ranked_ids?: string[] };
+export type ReviewDone = { stage: "done"; preview_id: string; model_calls: number; warning?: string; ranked_ids?: string[]; has_more?: boolean };
 type ReviewEvent = ReviewProgress | ReviewDone | { stage: "error"; message: string };
 
 // Ordering is advisory. Only the completed preview can supply selectable

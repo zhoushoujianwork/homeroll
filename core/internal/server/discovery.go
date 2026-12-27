@@ -21,6 +21,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 )
 
 // Explicit wire types keep the model inputs, source paths, and embeddings
@@ -328,6 +329,12 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 			rank[c.AssetID] = i
 		}
 		slices.SortFunc(hits, func(a, b albums.Hit) int { return rank[a.AssetID] - rank[b.AssetID] })
+	} else {
+		hits, err = rankIndexed(ctx, store, req.Query, cat.byID, hits)
+		if err != nil {
+			discoveryError(w, 500, indexError)
+			return
+		}
 	}
 	items := []discoveryPhoto{}
 	start := min(req.Offset, len(hits))
@@ -340,6 +347,35 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 		items = append(items, photo)
 	}
 	writeJSON(w, 200, map[string]any{"total": len(hits), "items": items})
+}
+
+// Reuse evidence already collected by the private index. Searching never
+// reruns face recognition, reads OCR text, or uses legacy messaging tags.
+func rankIndexed(ctx context.Context, store *albums.Store, query string, candidates map[string]ledger.PhotoCandidate, hits []albums.Hit) ([]albums.Hit, error) {
+	var counts map[string]int
+	if photoreview.NeedsFaceCount(query) {
+		var err error
+		counts, err = store.FaceCounts(ctx, hits)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var items []photoreview.Item
+	scores := make(map[string]float64, len(hits))
+	byID := make(map[string]albums.Hit, len(hits))
+	for _, h := range hits {
+		item := photoreview.Item{AssetID: h.AssetID, FaceCount: counts[h.AssetID]}
+		if !indexFaces(candidates[h.AssetID]) {
+			item.Tags = []string{"截图"}
+		}
+		items = append(items, item)
+		scores[h.AssetID], byID[h.AssetID] = h.Score, h
+	}
+	ordered := make([]albums.Hit, 0, len(hits))
+	for _, id := range photoreview.Rank(query, items, scores) {
+		ordered = append(ordered, byID[id])
+	}
+	return ordered, nil
 }
 
 // Use the ledger category or an explicit screenshot filename. Avatar faces in

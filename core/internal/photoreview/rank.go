@@ -46,6 +46,12 @@ func queryIntent(query string) intent {
 	}
 }
 
+// Only consult private face counts for a people-related request.
+func NeedsFaceCount(query string) bool {
+	want := queryIntent(query)
+	return want == group || want == portrait
+}
+
 // This is a bounded tie-breaker in SigLIP 2 cosine units, not a calibrated
 // probability. Counting extra people never raises the bonus. Missed detections
 // must not exclude a photo or override a substantially stronger semantic hit.

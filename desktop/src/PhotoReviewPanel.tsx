@@ -9,7 +9,9 @@ const selectable = (item: ReviewItem) => item.quality !== "skipped" && item.tags
 
 // Keep the stream and selections in App when switching sidebar tabs.
 export function usePhotoReview() {
-  const [limit, setLimit] = useState(24);
+  const [range, setRange] = useState("24");
+  const [page, setPage] = useState(0);
+  const [previewRange, setPreviewRange] = useState(range);
   const [query, setQuery] = useState("");
   const [previewQuery, setPreviewQuery] = useState("");
   const [sceneModel, setSceneModel] = useState("");
@@ -23,11 +25,15 @@ export function usePhotoReview() {
   const operation = useRef<AbortController | null>(null);
   useEffect(() => () => operation.current?.abort(), []);
 
-  async function preview(useOllama: boolean) {
+  async function preview(useOllama: boolean, nextPage = 0) {
     if (operation.current || phase === "saving") return;
     const controller = new AbortController();
     operation.current = controller;
     const description = query.trim();
+    const checkChat = range === "chat";
+    const limit = checkChat ? 24 : Number(range);
+    setPage(nextPage);
+    setPreviewRange(range);
     setPreviewQuery(description);
     setPhase("running");
     setSelected([]);
@@ -36,7 +42,8 @@ export function usePhotoReview() {
     setTotal(0);
     setError("");
     try {
-      const result = await api.reviewPhotos(limit, useOllama, description, controller.signal, event => {
+      const batch = { limit, check_chat: checkChat, offset: nextPage * limit };
+      const result = await api.reviewPhotos(batch, useOllama, description, controller.signal, event => {
         if (controller.signal.aborted) return;
         if (event.stage === "start") setTotal(event.total);
         else setItems(rows => [...rows, event.item]);
@@ -64,7 +71,7 @@ export function usePhotoReview() {
     }
   }
 
-  return { limit, setLimit, query, setQuery, previewQuery, sceneModel, setSceneModel, items, total, done, selected, setSelected,
+  return { range, setRange, page, previewRange, query, setQuery, previewQuery, sceneModel, setSceneModel, items, total, done, selected, setSelected,
     phase, added, error, preview, apply, cancel: () => operation.current?.abort() };
 }
 
@@ -74,7 +81,7 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
   model: string;
   configure: () => void;
 }) {
-  const { phase, done, items, total, selected, setSelected, limit, sceneModel } = state;
+  const { phase, done, items, total, selected, setSelected, range, sceneModel } = state;
   const running = phase === "running";
   const locked = running || phase === "saving";
   const useOllama = !!model && model === sceneModel;
@@ -97,9 +104,10 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
           <span className="pill subtle">Apple Vision</span>
         </div>
         <div className="form-row">
-          <select className="apple-input" value={limit} aria-label={tr("审阅范围")} disabled={locked}
-            onChange={e => state.setLimit(Number(e.target.value))}>
+          <select className="apple-input" value={range} aria-label={tr("审阅范围")} disabled={locked}
+            onChange={e => state.setRange(e.target.value)}>
             {[6, 12, 24, 60].map(n => <option key={n} value={n}>{tr("最近 {0} 张", n)}</option>)}
+            <option value="chat">{tr("旧聊天截图标签")}</option>
           </select>
           {running ? <button type="button" className="apple-btn secondary" onClick={state.cancel}>{tr("取消")}</button>
             : <button type="submit" className="apple-btn primary"
@@ -109,6 +117,7 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
       <div className="inset-list">
         <div className="review-options">
           <div>{tr("在本机检测人脸、截图和画质，确认后才添加标签。不识别姓名，不删除照片。")}</div>
+          {range === "chat" && <div className="review-hint">{tr("每批复核 24 张由规则标注、未归为截图的照片。保留原标签。")}</div>}
           <div className="form-row">
             <input type="search" className="apple-input grow" aria-label={tr("在本批照片中试搜")}
               placeholder={tr("可选 · 描述画面试搜本批照片，例如“海边合影”")}
@@ -141,6 +150,15 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
           {done && conflicts > 0 && <div className="review-warning">
             {tr("有 {0} 张照片的旧聊天截图标签待核对，原标签会保留。", conflicts)}
           </div>}
+          {done && (done.has_more || state.page > 0) && range === state.previewRange &&
+            state.query.trim() === state.previewQuery && <div className="review-status">
+              <button type="button" className="mini-btn" disabled={locked || !online || !state.page}
+                onClick={() => state.preview(useOllama, state.page - 1)}>{tr("上一批")}</button>
+              <span>{tr("第 {0} 批", state.page + 1)}</span>
+              <button type="button" className="mini-btn" disabled={locked || !online || !done.has_more}
+                onClick={() => state.preview(useOllama, state.page + 1)}>{tr("下一批")}</button>
+              {phase === "idle" && selected.length > 0 && <span>{tr("换批会清除当前选择")}</span>}
+            </div>}
           {done?.warning && <div className="review-warning">{done.warning.split("\n").map(statusText).join(" ")}</div>}
           {ranked > 0 && <div className="review-status">
             {tr("前 {0} 张按“{1}”的相关度排序", ranked, state.previewQuery)}

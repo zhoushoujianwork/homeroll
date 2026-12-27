@@ -1,6 +1,13 @@
 export const photoReview: Record<string, string> = {
   "本地照片审阅": "On-device photo review",
   "审阅范围": "Photos to review",
+  "审阅范围无效": "Invalid review selection.",
+  "旧聊天截图标签": "Old chat tags",
+  "每批复核 24 张由规则标注、未归为截图的照片。保留原标签。": "Review 24 rule-tagged photos outside Screenshots at a time. Existing tags are kept.",
+  "上一批": "Previous batch",
+  "下一批": "Next batch",
+  "第 {0} 批": "Batch {0}",
+  "换批会清除当前选择": "Changing batches clears the selection.",
   "最近 {0} 张": "Latest {0}",
   "预览标签": "Preview Tags",
   "搜图并预览": "Search & Preview",
