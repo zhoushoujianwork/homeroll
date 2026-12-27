@@ -456,6 +456,15 @@ body,
   color: #fff;
 }
 
+.apple-btn.danger {
+  background: #ff3b30;
+  color: #fff;
+}
+
+.apple-btn.danger:hover:not(:disabled) {
+  background: #e03228;
+}
+
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -1957,6 +1966,142 @@ body,
   font-size: 12px;
 }
 
+.archive-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.archive-check-toggle:hover {
+  border-color: var(--accent);
+}
+
+.archive-check-toggle.checked {
+  background: var(--accent-soft);
+  border-color: rgba(0, 122, 255, 0.32);
+  color: var(--accent);
+}
+
+.archive-check-toggle.disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.archive-check-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.post-align-cleanup-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.post-align-cleanup-row {
+  align-items: center;
+}
+
+.cleanup-sheet {
+  width: min(520px, 92vw);
+}
+
+.cleanup-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cleanup-preview-list {
+  margin-top: 10px;
+  max-height: 170px;
+  overflow-y: auto;
+  border-radius: 9px;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface);
+}
+
+.cleanup-preview-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 0.5px solid var(--sep);
+}
+
+.cleanup-preview-row:last-child {
+  border-bottom: 0;
+}
+
+.cleanup-preview-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.cleanup-preview-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-preview-path {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+
+.cleanup-preview-keep {
+  font-size: 11px;
+  color: var(--green);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.cleanup-preview-size {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.cleanup-preview-more {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  text-align: center;
+}
+
 /* Background Align Progress Card */
 .align-job-card {
   background: var(--bg-subtle);
@@ -3003,6 +3148,17 @@ body,
 
   .update-feed-input {
     width: 164px;
+  }
+
+  .post-align-cleanup-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .plan-strategy-actions {
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }
 
