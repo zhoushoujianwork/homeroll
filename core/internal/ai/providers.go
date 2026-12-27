@@ -19,10 +19,11 @@ import (
 const defaultOllamaHost = "http://127.0.0.1:11434"
 
 type AIProviderModel struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Vision bool   `json:"vision"`
-	Note   string `json:"note,omitempty"`
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Vision    bool   `json:"vision"`
+	Note      string `json:"note,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"` // Approximate download for presets, actual size for installed models.
 }
 
 type AIProviderPreset struct {
@@ -180,7 +181,7 @@ func builtinProviderPresets() []AIProviderPreset {
 			Name:           "本地 Ollama",
 			Badge:          "100% 离线 · 零 Key",
 			Region:         "local",
-			BaseURL:        "http://127.0.0.1:11434/v1",
+			BaseURL:        defaultOllamaHost + "/v1",
 			DefaultModel:   "qwen2.5vl:7b",
 			RequiresKey:    false,
 			SupportsVision: true,
@@ -189,9 +190,12 @@ func builtinProviderPresets() []AIProviderPreset {
 			DocsURL:        "https://github.com/ollama/ollama",
 			KeyHint:        "本机运行 Ollama 后自动识别已装模型，照片完全不出本机（推荐 qwen2.5vl:7b）",
 			Models: []AIProviderModel{
-				{ID: "qwen2.5vl:7b", Label: "Qwen2.5-VL 7B", Vision: true, Note: "推荐 · 中文视觉强"},
-				{ID: "llama3.2-vision", Label: "Llama 3.2 Vision", Vision: true, Note: "通用本地视觉"},
-				{ID: "llava:latest", Label: "LLaVA", Vision: true, Note: "轻量本地视觉"},
+				{ID: "qwen2.5vl:7b", SizeBytes: 6_000_000_000, Label: "Qwen2.5-VL 7B", Vision: true, Note: "推荐 · 中文视觉强"},
+				{ID: "qwen2.5vl:3b", SizeBytes: 3_200_000_000, Label: "Qwen2.5-VL 3B", Vision: true, Note: "轻量中文视觉"},
+				{ID: "gemma3:4b", SizeBytes: 3_400_000_000, Label: "Gemma 3 4B", Vision: true},
+				{ID: "moondream:latest", SizeBytes: 1_700_000_000, Label: "Moondream", Vision: true},
+				{ID: "llama3.2-vision", SizeBytes: 7_800_000_000, Label: "Llama 3.2 Vision", Vision: true, Note: "通用本地视觉"},
+				{ID: "llava:latest", SizeBytes: 4_700_000_000, Label: "LLaVA", Vision: true, Note: "轻量本地视觉"},
 			},
 		},
 		{
@@ -237,102 +241,42 @@ func isVisionLikeModel(modelID string) bool {
 	return false
 }
 
-func probeOllamaTags(ctx context.Context, ollamaHost string, timeout time.Duration) (bool, []string, error) {
-	root := normalizeOllamaRoot(ollamaHost)
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, root+"/api/tags", nil)
-	if err != nil {
-		return false, nil, err
-	}
-	client := &http.Client{Timeout: timeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false, nil, err
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
-	if resp.StatusCode >= 300 {
-		return false, nil, fmt.Errorf("ollama /api/tags returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var parsed struct {
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return false, nil, fmt.Errorf("decode ollama /api/tags: %w", err)
-	}
-
-	seen := map[string]bool{}
-	names := make([]string, 0, len(parsed.Models))
-	for _, m := range parsed.Models {
-		name := strings.TrimSpace(m.Name)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		names = append(names, name)
-	}
-	return true, names, nil
-}
-
-// ListProviderPresets returns the 9 curated AI provider presets in fixed order,
-// enriching the local Ollama preset with live auto-detection (600ms fast probe).
+// ListProviderPresets uses the same filtered catalog as the local installer.
 func ListProviderPresets(ctx context.Context, ollamaHost string) []AIProviderPreset {
 	presets := builtinProviderPresets()
-
-	detected, localModels, err := probeOllamaTags(ctx, ollamaHost, 600*time.Millisecond)
-	if err != nil || !detected {
+	catalog := ollamaCatalog(ctx, normalizeOllamaRoot(ollamaHost), 600*time.Millisecond)
+	if !catalog.Online {
 		return presets
 	}
-
 	for i := range presets {
-		if presets[i].ID != "ollama" {
+		p := &presets[i]
+		if p.ID != "ollama" {
 			continue
 		}
-		presets[i].LocalDetected = true
-		presets[i].LocalModels = localModels
-
-		if len(localModels) == 0 {
-			break
-		}
-
-		// Pick first vision-like local model as default, else first detected local model.
-		chosenDefault := localModels[0]
-		for _, m := range localModels {
-			if isVisionLikeModel(m) {
-				chosenDefault = m
-				break
+		p.LocalDetected = true
+		if catalog.cloud[modelKey(p.DefaultModel)] {
+			p.DefaultModel = ""
+			if len(catalog.Models) > 0 {
+				p.DefaultModel = catalog.Models[0].ID
 			}
 		}
-		presets[i].DefaultModel = chosenDefault
-
-		// Prepend detected local models ahead of curated suggestions without duplicates.
-		merged := make([]AIProviderModel, 0, len(localModels)+len(presets[i].Models))
-		seen := map[string]bool{}
-		for _, m := range localModels {
-			seen[m] = true
-			merged = append(merged, AIProviderModel{
-				ID:     m,
-				Label:  m + " (本机已安装)",
-				Vision: isVisionLikeModel(m),
-				Note:   "Ollama 本机已就绪",
-			})
-		}
-		for _, curated := range presets[i].Models {
-			if seen[curated.ID] {
-				continue
+		p.Models = nil
+		chosenVision := false
+		for _, m := range catalog.Models {
+			item := m.AIProviderModel
+			if m.Installed {
+				if len(p.LocalModels) == 0 || (!chosenVision && m.Vision) {
+					p.DefaultModel = m.ID
+					chosenVision = m.Vision
+				}
+				p.LocalModels = append(p.LocalModels, m.ID)
+				item.Label += " (本机已安装)"
+				item.Note = "Ollama 本机已就绪"
 			}
-			merged = append(merged, curated)
+			p.Models = append(p.Models, item)
 		}
-		presets[i].Models = merged
 		break
 	}
-
 	return presets
 }
 
@@ -452,9 +396,15 @@ func FetchAvailableModels(ctx context.Context, cfg BYOKConfig) ([]string, error)
 	}
 
 	if isOllamaBaseURL(baseURL) {
-		_, models, err := probeOllamaTags(ctx, baseURL, 8*time.Second)
-		if err != nil {
-			return nil, fmt.Errorf("query ollama models failed: %w", err)
+		catalog := ollamaCatalog(ctx, normalizeOllamaRoot(baseURL), 8*time.Second)
+		if !catalog.Online {
+			return nil, ErrOllamaOffline
+		}
+		models := make([]string, 0)
+		for _, m := range catalog.Models {
+			if m.Installed {
+				models = append(models, m.ID)
+			}
 		}
 		sort.Strings(models)
 		if len(models) > 60 {
