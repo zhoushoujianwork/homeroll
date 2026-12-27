@@ -46,8 +46,8 @@ func TestCleanupReviewRoutesGroupsAndChecksSelection(t *testing.T) {
 	}
 	exact := create("sensitive-first.jpg", 65, "")
 	copyID := create("sensitive-copy.jpg", 65, "")
-	frame := create("sensitive-frame.jpg", 80, "0000000000000000")
-	other := create("sensitive-other.jpg", 81, "0000000000000001")
+	frame := create("sensitive-frame.jpg", 80, "5a2d49381e04bfde")
+	other := create("sensitive-other.jpg", 81, "5a2d49381e04bfdf")
 	// Exact-only review needs neither an endpoint nor a model.
 	local, err := AdviseCleanup(t.Context(), db, BYOKConfig{}, "exact", 8)
 	if err != nil || len(local.Advices) != 1 || !strings.Contains(local.Advices[0].Reason, "SHA-256") {
@@ -71,7 +71,7 @@ func TestCleanupReviewRoutesGroupsAndChecksSelection(t *testing.T) {
 		answer, _ := json.Marshal(CleanupAdviceResponse{Summary: "fabricated summary", Advices: []ClusterAdvice{
 			{ClusterID: group, RecommendedKeepReplica: exact},
 			{ClusterID: "bogus", RecommendedKeepReplica: frame},
-			{ClusterID: group, RecommendedKeepReplica: frame, Reason: "有效建议"},
+			{ClusterID: group, RecommendedKeepReplica: frame, Reason: "有效建议", SuggestTrashRedundant: true},
 			{ClusterID: group, RecommendedKeepReplica: other, Reason: "重复建议"},
 		}})
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(answer)}}}})
@@ -79,7 +79,7 @@ func TestCleanupReviewRoutesGroupsAndChecksSelection(t *testing.T) {
 	defer srv.Close()
 	cfg := BYOKConfig{BaseURL: srv.URL + "/v1", APIKey: "secret", Model: "test", SendThumbnails: true}
 	all, err := AdviseCleanup(t.Context(), db, cfg, "all", 8)
-	if err != nil || len(all.Advices) != 2 || all.Advices[0] != local.Advices[0] || all.Advices[1].RecommendedKeepReplica != frame || strings.Contains(all.Summary, "fabricated") {
+	if err != nil || len(all.Advices) != 2 || all.Advices[0] != local.Advices[0] || all.Advices[1].RecommendedKeepReplica != frame || all.Advices[1].SuggestTrashRedundant || strings.Contains(all.Summary, "fabricated") {
 		t.Fatalf("unexpected mixed response %+v err %v", all, err)
 	}
 	// Missing one image must not pass the remaining image as a full comparison.

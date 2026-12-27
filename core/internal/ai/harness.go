@@ -1461,8 +1461,8 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 | ` + "`homeroll_scan_takeout`" + ` | Read-only scan | Index an extracted Google Photos Takeout directory |
 | ` + "`homeroll_scan_apple_photos`" + ` | Read-only scan | Index Mac Apple Photos metadata safely through the native Swift PhotoKit helper |
 | ` + "`homeroll_set_asset_category`" + ` | Ledger tag update | Classify an asset as ` + "`family`" + `, ` + "`non_photo`" + `, ` + "`screenshot`" + `, or ` + "`unclassified`" + ` |
-| ` + "`homeroll_preview_cleanup`" + ` | Dry-Run cleanup | Preview exact + visually similar duplicate groups with recommended masters |
-| ` + "`homeroll_trash_duplicates`" + ` | Reversible Trash | Safely move approved redundant local copies to Trash (requires ` + "`confirm: true`" + `; undoable) |
+| ` + "`homeroll_preview_cleanup`" + ` | Dry-Run cleanup | Preview exact duplicates, explicit burst groups or archived sources. Visual similarity is review-only |
+| ` + "`homeroll_trash_duplicates`" + ` | Reversible Trash | Only move approved preview items to Trash after rechecking files. Burst items need cluster_kind=burst and cluster_id (requires ` + "`confirm: true`" + `; undoable) |
 | ` + "`homeroll_preview_plan`" + ` | Dry-Run | Build a ` + "`SyncPlan`" + ` showing canonical copies, compressed screenshots, skipped duplicates, and quarantined non-photos |
 | ` + "`homeroll_list_storage_volumes`" + ` | Read-only | Detect mounted external disks with free/total capacity and suggested aligned archive paths |
 | ` + "`homeroll_configure_archive_storage`" + ` | Storage config | Inspect or save persistent aligned archive storage target and compression/burst policies |

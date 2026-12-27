@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 
 type CleanupCandidate struct {
 	ClusterID       string `json:"cluster_id"`
-	ClusterKind     string `json:"cluster_kind"` // exact | similar | burst | post_align
+	ClusterKind     string `json:"cluster_kind"` // exact | burst | post_align
 	ReplicaID       string `json:"replica_id"`
 	KeepReplicaID   string `json:"keep_replica_id,omitempty"`
 	KeepArchivePath string `json:"keep_archive_path,omitempty"`
@@ -26,7 +27,7 @@ type CleanupCandidate struct {
 	Height          int    `json:"height,omitempty"`
 	SizeBytes       int64  `json:"size_bytes"`
 	Distance        int    `json:"hamming_distance,omitempty"`
-	Action          string `json:"action"` // move_to_trash | skip_non_local | skip_archive_unverified
+	Action          string `json:"action"` // move_to_trash | skip_non_local | skip_unverified | skip_archive_unverified
 	Reason          string `json:"reason"`
 }
 
@@ -60,6 +61,7 @@ type CleanupPlan struct {
 }
 
 type CleanupPreviewOptions struct {
+	AssetID        string            `json:"asset_id,omitempty"`
 	Scope          string            `json:"scope"`
 	MaxDistance    int               `json:"max_distance"`
 	Window         int               `json:"window"`
@@ -69,6 +71,8 @@ type CleanupPreviewOptions struct {
 }
 
 type CleanupActionItem struct {
+	ClusterKind     string `json:"cluster_kind,omitempty"`
+	ClusterID       string `json:"cluster_id,omitempty"`
 	ReplicaID       string `json:"replica_id"`
 	KeepReplicaID   string `json:"keep_replica_id,omitempty"`
 	KeepArchivePath string `json:"keep_archive_path,omitempty"`
@@ -134,12 +138,12 @@ func isPathInsideTarget(uri, normTarget string) bool {
 	return true
 }
 
-func verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
-	if !isLocalTrashableURI(rec.DestAbsPath) {
+func (dirs cleanupDirs) verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
+	if dirs.checkPath(rec.DestAbsPath) != nil {
 		return false
 	}
-	st, err := os.Stat(rec.DestAbsPath)
-	if err != nil || st.IsDir() || st.Size() <= 0 {
+	st, err := os.Lstat(rec.DestAbsPath)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
 		return false
 	}
 	if rec.WrittenBytes > 0 && st.Size() != rec.WrittenBytes {
@@ -150,10 +154,13 @@ func verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
 
 // BuildCleanupPlanWithOptions dispatches to either post-alignment cleanup preview or dedupe/burst cleanup preview.
 func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
+	if opts.AssetID != "" && opts.Scope != "exact" {
+		return CleanupPlan{}, fmt.Errorf("asset_id requires scope=exact")
+	}
 	if opts.Scope == "post_align" {
 		return BuildPostAlignCleanupPlan(db, opts.TargetLocation, opts.KeepOneSource)
 	}
-	return BuildCleanupPlanWithWindow(db, opts.Scope, opts.MaxDistance, opts.Window, opts.KeepOverrides)
+	return buildCleanupPlan(db, opts)
 }
 
 // BuildPostAlignCleanupPlan computes a strictly read-only Dry-Run cleanup preview for assets already archived
@@ -178,8 +185,9 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 		normTarget = filepath.Clean(normTarget)
 	}
 
+	dirs := cleanupDirs{}
 	archiveOnline := false
-	if isLocalTrashableURI(normTarget) {
+	if isLocalTrashableURI(normTarget) && dirs.checkDir(normTarget) == nil {
 		if st, statErr := os.Stat(normTarget); statErr == nil && st.IsDir() {
 			archiveOnline = true
 		}
@@ -239,44 +247,20 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 			continue
 		}
 
-		archiveFileOK := verifyArchivedFileOnDisk(rec)
+		archiveFileOK := dirs.verifyArchivedFileOnDisk(rec)
 
 		if keepOne {
-			var keepRep domain.Replica
-			hasKeep := false
+			keepRep := sourceReplicas[0]
 			canonID := canonicalByAsset[assetID]
-			if canonID != "" {
-				for _, r := range sourceReplicas {
-					if r.ID == canonID {
-						if !isLocalTrashableURI(r.URI) {
-							keepRep = r
-							hasKeep = true
-						} else if _, statErr := os.Stat(r.URI); statErr == nil {
-							keepRep = r
-							hasKeep = true
-						}
-						break
-					}
+			for _, r := range sourceReplicas {
+				if _, err := dirs.indexedLocalFile(r); err != nil {
+					continue
+				}
+				keepRep = r
+				if r.ID == canonID {
+					break
 				}
 			}
-			if !hasKeep {
-				for _, r := range sourceReplicas {
-					if !isLocalTrashableURI(r.URI) {
-						keepRep = r
-						hasKeep = true
-						break
-					}
-					if _, statErr := os.Stat(r.URI); statErr == nil {
-						keepRep = r
-						hasKeep = true
-						break
-					}
-				}
-			}
-			if !hasKeep {
-				keepRep = sourceReplicas[0]
-			}
-
 			plan.KeptSourceCount++
 
 			grp := CleanupGroup{
@@ -308,18 +292,7 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 					Height:          r.Height,
 					SizeBytes:       r.SizeBytes,
 				}
-				if isLocalTrashableURI(r.URI) {
-					cand.Action = "move_to_trash"
-					cand.Reason = "已归档并自动保留 1 份主原件源，其余本地冗余副本可安全移入废纸篓"
-					grp.ReclaimableBytes += r.SizeBytes
-					plan.TrashableCount++
-					plan.ReclaimableBytes += r.SizeBytes
-				} else {
-					cand.Action = "skip_non_local"
-					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
-					plan.SkippedRemoteCount++
-				}
-				grp.Redundant = append(grp.Redundant, cand)
+				plan.addCheckedCandidate(dirs, &grp, cand, r, keepRep)
 			}
 			if len(grp.Redundant) > 0 {
 				plan.Groups = append(plan.Groups, grp)
@@ -354,6 +327,13 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 					cand.Action = "skip_non_local"
 					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
 					plan.SkippedRemoteCount++
+				} else if _, err := dirs.indexedLocalFile(r); err != nil {
+					cand.Action = "skip_unverified"
+					cand.Reason = "无法核实本地源文件"
+					if err == errPhotoLibrary {
+						cand.Reason = err.Error()
+					}
+					plan.SkippedOfflineCount++
 				} else if !archiveFileOK {
 					cand.Action = "skip_archive_unverified"
 					cand.Reason = "归档盘未连接或归档副本校验未通过，安全跳过，暂不清理本地源"
@@ -377,20 +357,25 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 	return plan, nil
 }
 
-// BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact, visually similar, and/or burst stacks.
+// BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact duplicates and/or burst stacks.
 func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverrides map[string]string) (CleanupPlan, error) {
 	return BuildCleanupPlanWithWindow(db, scope, maxDistance, 8, keepOverrides)
 }
 
 // BuildCleanupPlanWithWindow computes a read-only Dry-Run cleanup preview supporting custom burst window seconds.
-// Supported scopes: "all" (exact + similar), "exact", "similar", "bursts", "everything" (exact + similar + bursts, deduped).
+// "all" is exact only, "everything" adds burst stacks. The legacy "similar" scope always returns an empty plan.
 func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, windowSeconds int, keepOverrides map[string]string) (CleanupPlan, error) {
+	return buildCleanupPlan(db, CleanupPreviewOptions{Scope: scope, MaxDistance: maxDistance, Window: windowSeconds, KeepOverrides: keepOverrides})
+}
+
+func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
+	scope, maxDistance, windowSeconds, keepOverrides := opts.Scope, opts.MaxDistance, opts.Window, opts.KeepOverrides
 	if scope == "" {
 		scope = "all"
 	}
-	simDist := maxDistance
-	if simDist <= 0 {
-		simDist = 8
+	defaultDistance := maxDistance
+	if defaultDistance <= 0 {
+		defaultDistance = 8
 	}
 	burstDist := 14
 	if scope == "bursts" && maxDistance > 0 {
@@ -399,7 +384,7 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 	if windowSeconds <= 0 {
 		windowSeconds = 8
 	}
-	planMaxDist := simDist
+	planMaxDist := defaultDistance
 	if scope == "bursts" {
 		planMaxDist = burstDist
 	}
@@ -410,23 +395,20 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 		Groups:      []CleanupGroup{},
 	}
 
+	dirs := cleanupDirs{}
 	dedupeAcrossScopes := scope == "everything"
 	seenRedundant := map[string]bool{}
+	exactKeeps := map[string]bool{}
 
 	if scope == "all" || scope == "exact" || scope == "everything" {
-		exactClusters, err := db.ListDuplicateClusters()
+		exactClusters, err := db.ListDuplicateClustersForAsset(opts.AssetID)
 		if err != nil {
 			return plan, err
 		}
 		for _, c := range exactClusters {
 			keepID := c.CanonicalID
-			if ov, ok := keepOverrides[c.AssetID]; ok && ov != "" {
-				for _, r := range c.Replicas {
-					if r.ID == ov {
-						keepID = ov
-						break
-					}
-				}
+			if ov := keepOverrides[c.AssetID]; ov != "" {
+				keepID = ov
 			}
 			var keepRep domain.Replica
 			for _, r := range c.Replicas {
@@ -435,6 +417,10 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 					break
 				}
 			}
+			if keepRep.ID == "" {
+				continue
+			}
+			exactKeeps[keepRep.ID] = true
 			grp := CleanupGroup{
 				ClusterID:        c.AssetID,
 				ClusterKind:      "exact",
@@ -465,91 +451,7 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 					Height:        r.Height,
 					SizeBytes:     r.SizeBytes,
 				}
-				if isLocalTrashableURI(r.URI) {
-					cand.Action = "move_to_trash"
-					cand.Reason = "SHA-256 完全一致冗余副本（可安全移入废纸篓）"
-					grp.ReclaimableBytes += r.SizeBytes
-					plan.TrashableCount++
-					plan.ReclaimableBytes += r.SizeBytes
-				} else {
-					cand.Action = "skip_non_local"
-					cand.Reason = "远程或苹果系统图库副本，归档时自动跳过，不直接删源文件"
-					plan.SkippedRemoteCount++
-				}
-				grp.Redundant = append(grp.Redundant, cand)
-			}
-			if len(grp.Redundant) > 0 {
-				plan.Groups = append(plan.Groups, grp)
-			}
-		}
-	}
-
-	if scope == "all" || scope == "similar" || scope == "everything" {
-		simClusters, err := db.ListSimilarClusters(simDist)
-		if err != nil {
-			return plan, err
-		}
-		for _, sc := range simClusters {
-			keepID := sc.CanonicalReplicaID
-			if ov, ok := keepOverrides[sc.ClusterID]; ok && ov != "" {
-				for _, m := range sc.Members {
-					if m.Replica.ID == ov {
-						keepID = ov
-						break
-					}
-				}
-			}
-			var keepRep domain.Replica
-			for _, m := range sc.Members {
-				if m.Replica.ID == keepID {
-					keepRep = m.Replica
-					break
-				}
-			}
-			grp := CleanupGroup{
-				ClusterID:        sc.ClusterID,
-				ClusterKind:      "similar",
-				KeepReplicaID:    keepRep.ID,
-				KeepOriginalName: keepRep.OriginalName,
-				KeepURI:          keepRep.URI,
-				KeepWidth:        keepRep.Width,
-				KeepHeight:       keepRep.Height,
-				KeepSizeBytes:    keepRep.SizeBytes,
-				Redundant:        []CleanupCandidate{},
-			}
-			for _, m := range sc.Members {
-				r := m.Replica
-				if r.ID == keepRep.ID {
-					continue
-				}
-				if dedupeAcrossScopes && seenRedundant[r.ID] {
-					continue
-				}
-				seenRedundant[r.ID] = true
-				cand := CleanupCandidate{
-					ClusterID:     sc.ClusterID,
-					ClusterKind:   "similar",
-					ReplicaID:     r.ID,
-					KeepReplicaID: keepRep.ID,
-					OriginalName:  r.OriginalName,
-					URI:           r.URI,
-					Width:         r.Width,
-					Height:        r.Height,
-					SizeBytes:     r.SizeBytes,
-					Distance:      m.Distance,
-				}
-				if isLocalTrashableURI(r.URI) {
-					cand.Action = "move_to_trash"
-					cand.Reason = fmt.Sprintf("视觉相似副本（汉明距离 %d），保留主原件后可安全移入废纸篓", m.Distance)
-					grp.ReclaimableBytes += r.SizeBytes
-					plan.TrashableCount++
-					plan.ReclaimableBytes += r.SizeBytes
-				} else {
-					cand.Action = "skip_non_local"
-					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
-					plan.SkippedRemoteCount++
-				}
-				grp.Redundant = append(grp.Redundant, cand)
+				plan.addCheckedCandidate(dirs, &grp, cand, r, keepRep)
 			}
 			if len(grp.Redundant) > 0 {
 				plan.Groups = append(plan.Groups, grp)
@@ -562,17 +464,31 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 		if err != nil {
 			return plan, err
 		}
+		var standard map[string]string
+		if windowSeconds != 8 || burstDist != 14 {
+			standard, err = defaultBurstMembership(db)
+			if err != nil {
+				return plan, err
+			}
+		}
 		for _, stack := range stacks {
 			keepID := stack.CoverReplicaID
-			if ov, ok := keepOverrides[stack.StackID]; ok && ov != "" {
+			if ov := keepOverrides[stack.StackID]; ov != "" {
+				keepID = ""
 				for _, a := range stack.Assets {
 					if a.CanonicalReplicaID == ov {
 						keepID = ov
 						break
 					}
 				}
+				if keepID == "" {
+					continue
+				}
 			}
 
+			if (dedupeAcrossScopes && seenRedundant[keepID]) || (standard != nil && standard[keepID] != stack.StackID) {
+				continue
+			}
 			var keepRep domain.Replica
 			if keepID != "" {
 				if rep, err := db.GetReplicaByID(keepID); err == nil {
@@ -615,7 +531,7 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 				if repID == "" || repID == keepRep.ID {
 					continue
 				}
-				if dedupeAcrossScopes && seenRedundant[repID] {
+				if (dedupeAcrossScopes && (seenRedundant[repID] || exactKeeps[repID])) || (standard != nil && standard[repID] != stack.StackID) {
 					continue
 				}
 				seenRedundant[repID] = true
@@ -644,18 +560,7 @@ func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, wi
 					Height:        candRep.Height,
 					SizeBytes:     candRep.SizeBytes,
 				}
-				if isLocalTrashableURI(candRep.URI) {
-					cand.Action = "move_to_trash"
-					cand.Reason = fmt.Sprintf("连拍非最佳帧（保留最佳封面 %s 后可安全移入废纸篓）", keepRep.OriginalName)
-					grp.ReclaimableBytes += candRep.SizeBytes
-					plan.TrashableCount++
-					plan.ReclaimableBytes += candRep.SizeBytes
-				} else {
-					cand.Action = "skip_non_local"
-					cand.Reason = "远程或苹果系统图库连拍帧，不在本地直接删源文件；可在归档同步时开启「仅归档最佳张」"
-					plan.SkippedRemoteCount++
-				}
-				grp.Redundant = append(grp.Redundant, cand)
+				plan.addCheckedCandidate(dirs, &grp, cand, candRep, keepRep)
 			}
 			if len(grp.Redundant) > 0 {
 				plan.Groups = append(plan.Groups, grp)
@@ -682,7 +587,7 @@ func resolveTrashDirForPath(srcPath string) (string, error) {
 		parts := strings.Split(strings.TrimPrefix(absSrc, "/Volumes/"), string(os.PathSeparator))
 		if len(parts) >= 2 && parts[0] != "" {
 			volTrash := filepath.Join("/Volumes", parts[0], ".HomeRoll-Trash", time.Now().Format("2006-01-02"))
-			if mkErr := os.MkdirAll(volTrash, 0o755); mkErr == nil {
+			if mkErr := ensureCleanupDir(volTrash); mkErr == nil {
 				return volTrash, nil
 			}
 		}
@@ -694,7 +599,7 @@ func resolveTrashDirForPath(srcPath string) (string, error) {
 		}
 	}
 	fallback := filepath.Join(home, ".homeroll", "trash", time.Now().Format("2006-01-02"))
-	if err := os.MkdirAll(fallback, 0o755); err != nil {
+	if err := ensureCleanupDir(fallback); err != nil {
 		return "", err
 	}
 	return fallback, nil
@@ -705,23 +610,30 @@ func moveToSafeTrash(srcPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := filepath.Base(srcPath)
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	dst := filepath.Join(trashDir, base)
-	if _, statErr := os.Stat(dst); statErr == nil {
-		dst = filepath.Join(trashDir, fmt.Sprintf("%s_homeroll_%d%s", stem, time.Now().UnixNano()%1_000_000, ext))
+	// Reserve destinations atomically. Ordinary os.Rename silently
+	// overwrites on Unix, including in the sibling-directory fallback.
+	move := func(dir string) (string, error) {
+		base := filepath.Base(srcPath)
+		dst := filepath.Join(dir, base)
+		err := moveChecked(srcPath, dst)
+		if os.IsExist(err) {
+			ext := filepath.Ext(base)
+			dst = filepath.Join(dir, strings.TrimSuffix(base, ext)+"_homeroll_"+rand.Text()+ext)
+			err = moveChecked(srcPath, dst)
+		}
+		return dst, err
 	}
-	if err := os.Rename(srcPath, dst); err != nil {
-		// Cross-device rename fallback: move into a same-volume sibling .HomeRoll-Trash directory
-		fallbackDir := filepath.Join(filepath.Dir(srcPath), ".HomeRoll-Trash")
-		if mkErr := os.MkdirAll(fallbackDir, 0o755); mkErr != nil {
-			return "", fmt.Errorf("move to trash failed: %w", err)
-		}
-		dst = filepath.Join(fallbackDir, filepath.Base(dst))
-		if err2 := os.Rename(srcPath, dst); err2 != nil {
-			return "", fmt.Errorf("move to trash failed: %w", err2)
-		}
+	dst, err := move(trashDir)
+	if err == nil {
+		return dst, nil
+	}
+	// Use a sibling directory if the system Trash is on another volume.
+	fallbackDir := filepath.Join(filepath.Dir(srcPath), ".HomeRoll-Trash")
+	if mkErr := ensureCleanupDir(fallbackDir); mkErr != nil {
+		return "", fmt.Errorf("move to trash failed: %w", err)
+	}
+	if dst, err = move(fallbackDir); err != nil {
+		return "", fmt.Errorf("move to trash failed: %w", err)
 	}
 	return dst, nil
 }
@@ -767,7 +679,20 @@ func ExecuteTrashCleanupWithProgress(
 		return CleanupResult{}, fmt.Errorf("items list is empty")
 	}
 
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Sync HTTP, background jobs and MCP share this executor. Two opposite
+	// cleanup requests must never both validate before either move.
+	if !cleanupLock.TryLock() {
+		return CleanupResult{}, fmt.Errorf("another cleanup is already running")
+	}
+	defer cleanupLock.Unlock()
 	res := CleanupResult{Logs: []ledger.CleanupLog{}}
+	guard, err := newCleanupGuard(ctx, db, items)
+	if err != nil {
+		return res, err
+	}
 	seen := map[string]bool{}
 	total := len(items)
 	processed := 0
@@ -848,55 +773,14 @@ func ExecuteTrashCleanupWithProgress(
 			continue
 		}
 
-		var defaultReason string
-		if it.KeepReplicaID != "" {
-			keepRep, err := db.GetReplicaByID(it.KeepReplicaID)
-			if err != nil || keepRep.Status != "active" {
-				res.SkippedCount++
-				res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master replica %s is missing or inactive", it.KeepReplicaID))
-				emitProgress(currentFile, false)
-				continue
-			}
-			if isLocalTrashableURI(keepRep.URI) {
-				if _, statErr := os.Stat(keepRep.URI); statErr != nil {
-					res.SkippedCount++
-					res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master file not accessible on disk: %s", keepRep.OriginalName))
-					emitProgress(currentFile, false)
-					continue
-				}
-			}
-			defaultReason = "保留主原件 " + keepRep.OriginalName
-		} else if it.KeepArchivePath != "" {
-			rec, err := db.GetArchivedRecordForAssetAndPath(rep.AssetID, it.KeepArchivePath)
-			if err != nil {
-				res.SkippedCount++
-				res.Errors = append(res.Errors, fmt.Sprintf("safety check: archived record not found for asset %s at %s", rep.AssetID, it.KeepArchivePath))
-				emitProgress(currentFile, false)
-				continue
-			}
-			if filepath.Clean(rep.URI) == filepath.Clean(rec.DestAbsPath) || isPathInsideTarget(rep.URI, rec.TargetLocation) {
-				res.SkippedCount++
-				res.Errors = append(res.Errors, fmt.Sprintf("safety check: refusing to trash file inside archive target: %s", rep.OriginalName))
-				emitProgress(currentFile, false)
-				continue
-			}
-			if !verifyArchivedFileOnDisk(rec) {
-				res.SkippedCount++
-				res.Errors = append(res.Errors, fmt.Sprintf("safety check: archived file unverified or offline on disk: %s", rec.DestAbsPath))
-				emitProgress(currentFile, false)
-				continue
-			}
-			defaultReason = "归档盘已校验落盘 " + filepath.Base(rec.DestAbsPath)
-		} else {
-			res.SkippedCount++
-			res.Errors = append(res.Errors, fmt.Sprintf("safety check: missing keep target for %s", it.ReplicaID))
-			emitProgress(currentFile, false)
-			continue
+		defaultReason, err := guard.verify(ctx, db, it, rep)
+		if ctx.Err() != nil {
+			emitProgress("", true)
+			return res, ctx.Err()
 		}
-
-		if _, statErr := os.Stat(rep.URI); statErr != nil {
+		if err != nil {
 			res.SkippedCount++
-			res.Errors = append(res.Errors, fmt.Sprintf("file already missing on disk: %s", rep.OriginalName))
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: %s: %v", rep.OriginalName, err))
 			emitProgress(currentFile, false)
 			continue
 		}
@@ -915,7 +799,9 @@ func ExecuteTrashCleanupWithProgress(
 		logEntry, err := db.MarkReplicaTrashed(rep, trashedPath, reason)
 		if err != nil {
 			// Roll back file move if DB update failed
-			_ = os.Rename(trashedPath, rep.URI)
+			if rollbackErr := moveChecked(trashedPath, rep.URI); rollbackErr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("rollback refused, recover file from %s: %v", trashedPath, rollbackErr))
+			}
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("ledger update failed for %s: %v", rep.OriginalName, err))
 			emitProgress(currentFile, false)
@@ -939,6 +825,10 @@ func ExecuteTrashCleanupWithProgress(
 
 // RestoreTrashedItem moves a previously trashed file back to its exact original path and reactivates it in SQLite.
 func RestoreTrashedItem(db *ledger.DB, logID string) (ledger.CleanupLog, error) {
+	if !cleanupLock.TryLock() {
+		return ledger.CleanupLog{}, fmt.Errorf("another cleanup is already running")
+	}
+	defer cleanupLock.Unlock()
 	entry, err := db.GetCleanupLogByID(logID)
 	if err != nil {
 		return ledger.CleanupLog{}, fmt.Errorf("cleanup log not found: %w", err)
@@ -946,13 +836,17 @@ func RestoreTrashedItem(db *ledger.DB, logID string) (ledger.CleanupLog, error) 
 	if entry.Status == "restored" {
 		return entry, nil
 	}
-	if _, err := os.Stat(entry.TrashedURI); err != nil {
-		return ledger.CleanupLog{}, fmt.Errorf("trashed file no longer exists at %s: %w", entry.TrashedURI, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(entry.OriginalURI), 0o755); err != nil {
+	var dirs cleanupDirs
+	if err := dirs.checkPath(entry.TrashedURI); err != nil {
 		return ledger.CleanupLog{}, err
 	}
-	if err := os.Rename(entry.TrashedURI, entry.OriginalURI); err != nil {
+	if st, err := os.Lstat(entry.TrashedURI); err != nil || !st.Mode().IsRegular() {
+		return ledger.CleanupLog{}, fmt.Errorf("trashed file missing or invalid at %s", entry.TrashedURI)
+	}
+	if err := ensureCleanupDir(filepath.Dir(entry.OriginalURI)); err != nil {
+		return ledger.CleanupLog{}, err
+	}
+	if err := moveChecked(entry.TrashedURI, entry.OriginalURI); err != nil {
 		return ledger.CleanupLog{}, fmt.Errorf("restore file failed: %w", err)
 	}
 	return db.MarkCleanupLogRestored(logID)
