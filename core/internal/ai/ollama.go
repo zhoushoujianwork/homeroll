@@ -49,6 +49,7 @@ type OllamaStatus struct {
 
 type ollamaInfo struct {
 	Name         string   `json:"name"`
+	Digest       string   `json:"digest"`
 	Model        string   `json:"model"`
 	Size         int64    `json:"size"`
 	Capabilities []string `json:"capabilities"`
@@ -272,12 +273,10 @@ func ollamaPullError(detail string) error {
 	return fmt.Errorf("模型下载失败：%.200s", strings.Join(strings.Fields(detail), " "))
 }
 
-func (p OllamaPlan) pull(ctx context.Context, emit func(OllamaProgress) error) error {
+func (p OllamaPlan) pullOnce(ctx context.Context, emit func(OllamaProgress) error) error {
 	if err := emit(OllamaProgress{Stage: "pulling", Message: "正在获取模型清单…"}); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Hour)
-	defer cancel()
 	resp, err := ollamaRequest(ctx, p.root, "/api/pull", map[string]any{"model": p.Model, "stream": true})
 	if err != nil {
 		return err
