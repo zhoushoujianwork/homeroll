@@ -183,16 +183,12 @@ func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, cont
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return listBucketResultV2{}, fmt.Errorf("s3 list failed (HTTP %d)", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return listBucketResultV2{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := string(body)
-		if len(snippet) > 300 {
-			snippet = snippet[:300]
-		}
-		return listBucketResultV2{}, fmt.Errorf("s3 list failed (HTTP %d): %s", resp.StatusCode, snippet)
 	}
 
 	var parsed listBucketResultV2
