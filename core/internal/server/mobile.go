@@ -1300,7 +1300,8 @@ func isMobileSyncEventType(evType string) bool {
 // handleMobileEvents streams bearer-authenticated SSE ledger mutation events over the
 // isolated LAN listener so iOS/Android clients stay live-synchronized with Desktop actions.
 func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authenticateMobileRequest(r); !ok {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
@@ -1332,6 +1333,16 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			if ev.Type == "mobile_device_revoked" {
+				revokedID, _ := ev.Payload["device_id"].(string)
+				if revokedID != "" && revokedID == dev.ID {
+					raw, _ := json.Marshal(ev)
+					_, _ = fmt.Fprintf(w, "event: mobile_device_revoked\ndata: %s\n\n", raw)
+					flusher.Flush()
+					return
+				}
+				continue
 			}
 			if !isMobileSyncEventType(ev.Type) {
 				continue

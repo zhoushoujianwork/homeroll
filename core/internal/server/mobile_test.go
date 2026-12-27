@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdh"
@@ -1286,4 +1287,254 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		manifest.SyncConfig.InboxReleasableCount != 1 {
 		t.Fatalf("unexpected sync_config after auto-archive wake: %+v", manifest.SyncConfig)
 	}
+}
+
+type testSSEFrame struct {
+	Event string
+	Data  string
+}
+
+func startTestSSEReader(r io.Reader) (<-chan testSSEFrame, <-chan error) {
+	frames := make(chan testSSEFrame, 16)
+	doneErr := make(chan error, 1)
+	go func() {
+		defer close(frames)
+		scanner := bufio.NewScanner(r)
+		var cur testSSEFrame
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				if cur.Event != "" || cur.Data != "" {
+					frames <- cur
+					cur = testSSEFrame{}
+				}
+				continue
+			}
+			if strings.HasPrefix(line, ":") {
+				continue
+			}
+			if v, ok := strings.CutPrefix(line, "event:"); ok {
+				cur.Event = strings.TrimSpace(v)
+			} else if v, ok := strings.CutPrefix(line, "data:"); ok {
+				dataLine := strings.TrimSpace(v)
+				if cur.Data == "" {
+					cur.Data = dataLine
+				} else {
+					cur.Data += "\n" + dataLine
+				}
+			}
+		}
+		if cur.Event != "" || cur.Data != "" {
+			frames <- cur
+		}
+		doneErr <- scanner.Err()
+	}()
+	return frames, doneErr
+}
+
+func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	srv := New(db, hub)
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(t.TempDir())
+	defer srv.Close()
+
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	pairDevice := func(deviceName string) (mobile.PairingGrant, string) {
+		t.Helper()
+		startResp, err := http.Post(desktopTS.URL+"/api/mobile/pairing/start", "application/json", nil)
+		if err != nil || startResp.StatusCode != http.StatusOK {
+			t.Fatalf("pairing/start for %s: err=%v resp=%v", deviceName, err, startResp)
+		}
+		var started mobile.StartPairingResult
+		if err := json.NewDecoder(startResp.Body).Decode(&started); err != nil {
+			startResp.Body.Close()
+			t.Fatalf("decode pairing/start: %v", err)
+		}
+		startResp.Body.Close()
+
+		payload, err := mobile.ParsePairingURI(started.URI)
+		if err != nil {
+			t.Fatalf("ParsePairingURI: %v", err)
+		}
+		mobileBase := fmt.Sprintf("http://%s:%d", payload.Host, payload.Port)
+
+		mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("generate x25519: %v", err)
+		}
+		completeBody, _ := json.Marshal(map[string]string{
+			"session_id":    payload.SessionID,
+			"mobile_pubkey": base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+			"device_name":   deviceName,
+			"platform":      "ios",
+			"app_version":   "0.2.0",
+		})
+		compResp, err := http.Post(mobileBase+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+		if err != nil || compResp.StatusCode != http.StatusOK {
+			t.Fatalf("pairing/complete for %s: err=%v resp=%v", deviceName, err, compResp)
+		}
+		var encResp mobile.EncryptedPairingResponse
+		if err := json.NewDecoder(compResp.Body).Decode(&encResp); err != nil {
+			compResp.Body.Close()
+			t.Fatalf("decode pairing/complete: %v", err)
+		}
+		compResp.Body.Close()
+
+		grant, err := mobile.DecryptPairingGrant(mobilePriv, payload, encResp)
+		if err != nil {
+			t.Fatalf("DecryptPairingGrant for %s: %v", deviceName, err)
+		}
+		return grant, mobileBase
+	}
+
+	grantA, mobileBase := pairDevice("Device A")
+	grantB, _ := pairDevice("Device B")
+
+	// Open SSE streams for both Device A and Device B.
+	ctxA, cancelA := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelA()
+	reqA, _ := http.NewRequestWithContext(ctxA, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	reqA.Header.Set("Authorization", "Bearer "+grantA.BearerToken)
+	respA, err := http.DefaultClient.Do(reqA)
+	if err != nil || respA.StatusCode != http.StatusOK {
+		t.Fatalf("open SSE for Device A: err=%v resp=%v", err, respA)
+	}
+	defer respA.Body.Close()
+	framesA, doneA := startTestSSEReader(respA.Body)
+
+	ctxB, cancelB := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelB()
+	reqB, _ := http.NewRequestWithContext(ctxB, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	reqB.Header.Set("Authorization", "Bearer "+grantB.BearerToken)
+	respB, err := http.DefaultClient.Do(reqB)
+	if err != nil || respB.StatusCode != http.StatusOK {
+		t.Fatalf("open SSE for Device B: err=%v resp=%v", err, respB)
+	}
+	defer respB.Body.Close()
+	framesB, doneB := startTestSSEReader(respB.Body)
+
+	waitReady := func(label string, ch <-chan testSSEFrame) {
+		t.Helper()
+		select {
+		case frame, ok := <-ch:
+			if !ok || frame.Event != "ready" {
+				t.Fatalf("%s expected ready SSE frame, got ok=%v frame=%+v", label, ok, frame)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s timed out waiting for event: ready", label)
+		}
+	}
+	waitReady("Device A", framesA)
+	waitReady("Device B", framesB)
+
+	// Revoke Device A via desktop loopback endpoint.
+	revokeBody, _ := json.Marshal(map[string]string{"device_id": grantA.DeviceID})
+	revokeResp, err := http.Post(desktopTS.URL+"/api/mobile/devices/revoke", "application/json", bytes.NewReader(revokeBody))
+	if err != nil || revokeResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/mobile/devices/revoke: err=%v resp=%v", err, revokeResp)
+	}
+	revokeResp.Body.Close()
+
+	// Device A must promptly receive event: mobile_device_revoked with its device_id and then reach EOF.
+	select {
+	case frame, ok := <-framesA:
+		if !ok {
+			t.Fatalf("Device A SSE stream closed before emitting mobile_device_revoked")
+		}
+		if frame.Event != "mobile_device_revoked" {
+			t.Fatalf("Device A expected mobile_device_revoked, got %+v", frame)
+		}
+		var ev hruntime.Event
+		if err := json.Unmarshal([]byte(frame.Data), &ev); err != nil {
+			t.Fatalf("unmarshal Device A revoke payload %q: %v", frame.Data, err)
+		}
+		if gotID, _ := ev.Payload["device_id"].(string); gotID != grantA.DeviceID {
+			t.Fatalf("Device A revoke payload device_id=%q want %q", gotID, grantA.DeviceID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("Device A timed out waiting for mobile_device_revoked")
+	}
+
+	// Verify Device A's SSE stream closes cleanly (EOF) without waiting for client context cancellation.
+	select {
+	case extra, ok := <-framesA:
+		if ok {
+			t.Fatalf("Device A expected stream EOF after revocation, got extra frame: %+v", extra)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("Device A SSE stream did not close after mobile_device_revoked")
+	}
+	if err := <-doneA; err != nil {
+		t.Fatalf("Device A SSE stream ended with error instead of clean EOF: %v", err)
+	}
+
+	// Subsequent SSE connect for Device A must return 401 Unauthorized.
+	retryReqA, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	retryReqA.Header.Set("Authorization", "Bearer "+grantA.BearerToken)
+	retryRespA, err := http.DefaultClient.Do(retryReqA)
+	if err != nil {
+		t.Fatalf("Device A retry SSE: %v", err)
+	}
+	retryRespA.Body.Close()
+	if retryRespA.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("Device A expected 401 on subsequent /api/v1/mobile/events, got %d", retryRespA.StatusCode)
+	}
+
+	// Broadcast a normal ledger event; Device B must NOT receive mobile_device_revoked and MUST receive asset_tagged.
+	hub.RecordLedgerMutation("asset_tagged", "ui", map[string]any{
+		"asset_id": "asset-after-revoke",
+		"tags":     []string{"收藏"},
+	})
+	deadline := time.After(3 * time.Second)
+	sawTaggedOnB := false
+	for !sawTaggedOnB {
+		select {
+		case frame, ok := <-framesB:
+			if !ok {
+				t.Fatalf("Device B SSE stream unexpectedly closed")
+			}
+			if frame.Event == "mobile_device_revoked" {
+				t.Fatalf("Device B must NOT receive Device A's mobile_device_revoked event: %+v", frame)
+			}
+			if frame.Event == "asset_tagged" {
+				sawTaggedOnB = true
+			}
+		case <-deadline:
+			t.Fatalf("Device B timed out waiting for normal asset_tagged event")
+		}
+	}
+
+	// Device B remains authenticated on /api/v1/mobile/ping.
+	pingReqB, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/ping", nil)
+	pingReqB.Header.Set("Authorization", "Bearer "+grantB.BearerToken)
+	pingRespB, err := http.DefaultClient.Do(pingReqB)
+	if err != nil || pingRespB.StatusCode != http.StatusOK {
+		t.Fatalf("Device B ping: err=%v resp=%v", err, pingRespB)
+	}
+	var pingBody struct {
+		Authenticated bool   `json:"authenticated"`
+		DeviceName    string `json:"device_name"`
+	}
+	_ = json.NewDecoder(pingRespB.Body).Decode(&pingBody)
+	pingRespB.Body.Close()
+	if !pingBody.Authenticated || pingBody.DeviceName != "Device B" {
+		t.Fatalf("Device B expected authenticated ping, got %+v", pingBody)
+	}
+
+	// Shut down Device B's SSE stream cleanly before server teardown.
+	cancelB()
+	respB.Body.Close()
+	for range framesB {
+	}
+	<-doneB
 }
