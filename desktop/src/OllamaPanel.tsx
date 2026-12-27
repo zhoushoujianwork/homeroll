@@ -251,7 +251,7 @@ export function OllamaPanel({ state, advising, openDownload, advise }: {
 
       {progress ? (
         <div className="ollama-feedback" role="status">
-          {progress.message}{fraction != null && ` · ${Math.round(fraction * 100)}%`}
+          {progress.message}{fraction != null && ` · 当前文件 ${Math.round(fraction * 100)}%`}
           {!online && progress.stage !== "runtime" && (
             <button type="button" className="mini-btn" onClick={state.cancel}>取消</button>
           )}
