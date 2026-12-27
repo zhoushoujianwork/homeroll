@@ -994,6 +994,8 @@ func (r *Router) registerBuiltins() {
 		},
 	})
 
+	r.register(photoReviewTool(r.db))
+
 	r.register(Tool{
 		Name:        "homeroll_search_assets",
 		Description: "Search across all deduplicated photos in SQLite by query (matches tags, OCR text, filename, path, and capture date), exact tag, category, media_type, clutter filter, or archive status.",
@@ -1219,6 +1221,17 @@ func (r *Router) HandleLine(line []byte) []byte {
 		}
 		args := params.Arguments
 		if args == nil {
+			// Omission selects recent photos. A malformed selection must
+			// never trigger that default.
+			if params.Name == reviewToolName {
+				var raw struct {
+					Arguments json.RawMessage `json:"arguments"`
+				}
+				_ = json.Unmarshal(req.Params, &raw)
+				if raw.Arguments != nil {
+					return encodeRPCError(req.ID, -32602, "Review arguments must be an object.")
+				}
+			}
 			args = map[string]any{}
 		}
 		for _, reqKey := range tool.Required {
@@ -1231,6 +1244,9 @@ func (r *Router) HandleLine(line []byte) []byte {
 				return encodeRPCError(req.ID, -32602, fmt.Sprintf("Unexpected argument: %s", k))
 			}
 			if _, allowed := tool.Properties[k]; !allowed {
+				if params.Name == reviewToolName {
+					return encodeRPCError(req.ID, -32602, "Unexpected photo review argument.")
+				}
 				return encodeRPCError(req.ID, -32602, fmt.Sprintf("Unexpected argument: %s", k))
 			}
 		}
@@ -1336,7 +1352,7 @@ func ForwardOne(socketPath string, line []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(bridgeTimeout(line))); err != nil {
 		return nil, err
 	}
 	if _, err := conn.Write(append(append([]byte(nil), line...), '\n')); err != nil {

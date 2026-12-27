@@ -16,6 +16,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
 )
 
 // Exercise the real child/pipe protocol without installing models or using
@@ -31,7 +32,7 @@ func TestDiscoveryChild(t *testing.T) {
 		if json.Unmarshal(input.Bytes(), &req) != nil {
 			os.Exit(2)
 		}
-		res := embedding{Ready: true}
+		res := photomodel.Embedding{Ready: true}
 		switch req["op"] {
 		case "image":
 			i := 0
@@ -270,13 +271,13 @@ func TestDiscoveryStaleAndCancelled(t *testing.T) {
 		t.Fatal("non-local access")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m, err := startDiscoveryModel(ctx)
+	m, err := photomodel.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cancel()
-	defer m.close()
-	if _, err := m.infer("text", "海边合影"); err == nil {
+	defer m.Close()
+	if _, err := m.Infer("text", "海边合影"); err == nil {
 		t.Fatal("cancelled request returned an embedding")
 	}
 }

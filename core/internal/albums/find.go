@@ -4,7 +4,36 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strings"
 )
+
+// FaceCounts looks up the semantic shortlist only. The search UI never
+// needs biometric vectors or the identities of other people in a frame.
+func (s *Store) FaceCounts(ctx context.Context, hits []Hit) (map[string]int, error) {
+	counts := map[string]int{}
+	if len(hits) == 0 {
+		return counts, nil
+	}
+	args := make([]any, len(hits))
+	for i, h := range hits {
+		args[i] = h.AssetID
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT asset_id,count(*) FROM faces WHERE asset_id IN (`+
+		strings.Repeat("?,", len(args)-1)+"?) GROUP BY asset_id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		counts[id] = count
+	}
+	return counts, rows.Err()
+}
 
 // People never returns a name or cover for a group with no remaining
 // eligible image. Pick the largest visible crop, not a stale anchor.

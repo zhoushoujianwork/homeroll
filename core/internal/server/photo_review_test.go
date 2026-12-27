@@ -21,6 +21,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 )
 
 func TestSpecialistDecisions(t *testing.T) {
@@ -46,8 +47,8 @@ func TestSpecialistDecisions(t *testing.T) {
 		{"receipt", ledger.VisionInputItem{}, connector.VisionTagResult{Tags: []string{"票据账单", "票据账单"}}, []string{"票据账单"}, "ok", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := assessPhoto(tc.in, tc.v)
-			if !slices.Equal(tc.tags, got.Tags) || tc.quality != got.Quality || tc.scene != got.needsScene {
+			got := photoreview.Assess(tc.in, tc.v)
+			if !slices.Equal(tc.tags, got.Tags) || tc.quality != got.Quality || tc.scene != got.NeedsScene {
 				t.Fatalf("unexpected decision %+v", got)
 			}
 		})
@@ -142,7 +143,7 @@ print(json.dumps([{"asset_id": x["asset_id"], "face_count": 2, "thumbnail": "` +
 		t.Fatal(data)
 	}
 	var first struct {
-		Item reviewItem `json:"item"`
+		Item photoreview.Item `json:"item"`
 	}
 	if err := json.Unmarshal([]byte(lines[1]), &first); err != nil || !slices.Equal(first.Item.Tags, []string{"人像", "多人", "美食"}) {
 		t.Fatal(lines[1])

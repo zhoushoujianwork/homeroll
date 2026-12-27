@@ -1,6 +1,6 @@
 ---
 name: homeroll
-description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
+description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
   version: "0.9.0"
 ---
@@ -9,7 +9,7 @@ metadata:
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (30)
+## Available MCP Tools (35)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_cloud_sync` | BYOS cloud sync | Push, pull, or bidirectionally sync family ledger snapshots with any S3-compatible bucket (Aliyun OSS, Tencent COS, Cloudflare R2, AWS S3) |
 | `homeroll_list_assets` | Read-only | Query deduplicated logical assets filtered by `media_type` or `category` |
 | `homeroll_search_assets` | Read-only | Full-library SQLite search across filenames, paths, App-Level tags, and OCR text (e.g. `证件`, `发票`), with `exclude_clutter` support |
+| `homeroll_review_photos` | Read-only | Review up to 48 local photos in memory for tag conflicts, face counts and quality warnings. Rank by an optional scene description with Apple Vision and SigLIP 2. |
 | `homeroll_list_tags` | Read-only | List aggregated App-Level photo tags (`证件`, `票据账单`, `人像`, `美食`, `风景`, etc.) with counts and cover assets |
 | `homeroll_set_asset_tags` | Tag update | Add or remove custom or AI-detected tags on an asset |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
@@ -43,6 +44,16 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_get_ui_state` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |
 | `homeroll_trigger_app_action` | DeskLoop UI control | Drive the live desktop UI (`navigate_overview`, `navigate_timeline`, `navigate_dedupe`, `navigate_plan`, `refresh_ledger`) |
 | `homeroll_capture_window` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live HomeRoll window (supports `tab`, `width`, `height`, `include_image`) for multimodal UI inspection |
+| `homeroll_get_update_state` | Read-only | Inspect installed version/build, release channel, updater phase, progress, and preferences |
+| `homeroll_check_updates` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
+| `homeroll_configure_updater` | Updater config | Persist updater preferences and test metadata |
+| `homeroll_download_update` | Verified staging | Download and verify an available update after confirmation |
+
+## Local photo review
+
+Use `homeroll_review_photos` with `{"limit":12,"query":"海边的家庭合影"}` for a quick search of recent local photos without creating an index. To check an old tag, select up to 48 unique IDs from `homeroll_search_assets` and pass them as `asset_ids` with no query. Stop if the selection is empty. A missing selection defaults to the latest 12 local candidates.
+
+Compare the combined order against `semantic_rank` for the original SigLIP 2 ranking. Treat quality warnings and tag conflicts as suggestions for human review. No photo, path, OCR text, identity or embedding is returned. Keep originals and saved tags unchanged unless the user approves a separate edit.
 
 ## Standard Multi-Source Governance Procedure
 

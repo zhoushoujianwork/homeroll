@@ -95,7 +95,7 @@ export const preferences: Record<string, string> = {
   "文件与文件夹": "Files and Folders",
   "完全磁盘访问": "Full Disk Access",
   "HomeRoll 本地核心引擎与 AI MCP 服务": "HomeRoll Core and MCP",
-  "http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（34 个 MCP 工具）": "http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock (34 MCP tools)",
+  "http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（{0} 个 MCP 工具）": "http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock ({0} MCP tools)",
   "运行正常": "Running",
   "自愈检查": "Check & Repair",
   "全局扫描与归档配置": "Scanning and Archiving",

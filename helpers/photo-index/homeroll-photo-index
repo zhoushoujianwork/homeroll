@@ -171,13 +171,17 @@ def handle(req):
         text = req.get("text")
         if isinstance(text, str) and 0 < len(text.strip()) <= 2048:
             return {"vector": encode_text(text)}
-    if op == "image" and isinstance(req.get("path"), str):
+    if op in ("image", "visual") and isinstance(req.get("path"), str):
         image_plugins()
         try:
             rgb = decode(req["path"])
         except Exception:
             return {"error": "decode"}
-        return {"vector": encode_image(rgb), "faces": list(faces(rgb))}
+        # One-shot search never loads YuNet/SFace or creates a face vector.
+        result = {"vector": encode_image(rgb)}
+        if op == "image":
+            result["faces"] = list(faces(rgb))
+        return result
     return {"error": "request"}
 
 
