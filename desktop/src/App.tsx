@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
   ApplyResult,
@@ -17,6 +18,7 @@ import {
   IconSync,
   IconUsers,
 } from "./icons";
+import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
 
 type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
@@ -66,6 +68,21 @@ const BUILTIN_SOURCE_CARDS: BuiltinSourceCard[] = [
     accent: "#34c759",
   },
 ];
+
+const DEFAULT_TILE_SIZE = 160;
+const MIN_TILE_SIZE = 104;
+const MAX_TILE_SIZE = 280;
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest("button, input, select, textarea, a, [role='button'], .no-drag")
+  );
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes) return "0 B";
@@ -143,8 +160,10 @@ function MediaThumb({
 }
 
 export function App() {
-  // Default home page: aggregated Photos stream ("timeline")
   const [tab, setTab] = useState<Tab>("timeline");
+  const historyRef = useRef<Tab[]>(["timeline"]);
+  const historyIdxRef = useRef<number>(0);
+
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -155,11 +174,16 @@ export function App() {
   const [toast, setToast] = useState<string>("");
   const [busy, setBusy] = useState(false);
 
-  // Apple Segmented Controls
+  // Filters, search, zoom & overlays
   const [timelineFilter, setTimelineFilter] = useState<"all" | "family" | "clutter">("all");
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [tileSize, setTileSize] = useState(DEFAULT_TILE_SIZE);
+  const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Add Source Sheet Modal (triggered from built-in source cards or "+ 新增")
+  // Add Source Sheet Modal
   const [activeSheet, setActiveSheet] = useState<BuiltinSourceKind | null>(null);
   const [scanName, setScanName] = useState("");
   const [scanPath, setScanPath] = useState("");
@@ -183,11 +207,11 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(""), 4500);
+    const t = window.setTimeout(() => setToast(""), 4000);
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  async function refreshAll() {
+  async function refreshAll(announce = false) {
     try {
       await api.health();
       setCoreOnline(true);
@@ -201,15 +225,38 @@ export function App() {
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
+      if (announce) showToast("已刷新照片台账");
     } catch {
       setCoreOnline(false);
     }
   }
 
-  function switchTab(next: Tab) {
+  function navigateTab(next: Tab, recordHistory = true) {
     setTab(next);
+    if (recordHistory) {
+      const curr = historyRef.current[historyIdxRef.current];
+      if (curr !== next) {
+        historyRef.current = [...historyRef.current.slice(0, historyIdxRef.current + 1), next];
+        historyIdxRef.current = historyRef.current.length - 1;
+      }
+    }
     if (coreOnline) {
       void api.syncUIState({ active_tab: next }).catch(() => {});
+    }
+  }
+
+  function handleWindowDragMouseDown(e: React.MouseEvent) {
+    if (e.button !== 0 || e.detail > 1) return;
+    if (isInteractiveTarget(e.target)) return;
+    if (isTauriRuntime()) {
+      void getCurrentWindow().startDragging().catch(() => {});
+    }
+  }
+
+  function handleWindowDragDoubleClick(e: React.MouseEvent) {
+    if (isInteractiveTarget(e.target)) return;
+    if (isTauriRuntime()) {
+      void getCurrentWindow().toggleMaximize().catch(() => {});
     }
   }
 
@@ -244,7 +291,7 @@ export function App() {
               nextTab === "plan" ||
               nextTab === "family"
             ) {
-              setTab(nextTab);
+              navigateTab(nextTab, true);
             }
             showToast(`AI 协同 · ${ev.payload?.action ?? "已更新视图"}`);
             void refreshAll();
@@ -282,14 +329,140 @@ export function App() {
   }, []);
 
   const filteredAssets = useMemo(() => {
-    if (timelineFilter === "clutter") {
-      return assets.filter((a) => a.category === "screenshot" || a.category === "non_photo");
-    }
-    if (timelineFilter === "family") {
-      return assets.filter((a) => a.category !== "screenshot" && a.category !== "non_photo");
-    }
-    return assets;
-  }, [assets, timelineFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return assets.filter((a) => {
+      if (timelineFilter === "clutter" && a.category !== "screenshot" && a.category !== "non_photo") {
+        return false;
+      }
+      if (timelineFilter === "family" && (a.category === "screenshot" || a.category === "non_photo")) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [assets, timelineFilter, searchQuery]);
+
+  const filteredSources = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = summary?.sources ?? [];
+    if (!q) return list;
+    return list.filter((s) => `${s.name} ${s.location} ${s.kind}`.toLowerCase().includes(q));
+  }, [summary, searchQuery]);
+
+  const lightboxIndex = useMemo(
+    () => (lightboxAssetId ? filteredAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
+    [filteredAssets, lightboxAssetId]
+  );
+  const lightboxAsset = lightboxIndex >= 0 ? filteredAssets[lightboxIndex] : null;
+
+  // Global Chrome-style keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTypingTarget = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+      );
+
+      const cmd = resolveShortcut({
+        key: e.key,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        isTypingTarget,
+        lightboxOpen: lightboxAssetId !== null,
+      });
+      if (!cmd) return;
+
+      e.preventDefault();
+      switch (cmd.type) {
+        case "switch_tab":
+          navigateTab(cmd.tab, true);
+          break;
+        case "history_back":
+          if (historyIdxRef.current > 0) {
+            historyIdxRef.current -= 1;
+            navigateTab(historyRef.current[historyIdxRef.current], false);
+          }
+          break;
+        case "history_forward":
+          if (historyIdxRef.current < historyRef.current.length - 1) {
+            historyIdxRef.current += 1;
+            navigateTab(historyRef.current[historyIdxRef.current], false);
+          }
+          break;
+        case "refresh":
+          void refreshAll(true);
+          break;
+        case "new_source":
+          navigateTab("overview", true);
+          showToast("选择下方内置数据源卡片即可接入");
+          break;
+        case "focus_search":
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+          break;
+        case "zoom_in":
+          setTileSize((s) => Math.min(MAX_TILE_SIZE, s + 28));
+          break;
+        case "zoom_out":
+          setTileSize((s) => Math.max(MIN_TILE_SIZE, s - 28));
+          break;
+        case "zoom_reset":
+          setTileSize(DEFAULT_TILE_SIZE);
+          showToast("照片网格已重置为默认尺寸");
+          break;
+        case "toggle_help":
+          setShowShortcuts((v) => !v);
+          break;
+        case "escape":
+          if (showShortcuts) {
+            setShowShortcuts(false);
+          } else if (activeSheet) {
+            setActiveSheet(null);
+          } else if (lightboxAssetId) {
+            setLightboxAssetId(null);
+          } else if (searchQuery) {
+            setSearchQuery("");
+          }
+          break;
+        case "close_or_dismiss":
+          if (showShortcuts) {
+            setShowShortcuts(false);
+          } else if (activeSheet) {
+            setActiveSheet(null);
+          } else if (lightboxAssetId) {
+            setLightboxAssetId(null);
+          } else if (isTauriRuntime()) {
+            void getCurrentWindow().close().catch(() => {});
+          }
+          break;
+        case "minimize":
+          if (isTauriRuntime()) {
+            void getCurrentWindow().minimize().catch(() => {});
+          }
+          break;
+        case "lightbox_prev":
+          if (lightboxIndex > 0) {
+            setLightboxAssetId(filteredAssets[lightboxIndex - 1].id);
+          }
+          break;
+        case "lightbox_next":
+          if (lightboxIndex >= 0 && lightboxIndex < filteredAssets.length - 1) {
+            setLightboxAssetId(filteredAssets[lightboxIndex + 1].id);
+          }
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, searchQuery, showShortcuts, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
 
@@ -438,12 +611,18 @@ export function App() {
   return (
     <div className="mac-app">
       <aside className="mac-sidebar">
-        <div className="traffic-spacer" data-tauri-drag-region />
+        <div
+          className="traffic-spacer"
+          data-tauri-drag-region
+          onMouseDown={handleWindowDragMouseDown}
+          onDoubleClick={handleWindowDragDoubleClick}
+        />
 
         <div className="sidebar-section">
           <button
             className={`nav-item ${tab === "timeline" ? "active" : ""}`}
-            onClick={() => switchTab("timeline")}
+            onClick={() => navigateTab("timeline")}
+            title="照片 (⌘1)"
           >
             <span className="nav-icon"><IconPhotos /></span>
             <span className="nav-label">照片</span>
@@ -451,7 +630,8 @@ export function App() {
           </button>
           <button
             className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
-            onClick={() => switchTab("dedupe")}
+            onClick={() => navigateTab("dedupe")}
+            title="重复项目 (⌘2)"
           >
             <span className="nav-icon"><IconCopy /></span>
             <span className="nav-label">重复项目</span>
@@ -463,7 +643,8 @@ export function App() {
           <div className="sidebar-heading">数据源与同步</div>
           <button
             className={`nav-item ${tab === "overview" ? "active" : ""}`}
-            onClick={() => switchTab("overview")}
+            onClick={() => navigateTab("overview")}
+            title="输入源 (⌘3 / ⌘,)"
           >
             <span className="nav-icon"><IconDrive /></span>
             <span className="nav-label">输入源</span>
@@ -471,14 +652,16 @@ export function App() {
           </button>
           <button
             className={`nav-item ${tab === "plan" ? "active" : ""}`}
-            onClick={() => switchTab("plan")}
+            onClick={() => navigateTab("plan")}
+            title="归档同步 (⌘4)"
           >
             <span className="nav-icon"><IconSync /></span>
             <span className="nav-label">归档同步</span>
           </button>
           <button
             className={`nav-item ${tab === "family" ? "active" : ""}`}
-            onClick={() => switchTab("family")}
+            onClick={() => navigateTab("family")}
+            title="家庭空间 (⌘5)"
           >
             <span className="nav-icon"><IconUsers /></span>
             <span className="nav-label">家庭空间</span>
@@ -487,18 +670,32 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
-          <span>{coreOnline ? "HomeRoll · MCP 就绪" : "正在连接核心..."}</span>
+          <div className="footer-status">
+            <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
+            <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
+          </div>
+          <button
+            className="kbd-trigger"
+            onClick={() => setShowShortcuts(true)}
+            title="快捷键一览 (⌘/)"
+          >
+            ⌘/
+          </button>
         </div>
       </aside>
 
       <div className="mac-main">
-        <header className="mac-toolbar" data-tauri-drag-region>
+        <header
+          className="mac-toolbar"
+          data-tauri-drag-region
+          onMouseDown={handleWindowDragMouseDown}
+          onDoubleClick={handleWindowDragDoubleClick}
+        >
           <div className="toolbar-left">
             <h1 className="page-title">{pageTitle[tab]}</h1>
 
             {tab === "timeline" && (
-              <div className="segmented">
+              <div className="segmented no-drag">
                 <button
                   className={timelineFilter === "all" ? "active" : ""}
                   onClick={() => setTimelineFilter("all")}
@@ -521,7 +718,7 @@ export function App() {
             )}
 
             {tab === "dedupe" && (
-              <div className="segmented">
+              <div className="segmented no-drag">
                 <button
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
@@ -538,18 +735,37 @@ export function App() {
             )}
           </div>
 
-          <div className="toolbar-right">
+          <div className="toolbar-right no-drag">
+            <div className="search-wrap">
+              <input
+                ref={searchInputRef}
+                className="apple-search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索 (⌘F)"
+              />
+              {searchQuery && (
+                <button
+                  className="search-clear"
+                  onClick={() => setSearchQuery("")}
+                  title="清空 (Esc)"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
             <button
               className="icon-btn"
-              title="刷新"
-              onClick={() => void refreshAll()}
+              title="刷新 (⌘R)"
+              onClick={() => void refreshAll(true)}
             >
               <IconRefresh />
             </button>
             <button
               className="apple-btn primary"
-              onClick={() => switchTab("overview")}
+              onClick={() => navigateTab("overview")}
               disabled={!coreOnline}
+              title="新增输入源 (⌘T)"
             >
               <IconPlus />
               <span>新增输入源</span>
@@ -570,26 +786,40 @@ export function App() {
               {filteredAssets.length === 0 ? (
                 <div className="empty-card hero-empty">
                   <div className="empty-icon"><IconPhotos /></div>
-                  <div className="empty-title">所有分散的照片，聚合在这里</div>
+                  <div className="empty-title">
+                    {searchQuery ? "没有匹配搜索条件的照片" : "所有分散的照片，聚合在这里"}
+                  </div>
                   <p className="empty-desc">
-                    添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。
+                    {searchQuery
+                      ? "按 Esc 清空搜索词，或尝试按年份（如 2025）、文件名关键词搜索。"
+                      : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
                   </p>
-                  <button
-                    className="apple-btn primary"
-                    onClick={() => switchTab("overview")}
-                    disabled={!coreOnline}
-                  >
-                    <IconPlus />
-                    <span>配置输入源</span>
-                  </button>
+                  {!searchQuery && (
+                    <button
+                      className="apple-btn primary"
+                      onClick={() => navigateTab("overview")}
+                      disabled={!coreOnline}
+                    >
+                      <IconPlus />
+                      <span>配置输入源</span>
+                    </button>
+                  )}
                 </div>
               ) : (
-                <div className="photo-grid">
+                <div
+                  className="photo-grid"
+                  style={{
+                    gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`,
+                  }}
+                >
                   {filteredAssets.map((a) => {
                     const isClutter = a.category === "screenshot" || a.category === "non_photo";
                     return (
                       <div className="photo-tile" key={a.id}>
-                        <div className="photo-frame">
+                        <div
+                          className="photo-frame clickable"
+                          onClick={() => setLightboxAssetId(a.id)}
+                        >
                           <MediaThumb
                             replicaId={a.canonical_replica_id}
                             name={a.original_name}
@@ -598,7 +828,10 @@ export function App() {
                           />
                           <button
                             className="tile-action"
-                            onClick={() => void handleToggleCategory(a)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleCategory(a);
+                            }}
                           >
                             {isClutter ? "移回家庭" : "标为杂图"}
                           </button>
@@ -640,11 +873,11 @@ export function App() {
                 </div>
               </div>
 
-              {(summary?.sources?.length ?? 0) > 0 && (
+              {filteredSources.length > 0 && (
                 <div className="group-section">
-                  <div className="group-header">已接入 ({summary?.sources?.length ?? 0})</div>
+                  <div className="group-header">已接入 ({filteredSources.length})</div>
                   <div className="inset-list">
-                    {(summary?.sources ?? []).map((s) => (
+                    {filteredSources.map((s) => (
                       <div className="list-row" key={s.id}>
                         <div className="row-main">
                           <div className="row-title">{s.name}</div>
@@ -1104,6 +1337,70 @@ export function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 照片放大灯箱（支持 ← / → 切图，Esc / ⌘W 关闭） */}
+      {lightboxAsset && (
+        <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="lightbox-stage">
+              <MediaThumb
+                replicaId={lightboxAsset.canonical_replica_id}
+                name={lightboxAsset.original_name}
+                uri={lightboxAsset.canonical_uri}
+                mediaType={lightboxAsset.media_type}
+              />
+            </div>
+            <div className="lightbox-bar">
+              <div className="row-main">
+                <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                <div className="row-sub mono">
+                  {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : "未知日期"}
+                  {lightboxAsset.width && lightboxAsset.height
+                    ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
+                    : ""}
+                  {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
+                  {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
+                </div>
+              </div>
+              <div className="row-meta">
+                <button
+                  className="apple-btn secondary"
+                  onClick={() => void handleToggleCategory(lightboxAsset)}
+                >
+                  {lightboxAsset.category === "screenshot" || lightboxAsset.category === "non_photo"
+                    ? "移回家庭"
+                    : "标为杂图"}
+                </button>
+                <button className="apple-btn primary" onClick={() => setLightboxAssetId(null)}>
+                  关闭 (Esc)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Chrome 风格快捷键速查表 (⌘/ 或 ?) */}
+      {showShortcuts && (
+        <div className="sheet-backdrop" onClick={() => setShowShortcuts(false)}>
+          <div className="apple-sheet shortcuts-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2>快捷键一览（Chrome 风格 · Windows 自动对应 Ctrl）</h2>
+              <button className="sheet-close" onClick={() => setShowShortcuts(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="inset-list">
+              {CHROME_SHORTCUT_DOCS.map((item) => (
+                <div className="list-row" key={item.keys}>
+                  <span className="row-title">{item.label}</span>
+                  <kbd className="kbd-pill">{item.keys}</kbd>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

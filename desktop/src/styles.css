@@ -155,10 +155,33 @@ body,
   margin-top: auto;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 7px;
   padding: 8px 10px 2px;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+.footer-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.kbd-trigger {
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.kbd-trigger:hover {
+  color: var(--text);
+  border-color: var(--accent);
 }
 
 .status-dot {
@@ -215,6 +238,43 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.apple-search {
+  width: 170px;
+  height: 29px;
+  padding: 0 24px 0 11px;
+  border-radius: 8px;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--seg-bg);
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+  transition: width 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.apple-search:focus {
+  width: 228px;
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.search-clear {
+  position: absolute;
+  right: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
 }
 
 /* Apple Segmented Control */
@@ -628,6 +688,72 @@ body,
   overflow: hidden;
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep);
+}
+
+.photo-frame.clickable {
+  cursor: zoom-in;
+}
+
+/* Lightbox Preview */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(14px);
+  display: grid;
+  place-items: center;
+  z-index: 60;
+  padding: 28px;
+}
+
+.lightbox-card {
+  width: min(880px, 92vw);
+  max-height: 88vh;
+  background: var(--surface);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sheet);
+  display: flex;
+  flex-direction: column;
+}
+
+.lightbox-stage {
+  flex: 1;
+  min-height: 360px;
+  max-height: 70vh;
+  background: #111;
+  display: grid;
+  place-items: center;
+}
+
+.lightbox-stage .thumb-img {
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-top: 0.5px solid var(--sep);
+}
+
+.shortcuts-sheet {
+  width: min(520px, 92vw);
+}
+
+.kbd-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .thumb-img {

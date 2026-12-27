@@ -14,8 +14,13 @@
     },
     {
       "id": "desktop_frontend_build",
-      "description": "Desktop React/TS typecheck and Vite production bundle",
-      "command": "cd desktop && pnpm typecheck && pnpm build"
+      "description": "Chrome shortcut tests, React/TS typecheck, and Vite production bundle",
+      "command": "make -s test-desktop"
+    },
+    {
+      "id": "e2e_functional_suite",
+      "description": "Full 8-stage E2E functional test (drag perms, multi-source scan, thumbnails, exact+dHash dedupe, Plan/Apply, family snapshot, live MCP)",
+      "command": "make -s e2e-functional"
     },
     {
       "id": "swift_photokit_helper_build",

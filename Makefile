@@ -41,7 +41,10 @@ install-plugin:
 	./install-plugin.sh
 
 test-desktop:
-	cd desktop && pnpm typecheck && pnpm build
+	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && pnpm typecheck && pnpm build
+
+e2e-functional: build-core
+	python3 tests/e2e_functional.py
 
 build-swift:
 	mkdir -p helpers/apple-photos/.build
