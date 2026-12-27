@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArchiveConfig, ArchiveTarget, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
-import { archiveMessage, cloudKey, cloudPath, displayDestination, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
+import type { ArchiveConfig, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
+import { cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
 import "./archive.css";
+import { ArchiveActivity } from "./ArchiveActivity";
 
 function CloudIcon() {
   return (
@@ -252,68 +253,12 @@ function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }
   );
 }
 
-function statusLabel(status: ArchiveTarget["status"]) {
-  switch (status) {
-    case "pending": return tr("等待中");
-    case "running": return tr("归档中");
-    case "completed": return tr("已完成");
-    case "failed": return tr("失败");
-    case "cancelled": return tr("已停止");
-  }
-}
-
-function JobProgress({ job, cancel, retry }: {
-  job: ScanJob;
-  cancel: (id: string) => void;
-  retry?: () => void;
-}) {
-  const active = job.status === "running";
-  const targets = job.archive_targets?.length ? job.archive_targets : [job];
-  return (
-    <section className="group-section">
-      <div className="group-header-row">
-        <span className="group-header">{active ? tr("归档进度") : tr("上次归档结果")}</span>
-        {retry && (job.status === "failed" || job.status === "cancelled") &&
-          <button type="button" className="mini-btn" onClick={retry}>{tr("重新预览补传")}</button>}
-        {active && <button className="mini-btn danger" type="button" onClick={() => cancel(job.id)}>{tr("停止对齐")}</button>}
-      </div>
-      <div className="inset-list">
-        {targets.map((target, i) => {
-          const kind = "target_kind" in target ? target.target_kind : undefined;
-          const total = target.total_items ?? 0;
-          const done = target.processed_items ?? 0;
-          return (
-            <div key={i} className="archive-summary">
-              <div className="group-header-row">
-                <strong>{kind === "local" ? tr("本地") : kind === "s3-oss" ? tr("云端") : job.source_name}</strong>
-                <span className={`pill ${target.status === "completed" ? "ok" : target.status === "failed" ? "warn" : "info"}`}>
-                  {statusLabel(target.status)} · {done} / {total}
-                </span>
-              </div>
-              {"target_location" in target && <div className="archive-path">{displayDestination(target.target_location)}</div>}
-              {active && <progress value={done} max={total || 1} />}
-              <div className="row-sub">
-                {tr("写入 {0} 项 · {1} · 跳过已有 {2} · 无本地文件 {3}",
-                  (target.copied_count ?? 0) + (target.compressed_count ?? 0), formatBytes(target.bytes_written ?? 0),
-                  (target.skipped_archived ?? 0) + (target.skipped_existing ?? 0), target.skipped_non_local ?? 0)}
-              </div>
-              {target.error && <div className="archive-warning">{archiveMessage(target.error)}</div>}
-            </div>
-          );
-        })}
-      </div>
-      {!!job.archive_targets?.length && job.error && !job.archive_targets.some(t => t.error) && <div className="archive-warning">{archiveMessage(job.error)}</div>}
-      {active && job.current_file && <div className="archive-path">{job.current_file}</div>}
-    </section>
-  );
-}
-
 interface ArchivePanelProps extends LocalProps {
   online: boolean;
   busy: boolean;
   running: ScanJob[];
   last: ScanJob | null;
-  cancel: (id: string) => void;
+  cancel: (id: string) => Promise<boolean>;
 }
 
 export function ArchivePanel({ state, online, busy, running, last, cancel, ...localProps }: ArchivePanelProps) {
@@ -326,10 +271,27 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
+  const canTrial = mode === "local" && current && saved?.configured;
+  const showResult = !activeId && last && !preview && phase === "idle";
+  const selectedCount = mode === "local" ? saved?.local_archived_count
+    : mode === "both" ? saved?.both_archived_count : saved?.cloud_archived_count;
+  const taskState = !online ? tr("等待连接")
+    : phase === "starting" ? tr("正在启动归档…")
+    : phase === "preview" || phase === "trial" ? tr("正在计算预览，尚未写入")
+    : phase === "saving" ? tr("正在保存设置…")
+    : !saved ? tr("读取中…")
+    : preview ? (writable ? tr("等待确认") : tr("预览完成"))
+    : !current || !saved.configured ? tr("尚未开始")
+    : saved.last_aligned_at || selectedCount ? tr("暂无运行中的任务") : tr("已配置，尚未开始");
+  const trialButton = canTrial && !preview && !activeId && (
+    <button type="button" className="mini-btn" disabled={waiting}
+      title={tr("最多 10 张，原文件合计不超过 100 MiB")}
+      onClick={() => void state.previewTrial()}>{tr("预览试归档 · 最多 10 张")}</button>
+  );
   const alert = useRef<HTMLDivElement>(null);
   const counts = mode === "both"
     ? tr("本地 {0} · 云端 {1} · 两端都有 {2}", saved?.local_archived_count ?? 0, saved?.cloud_archived_count ?? 0, saved?.both_archived_count ?? 0)
-    : tr("已归档 {0} 项", mode === "local" ? saved?.local_archived_count ?? 0 : saved?.cloud_archived_count ?? 0);
+    : tr("已归档 {0} 项", selectedCount ?? 0);
   const modes = [
     { id: "local", name: tr("本地"), note: tr("文件夹或外接盘"), icon: <IconDrive /> },
     { id: "s3-oss", name: tr("云端"), note: tr("S3 兼容存储"), icon: <CloudIcon /> },
@@ -340,14 +302,37 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
     if (error) alert.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
   useEffect(() => {
-    if (preview) review.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (preview) review.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [preview]);
   useEffect(() => {
-    if (activeId) progress.current?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
+    if (activeId || last?.id) progress.current?.scrollIntoView({ block: "start" });
+  }, [activeId, last?.id]);
 
   return (
     <>
+      {activeId || showResult ? (
+        <div ref={progress} className="group-section">
+          {activeId ? running.map(job =>
+            <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />
+          ) : last && <ArchiveActivity key={last.id} job={last} online={online} cancel={cancel}
+            retry={!waiting && current && (!last.archive_trial || canTrial)
+              ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
+        </div>
+      ) : (
+        <div className="archive-ready" data-busy={phase !== "idle"}>
+          {phase !== "idle" ? <IconRefresh /> : (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
+              <circle cx="12" cy="12" r="9.5" /><path d="M12 6.5v5.7l3.8 2.2" />
+            </svg>
+          )}
+          <div className="row-main">
+            <strong role="status">{taskState}</strong>
+            <div className="row-sub">{!online ? tr("连接恢复后更新任务状态") :
+              preview ? tr("请在下方核对预览，确认后才会写入。") : tr("保存设置不会启动任务。预览并确认后开始归档。")}</div>
+          </div>
+          {trialButton}
+        </div>
+      )}
       <fieldset className="archive-editor" disabled={waiting}>
         <section className="group-section">
           <div className="group-header-row">
@@ -389,6 +374,7 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
             <div className="row-sub">{tr("只归档可读取的本地文件，保留源文件。")}</div>
             {current && saved?.last_aligned_at && <div className="row-sub">{tr("上次归档 {0}", new Date(saved.last_aligned_at).toLocaleString())}</div>}
           </div>
+          {showResult && trialButton}
           <button className="apple-btn secondary" type="button" onClick={() => void save(false)}>
             {phase === "saving" ? tr("保存中...") : tr("保存设置")}
           </button>
@@ -401,25 +387,22 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
       {error && <div ref={alert} role="alert" className="archive-warning">{error}</div>}
       {preview && saved && (
         <div className="group-section" ref={review}>
-          <div className="group-header">{tr("归档预览")}</div>
+          <div className="group-header-row">
+            <span className="group-header">{preview.trial ? tr("本地试归档预览") : tr("归档预览")}</span>
+            <button type="button" className="mini-btn" disabled={waiting} onClick={state.closePreview}>{tr("取消预览")}</button>
+          </div>
           <div className="inset-list">
             {preview.plans.map(plan => <PlanSummary plan={plan} config={saved} key={plan.id} />)}
           </div>
           <div className="archive-actions">
-            <div className="row-sub">{!writable ? tr("本次没有需要写入的文件") :
+            <div className="row-sub">{!writable ? (preview.trial ? tr("没有符合试归档条件的本地照片。") : tr("本次没有需要写入的文件")) :
+              preview.trial ? tr("最多 10 张，原文件合计不超过 100 MiB。写入归档目录，保留源文件。") :
               needsKeys ? tr("请先填写本次会话的云端密钥") : tr("确认后开始后台归档，源文件保持不变。")}</div>
             <button type="button" className="apple-btn primary" disabled={waiting || !writable || needsKeys}
               onClick={() => void confirm()}>
-              {mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : tr("确认写入本地")}
+              {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : tr("确认写入本地")}
             </button>
           </div>
-        </div>
-      )}
-      {(running.length > 0 || last) && (
-        <div ref={progress}>
-          {running.length ? running.map(job => <JobProgress job={job} cancel={cancel} key={job.id} />)
-            : last && <JobProgress job={last} cancel={cancel}
-                retry={!waiting && current && !preview ? () => void save(true) : undefined} />}
         </div>
       )}
     </>

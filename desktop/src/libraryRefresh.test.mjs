@@ -42,3 +42,8 @@ for (const status of ["completed", "failed", "cancelled"]) {
 }
 assert.equal(currentJob(undefined, running), running);
 console.log("Burst cleanup, partial results, cover suggestions and out-of-order jobs passed");
+
+const progress = { ...running, kind: "archive_align", processed_items: 5, updated_at: "2026-12-27T15:00:01Z" };
+assert.equal(currentJob(progress, { ...progress, processed_items: 0 }), progress);
+assert.equal(currentJob(progress, { ...progress, updated_at: "2026-12-27T15:00:00Z" }), progress);
+assert.equal(currentJob(progress, { ...progress, status: "failed" }).status, "failed");

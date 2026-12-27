@@ -33,6 +33,11 @@ export function burstWithPick(stack: BurstStack, picks: Record<string, string>):
 
 // A small cleanup can finish over SSE before the POST returns its running snapshot.
 export function currentJob(previous: ScanJob | undefined, incoming: ScanJob): ScanJob {
-  return previous && previous.status !== "running" && incoming.status === "running"
-    ? previous : incoming;
+  if (!previous || incoming.status !== "running") return incoming;
+  if (previous.status !== "running") return previous;
+  // A job list or the initial POST can arrive late, after real-time progress.
+  if (incoming.kind === "archive_align" &&
+      (Date.parse(previous.updated_at) > Date.parse(incoming.updated_at) ||
+       (previous.processed_items ?? 0) > (incoming.processed_items ?? 0))) return previous;
+  return incoming;
 }

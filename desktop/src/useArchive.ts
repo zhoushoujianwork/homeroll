@@ -18,7 +18,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   const [draft, setDraft] = useState(() => archiveDraft(null, defaultFolder));
   const [credentials, setCredentials] = useState({ destination: "", keys: emptyKeys });
   const [showCloud, setShowCloud] = useState(false);
-  const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "starting">("idle");
+  const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "trial" | "starting">("idle");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<(ArchivePreview & { key: string }) | null>(null);
   const savedRef = useRef<ArchiveConfig | null>(null);
@@ -80,12 +80,13 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
     return detected?.volumes;
   }
 
-  async function save(withPreview: boolean, changes = draft) {
+  async function save(withPreview: boolean, changes = draft, trial = false) {
+    if (trial && (changes.target_kind !== "local" || !current || !saved?.configured)) return;
     const invalid = archiveError(changes, withPreview);
     setError(invalid);
     setPreview(null);
     if (invalid || phase !== "idle") return;
-    setPhase(withPreview ? "preview" : "saving");
+    setPhase(trial ? "trial" : withPreview ? "preview" : "saving");
     try {
       let cfg = saved;
       if (!cfg || !withPreview || settingsKey(changes) !== savedKey) {
@@ -101,7 +102,10 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
         return;
       }
       const id = revision.current;
-      const response = await api.previewArchive(cfg);
+      const response = await api.previewArchive(cfg, trial);
+      if (Boolean(response.trial) !== trial) {
+        throw new Error(tr("预览范围不一致，请重新预览。"));
+      }
       if (revision.current === id && configKey(savedRef.current) === configKey(cfg)) {
         setPreview({ ...response, key: configKey(cfg) });
       }
@@ -114,7 +118,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
 
   async function confirm() {
     if (phase !== "idle" || !preview?.preview_id || !current || preview.key !== savedKey) return;
-    const request = archiveRequest(preview.preview_id, draft.target_kind, keys);
+    const request = archiveRequest(preview.preview_id, draft.target_kind, keys, preview.trial);
     if (!request) {
       setError(tr("请先填写本次会话的云端密钥"));
       return;
@@ -135,6 +139,8 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   return {
     saved, draft, current, localCleanup, localCleanupRef, edit, reload, save, confirm,
     keys, enterKeys, showCloud, setShowCloud, phase, error,
+    previewTrial: () => save(true, draft, true),
+    closePreview: () => { setPreview(null); setError(""); },
     preview: current && preview?.key === savedKey ? preview : null,
     familyKeys: keysFor(saved?.cloud, credentials),
     changeCloud: (change: Partial<ArchiveCloud>) => edit({ cloud: { ...draft.cloud, ...change } }),

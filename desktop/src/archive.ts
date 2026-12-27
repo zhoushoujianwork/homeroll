@@ -94,8 +94,9 @@ export function archiveError(draft: ArchiveDraft, preview: boolean) {
   return "";
 }
 
-export function archiveRequest(previewId: string, mode: ArchiveMode, keys: ArchiveKeys) {
+export function archiveRequest(previewId: string, mode: ArchiveMode, keys: ArchiveKeys, trial = false) {
   const request = { preview_id: previewId, confirm: true as const };
+  if (trial) return mode === "local" ? { ...request, trial: true } : null;
   if (mode === "local") return request;
   if (!hasKeys(keys)) return null;
   return { ...request, access_key_id: keys.access_key_id.trim(), secret_access_key: keys.secret_access_key.trim() };
@@ -173,4 +174,19 @@ export function archiveMessage(error: unknown) {
     case "an archive job is already running": return tr("已有归档任务在运行。");
     default: return text;
   }
+}
+
+// Core reports items processed, including skips. Only a completed job may
+// show 100%, even if the last item is still being verified or has failed.
+export function archivePercent(processed: number, total: number, status: string): number | null {
+  if (status === "completed") return 100;
+  if (total <= 0) return null;
+  return Math.min(99, Math.max(0, Math.floor(100 * processed / total)));
+}
+
+export function archiveElapsed(start: string, end: number) {
+  const seconds = Math.floor(Math.max(0, end - Date.parse(start)) / 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  return [ ...(hours ? [hours] : []), pad(Math.floor(seconds / 60) % 60), pad(seconds % 60)].join(":");
 }

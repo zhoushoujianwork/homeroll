@@ -220,6 +220,7 @@ export interface ArchiveKeys {
 }
 
 export interface ArchivePreview {
+  trial?: boolean;
   preview_id: string;
   plans: SyncPlan[];
 }
@@ -384,6 +385,7 @@ export interface RescanReport {
 }
 
 export interface ScanJob {
+  archive_trial?: boolean;
   archive_targets?: ArchiveTarget[];
   id: string;
   kind: string;
@@ -949,9 +951,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  previewArchive: (config: ArchiveConfig) =>
-    request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config }) }),
-  startArchiveJob: (payload: { preview_id: string; confirm: true } & Partial<ArchiveKeys>) =>
+  previewArchive: (config: ArchiveConfig, trial = false) =>
+    request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, trial }) }),
+  startArchiveJob: (payload: { preview_id: string; confirm: true; trial?: boolean } & Partial<ArchiveKeys>) =>
     request<ScanJob>("/api/jobs/archive", { method: "POST", body: JSON.stringify(payload) }),
   archiveRecords: (targetLocation = "", limit = 100) => {
     const params = new URLSearchParams();

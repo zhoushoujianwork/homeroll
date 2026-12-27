@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  archiveDraft, archiveError, archiveMessage, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
+  archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
 
@@ -56,3 +56,19 @@ assert.equal(displayDestination("s3+https://example.org/path/photos/%E6%97%85%E8
 assert.equal(displayDestination("/Volumes/Backup"), "/Volumes/Backup");
 assert.match(archiveMessage("s3-oss: S3 archive item 2: S3 upload failed (HTTP 503)"), /HTTP 503/);
 console.log("Archive destinations, previews and session credential isolation passed");
+
+assert.deepEqual(archiveRequest("trial", "local", keys, true), {preview_id: "trial", confirm: true, trial: true});
+assert.equal(archiveRequest("trial", "s3-oss", keys, true), null);
+assert.equal(archiveRequest("trial", "both", keys, true), null);
+assert.equal(archivePercent(0, 0, "running"), null);
+assert.equal(archivePercent(0, 10, "pending"), 0);
+assert.equal(archivePercent(7, 10, "running"), 70);
+assert.equal(archivePercent(999, 1000, "running"), 99);
+assert.equal(archivePercent(10, 10, "running"), 99);
+assert.equal(archivePercent(10, 10, "completed"), 100);
+assert.equal(archivePercent(6, 10, "cancelled"), 60);
+assert.equal(archivePercent(10, 10, "failed"), 99);
+const start = "2026-12-27T11:11:11Z";
+assert.equal(archiveElapsed(start, Date.parse(start) - 1), "00:00");
+assert.equal(archiveElapsed(start, Date.parse(start) + 75000), "01:15");
+assert.equal(archiveElapsed(start, Date.parse(start) + 3661000), "1:01:01");

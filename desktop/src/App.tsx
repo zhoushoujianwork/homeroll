@@ -1,6 +1,7 @@
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { ArchivePill } from "./ArchiveActivity";
 import { useArchive } from "./useArchive";
 import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
@@ -1301,6 +1302,7 @@ export function App() {
   // tag extraction and the three multi-megabyte grouping responses.
   const libraryRead = useRef<AbortController | null>(null);
   const extrasRead = useRef(0);
+  const archiveEvent = useRef(0);
   const summaryRead = useRef(0);
   const refreshTimer = useRef<number | undefined>(undefined);
   const [initialPhotos, setInitialPhotos] = useState(true);
@@ -1309,9 +1311,16 @@ export function App() {
 
   function refreshExtras() {
     const id = ++extrasRead.current;
+    const before = archiveEvent.current;
     void api.listJobs().then(res => {
       if (extrasRead.current !== id) return;
-      setJobs(prev => (res.jobs ?? []).map(job => currentJob(prev.find(j => j.id === job.id), job)));
+      // An archive may have started after the server took this snapshot.
+      const received = res.jobs ?? [];
+      const newerArchive = archiveEvent.current !== before;
+      setJobs(prev => [
+        ...prev.filter(j => newerArchive && j.kind === "archive_align" && !received.some(row => row.id === j.id)),
+        ...received.map(job => currentJob(prev.find(j => j.id === job.id), job)),
+      ]);
     }).catch(() => {});
     void api.cleanupLogs().then(res => {
       if (extrasRead.current === id) setCleanupLogs(res.logs ?? []);
@@ -1827,6 +1836,7 @@ export function App() {
   }
 
   function upsertJobState(job: ScanJob) {
+    if (job.kind === "archive_align") ++archiveEvent.current;
     setJobs((prev) => {
       const idx = prev.findIndex((j) => j.id === job.id);
       if (idx >= 0) {
@@ -2191,15 +2201,19 @@ export function App() {
     try {
       const target = jobs.find((j) => j.id === jobId);
       await api.cancelJob(jobId);
-      if (target?.kind === "cleanup_trash") {
+      if (target?.kind === "archive_align") {
+        showToast(tr("正在停止归档，已写入的文件会保留。"));
+      } else if (target?.kind === "cleanup_trash") {
         showToast(tr("正在停止后台清理任务（已移入废纸篓的项目随时可恢复）"));
       } else if (target?.kind === "ai_advise") {
         showToast(tr("正在停止 AI 后台审图任务"));
       } else {
         showToast(tr("正在停止该后台扫描任务（已索引的照片会保留）"));
       }
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
+      return false;
     }
   }
 
@@ -2635,9 +2649,11 @@ export function App() {
             if (job.kind === "archive_align") {
               if (job.status === "completed") {
                 showToast(
-                  tr("归档完成 · 共写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
+                  job.archive_trial
+                    ? tr("试归档完成 · 写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
+                    : tr("归档完成 · 共写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                 );
-                void loadPostAlignCleanupPreview({ silent: true });
+                if (!job.archive_trial) void loadPostAlignCleanupPreview({ silent: true });
               } else if (job.status === "cancelled") {
                 showToast(
                   tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
@@ -4553,14 +4569,7 @@ export function App() {
 
         <div className="sidebar-footer">
           {runningAlignJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => navigateTab("plan")}
-              title={tr("点击查看后台对齐进度")}
-            >
-              <span className="status-dot scanning" />
-              <span>{tr("后台对齐 (")}{runningAlignJobs.length})</span>
-            </button>
+            <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
           ) : runningCleanupJobs.length > 0 ? (
             <button
               className="footer-job-pill"
@@ -5956,7 +5965,7 @@ export function App() {
                 choose={() => pickNativeFolders(false, true, tr("选择对齐归档写入的目标文件夹（支持新建文件夹）"))}
                 running={runningAlignJobs}
                 last={latestFinishedAlignJob}
-                cancel={id => void handleCancelJob(id)}
+                cancel={handleCancelJob}
               />
 
               {archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
