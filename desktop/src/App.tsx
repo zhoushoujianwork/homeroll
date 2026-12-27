@@ -2170,7 +2170,7 @@ export function App() {
     setHarnessBusyId(`launch:${harnessId}`);
     try {
       const res = await api.launchHarnessTerminal({ harness_id: harnessId });
-      const toolCount = harnessReport?.mcp_tool_count || 30;
+      const toolCount = harnessReport?.mcp_tool_count || 34;
       if (harnessId === "shell") {
         showToast(`已在 ${res.terminal || "macOS 终端"}打开 HomeRoll 工作终端`);
       } else {
@@ -6155,7 +6155,7 @@ export function App() {
                   }}
                   title="定位到本机 AI Harness 插件中心"
                 >
-                  <div className="metric-num">{harnessReport?.mcp_tool_count || 30}</div>
+                  <div className="metric-num">{harnessReport?.mcp_tool_count || 34}</div>
                   <div className="metric-label">原生 MCP 工具</div>
                 </button>
                 <div className="metric-divider" />
@@ -6437,7 +6437,7 @@ export function App() {
                   <div className="inset-panel harness-manual-panel">
                     <div className="harness-manual-header">
                       <span className="panel-hint" style={{ margin: 0 }}>
-                        支持手动写入配置文件，已暴露 {harnessReport?.mcp_tool_count || 30} 个原生 MCP 工具
+                        支持手动写入配置文件，已暴露 {harnessReport?.mcp_tool_count || 34} 个原生 MCP 工具
                       </span>
                       <div className="header-actions">
                         <button
@@ -7112,7 +7112,7 @@ export function App() {
                     <div className="row-main">
                       <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
                       <div className="row-sub mono">
-                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（30 个 MCP 工具）
+                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（34 个 MCP 工具）
                       </div>
                     </div>
                     <div className="row-meta">
