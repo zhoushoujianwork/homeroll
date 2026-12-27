@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 	"github.com/zhoushoujianwork/homeroll/core/internal/version"
@@ -544,5 +547,68 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	var pingOut map[string]any
 	if err := json.Unmarshal(reply, &pingOut); err != nil || pingOut["error"] != nil {
 		t.Fatalf("unexpected ping reply: %s (%v)", string(reply), err)
+	}
+}
+
+func TestMCPBurstRequiresExplicitCurrentGroup(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	src, err := db.UpsertSource("Camera", domain.SourceLocal, tmp, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.jpg", "b.jpg"} {
+		path := filepath.Join(tmp, name)
+		if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := media.HashFileSHA256(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+			SourceID: src.ID, URI: path, OriginalName: name, SizeBytes: int64(len(name)), SHA256: hash,
+			MediaType: domain.MediaPhoto, BurstID: "camera-series",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := mcp.NewRouter(db, hruntime.NewHub())
+	call := func(name string, args map[string]any, out any) {
+		t.Helper()
+		reply := callRPC(t, router, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args},
+		})
+		if reply["error"] != nil {
+			t.Fatalf("MCP error %v", reply)
+		}
+		raw := reply["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if err := json.Unmarshal([]byte(raw), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var plan planner.CleanupPlan
+	call("homeroll_preview_cleanup", map[string]any{"scope": "bursts"}, &plan)
+	if plan.TrashableCount != 1 {
+		t.Fatalf("missing burst pair: %+v", plan)
+	}
+	c := plan.Groups[0].Redundant[0]
+	item := map[string]any{"replica_id": c.ReplicaID, "keep_replica_id": c.KeepReplicaID, "reason": c.Reason}
+	args := map[string]any{"items": []any{item}, "confirm": true}
+	var skipped, approved planner.CleanupResult
+	call("homeroll_trash_duplicates", args, &skipped)
+	if skipped.TrashedCount != 0 || skipped.SkippedCount != 1 {
+		t.Fatalf("old request bypassed cleanup guard: %+v", skipped)
+	}
+	item["cluster_kind"] = c.ClusterKind
+	item["cluster_id"] = c.ClusterID
+	call("homeroll_trash_duplicates", args, &approved)
+	if approved.TrashedCount != 1 {
+		t.Fatalf("confirmed burst refused: %+v", approved)
 	}
 }

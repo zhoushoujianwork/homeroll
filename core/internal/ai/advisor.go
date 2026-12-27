@@ -10,10 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
@@ -145,6 +147,15 @@ func extractJSONObject(raw string) string {
 }
 
 func readSmallImageDataURL(uri, sha string) string {
+	if media.IsPhotoLibraryPath(uri) {
+		return ""
+	}
+	if filepath.IsAbs(uri) {
+		resolved, err := filepath.EvalSymlinks(uri)
+		if err != nil || media.IsPhotoLibraryPath(resolved) {
+			return ""
+		}
+	}
 	servePath, _, err := media.ResolveDisplayMedia(uri, sha)
 	if err != nil {
 		return ""
@@ -169,6 +180,9 @@ func exactAdvice(db *ledger.DB, g planner.CleanupGroup) ClusterAdvice {
 		return advice
 	}
 	for _, candidate := range g.Redundant {
+		if candidate.Action != "move_to_trash" {
+			return advice
+		}
 		r, err := db.GetReplicaByID(candidate.ReplicaID)
 		if err != nil || r.AssetID != g.ClusterID || r.Status != "active" || strings.Contains(r.URI, "://") || r.SHA256 != master.SHA256 || r.SizeBytes != master.SizeBytes {
 			return advice
@@ -222,7 +236,7 @@ func (g reviewGroup) images() []map[string]any {
 }
 
 func modelAdvice(ctx context.Context, cfg BYOKConfig, groups []reviewGroup, parts []map[string]any, bursts bool) ([]ClusterAdvice, error) {
-	task := "你是 HomeRoll 家庭照片整理参谋。为每组视觉相似照片挑选一张主原件。"
+	task := "你是 HomeRoll 家庭照片整理参谋。为每组视觉相似照片挑选一张参考图，禁止认定为原图或建议删除其他照片。"
 	if bursts {
 		task = "你是 HomeRoll 家庭照片连拍精选参谋。为每组连拍挑选一张最佳封面。"
 	}
@@ -256,6 +270,10 @@ func modelAdvice(ctx context.Context, cfg BYOKConfig, groups []reviewGroup, part
 			continue
 		}
 		delete(allowed, a.ClusterID)
+		// Visual comparisons can suggest a reference, never a deletion.
+		if !bursts {
+			a.SuggestTrashRedundant = false
+		}
 		if !cfg.SendThumbnails {
 			a.Confidence = "low"
 			a.Reason = "仅参考文件信息，未比较画面"
@@ -272,21 +290,43 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 	if err != nil {
 		return CleanupAdviceResponse{}, err
 	}
+	// Read-only comparisons are separate from executable cleanup plans.
+	var similar []domain.SimilarCluster
+	if scope == "similar" || scope == "all" || scope == "" || scope == "everything" {
+		similar, err = db.ListSimilarClusters(maxDistance)
+		if err != nil {
+			return CleanupAdviceResponse{}, err
+		}
+	}
 	bursts := strings.EqualFold(strings.TrimSpace(scope), "bursts")
 	out := CleanupAdviceResponse{Model: cfg.Model, Advices: []ClusterAdvice{}}
-	if len(plan.Groups) == 0 {
-		out.Summary = "当前没有检测到重复或视觉相似照片，无需清理。"
+	if len(plan.Groups) == 0 && len(similar) == 0 {
+		out.Summary = "本次范围内没有待复核的照片组。"
 		if bursts {
 			out.Summary = "当前没有检测到连拍照片组，无需精选封面。"
 		}
 		return out, nil
 	}
 
-	// The planner orders exact groups first. Give visual comparisons their own
-	// budget so even a large exact-duplicate queue cannot starve them.
+	// The local exact-match queue cannot consume the model's image budget.
 	var groups []reviewGroup
 	var parts []map[string]any
 	remainingImages, attempts := 8, 0
+	consider := func(group reviewGroup) {
+		attempts++
+		if cfg.SendThumbnails {
+			if len(group.Frames) > remainingImages {
+				return
+			}
+			images := group.images()
+			if len(images) == 0 {
+				return
+			}
+			remainingImages -= len(group.Frames)
+			parts = append(parts, images...)
+		}
+		groups = append(groups, group)
+	}
 	for _, g := range plan.Groups {
 		if ctx.Err() != nil {
 			return CleanupAdviceResponse{}, ctx.Err()
@@ -303,20 +343,21 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 		if attempts >= 12 {
 			break
 		}
-		attempts++
-		if cfg.SendThumbnails && 1+len(g.Redundant) > remainingImages {
-			continue
+		consider(reviewFrames(g))
+	}
+	for _, sc := range similar {
+		if ctx.Err() != nil {
+			return CleanupAdviceResponse{}, ctx.Err()
 		}
-		group := reviewFrames(g)
-		if cfg.SendThumbnails {
-			images := group.images()
-			if len(images) == 0 {
-				continue
-			}
-			remainingImages -= len(group.Frames)
-			parts = append(parts, images...)
+		if attempts >= 12 {
+			break
 		}
-		groups = append(groups, group)
+		group := reviewGroup{ID: sc.ClusterID, Kind: "similar"}
+		for _, m := range sc.Members {
+			r := m.Replica
+			group.Frames = append(group.Frames, reviewFrame{r.ID, r.Width, r.Height, r.SizeBytes, r.URI})
+		}
+		consider(group)
 	}
 
 	notes := []string{}
@@ -339,7 +380,7 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 			notes = append(notes, fmt.Sprintf("%s得到 %d 组有效建议", method, len(advices)))
 		}
 	}
-	if skipped := len(plan.Groups) - len(out.Advices); skipped > 0 {
+	if skipped := len(plan.Groups) + len(similar) - len(out.Advices); skipped > 0 {
 		notes = append(notes, fmt.Sprintf("其余 %d 组因批次上限、资料不全或建议无效待复核", skipped))
 	}
 	out.Summary = strings.Join(notes, "。") + "。"

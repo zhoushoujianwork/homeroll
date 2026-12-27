@@ -1069,6 +1069,8 @@ body,
 
 .dedupe-card-head {
   display: flex;
+  align-items: center;
+  gap: 10px;
   justify-content: space-between;
   font-size: 12.5px;
   font-weight: 500;
@@ -1083,6 +1085,10 @@ body,
 
 .dedupe-item {
   display: flex;
+  text-align: left;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
   gap: 12px;
   background: var(--surface);
   border-radius: 10px;
@@ -1571,10 +1577,28 @@ body,
 .cleanup-bar-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   font-size: 13px;
   min-width: 0;
   flex-wrap: wrap;
+}
+
+.cleanup-bar-left .muted {
+  font-size: 12px;
+  flex-basis: 100%;
+}
+
+.dedupe-card-head .dedupe-head-left {
+  min-width: 0;
+  min-height: 26px;
+  gap: 4px 10px;
+}
+
+.dedupe-card-head .pill {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
 }
 
 .dedupe-head-left {
@@ -1589,7 +1613,11 @@ body,
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.dedupe-item.clickable-card:hover {
+.dedupe-item.clickable-card:disabled {
+  cursor: default;
+}
+
+.dedupe-item.clickable-card:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
@@ -2051,8 +2079,93 @@ body,
   align-items: center;
 }
 
-.cleanup-sheet {
-  width: min(520px, 92vw);
+.trace-link {
+  color: var(--accent);
+}
+
+.trace-dialog {
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-sheet);
+}
+
+.trace-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(4px);
+}
+
+.trace-dialog .apple-sheet, .cleanup-sheet {
+  width: min(550px, 92vw);
+  max-height: 90vh;
+}
+
+.trace-details {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trace-description {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.trace-locations, .cleanup-sheet .sheet-note {
+  overflow: auto;
+}
+
+.trace-locations {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.trace-locations h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 14px 0 6px;
+}
+
+.trace-locations h3:first-child {
+  margin-top: 0;
+}
+
+.trace-entry {
+  padding: 8px 0;
+}
+
+.trace-entry + .trace-entry {
+  border-top: 1px solid var(--sep);
+}
+
+.trace-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.trace-line strong {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  margin-right: auto;
+}
+
+.trace-entry .mono {
+  margin-top: 5px;
+  color: var(--text-secondary);
+}
+
+.trace-entry .mono, .cleanup-preview-main .mono {
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .cleanup-sheet-head {
@@ -2126,12 +2239,13 @@ body,
   padding-top: 1px;
 }
 
-.cleanup-preview-more {
-  padding: 6px 10px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  background: var(--bg-subtle);
-  text-align: center;
+.cleanup-preview-pages {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Background Align Progress Card */

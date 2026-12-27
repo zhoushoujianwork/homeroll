@@ -38,6 +38,7 @@ func assetOptions(q url.Values) ledger.AssetQuery {
 }
 
 func (s *Server) photoRoutes() {
+	s.mux.HandleFunc("GET /api/assets/{asset_id}/copies", s.assetCopies)
 	s.mux.HandleFunc("GET /api/assets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		assets, err := s.db.SearchAssets(assetOptions(r.URL.Query()))

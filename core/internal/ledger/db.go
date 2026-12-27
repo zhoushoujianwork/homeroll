@@ -6,10 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math/bits"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -650,50 +648,7 @@ func (db *DB) ListSources() ([]domain.Source, error) {
 }
 
 func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
-	// Keep each asset's copies together, including when several groups have
-	// equal counts and creation timestamps. Avoid one SQL query per group.
-	rows, err := db.sql.Query(`
-		WITH duplicates AS (
-			SELECT asset_id, COUNT(*) AS cnt FROM replicas
-			WHERE status='active' GROUP BY asset_id HAVING COUNT(*) > 1
-		)
-		SELECT a.primary_sha256, a.canonical_replica_id, d.cnt,
-		       r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
-		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
-		FROM duplicates d
-		JOIN assets a ON a.id=d.asset_id
-		JOIN replicas r ON r.asset_id=d.asset_id AND r.status='active'
-		ORDER BY d.cnt DESC, a.created_at DESC, a.id, r.quality_score DESC, r.size_bytes DESC, r.rowid
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var clusters []domain.DedupeCluster
-	for rows.Next() {
-		var sha, canonical, discStr string
-		var count int
-		var rep domain.Replica
-		if err := rows.Scan(&sha, &canonical, &count, &rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI,
-			&rep.OriginalName, &rep.SizeBytes, &rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height,
-			&rep.QualityScore, &rep.Status, &discStr); err != nil {
-			return nil, err
-		}
-		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
-		if len(clusters) == 0 || clusters[len(clusters)-1].AssetID != rep.AssetID {
-			clusters = append(clusters, domain.DedupeCluster{
-				AssetID: rep.AssetID, SHA256: sha, CanonicalID: canonical, ReplicaCount: count,
-				Replicas: make([]domain.Replica, 0, count),
-			})
-		}
-		group := &clusters[len(clusters)-1]
-		group.Replicas = append(group.Replicas, rep)
-		if rep.ID != group.CanonicalID {
-			group.ReclaimableSize += rep.SizeBytes
-		}
-	}
-	return clusters, rows.Err()
+	return db.ListDuplicateClustersForAsset("")
 }
 
 func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
@@ -779,16 +734,21 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		_ = sRows.Close()
 	}
 
-	// Match the detail view's active-only, non-canonical byte calculation
-	// without materializing paths, hashes or full replica lists.
+	// Family snapshots carry content hashes but the other device is not
+	// locally verifiable. Count these matches in the family summary only.
 	err = db.sql.QueryRow(`
-		SELECT COUNT(*), COALESCE(SUM(reclaim), 0) FROM (
-			SELECT SUM(CASE WHEN r.id <> a.canonical_replica_id THEN r.size_bytes ELSE 0 END) AS reclaim
-			FROM assets a JOIN replicas r ON r.asset_id = a.id
-			WHERE r.status = 'active'
-			GROUP BY a.id HAVING COUNT(*) > 1
+		WITH local_groups AS (`+exactGroupSQL("")+`),
+		device_groups AS (
+			SELECT r.asset_id FROM replicas r JOIN assets a ON a.id = r.asset_id
+			WHERE `+indexedPathFilter+` AND r.asset_id IN (
+				SELECT asset_id FROM replicas WHERE status='active' AND uri LIKE 'device://%'
+			) AND (instr(r.uri, '://') = 0 OR r.uri LIKE 'device://%')
+			GROUP BY r.asset_id HAVING COUNT(DISTINCT r.uri) > 1 AND MIN(r.size_bytes) = MAX(r.size_bytes)
 		)
-	`).Scan(&summary.DuplicateGroups, &summary.ReclaimableByte)
+		SELECT (SELECT COUNT(*) FROM (SELECT asset_id FROM local_groups UNION SELECT asset_id FROM device_groups)),
+		       COUNT(*), COALESCE(SUM((cnt - 1) * file_size), 0)
+		FROM local_groups
+	`).Scan(&summary.DuplicateGroups, &summary.LocalDuplicateGroups, &summary.ReclaimableByte)
 	if err != nil {
 		return summary, err
 	}
@@ -871,136 +831,6 @@ func parseDHash(value string) (uint64, bool) {
 	return h, err == nil
 }
 
-// ListSimilarClusters finds distinct assets whose canonical replicas are visually similar by 64-bit dHash.
-func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, error) {
-	if maxDistance <= 0 {
-		maxDistance = 8
-	}
-	rows, err := db.sql.Query(`
-		SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
-		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
-		FROM assets a
-		JOIN replicas r ON r.id = a.canonical_replica_id
-		WHERE r.status = 'active' AND length(r.perceptual_hash) = 16
-		ORDER BY r.quality_score DESC, r.size_bytes DESC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var reps []domain.Replica
-	var hashes []uint64
-	for rows.Next() {
-		var rep domain.Replica
-		var discStr string
-		if err := rows.Scan(
-			&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes, &rep.SHA256,
-			&rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
-		); err != nil {
-			return nil, err
-		}
-		hash, valid := parseDHash(rep.PerceptualHash)
-		if !valid {
-			continue
-		}
-		hashes = append(hashes, hash)
-		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
-		reps = append(reps, rep)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	n := len(reps)
-	if n < 2 {
-		return []domain.SimilarCluster{}, nil
-	}
-
-	// A negative root entry holds the component size. Keep hashes contiguous
-	// in the pairwise loop and only touch the larger replica records for matches.
-	parent := make([]int, n)
-	for i := range parent {
-		parent[i] = -1
-	}
-	find := func(x int) int {
-		for parent[x] >= 0 {
-			x = parent[x]
-		}
-		return x
-	}
-	for i, hash := range hashes {
-		for j := i + 1; j < n; j++ {
-			if bits.OnesCount64(hash^hashes[j]) > maxDistance || reps[i].AssetID == reps[j].AssetID {
-				continue
-			}
-			ra, rb := find(i), find(j)
-			if ra != rb {
-				if parent[ra] > parent[rb] {
-					ra, rb = rb, ra
-				}
-				parent[ra] += parent[rb]
-				parent[rb] = ra
-			}
-		}
-	}
-
-	groups := map[int][]int{}
-	for i := range parent {
-		if parent[i] == -1 {
-			continue
-		}
-		root := find(i)
-		groups[root] = append(groups[root], i)
-	}
-
-	clusters := []domain.SimilarCluster{}
-	for _, list := range groups {
-		sort.Slice(list, func(i, j int) bool {
-			a, b := &reps[list[i]], &reps[list[j]]
-			if a.QualityScore != b.QualityScore {
-				return a.QualityScore > b.QualityScore
-			}
-			pixI := a.Width * a.Height
-			pixJ := b.Width * b.Height
-			if pixI != pixJ {
-				return pixI > pixJ
-			}
-			return a.SizeBytes > b.SizeBytes
-		})
-
-		master := reps[list[0]]
-		cluster := domain.SimilarCluster{
-			ClusterID:          "sim_" + master.PerceptualHash[:10],
-			CanonicalAssetID:   master.AssetID,
-			CanonicalReplicaID: master.ID,
-			Members:            make([]domain.SimilarMember, 0, len(list)),
-		}
-		for idx, i := range list {
-			rep := reps[i]
-			dist := bits.OnesCount64(hashes[list[0]] ^ hashes[i])
-			if idx > 0 {
-				if dist > cluster.MaxDistance {
-					cluster.MaxDistance = dist
-				}
-				cluster.ReclaimableSize += rep.SizeBytes
-			}
-			cluster.Members = append(cluster.Members, domain.SimilarMember{
-				AssetID:       rep.AssetID,
-				Replica:       rep,
-				Distance:      dist,
-				IsRecommended: idx == 0,
-			})
-		}
-		clusters = append(clusters, cluster)
-	}
-
-	sort.Slice(clusters, func(i, j int) bool {
-		return clusters[i].ReclaimableSize > clusters[j].ReclaimableSize
-	})
-	return clusters, nil
-}
-
 type CleanupLog struct {
 	ID           string    `json:"id"`
 	ReplicaID    string    `json:"replica_id"`
@@ -1014,19 +844,50 @@ type CleanupLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-func (db *DB) recomputeCanonical(assetID string) {
-	var bestReplicaID string
-	err := db.sql.QueryRow(`
-		SELECT r.id
-		FROM replicas r
-		JOIN sources s ON s.id = r.source_id
-		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
-		LIMIT 1
-	`, assetID).Scan(&bestReplicaID)
-	if err == nil && bestReplicaID != "" {
-		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+// A move changes the status of every index entry for the same asset and
+// path. Update those entries, the canonical choice and the log atomically.
+func (db *DB) recordLocationChange(entry CleanupLog, restore bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
 	}
+	defer tx.Rollback()
+	before, after := "active", "trashed"
+	if restore {
+		before, after = after, before
+	}
+	result, err := tx.Exec(`UPDATE replicas SET status = ?
+		WHERE asset_id = ? AND uri = ? AND status = ?
+		AND EXISTS (SELECT 1 FROM replicas WHERE id = ? AND asset_id = ? AND uri = ? AND status = ?)`,
+		after, entry.AssetID, entry.OriginalURI, before, entry.ReplicaID, entry.AssetID, entry.OriginalURI, before)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return fmt.Errorf("replica changed before cleanup was recorded")
+	}
+	if restore {
+		_, err = tx.Exec("UPDATE cleanup_logs SET status = 'restored' WHERE id = ?", entry.ID)
+	} else {
+		_, err = tx.Exec(`
+			INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
+		`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, entry.CreatedAt.Format(time.RFC3339))
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE assets SET canonical_replica_id = COALESCE((
+		SELECT r.id FROM replicas r JOIN sources s ON s.id = r.source_id
+		WHERE r.asset_id = ? AND r.status = 'active'
+		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC, r.rowid
+		LIMIT 1), '') WHERE id = ?`, entry.AssetID, entry.AssetID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // MarkReplicaTrashed records a reversible Trash move in cleanup_logs and marks the replica status='trashed'.
@@ -1044,17 +905,9 @@ func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) 
 		Status:       "trashed",
 		CreatedAt:    now,
 	}
-	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'trashed' WHERE id = ?`, rep.ID); err != nil {
+	if err := db.recordLocationChange(entry, false); err != nil {
 		return CleanupLog{}, err
 	}
-	_, err := db.sql.Exec(`
-		INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
-	`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, now.Format(time.RFC3339))
-	if err != nil {
-		return CleanupLog{}, err
-	}
-	db.recomputeCanonical(rep.AssetID)
 	return entry, nil
 }
 
@@ -1079,13 +932,12 @@ func (db *DB) MarkCleanupLogRestored(logID string) (CleanupLog, error) {
 	if err != nil {
 		return CleanupLog{}, err
 	}
-	if _, err := db.sql.Exec(`UPDATE cleanup_logs SET status = 'restored' WHERE id = ?`, logID); err != nil {
+	if entry.Status == "restored" {
+		return entry, nil
+	}
+	if err := db.recordLocationChange(entry, true); err != nil {
 		return CleanupLog{}, err
 	}
-	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'active' WHERE id = ?`, entry.ReplicaID); err != nil {
-		return CleanupLog{}, err
-	}
-	db.recomputeCanonical(entry.AssetID)
 	entry.Status = "restored"
 	return entry, nil
 }

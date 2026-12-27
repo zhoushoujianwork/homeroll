@@ -326,7 +326,7 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_list_similar",
-		Description: "Find visually similar photos across sources (e.g. high-res original vs compressed YiKe/WeChat copy) using 64-bit perceptual dHash.",
+		Description: "List 64-bit dHash visual comparisons for manual review only. The reference is not proof of an original or backup. Never use these results for cleanup.",
 		Properties: map[string]any{
 			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 24, "description": "Maximum Hamming distance (default 8)."},
 		},
@@ -721,8 +721,9 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_preview_cleanup",
-		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256, visually similar (dHash), burst photo groups, or post-alignment archived sources (scope=post_align), listing the recommended master/archive target and redundant local copies that can be safely moved to Trash.",
+		Description: "Preview exact indexed duplicates (all or exact), burst stacks (bursts), both (everything), or archived sources (post_align). The legacy similar scope always returns an empty plan. Review only move_to_trash items with the user before execution.",
 		Properties: map[string]any{
+			"asset_id":        map[string]any{"type": "string", "description": "Optional single asset for scope=exact."},
 			"scope":           map[string]any{"type": "string", "enum": []string{"all", "exact", "similar", "bursts", "everything", "post_align"}},
 			"max_distance":    map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
 			"window":          map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
@@ -748,6 +749,7 @@ func (r *Router) registerBuiltins() {
 				keepOnePtr = &v
 			}
 			return planner.BuildCleanupPlanWithOptions(r.db, planner.CleanupPreviewOptions{
+				AssetID:        strArg(args, "asset_id"),
 				Scope:          scope,
 				MaxDistance:    maxDist,
 				Window:         win,
@@ -759,7 +761,7 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_trash_duplicates",
-		Description: "Safely move approved redundant local duplicate files to macOS Trash / reversible .HomeRoll-Trash (NEVER permanently deletes; verifies kept master replica or verified archive copy exists first; requires confirm=true and explicit replica_id with keep_replica_id or keep_archive_path).",
+		Description: "After preview and explicit confirmation, move approved local copies to reversible Trash. Exact pairs require both files to match indexed SHA-256 on disk. Bursts require cluster_kind=burst and the current cluster_id. Archive-only cleanup requires a verified keep_archive_path. No visual similarity cleanup.",
 		Properties: map[string]any{
 			"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
 			"items": map[string]any{
@@ -767,6 +769,8 @@ func (r *Router) registerBuiltins() {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
+						"cluster_kind":      map[string]any{"type": "string", "enum": []string{"exact", "burst", "post_align"}},
+						"cluster_id":        map[string]any{"type": "string", "description": "Pass the preview group ID. Mandatory for bursts."},
 						"replica_id":        map[string]any{"type": "string"},
 						"keep_replica_id":   map[string]any{"type": "string"},
 						"keep_archive_path": map[string]any{"type": "string"},
@@ -791,6 +795,8 @@ func (r *Router) registerBuiltins() {
 					continue
 				}
 				items = append(items, planner.CleanupActionItem{
+					ClusterKind:     strArg(m, "cluster_kind"),
+					ClusterID:       strArg(m, "cluster_id"),
 					ReplicaID:       strArg(m, "replica_id"),
 					KeepReplicaID:   strArg(m, "keep_replica_id"),
 					KeepArchivePath: strArg(m, "keep_archive_path"),

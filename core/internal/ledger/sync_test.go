@@ -72,6 +72,10 @@ func TestFamilyMembersAndCrossDeviceBYOSSnapshotMerge(t *testing.T) {
 			sum.MembersCount, sum.AssetsCount, sum.ReplicasCount, sum.DuplicateGroups)
 	}
 
+	if sum.LocalDuplicateGroups != 0 || sum.ReclaimableByte != 0 {
+		t.Fatal("a copy on a different device must not count toward local cleanup")
+	}
+
 	// Second import of same snapshot must be 100% idempotent
 	if _, err := dbDad.ImportSnapshotFromFile(snapFile); err != nil {
 		t.Fatalf("idempotent re-import failed: %v", err)
