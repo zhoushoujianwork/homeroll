@@ -1,4 +1,18 @@
 export const mobile: Record<string, string> = {
+  "连接手机": "Connect Phone",
+  "局域网原片直传": "LAN Original Photo Transfer",
+  "局域网接收": "LAN Receiver",
+  "接收就绪": "Ready",
+  "不可用": "Unavailable",
+  "未监听": "Stopped",
+  "配对手机": "Pair a Phone",
+  "在 HomeRoll Mobile 中扫描二维码。": "Scan the QR code in HomeRoll Mobile.",
+  "已配对「{0}」": "Paired with {0}",
+  "尚未配对手机设备。": "No paired phones yet.",
+  "已配对的手机可以通过局域网传送原片。": "Paired phones can send originals over your local network.",
+  "开启后可扫码配对并接收原片。关闭时保留已配对设备。": "Turn on to pair and receive originals. Paired devices are retained when this is off.",
+  "无法切换局域网接收：{0}": "Couldn’t change the LAN receiver: {0}",
+
   "连接手机 · 局域网原片直传": "Connect Phone · LAN Direct Sync",
   "核心服务离线": "Core Offline",
   "局域网监听中": "LAN Listening",

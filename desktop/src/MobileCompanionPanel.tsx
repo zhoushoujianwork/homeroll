@@ -3,13 +3,13 @@ import {
   api,
   type MobileDeviceInfo,
   type MobilePairingSession,
-  type MobileStatus,
 } from "./api";
 import { tr } from "./i18n";
+import { mobileReceiverLabel, type MobileReceiver } from "./useMobileReceiver";
 import { BrandLogo, IconCopy, IconRefresh, IconShield } from "./icons";
 import "./mobileCompanion.css";
 
-function SmartphoneIcon() {
+export function SmartphoneIcon() {
   return (
     <svg
       width="17"
@@ -120,72 +120,25 @@ export interface MobileCompanionPanelProps {
   online: boolean;
   busy?: boolean;
   notify?: (message: string) => void;
-  onLedgerUpdated?: () => void;
+  receiver: MobileReceiver;
 }
 
 export function MobileCompanionPanel({
   online,
   busy = false,
   notify,
-  onLedgerUpdated,
+  receiver,
 }: MobileCompanionPanelProps) {
-  const [status, setStatus] = useState<MobileStatus | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(false);
-  const [statusError, setStatusError] = useState("");
-  const [pairing, setPairing] = useState<MobilePairingSession | null>(null);
-  const [pairingDeadlineMs, setPairingDeadlineMs] = useState(0);
+  const { status, loading, action, error, pairing, pairedName } = receiver;
+  const pairingLoading = action === "pairing";
   const [remainingSec, setRemainingSec] = useState(0);
-  const [pairingLoading, setPairingLoading] = useState(false);
-  const [pairingError, setPairingError] = useState("");
   const [copiedTarget, setCopiedTarget] = useState<"uri" | "doc" | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-
-  const prevIngestedRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
-  const loadStatus = useCallback(
-    async (announce = false, silent = false) => {
-      if (!online) return;
-      if (!silent) {
-        setLoadingStatus(true);
-        setStatusError("");
-      }
-      try {
-        const next = await api.getMobileStatus();
-        setStatus(next);
-        setStatusError("");
-        if (
-          prevIngestedRef.current !== null &&
-          next.total_ingested > prevIngestedRef.current
-        ) {
-          onLedgerUpdated?.();
-        }
-        prevIngestedRef.current = next.total_ingested;
-        if (announce) {
-          notify?.(tr("已刷新手机连接状态"));
-        }
-      } catch (err) {
-        if (!silent) {
-          const message = err instanceof Error ? err.message : String(err);
-          setStatusError(tr("无法读取手机连接状态：{0}", message));
-        }
-      } finally {
-        if (!silent) {
-          setLoadingStatus(false);
-        }
-      }
-    },
-    [notify, onLedgerUpdated, online]
-  );
-
   useEffect(() => {
-    if (online) {
-      void loadStatus(false, false);
-    }
-  }, [online, loadStatus]);
-
-  useEffect(() => {
-    if (!pairing || pairingDeadlineMs <= 0) return;
+    if (!pairing) return;
+    const pairingDeadlineMs = resolveDeadlineMs(pairing);
     const tick = () => {
       const left = Math.max(0, Math.ceil((pairingDeadlineMs - Date.now()) / 1000));
       setRemainingSec(left);
@@ -193,15 +146,7 @@ export function MobileCompanionPanel({
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [pairing, pairingDeadlineMs]);
-
-  useEffect(() => {
-    if (!online || !pairing || remainingSec <= 0) return;
-    const timer = window.setInterval(() => {
-      void loadStatus(false, true);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [online, pairing, remainingSec, loadStatus]);
+  }, [pairing]);
 
   useEffect(() => {
     return () => {
@@ -222,27 +167,8 @@ export function MobileCompanionPanel({
     }, 2200);
   }, []);
 
-  async function handleStartPairing() {
-    if (!online || busy || pairingLoading) return;
-    setPairingLoading(true);
-    setPairingError("");
-    try {
-      const session = await api.startMobilePairing();
-      const deadline = resolveDeadlineMs(session);
-      setPairing(session);
-      setPairingDeadlineMs(deadline);
-      setRemainingSec(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
-      void loadStatus(false, true);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setPairingError(tr("生成配对二维码失败：{0}", message));
-    } finally {
-      setPairingLoading(false);
-    }
-  }
-
   async function handleCopyUri() {
-    if (!pairing?.uri) return;
+    if (!pairing?.uri || pairingExpired) return;
     const ok = await copyText(pairing.uri);
     if (ok) {
       flashCopied("uri");
@@ -266,7 +192,7 @@ export function MobileCompanionPanel({
     try {
       await api.revokeMobileDevice(device.id);
       notify?.(tr("已解除「{0}」的配对权限", device.name || device.id));
-      await loadStatus(false, true);
+      await receiver.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       notify?.(tr("解除配对失败：{0}", message));
@@ -297,21 +223,14 @@ export function MobileCompanionPanel({
     : "—";
 
   const pairingExpired = !!pairing && remainingSec <= 0;
-  const canGenerateQr = online && !busy && !pairingLoading;
+  const canGenerateQr = online && Boolean(status?.running) && !busy && !action;
 
   return (
     <>
       <section className="group-section mobile-companion">
         <div className="group-header-row">
           <div className="group-header-left">
-            <span className="group-header">{tr("连接手机 · 局域网原片直传")}</span>
-            {!online ? (
-              <span className="pill warn">{tr("核心服务离线")}</span>
-            ) : status?.running ? (
-              <span className="pill ok">{tr("局域网监听中")}</span>
-            ) : status ? (
-              <span className="pill subtle">{tr("待配对")}</span>
-            ) : null}
+            <span className="group-header">{tr("局域网原片直传")}</span>
           </div>
           <div className="header-actions">
             <button
@@ -319,8 +238,8 @@ export function MobileCompanionPanel({
               className="icon-btn"
               title={tr("刷新手机连接状态")}
               aria-label={tr("刷新手机连接状态")}
-              disabled={!online || loadingStatus}
-              onClick={() => void loadStatus(true, false)}
+              disabled={!online || loading || Boolean(action)}
+              onClick={() => void receiver.refresh(true)}
             >
               <IconRefresh />
             </button>
@@ -334,26 +253,20 @@ export function MobileCompanionPanel({
             </span>
             <div className="row-main">
               <div className="mobile-title-line">
-                <span className="row-title">
-                  {!online
-                    ? tr("核心服务未连接")
-                    : loadingStatus && !status
-                      ? tr("读取中…")
-                      : status?.running
-                        ? tr("局域网接收服务已就绪")
-                        : tr("局域网接收待命（生成二维码时自动开启）")}
+                <span className="row-title" id="mobile-receiver-label">{tr("局域网接收")}</span>
+                <span className={`pill ${status?.running && online ? "ok" : "subtle"}`} role="status">
+                  {loading && !status ? tr("读取中…") : mobileReceiverLabel(online, status)}
                 </span>
-                {status?.protocol_version ? (
-                  <span className="pill subtle mono">
-                    v{status.protocol_version}
-                  </span>
-                ) : null}
+              </div>
+              <div className="row-sub mobile-switch-hint">
+                {status?.running && online ? tr("已配对的手机可以通过局域网传送原片。") :
+                  tr("开启后可扫码配对并接收原片。关闭时保留已配对设备。")}
               </div>
               <div className="mobile-meta-grid">
-                <span className="mobile-meta-item">
+                {online && status?.running && <span className="mobile-meta-item">
                   <span className="mobile-meta-label">{tr("监听地址")}</span>
                   <code className="mono mobile-meta-value">{endpointText}</code>
-                </span>
+                </span>}
                 <span className="mobile-meta-item">
                   <span className="mobile-meta-label">{tr("已接收原片")}</span>
                   <strong className="mobile-meta-value">
@@ -368,35 +281,33 @@ export function MobileCompanionPanel({
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              className="apple-btn primary"
-              disabled={!canGenerateQr}
-              onClick={() => void handleStartPairing()}
-            >
-              <QrCodeIcon />
-              <span>{pairingLoading ? tr("生成中…") : tr("生成配对二维码")}</span>
+            <button type="button" role="switch" aria-labelledby="mobile-receiver-label"
+              aria-checked={Boolean(status?.enabled)} className="mobile-receiver-switch"
+              disabled={!online || !status?.available || Boolean(action)}
+              onClick={() => void receiver.setEnabled(!status?.enabled)}>
+              <span aria-hidden="true" />
             </button>
           </div>
 
-          {(statusError || pairingError) && (
+          {error && (
             <div className="mobile-error-row" role="alert">
-              <span className="mobile-error-text">{pairingError || statusError}</span>
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={!online || loadingStatus}
-                onClick={() => {
-                  setPairingError("");
-                  void loadStatus(false, false);
-                }}
-              >
-                {tr("重试")}
-              </button>
+              <span className="mobile-error-text">{error}</span>
             </div>
           )}
 
-          {pairing && (
+          <div className="mobile-pairing-row">
+            <div className="row-main" role="status">
+              <div className="row-title">{pairedName ? tr("已配对「{0}」", pairedName) : tr("配对手机")}</div>
+              {!pairedName && <div className="row-sub">{tr("在 HomeRoll Mobile 中扫描二维码。")}</div>}
+            </div>
+            {!pairing && <button type="button" className="apple-btn primary" disabled={!canGenerateQr}
+              onClick={() => void receiver.startPairing()}>
+              <QrCodeIcon />
+              <span>{pairingLoading ? tr("生成中…") : tr("生成配对二维码")}</span>
+            </button>}
+          </div>
+
+          {pairing && online && status?.running && (
             <div className="mobile-qr-stage">
               <div className={`mobile-qr-card ${pairingExpired ? "expired" : ""}`}>
                 {qrDataUrl ? (
@@ -450,6 +361,7 @@ export function MobileCompanionPanel({
                   <button
                     type="button"
                     className="apple-btn secondary"
+                    disabled={pairingExpired}
                     onClick={() => void handleCopyUri()}
                   >
                     <IconCopy />
@@ -460,8 +372,8 @@ export function MobileCompanionPanel({
                   <button
                     type="button"
                     className={`apple-btn ${pairingExpired ? "primary" : "secondary"}`}
-                    disabled={!online || busy || pairingLoading}
-                    onClick={() => void handleStartPairing()}
+                    disabled={!canGenerateQr}
+                    onClick={() => void receiver.startPairing()}
                   >
                     <IconRefresh />
                     <span>{pairingLoading ? tr("生成中…") : tr("刷新二维码")}</span>
@@ -469,7 +381,7 @@ export function MobileCompanionPanel({
                   <button
                     type="button"
                     className="mini-btn"
-                    onClick={() => setPairing(null)}
+                    onClick={receiver.closePairing}
                   >
                     {tr("收起")}
                   </button>
@@ -484,9 +396,7 @@ export function MobileCompanionPanel({
 
           {devices.length === 0 ? (
             <div className="mobile-empty-devices">
-              {tr(
-                "尚未配对手机设备。点击「生成配对二维码」，用手机扫码即可开始局域网原片直传。"
-              )}
+              {tr("尚未配对手机设备。")}
             </div>
           ) : (
             devices.map((device) => (

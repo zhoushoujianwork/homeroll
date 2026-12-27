@@ -641,6 +641,9 @@ export interface MobileDeviceInfo {
 
 export interface MobileStatus {
   running: boolean;
+  enabled: boolean;
+  available: boolean;
+  paired_device_name?: string;
   host: string;
   port: number;
   listen_addr: string;
@@ -1125,7 +1128,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getMobileStatus: () => request<MobileStatus>("/api/mobile/status"),
+  getMobileStatus: (sessionId?: string) =>
+    request<MobileStatus>(sessionId ? "/api/mobile/status?pairing_session_id=" + encodeURIComponent(sessionId) : "/api/mobile/status"),
+  setMobileListener: (enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/mobile/listener", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
   startMobilePairing: () =>
     request<MobilePairingSession>("/api/mobile/pairing/start", {
       method: "POST",
