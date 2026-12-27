@@ -368,6 +368,45 @@ export interface BYOKConfig {
   send_thumbnails: boolean;
 }
 
+export interface AIProviderModel {
+  id: string;
+  label: string;
+  vision: boolean;
+  note?: string;
+}
+
+export interface AIProviderPreset {
+  id: string; // "qwen" | "gemini" | "openai" | "deepseek" | "zhipu" | "siliconflow" | "openrouter" | "ollama" | "custom"
+  name: string;
+  badge: string;
+  region: "cn" | "global" | "local" | string;
+  base_url: string;
+  default_model: string;
+  requires_key: boolean;
+  supports_vision: boolean;
+  key_placeholder: string;
+  console_url?: string;
+  docs_url?: string;
+  key_hint: string;
+  models: AIProviderModel[];
+  local_detected?: boolean;
+  local_models?: string[];
+}
+
+export interface SavedAIConfig {
+  configured: boolean;
+  provider_id: string;
+  base_url: string;
+  api_key: string;
+  has_api_key: boolean;
+  api_key_masked?: string;
+  model: string;
+  send_thumbnails: boolean;
+  verified_at?: string;
+  last_test_reply?: string;
+  updated_at?: string;
+}
+
 export interface ClusterAdvice {
   cluster_id: string;
   recommended_keep_replica_id: string;
@@ -499,11 +538,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ log_id: logId }),
     }),
-  testAI: (cfg: BYOKConfig) =>
-    request<{ ok: boolean; model: string; reply: string }>("/api/ai/test", {
+  aiProviders: () => request<{ providers: AIProviderPreset[] }>("/api/ai/providers"),
+  openAIProviderConsole: (payload: { provider_id?: string; url?: string }) =>
+    request<{ ok: boolean; provider_id: string; url: string }>("/api/ai/providers/open-console", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAIConfig: () => request<SavedAIConfig>("/api/ai/config"),
+  saveAIConfig: (payload: Partial<SavedAIConfig>) =>
+    request<SavedAIConfig>("/api/ai/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  fetchAIModels: (cfg: BYOKConfig) =>
+    request<{ count: number; models: string[] }>("/api/ai/models", {
       method: "POST",
       body: JSON.stringify(cfg),
     }),
+  testAI: (cfg: BYOKConfig & { save_on_success?: boolean; provider_id?: string }) =>
+    request<{ ok: boolean; model: string; reply: string; saved?: boolean; config?: SavedAIConfig }>(
+      "/api/ai/test",
+      {
+        method: "POST",
+        body: JSON.stringify(cfg),
+      }
+    ),
   adviseCleanup: (payload: BYOKConfig & { scope?: string; max_distance?: number }) =>
     request<CleanupAdviceResponse>("/api/ai/advise-cleanup", {
       method: "POST",
