@@ -16,22 +16,53 @@ export interface ReviewItem {
 }
 
 export type ReviewProgress = { stage: "start"; total: number } | { stage: "item"; item: ReviewItem };
-export type ReviewDone = { stage: "done"; preview_id: string; model_calls: number; warning?: string; ranked_ids?: string[]; has_more?: boolean };
+type SearchState = "matched" | "no_match" | "unavailable";
+export type ReviewDone = {
+  stage: "done";
+  preview_id: string;
+  model_calls: number;
+  warning?: string;
+  ranked_ids?: string[];
+  matched_ids?: string[];
+  search_state?: SearchState;
+  has_more?: boolean;
+};
 type ReviewEvent = ReviewProgress | ReviewDone | { stage: "error"; message: string };
 
-// Ordering is advisory. Only the completed preview can supply selectable
-// photos, and every unscored or skipped row stays visible in its original order.
-export function orderReview(items: ReviewItem[], rankedIDs?: string[]) {
-  if (!Array.isArray(rankedIDs) || !rankedIDs.length) return { rows: items, ranked: 0 };
-  const remaining = new Map(items.map(item => [item.asset_id, item]));
-  const rows: ReviewItem[] = [];
-  for (const id of rankedIDs) {
-    const item = remaining.get(id);
-    if (!item || item.quality === "skipped") continue;
-    rows.push(item);
-    remaining.delete(id);
+export function reviewBatch(range: string, page: number) {
+  const limit = range === "chat" ? 24 : range === "dates" ? 60 : Number(range);
+  const scope = range === "dates" ? { sample_dates: true } : { check_chat: range === "chat" };
+  return { limit, offset: page * limit, ...scope };
+}
+
+// Scores alone are not evidence of a match. A missing or older search
+// response may still be reviewed explicitly, but cannot populate results.
+export function reviewResults(items: ReviewItem[], done: ReviewDone | null, searching: boolean, expanded: boolean) {
+  const matches = new Map<string, ReviewItem>();
+  if (!searching || !done) {
+    return { rows: searching ? [] : items, matches, scored: 0, state: null };
   }
-  return { rows: [...rows, ...remaining.values()], ranked: rows.length };
+  const eligible = new Map(items.filter(row => row.quality !== "skipped").map(row => [row.asset_id, row]));
+  const ranked = Array.isArray(done.ranked_ids) ? done.ranked_ids : [];
+  const scores = new Set(ranked.filter(id => eligible.has(id)));
+  const ids = done.matched_ids;
+  let state: SearchState = "unavailable";
+  if (Array.isArray(ids)) {
+    if (done.search_state === "no_match" && !ids.length) state = "no_match";
+    if (done.search_state === "matched" && ids.length && ids.every(id => scores.has(id))) {
+      state = "matched";
+      for (const id of ids) matches.set(id, eligible.get(id)!);
+    }
+  }
+  return { rows: expanded ? items : [...matches.values()], matches, scored: scores.size, state };
+}
+
+export function selectable(item: ReviewItem) {
+  return item.quality !== "skipped" && item.tags.length > 0;
+}
+
+export function visibleSelection(rows: ReviewItem[], ids: string[]) {
+  return rows.filter(row => selectable(row) && ids.includes(row.asset_id)).map(row => row.asset_id);
 }
 
 // A partial or canceled stream must never produce an applicable preview.
