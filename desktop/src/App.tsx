@@ -5865,7 +5865,7 @@ export function App() {
                     {dedupeMode === "exact" ? (
                       <>
                         <strong>{tr("{0} 组完全重复", clusters.length)}</strong>
-                        <span className="muted">{tr("仅列可比对的本地文件，Apple 照片图库受保护。绿色标出保留位置，点击可改选。无法核验时跳过。")}</span>
+                        <span className="muted">{tr("绿色标出保留位置，点击可改选。跳过 Apple 照片图库、已识别的序列帧和无法核验的文件。")}</span>
                       </>
                     ) : (
                       <>
@@ -6009,7 +6009,7 @@ export function App() {
                   <div className="empty-card">
                     <div className="empty-icon"><IconCopy /></div>
                     <div className="empty-title">{tr("没有发现完全重复的照片")}</div>
-                    <p className="empty-desc">{tr("仅列出扫描时 SHA-256 一致的本地文件，Apple 照片图库受保护。")}</p>
+                    <p className="empty-desc">{tr("仅列扫描时 SHA-256 一致的本地文件。Apple 照片图库和已识别的序列帧受保护。")}</p>
                   </div>
                 ) : (
                   <ClusterGrid key="clusters" initialOffset={initialOffset} scroll={scrollMainRef} items={clusters} count={replicaCount}>
@@ -8665,7 +8665,7 @@ export function App() {
                 pendingCleanup.items.length, formatBytes(pendingCleanup.totalBytes))}
               <div style={{ marginTop: 6 }}>
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
-                  <strong>{tr("移走前会重新读取两份本地文件。仅当 SHA-256 均与扫描记录一致才会移动，否则跳过。")}</strong>
+                  <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
                 <div>{tr("清空废纸篓前，可在「精确重复」底部恢复。")}</div>
               </div>

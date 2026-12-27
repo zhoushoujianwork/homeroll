@@ -62,3 +62,27 @@ func TestOverlapAndProtectedCopies(t *testing.T) {
 	}
 	check(1)
 }
+
+func TestNumberedFramesRemainVisibleButDoNotCountAsReclaimable(t *testing.T) {
+	db := testPhotoDB(t, ":memory:")
+	src := photoSource(t, db, domain.SourceLocal, "/project")
+	var id string
+	for _, name := range []string{"frame_000267.jpg", "FRAME-1000.png", "frame200.exr", "cover.jpg"} {
+		id = putPhoto(t, db, IngestItem{SourceID: src, URI: "/project/" + name, OriginalName: name, SHA256: "same", SizeBytes: 4, MediaType: domain.MediaPhoto})
+	}
+	trace, err := db.CopyLocations(t.Context(), id)
+	if err != nil || len(trace.Copies) != 4 {
+		t.Fatal(trace, err)
+	}
+	summary, err := db.Summary()
+	if err != nil || summary.LocalDuplicateGroups != 0 || summary.ReclaimableByte != 0 {
+		t.Fatal(summary, err)
+	}
+	if groups, err := db.ListDuplicateClustersForAsset(id); err != nil || len(groups) != 0 {
+		t.Fatal(groups, err)
+	}
+	putPhoto(t, db, IngestItem{SourceID: src, URI: "/project/framed.jpg", OriginalName: "framed.jpg", SHA256: "same", SizeBytes: 4, MediaType: domain.MediaPhoto})
+	if groups, err := db.ListDuplicateClusters(); err != nil || len(groups) != 1 || groups[0].ReplicaCount != 2 || groups[0].ReclaimableSize != 4 {
+		t.Fatal(groups, err)
+	}
+}
