@@ -462,8 +462,11 @@ func (s *Server) MobileHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mobile/manifest", s.handleMobileManifest)
 	mux.HandleFunc("POST /api/v1/mobile/ingest", s.handleMobileIngest)
 	mux.HandleFunc("GET /api/v1/mobile/photos", s.handleMobilePhotos)
+	mux.HandleFunc("GET /api/v1/mobile/similar", s.handleMobileSimilar)
+	mux.HandleFunc("POST /api/v1/mobile/photos/{asset_id}/triage", s.handleMobilePhotoTriage)
 	mux.HandleFunc("GET /api/v1/mobile/thumb/{asset_id}", s.handleMobileThumb)
 	mux.HandleFunc("GET /api/v1/mobile/photo/{asset_id}", s.handleMobilePhoto)
+	mux.HandleFunc("GET /api/v1/mobile/video/{asset_id}", s.handleMobileVideo)
 	return mux
 }
 
@@ -679,21 +682,36 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 type mobilePhotoEntry struct {
-	ID           string `json:"id"`
-	OriginalName string `json:"original_name"`
-	MediaType    string `json:"media_type"`
-	Category     string `json:"category"`
-	CaptureTime  string `json:"capture_time,omitempty"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	SizeBytes    int64  `json:"size_bytes"`
-	PairGroup    string `json:"pair_group,omitempty"`
-	PairRole     string `json:"pair_role,omitempty"`
-	SourceName   string `json:"source_name,omitempty"`
-	CameraModel  string `json:"camera_model,omitempty"`
-	PlaceName    string `json:"place_name,omitempty"`
-	ThumbURL     string `json:"thumb_url"`
-	FileURL      string `json:"file_url"`
+	ID              string   `json:"id"`
+	OriginalName    string   `json:"original_name"`
+	MediaType       string   `json:"media_type"`
+	Category        string   `json:"category"`
+	CaptureTime     string   `json:"capture_time,omitempty"`
+	Width           int      `json:"width"`
+	Height          int      `json:"height"`
+	SizeBytes       int64    `json:"size_bytes"`
+	PairGroup       string   `json:"pair_group,omitempty"`
+	PairRole        string   `json:"pair_role,omitempty"`
+	SourceName      string   `json:"source_name,omitempty"`
+	CameraModel     string   `json:"camera_model,omitempty"`
+	PlaceName       string   `json:"place_name,omitempty"`
+	Tags            []string `json:"tags,omitempty"`
+	Favorite        bool     `json:"favorite"`
+	Discarded       bool     `json:"discarded"`
+	HammingDistance *int     `json:"hamming_distance,omitempty"`
+	Relation        string   `json:"relation,omitempty"`
+	ThumbURL        string   `json:"thumb_url"`
+	FileURL         string   `json:"file_url"`
+	VideoURL        string   `json:"video_url,omitempty"`
+}
+
+func hasTag(tags []string, target string) bool {
+	for _, t := range tags {
+		if strings.EqualFold(strings.TrimSpace(t), target) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
@@ -723,7 +741,13 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		Facets:          map[string]string{},
 	}
 	if mt := strings.TrimSpace(q.Get("media_type")); mt != "" {
-		opts.Facets["media_type"] = mt
+		opts.MediaType = mt
+	}
+	switch strings.ToLower(strings.TrimSpace(q.Get("filter"))) {
+	case "favorite":
+		opts.Tag = "favorite"
+	case "discard":
+		opts.Tag = "discard"
 	}
 
 	total, err := s.db.CountAssets(opts)
@@ -750,11 +774,19 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		}
 		cam := ""
 		place := ""
+		favMeta := false
 		if a.Metadata != nil {
 			cam = strings.TrimSpace(a.Metadata.Camera)
 			place = strings.TrimSpace(a.Metadata.Place)
+			if a.Metadata.Favorite != nil && *a.Metadata.Favorite {
+				favMeta = true
+			}
 		}
 		escapedID := url.PathEscape(a.ID)
+		videoURL := ""
+		if a.MediaType == domain.MediaVideo {
+			videoURL = "/api/v1/mobile/video/" + escapedID
+		}
 		items = append(items, mobilePhotoEntry{
 			ID:           a.ID,
 			OriginalName: a.OriginalName,
@@ -769,8 +801,12 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 			SourceName:   sourceNames[a.ID],
 			CameraModel:  cam,
 			PlaceName:    place,
+			Tags:         a.Tags,
+			Favorite:     favMeta || hasTag(a.Tags, "favorite"),
+			Discarded:    hasTag(a.Tags, "discard"),
 			ThumbURL:     "/api/v1/mobile/thumb/" + escapedID,
 			FileURL:      "/api/v1/mobile/photo/" + escapedID,
+			VideoURL:     videoURL,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -778,6 +814,183 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		"limit":  limit,
 		"offset": offset,
 		"photos": items,
+	})
+}
+
+type mobileSimilarClusterEntry struct {
+	ClusterID        string             `json:"cluster_id"`
+	CanonicalAssetID string             `json:"canonical_asset_id"`
+	MaxDistance      int                `json:"max_distance"`
+	ReclaimableBytes int64              `json:"reclaimable_bytes"`
+	MemberCount      int                `json:"member_count"`
+	Members          []mobilePhotoEntry `json:"members"`
+}
+
+func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	_ = s.syncMobileDeviceHeaders(dev, r)
+
+	q := r.URL.Query()
+	maxDist := 8
+	if raw := strings.TrimSpace(q.Get("max_distance")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 16 {
+			maxDist = n
+		}
+	}
+	limit := 40
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 100 {
+			limit = n
+		}
+	}
+	offset := 0
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+
+	clusters, err := s.db.ListSimilarClusters(maxDist)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	total := len(clusters)
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	page := clusters[offset:end]
+
+	assetIDSet := make(map[string]struct{})
+	assetIDs := make([]string, 0)
+	for _, c := range page {
+		for _, m := range c.Members {
+			if _, seen := assetIDSet[m.AssetID]; !seen {
+				assetIDSet[m.AssetID] = struct{}{}
+				assetIDs = append(assetIDs, m.AssetID)
+			}
+		}
+	}
+	sourceNames, _ := s.db.GetSourceNamesForAssets(assetIDs)
+	tagsMap, _ := s.db.GetTagsForAssets(assetIDs)
+
+	out := make([]mobileSimilarClusterEntry, 0, len(page))
+	for _, c := range page {
+		members := make([]mobilePhotoEntry, 0, len(c.Members))
+		for _, m := range c.Members {
+			captureStr := ""
+			if m.CaptureTime != nil {
+				captureStr = m.CaptureTime.UTC().Format(time.RFC3339)
+			}
+			dist := m.Distance
+			tags := tagsMap[m.AssetID]
+			escapedID := url.PathEscape(m.AssetID)
+			members = append(members, mobilePhotoEntry{
+				ID:              m.AssetID,
+				OriginalName:    m.Replica.OriginalName,
+				MediaType:       string(domain.MediaPhoto),
+				Category:        string(domain.CategoryFamily),
+				CaptureTime:     captureStr,
+				Width:           m.Replica.Width,
+				Height:          m.Replica.Height,
+				SizeBytes:       m.Replica.SizeBytes,
+				SourceName:      sourceNames[m.AssetID],
+				Tags:            tags,
+				Favorite:        hasTag(tags, "favorite"),
+				Discarded:       hasTag(tags, "discard"),
+				HammingDistance: &dist,
+				Relation:        m.Relation,
+				ThumbURL:        "/api/v1/mobile/thumb/" + escapedID,
+				FileURL:         "/api/v1/mobile/photo/" + escapedID,
+			})
+		}
+		out = append(out, mobileSimilarClusterEntry{
+			ClusterID:        c.ClusterID,
+			CanonicalAssetID: c.CanonicalAssetID,
+			MaxDistance:      c.MaxDistance,
+			ReclaimableBytes: c.ReclaimableSize,
+			MemberCount:      len(members),
+			Members:          members,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total":        total,
+		"limit":        limit,
+		"offset":       offset,
+		"max_distance": maxDist,
+		"clusters":     out,
+	})
+}
+
+func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	_ = s.syncMobileDeviceHeaders(dev, r)
+
+	assetID := strings.TrimSpace(r.PathValue("asset_id"))
+	if assetID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "asset_id is required"})
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+		return
+	}
+
+	var addTags, removeTags []string
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	switch action {
+	case "favorite":
+		addTags = []string{"favorite"}
+		removeTags = []string{"discard"}
+	case "unfavorite":
+		removeTags = []string{"favorite"}
+	case "discard":
+		addTags = []string{"discard"}
+		removeTags = []string{"favorite"}
+	case "restore":
+		removeTags = []string{"discard"}
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be favorite, unfavorite, discard, or restore"})
+		return
+	}
+
+	tags, err := s.db.SetAssetTags(assetID, addTags, removeTags, "mobile", 1.0)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.hub.RecordLedgerMutation("mobile_photo_triaged", "mobile", map[string]any{
+		"device_id":   dev.ID,
+		"device_name": dev.Name,
+		"asset_id":    assetID,
+		"action":      action,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"asset_id":  assetID,
+		"favorite":  hasTag(tags, "favorite"),
+		"discarded": hasTag(tags, "discard"),
+		"tags":      tags,
 	})
 }
 
@@ -832,6 +1045,26 @@ func (s *Server) handleMobilePhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeFile(w, r, servePath)
+}
+
+func (s *Server) handleMobileVideo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateMobileRequest(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	assetID := strings.TrimSpace(r.PathValue("asset_id"))
+	rep, err := s.db.ResolveLocalReplicaForAsset(assetID)
+	if err != nil || rep.URI == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if _, statErr := os.Stat(rep.URI); statErr != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", media.VideoContentType(rep.URI))
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeFile(w, r, rep.URI)
 }
 
 func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
