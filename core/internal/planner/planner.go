@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -73,11 +74,28 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 // BuildArchiveTargets freezes one selection for both destinations. Only the
 // already-archived lookup and therefore the remaining work differ per target.
 func BuildArchiveTargets(db *ledger.DB, cfg domain.ArchiveConfig) ([]domain.SyncPlan, error) {
+	return buildArchiveTargets(db, cfg, false)
+}
+
+// BuildLocalArchiveTrial uses the normal archive selection and destination.
+// Only the selected writes belong to the trial, including its item and byte totals.
+func BuildLocalArchiveTrial(db *ledger.DB, cfg domain.ArchiveConfig) ([]domain.SyncPlan, error) {
+	if cfg.TargetKind != domain.SourceLocal {
+		return nil, fmt.Errorf("trial requires a local archive destination")
+	}
+	return buildArchiveTargets(db, cfg, true)
+}
+
+func buildArchiveTargets(db *ledger.DB, cfg domain.ArchiveConfig, trial bool) ([]domain.SyncPlan, error) {
 	opts := PlanOptions{ScreenshotMode: cfg.ScreenshotMode, ScreenshotQuality: cfg.ScreenshotQuality,
 		ScreenshotMaxEdge: cfg.ScreenshotMaxEdge, BurstMode: cfg.BurstMode}
 	input, err := loadArchiveInput(db, opts.BurstMode, true)
 	if err != nil {
 		return nil, err
+	}
+	if trial {
+		input.trial = true
+		input.clusters = nil // Duplicate paths have already been resolved to one master.
 	}
 	plans := []domain.SyncPlan{}
 	if cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth {
@@ -103,6 +121,7 @@ type archiveInput struct {
 	clusters   []domain.DedupeCluster
 	skipBurst  map[string]bool
 	localFiles bool
+	trial      bool
 }
 
 func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archiveInput, error) {
@@ -171,8 +190,32 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 	return in, nil
 }
 
+const (
+	trialMaxPhotos      = 10
+	trialMaxSourceBytes = 100 << 20
+)
+
+// Test openability without decoding or hashing the library. Apply revalidates
+// the source and digest before publishing anything at the destination.
+func (dirs cleanupDirs) readableTrialPhoto(a domain.Asset) bool {
+	if a.MediaType != domain.MediaPhoto || a.Category == domain.CategoryNonPhoto || !filepath.IsAbs(a.CanonicalURI) {
+		return false
+	}
+	// ListAssets only joins active canonical replicas. A fallback replica was
+	// selected from active local paths with the same digest.
+	rep := domain.Replica{URI: a.CanonicalURI, Status: "active", SizeBytes: a.SizeBytes, SHA256: a.PrimarySHA256}
+	if _, err := dirs.archiveSource(rep); err != nil {
+		return false
+	}
+	f, err := os.Open(rep.URI)
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
+}
+
 func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, targetLocation string, persist bool, opts PlanOptions) (domain.SyncPlan, error) {
-	legacyMode := opts.ScreenshotMode == "" && opts.BurstMode == ""
+	legacyMode := !in.trial && opts.ScreenshotMode == "" && opts.BurstMode == ""
 
 	ssMode := opts.ScreenshotMode
 	ssQuality := opts.ScreenshotQuality
@@ -218,7 +261,11 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 	}
 
 	dirs := cleanupDirs{}
+	remaining := int64(trialMaxSourceBytes)
 	for _, a := range in.assets {
+		if in.trial && (len(plan.Items) >= trialMaxPhotos || remaining == 0) {
+			break
+		}
 		if a.CanonicalReplicaID == "" {
 			continue
 		}
@@ -230,6 +277,13 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 		}
 		if alreadyArchived && in.localFiles && targetKind == domain.SourceLocal {
 			alreadyArchived = dirs.localArchivePresent(existingRec)
+		}
+		if in.trial {
+			if alreadyArchived || in.skipBurst[a.ID] || a.SizeBytes > remaining ||
+				(a.Category == domain.CategoryScreenshot && ssMode == "skip") || !dirs.readableTrialPhoto(a) {
+				continue
+			}
+			remaining -= a.SizeBytes
 		}
 		if alreadyArchived {
 			plan.AlreadyArchivedCount++
