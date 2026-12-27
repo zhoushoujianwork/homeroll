@@ -31,6 +31,14 @@ const (
 	maxMobileIngestBytes = int64(4) << 30 // 4 GiB safety cap per single media file
 )
 
+var mobileAutoStartRetryDelays = []time.Duration{
+	500 * time.Millisecond,
+	1 * time.Second,
+	2 * time.Second,
+	4 * time.Second,
+	8 * time.Second,
+}
+
 func defaultMobileListenAddr() string {
 	if env := strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_ADDR")); env != "" {
 		return env
@@ -68,7 +76,9 @@ func (s *Server) Close() error {
 	s.autoArchive.close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return s.StopMobileListener(ctx)
+	err := s.StopMobileListener(ctx)
+	s.mobileRetryWG.Wait()
+	return err
 }
 
 // StopMobileListener shuts down the isolated LAN mobile HTTP server and Bonjour advertisement if running.
@@ -78,11 +88,26 @@ func (s *Server) StopMobileListener(ctx context.Context) error {
 	return s.stopMobileListener(ctx)
 }
 
+func (s *Server) cancelMobileRetryLocked() {
+	if s.mobileRetryCancel != nil {
+		s.mobileRetryCancel()
+		s.mobileRetryCancel = nil
+	}
+}
+
+func (s *Server) cancelMobileRetry() {
+	s.mobileMu.Lock()
+	s.cancelMobileRetryLocked()
+	s.mobileMu.Unlock()
+}
+
 // stopMobileListener is called with mobileControlMu held. Active uploads have
 // a short grace period and their sockets are closed if they have not finished.
 func (s *Server) stopMobileListener(ctx context.Context) error {
 	s.mobilePairing.DiscardPendingSessions()
 	s.mobileMu.Lock()
+	s.cancelMobileRetryLocked()
+	s.mobileLastError = ""
 	srv, ln, adv := s.mobileServer, s.mobileListener, s.mobileBonjour
 	s.mobileServer = nil
 	s.mobileBonjour = nil
@@ -105,7 +130,127 @@ func (s *Server) stopMobileListener(ctx context.Context) error {
 	return nil
 }
 
+func (s *Server) scheduleMobileAutoStartRetry(allowUnconfigured bool) {
+	delays := append([]time.Duration(nil), mobileAutoStartRetryDelays...)
+	if len(delays) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mobileMu.Lock()
+	s.cancelMobileRetryLocked()
+	s.mobileRetryGen++
+	gen := s.mobileRetryGen
+	s.mobileRetryCancel = cancel
+	s.mobileRetryWG.Add(1)
+	s.mobileMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.mobileMu.Lock()
+			if s.mobileRetryGen == gen {
+				s.mobileRetryCancel = nil
+			}
+			s.mobileMu.Unlock()
+			cancel()
+			s.mobileRetryWG.Done()
+		}()
+
+		for _, delay := range delays {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+
+			shouldStop := func() bool {
+				s.mobileControlMu.Lock()
+				defer s.mobileControlMu.Unlock()
+
+				if ctx.Err() != nil {
+					return true
+				}
+
+				running, _, _, addr, _, prevErr := s.mobileStatusSnapshotWithError()
+				if !mobileListenerAvailable(addr) {
+					return true
+				}
+				enabled, configured, err := s.mobileListenerSetting()
+				if err != nil {
+					return false
+				}
+				if configured && !enabled {
+					return true
+				}
+				if !allowUnconfigured && !configured {
+					cnt, countErr := s.db.CountActiveMobileDevices()
+					if countErr != nil || cnt <= 0 {
+						return true
+					}
+				}
+				if running {
+					s.mobileMu.Lock()
+					s.mobileLastError = ""
+					s.mobileMu.Unlock()
+					return true
+				}
+
+				host, port, err := s.EnsureMobileListener()
+				if err == nil {
+					fmt.Fprintf(os.Stderr, "homeroll-core mobile LAN recovered on http://%s:%d\n", host, port)
+					s.publishMobileListenerChanged("core")
+					return true
+				}
+				if err.Error() != prevErr {
+					s.publishMobileListenerChanged("core")
+				}
+				return false
+			}()
+			if shouldStop {
+				return
+			}
+		}
+	}()
+}
+
+// StartMobileListenerIfAllowed starts the isolated mobile LAN listener unless
+// disabled by configuration or an explicit persisted user setting. Transient
+// bind failures schedule a bounded background retry loop.
+func (s *Server) StartMobileListenerIfAllowed() (host string, port int, started bool, err error) {
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+
+	s.mobileMu.Lock()
+	addr := s.mobileListenAddr
+	if addr == "" {
+		addr = defaultMobileAddr
+	}
+	s.mobileMu.Unlock()
+
+	if !mobileListenerAvailable(addr) {
+		return "", 0, false, nil
+	}
+	enabled, configured, err := s.mobileListenerSetting()
+	if err != nil {
+		return "", 0, false, err
+	}
+	if configured && !enabled {
+		return "", 0, false, nil
+	}
+	host, port, err = s.EnsureMobileListener()
+	if err != nil {
+		s.scheduleMobileAutoStartRetry(true)
+		return "", 0, false, err
+	}
+	return host, port, true, nil
+}
+
 func (s *Server) maybeAutoStartMobileListener() {
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+
 	s.mobileMu.Lock()
 	addr := s.mobileListenAddr
 	s.mobileMu.Unlock()
@@ -128,6 +273,7 @@ func (s *Server) maybeAutoStartMobileListener() {
 	}
 	if _, _, err := s.EnsureMobileListener(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to auto-start mobile LAN listener on %s: %v\n", addr, err)
+		s.scheduleMobileAutoStartRetry(false)
 	}
 }
 
@@ -138,6 +284,8 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 	defer s.mobileMu.Unlock()
 
 	if s.mobileRunning && s.mobileListener != nil {
+		s.mobileLastError = ""
+		s.cancelMobileRetryLocked()
 		return s.resolveMobileAdvertisedHostLocked(), s.mobilePort, nil
 	}
 
@@ -151,12 +299,16 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return "", 0, fmt.Errorf("listen mobile LAN %s: %w", addr, err)
+		err = fmt.Errorf("listen mobile LAN %s: %w", addr, err)
+		s.mobileLastError = err.Error()
+		return "", 0, err
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
 		_ = ln.Close()
-		return "", 0, fmt.Errorf("unexpected mobile listener addr: %v", ln.Addr())
+		err = fmt.Errorf("unexpected mobile listener addr: %v", ln.Addr())
+		s.mobileLastError = err.Error()
+		return "", 0, err
 	}
 
 	httpSrv := &http.Server{
@@ -169,6 +321,8 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 	s.mobileServer = httpSrv
 	s.mobilePort = tcpAddr.Port
 	s.mobileRunning = true
+	s.mobileLastError = ""
+	s.cancelMobileRetryLocked()
 
 	famID, famName, _ := s.db.DefaultFamilyInfo()
 	if adv, advErr := mobile.StartBonjourAdvertiser(mobile.BonjourConfig{
@@ -193,6 +347,7 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 				staleAdv = s.mobileBonjour
 				s.mobileBonjour = nil
 				s.mobilePort = 0
+				s.mobileLastError = serveErr.Error()
 			}
 			s.mobileMu.Unlock()
 			if staleAdv != nil {
@@ -221,6 +376,11 @@ func (s *Server) resolveMobileAdvertisedHostLocked() string {
 }
 
 func (s *Server) mobileStatusSnapshot() (running bool, host string, port int, listenAddr string, inboxDir string) {
+	running, host, port, listenAddr, inboxDir, _ = s.mobileStatusSnapshotWithError()
+	return running, host, port, listenAddr, inboxDir
+}
+
+func (s *Server) mobileStatusSnapshotWithError() (running bool, host string, port int, listenAddr string, inboxDir string, lastErr string) {
 	s.mobileMu.Lock()
 	defer s.mobileMu.Unlock()
 
@@ -234,6 +394,7 @@ func (s *Server) mobileStatusSnapshot() (running bool, host string, port int, li
 	if inboxDir == "" {
 		inboxDir = defaultMobileInboxDir()
 	}
+	lastErr = s.mobileLastError
 	if running && s.mobilePort > 0 {
 		port = s.mobilePort
 		if s.mobileListener != nil {
@@ -247,7 +408,7 @@ func (s *Server) mobileStatusSnapshot() (running bool, host string, port int, li
 			}
 		}
 	}
-	return running, host, port, listenAddr, inboxDir
+	return running, host, port, listenAddr, inboxDir, lastErr
 }
 
 // MobileManifestResponse is returned by GET /api/v1/mobile/manifest.

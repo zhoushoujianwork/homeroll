@@ -21,6 +21,7 @@ type mobileControlStatus struct {
 	Running   bool                  `json:"running"`
 	Host      string                `json:"host"`
 	Port      int                   `json:"port"`
+	LastError string                `json:"last_error"`
 	Devices   []ledger.MobileDevice `json:"devices"`
 }
 
@@ -199,7 +200,299 @@ func TestMobileListenerControlDoesNotPersistFailedStart(t *testing.T) {
 	srv := New(db, nil)
 	defer srv.Close()
 	mobileControlRequest(t, srv, http.MethodPost, "/api/mobile/listener", `{"enabled":true}`, http.StatusInternalServerError, nil)
-	if status := readMobileControlStatus(t, srv); !status.Available || status.Running || status.Enabled {
-		t.Fatalf("failed start changed desired state: %+v", status)
+	if status := readMobileControlStatus(t, srv); !status.Available || status.Running || status.Enabled || status.LastError == "" {
+		t.Fatalf("failed start changed desired state or missed last_error: %+v", status)
 	}
+}
+
+func withMobileRetryDelays(t *testing.T, delays []time.Duration) {
+	t.Helper()
+	prev := mobileAutoStartRetryDelays
+	mobileAutoStartRetryDelays = delays
+	t.Cleanup(func() {
+		mobileAutoStartRetryDelays = prev
+	})
+}
+
+func waitForMobileListenerChanged(t *testing.T, events <-chan hruntime.Event, timeout time.Duration) hruntime.Event {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == "mobile_listener_changed" {
+				return ev
+			}
+		case <-timer.C:
+			t.Fatalf("timed out after %v waiting for mobile_listener_changed event", timeout)
+		}
+	}
+}
+
+func assertStatusOmitsLastError(t *testing.T, srv *Server) {
+	t.Helper()
+	var raw map[string]any
+	mobileControlRequest(t, srv, http.MethodGet, "/api/mobile/status", "", http.StatusOK, &raw)
+	if val, exists := raw["last_error"]; exists {
+		t.Fatalf("expected last_error to be omitted when running/clean, got %v", val)
+	}
+}
+
+func TestMobileListenerAutoStartRecoversFromTransientPortConflict(t *testing.T) {
+	shortDelays := []time.Duration{
+		20 * time.Millisecond,
+		20 * time.Millisecond,
+		40 * time.Millisecond,
+		40 * time.Millisecond,
+		80 * time.Millisecond,
+		80 * time.Millisecond,
+		150 * time.Millisecond,
+	}
+
+	t.Run("paired_device_auto_start", func(t *testing.T) {
+		withMobileRetryDelays(t, shortDelays)
+
+		blocker, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blockerClosed := false
+		defer func() {
+			if !blockerClosed {
+				_ = blocker.Close()
+			}
+		}()
+		t.Setenv("HOMEROLL_MOBILE_ADDR", blocker.Addr().String())
+
+		db, err := ledger.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		if _, err := db.CreateMobileDevice("Family iPhone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "token-1"); err != nil {
+			t.Fatal(err)
+		}
+
+		hub := hruntime.NewHub()
+		events, unsubscribe := hub.Subscribe()
+		defer unsubscribe()
+
+		srv := New(db, hub)
+		defer srv.Close()
+
+		status := readMobileControlStatus(t, srv)
+		if !status.Available || !status.Enabled || status.Running || !strings.Contains(status.LastError, "listen mobile LAN") {
+			t.Fatalf("expected blocked auto-start with last_error, got %+v", status)
+		}
+
+		if err := blocker.Close(); err != nil {
+			t.Fatal(err)
+		}
+		blockerClosed = true
+
+		ev := waitForMobileListenerChanged(t, events, 2*time.Second)
+		if ev.Actor != "core" {
+			t.Fatalf("expected recovery event actor=core, got %q", ev.Actor)
+		}
+
+		status = readMobileControlStatus(t, srv)
+		if !status.Available || !status.Enabled || !status.Running || status.LastError != "" {
+			t.Fatalf("expected recovered running state without last_error, got %+v", status)
+		}
+		assertStatusOmitsLastError(t, srv)
+
+		client := &http.Client{Timeout: time.Second}
+		resp, err := client.Get(fmt.Sprintf("http://%s:%d/api/v1/mobile/ping", status.Host, status.Port))
+		if err != nil {
+			t.Fatalf("recovered LAN listener unreachable: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovered LAN ping status=%d, want 200", resp.StatusCode)
+		}
+	})
+
+	t.Run("start_if_allowed_unconfigured_db", func(t *testing.T) {
+		withMobileRetryDelays(t, shortDelays)
+
+		blocker, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		blockerClosed := false
+		defer func() {
+			if !blockerClosed {
+				_ = blocker.Close()
+			}
+		}()
+		t.Setenv("HOMEROLL_MOBILE_ADDR", blocker.Addr().String())
+
+		db, err := ledger.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		hub := hruntime.NewHub()
+		events, unsubscribe := hub.Subscribe()
+		defer unsubscribe()
+
+		srv := New(db, hub)
+		defer srv.Close()
+
+		host, port, started, err := srv.StartMobileListenerIfAllowed()
+		if err == nil || started || host != "" || port != 0 {
+			t.Fatalf("expected StartMobileListenerIfAllowed failure on blocked port, got host=%q port=%d started=%v err=%v", host, port, started, err)
+		}
+
+		status := readMobileControlStatus(t, srv)
+		if !status.Available || status.Running || !strings.Contains(status.LastError, "listen mobile LAN") {
+			t.Fatalf("expected blocked status with last_error, got %+v", status)
+		}
+
+		if err := blocker.Close(); err != nil {
+			t.Fatal(err)
+		}
+		blockerClosed = true
+
+		ev := waitForMobileListenerChanged(t, events, 2*time.Second)
+		if ev.Actor != "core" {
+			t.Fatalf("expected recovery event actor=core, got %q", ev.Actor)
+		}
+
+		status = readMobileControlStatus(t, srv)
+		if !status.Available || !status.Enabled || !status.Running || status.LastError != "" {
+			t.Fatalf("expected recovered running state without last_error, got %+v", status)
+		}
+		assertStatusOmitsLastError(t, srv)
+	})
+}
+
+func TestStartMobileListenerIfAllowedRespectsExplicitDisable(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "127.0.0.1:0")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.CreateMobileDevice("Paired Phone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "token-disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting(mobileListenerSettingKey, "false"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(db, nil)
+	defer srv.Close()
+
+	host, port, started, err := srv.StartMobileListenerIfAllowed()
+	if err != nil || started || host != "" || port != 0 {
+		t.Fatalf("expected explicit disable to skip start cleanly, got host=%q port=%d started=%v err=%v", host, port, started, err)
+	}
+
+	status := readMobileControlStatus(t, srv)
+	if !status.Available || status.Enabled || status.Running || status.LastError != "" {
+		t.Fatalf("explicit disable should stay stopped without error: %+v", status)
+	}
+	assertStatusOmitsLastError(t, srv)
+}
+
+func TestMobileListenerDisableLanEnvVar(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "127.0.0.1:0")
+	t.Setenv("HOMEROLL_MOBILE_DISABLE_LAN", "1")
+
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.CreateMobileDevice("Paired Phone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "token-env-disabled"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(db, nil)
+	defer srv.Close()
+
+	status := readMobileControlStatus(t, srv)
+	if status.Available || status.Enabled || status.Running || status.LastError != "" {
+		t.Fatalf("HOMEROLL_MOBILE_DISABLE_LAN=1 must mark unavailable and stopped: %+v", status)
+	}
+
+	host, port, started, err := srv.StartMobileListenerIfAllowed()
+	if err != nil || started || host != "" || port != 0 {
+		t.Fatalf("StartMobileListenerIfAllowed must skip when HOMEROLL_MOBILE_DISABLE_LAN=1, got host=%q port=%d started=%v err=%v", host, port, started, err)
+	}
+
+	mobileControlRequest(t, srv, http.MethodPost, "/api/mobile/listener", `{"enabled":true}`, http.StatusForbidden, nil)
+}
+
+func TestMobileListenerCloseCancelsInFlightRetry(t *testing.T) {
+	t.Run("long_backoff_cancelled_promptly", func(t *testing.T) {
+		withMobileRetryDelays(t, []time.Duration{10 * time.Second, 20 * time.Second})
+
+		blocker, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Close()
+		t.Setenv("HOMEROLL_MOBILE_ADDR", blocker.Addr().String())
+
+		db, err := ledger.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		srv := New(db, nil)
+		if _, _, started, err := srv.StartMobileListenerIfAllowed(); err == nil || started {
+			t.Fatalf("expected blocked start, got started=%v err=%v", started, err)
+		}
+
+		if status := readMobileControlStatus(t, srv); status.Running || status.LastError == "" {
+			t.Fatalf("expected blocked state with last_error, got %+v", status)
+		}
+
+		start := time.Now()
+		if err := srv.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Fatalf("Close took %v waiting on cancelled retry goroutine", elapsed)
+		}
+		if _, _, _, _, _, lastErr := srv.mobileStatusSnapshotWithError(); lastErr != "" {
+			t.Fatalf("expected Close to clear mobileLastError, got %q", lastErr)
+		}
+	})
+
+	t.Run("rapid_ticks_cancelled_without_race", func(t *testing.T) {
+		rapid := make([]time.Duration, 40)
+		for i := range rapid {
+			rapid[i] = 2 * time.Millisecond
+		}
+		withMobileRetryDelays(t, rapid)
+
+		blocker, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Close()
+		t.Setenv("HOMEROLL_MOBILE_ADDR", blocker.Addr().String())
+
+		db, err := ledger.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		srv := New(db, nil)
+		_, _, _, _ = srv.StartMobileListenerIfAllowed()
+		time.Sleep(15 * time.Millisecond)
+		if err := srv.Close(); err != nil {
+			t.Fatalf("Close failed during active retry ticks: %v", err)
+		}
+	})
 }
