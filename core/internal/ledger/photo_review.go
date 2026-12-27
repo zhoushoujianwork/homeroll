@@ -3,10 +3,24 @@ package ledger
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 )
+
+// DiscoveryPath isolates biometric data per ledger. Never put these tables
+// into a ledger, family export, or the source folder itself.
+func (db *DB) DiscoveryPath(ctx context.Context) (string, error) {
+	var path string
+	if err := db.sql.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", nil // no persistent sidecar for an in-memory ledger
+	}
+	return filepath.Join(path+".discovery", "index-v1.db"), nil
+}
 
 // PhotoCandidate stays in the core. Only the asset/replica IDs and display name
 // go to the shell. Unlike canonical replicas, these must be local originals.

@@ -205,6 +205,7 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 
 func (s *Server) routes() {
 	s.photoReviewRoutes()
+	s.discoveryRoutes()
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
