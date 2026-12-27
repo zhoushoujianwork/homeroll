@@ -51,6 +51,8 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 			return res, err
 		}
 		switch item.Action {
+		case domain.ActionSkipNonLocal:
+			res.SkippedNonLocal++
 		case domain.ActionSkipArchived:
 			res.SkippedArchived++
 		case domain.ActionSkipDuplicate:

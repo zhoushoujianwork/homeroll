@@ -448,7 +448,9 @@ func TestAutoArchiveCancelPersists(t *testing.T) {
 func TestAutoArchiveFailureBackoff(t *testing.T) {
 	f := newAutoFixture(t, 2)
 	p := f.preview()
-	if err := os.WriteFile(f.photo(0), []byte("changed since scan"), 0600); err != nil {
+	// Keep the size unchanged so only the on-write SHA-256 check can
+	// detect the edit. Missing or resized files are skipped at planning.
+	if err := os.WriteFile(f.photo(0), []byte("modified 0"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f.call("archive/auto", autoEnable(p.AutoID), 200, nil)
@@ -467,4 +469,33 @@ func TestAutoArchiveFailureBackoff(t *testing.T) {
 	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 2 || cfg.LastPlanID == "" {
 		t.Fatal(cfg, err)
 	}
+}
+
+func TestAutoArchiveUnavailableSourceReturns(t *testing.T) {
+	f := newAutoFixture(t, 2)
+	p := f.preview()
+	missing := f.photo(0) + ".offline"
+	if err := os.Rename(f.photo(0), missing); err != nil {
+		t.Fatal(err)
+	}
+	f.call("archive/auto", autoEnable(p.AutoID), 200, nil)
+	f.wait("idle", 0)
+	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 1 {
+		t.Fatal(cfg, err)
+	}
+	if err := os.Rename(missing, f.photo(0)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cfg, err := f.db.GetArchiveConfig()
+		if err != nil || time.Now().After(deadline) {
+			t.Fatal(cfg, err)
+		}
+		if cfg.LocalArchivedCount == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.wait("idle", 0)
 }

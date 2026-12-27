@@ -116,12 +116,13 @@ func buildArchiveTargets(db *ledger.DB, cfg domain.ArchiveConfig, trial bool) ([
 }
 
 type archiveInput struct {
-	familyID   string
-	assets     []domain.Asset
-	clusters   []domain.DedupeCluster
-	skipBurst  map[string]bool
-	localFiles bool
-	trial      bool
+	familyID    string
+	assets      []domain.Asset
+	clusters    []domain.DedupeCluster
+	skipBurst   map[string]bool
+	unavailable map[string]bool
+	localFiles  bool
+	trial       bool
 }
 
 func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archiveInput, error) {
@@ -150,12 +151,16 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 		}
 	}
 	if localFiles {
-		// An exact local copy is usable even when the canonical URI belongs
-		// to a read-only account or a different family device.
+		// Older ledgers can have canonical paths inside a Photos package.
+		// Apply must never read them. Use the same metadata-only guard here
+		// so a protected or missing master cannot block every automatic batch.
+		dirs := cleanupDirs{}
+		in.unavailable = make(map[string]bool)
 		var ids []string
 		for _, a := range in.assets {
-			if strings.Contains(a.CanonicalURI, "://") {
+			if _, err := dirs.archiveSource(canonicalSource(a)); err != nil {
 				ids = append(ids, a.ID)
+				in.unavailable[a.ID] = true
 			}
 		}
 		// Duplicate clusters list only assets with two or more local paths.
@@ -165,11 +170,10 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 			return in, err
 		}
 		selected := make(map[string]string)
-		dirs := cleanupDirs{}
 		for i := range in.assets {
 			a := &in.assets[i]
 			for _, rep := range replicas[a.ID] {
-				if rep.SHA256 != a.PrimarySHA256 || !filepath.IsAbs(rep.URI) {
+				if rep.ID == a.CanonicalReplicaID || rep.SHA256 != a.PrimarySHA256 || !filepath.IsAbs(rep.URI) {
 					continue
 				}
 				if _, err := dirs.archiveSource(rep); err != nil {
@@ -178,6 +182,7 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 				a.CanonicalReplicaID, a.CanonicalURI = rep.ID, rep.URI
 				a.OriginalName, a.SizeBytes = rep.OriginalName, rep.SizeBytes
 				selected[a.ID] = rep.ID
+				delete(in.unavailable, a.ID)
 				break
 			}
 		}
@@ -195,15 +200,19 @@ const (
 	trialMaxSourceBytes = 100 << 20
 )
 
+// ListAssets joins active canonical replicas. Apply rechecks the actual
+// replica in the ledger and verifies the bytes, even after a fallback.
+func canonicalSource(a domain.Asset) domain.Replica {
+	return domain.Replica{URI: a.CanonicalURI, Status: "active", SizeBytes: a.SizeBytes, SHA256: a.PrimarySHA256}
+}
+
 // Test openability without decoding or hashing the library. Apply revalidates
 // the source and digest before publishing anything at the destination.
 func (dirs cleanupDirs) readableTrialPhoto(a domain.Asset) bool {
 	if a.MediaType != domain.MediaPhoto || a.Category == domain.CategoryNonPhoto || !filepath.IsAbs(a.CanonicalURI) {
 		return false
 	}
-	// ListAssets only joins active canonical replicas. A fallback replica was
-	// selected from active local paths with the same digest.
-	rep := domain.Replica{URI: a.CanonicalURI, Status: "active", SizeBytes: a.SizeBytes, SHA256: a.PrimarySHA256}
+	rep := canonicalSource(a)
 	if _, err := dirs.archiveSource(rep); err != nil {
 		return false
 	}
@@ -304,6 +313,12 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 			folder = fmt.Sprintf("%04d/%02d", a.CaptureTime.Year(), a.CaptureTime.Month())
 		}
 
+		if in.unavailable[a.ID] && (legacyMode || (!in.skipBurst[a.ID] && !(a.Category == domain.CategoryScreenshot && ssMode == "skip"))) {
+			plan.NonLocalCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{AssetID: a.ID, ReplicaID: rep.ID,
+				Action: domain.ActionSkipNonLocal, SizeBytes: rep.SizeBytes, Reason: "no_local_replica"})
+			continue
+		}
 		if legacyMode {
 			var relPath string
 			action := domain.ActionArchiveCopy
@@ -344,13 +359,6 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 				SizeBytes:     rep.SizeBytes,
 				Reason:        "redundant_burst_frame_best_only",
 			})
-			continue
-		}
-
-		if in.localFiles && strings.Contains(rep.URI, "://") && !(a.Category == domain.CategoryScreenshot && ssMode == "skip") {
-			plan.NonLocalCount++
-			plan.Items = append(plan.Items, domain.SyncPlanItem{AssetID: a.ID, ReplicaID: rep.ID, SourceURI: rep.URI,
-				Action: domain.ActionArchiveCopy, SizeBytes: rep.SizeBytes, Reason: "no_local_replica"})
 			continue
 		}
 

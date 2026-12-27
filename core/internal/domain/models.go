@@ -246,6 +246,7 @@ const (
 	ActionSkipBurst       PlanActionKind = "skip_burst"
 	ActionSkipScreenshot  PlanActionKind = "skip_screenshot"
 	ActionSkipArchived    PlanActionKind = "skip_archived"
+	ActionSkipNonLocal    PlanActionKind = "skip_non_local"
 	ActionQuarantine      PlanActionKind = "quarantine_nonphoto"
 )
 

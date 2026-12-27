@@ -145,6 +145,10 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		}
 
 		switch item.Action {
+		case domain.ActionSkipNonLocal:
+			res.SkippedNonLocal++
+			emitProgress(idx+1, "", false)
+			continue
 		case domain.ActionSkipDuplicate:
 			res.SkippedDuplicates++
 			emitProgress(idx+1, "", false)
