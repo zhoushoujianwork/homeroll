@@ -1,4 +1,4 @@
-.PHONY: check-version sync-version test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop e2e-functional e2e-updater build-swift check-tauri install-plugin build-dev-app install-dev-app verify
+.PHONY: check-version sync-version test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop e2e-functional e2e-updater e2e-restart-jobs build-swift check-tauri install-plugin build-dev-app install-dev-app verify
 
 CARGO_ENV := RUSTUP_HOME=$${RUSTUP_HOME:-/Volumes/1TB/dev-tools/rustup} CARGO_HOME=$${CARGO_HOME:-/Volumes/1TB/dev-tools/cargo} PATH="$$HOME/.cargo/bin:/Volumes/1TB/dev-tools/cargo/bin:$$PATH"
 VERSION_PKG := github.com/zhoushoujianwork/homeroll/core/internal/version
@@ -67,6 +67,9 @@ e2e-functional: build-core
 e2e-updater: build-core
 	python3 tests/test_updater_upgrade.py $(UPDATER_E2E_ARGS)
 
+e2e-restart-jobs: build-core
+	python3 -B tests/e2e_desktop_restart_jobs.py
+
 build-swift:
 	mkdir -p helpers/apple-photos/.build helpers/vision-tagger/.build
 	swiftc -O helpers/apple-photos/Sources/main.swift -o helpers/apple-photos/.build/homeroll-apple-photos
@@ -82,7 +85,7 @@ install-dev-app: build-dev-app
 	./scripts/install-core.sh "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
 	./install-plugin.sh --skip-build
 	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
-	@pkill -f "homeroll-core serve" 2>/dev/null || true
+	# The installed binary is used next time Core starts. Keep active jobs running.
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
 	mkdir -p "$$HOME/.local/bin"
