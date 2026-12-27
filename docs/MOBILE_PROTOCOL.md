@@ -1,0 +1,250 @@
+# HomeRoll Mobile v1 LAN Pairing & Append-Only Ingest Protocol
+
+> **Open-Source, Zero-DRM Specification**
+>
+> The HomeRoll Mobile v1 protocol is a fully open, MIT-licensed local-network protocol implemented in `homeroll-core`. There are **no proprietary lockouts, client attestations, or DRM checks**. Both the official **HomeRoll Mobile** companion apps (iOS / Android) and any third-party, community, or self-built clients (e.g., Shortcuts, CLI uploaders, NAS sync tools) are welcome to pair and ingest photos directly into a family's local HomeRoll ledger.
+
+---
+
+## 1. Design Principles & Security Architecture
+
+1. **Zero-Server / Zero-Account Default**: Pairing and media backup happen directly over the family's local Wi-Fi / LAN between mobile devices and the desktop `homeroll-core` daemon. No central login server or developer cloud relay is required.
+2. **Strict Listener Isolation**:
+   - The desktop management API binds to loopback (`127.0.0.1:47891`).
+   - The mobile ingest API runs on a **dedicated, isolated LAN HTTP listener** (default `0.0.0.0:47892`, configurable via `HOMEROLL_MOBILE_ADDR`) that mounts **only** `/api/v1/mobile/*`. Desktop admin endpoints (`/api/summary`, `/api/archive/*`, `/api/mobile/*`, etc.) are never exposed on the LAN listener.
+   - The LAN listener starts automatically on daemon boot when at least one non-revoked mobile device exists, or on demand when `POST /api/mobile/pairing/start` is invoked.
+3. **Anti-Leak Single-Use X25519 Pairing**:
+   - Pairing QR codes use the private scheme `homeroll-pair://v1/lan?d=...` (never `https://`).
+   - Each pairing session has a **180-second (3-minute) TTL** and is **single-use** — the session is invalidated immediately upon the first `POST /api/v1/mobile/pairing/complete` attempt, blocking replay attacks.
+   - Permanent bearer tokens are **never** embedded in the QR code and are **never** transmitted in plaintext: they are encrypted end-to-end with an ephemeral X25519 + HKDF-SHA256 + AES-256-GCM channel.
+   - Desktop SQLite stores only `SHA-256(bearer_token)` in `mobile_devices.token_hash`; raw tokens are never written to disk or logs.
+4. **Append-Only, Read-Only Source Guarantee**:
+   - Mobile clients read from their photo library without mutating or deleting originals.
+   - Desktop ingest streams uploads directly to `<inbox>/.tmp/`, verifies exact SHA-256 integrity, skips family-wide duplicates, and atomically moves new files into `<inbox>/<safe_device_name>/<YYYY-MM>/<collision_safe_name>` (default inbox: `~/Pictures/HomeRoll Mobile Inbox`, configurable via `HOMEROLL_MOBILE_INBOX`).
+
+---
+
+## 2. Cryptographic Pairing Contract (Frozen v1)
+
+### 2.1 QR Code URI Format
+
+```text
+homeroll-pair://v1/lan?d=<base64url-no-pad(JSON)>
+```
+
+Decoded JSON payload (`PairingQRPayload`):
+
+```json
+{
+  "host": "192.168.1.42",
+  "port": 47892,
+  "session_id": "ps_0123456789abcdef01234567",
+  "desktop_pubkey": "<base64url-no-pad(32-byte raw X25519 public key)>",
+  "nonce": "<base64url-no-pad(16-byte random salt)>",
+  "expires_at": 1798383404
+}
+```
+
+- All binary fields use RFC 4648 **base64url without `=` padding** (`RawURLEncoding`).
+- `expires_at` is Unix timestamp in seconds (`int64`).
+- QR code rendering uses ISO/IEC 18004 Byte mode at Error Correction Level **M** with a 4-module quiet zone.
+
+### 2.2 Key Derivation & AES-256-GCM Encryption
+
+1. The mobile client generates a fresh ephemeral X25519 key pair `(mobilePriv, mobilePub)` and sends `mobile_pubkey = base64url_nopad(mobilePub)` to `POST /api/v1/mobile/pairing/complete`.
+2. Both sides derive the exact same 32-byte AES-256 key:
+   - `shared = X25519(myPriv, peerPub)` (32 bytes)
+   - `salt = base64url_decode(nonce)` (16 bytes)
+   - `info = UTF8("homeroll-pair-v1:" + session_id)`
+   - `key = HKDF-SHA256(ikm = shared, salt = salt, info = info, length = 32)`
+3. The desktop encrypts the UTF-8 JSON bytes of `PairingGrant`:
+   - `iv` = 12 cryptographically random bytes
+   - `aad = UTF8("homeroll-pair-v1:" + session_id)`
+   - `sealed = AES-256-GCM.Seal(key = key, iv = iv, plaintext = grantJSON, aad = aad)` (`ciphertext || 16-byte tag`)
+4. The desktop returns:
+
+```json
+{
+  "session_id": "ps_0123456789abcdef01234567",
+  "iv": "<base64url-no-pad(12-byte IV)>",
+  "ciphertext": "<base64url-no-pad(ct || tag16)>"
+}
+```
+
+5. The mobile client decrypts `ciphertext` using `(key, iv, aad)` and parses the `PairingGrant` JSON:
+
+```json
+{
+  "device_id": "mob_a1b2c3d4e5f67890",
+  "device_name": "Alex's iPhone 16 Pro",
+  "bearer_token": "hr_mob_...",
+  "family_id": "fam_default",
+  "family_name": "我的家庭",
+  "desktop_name": "Mac-mini",
+  "host": "192.168.1.42",
+  "port": 47892,
+  "protocol_version": 1,
+  "paired_at": "2026-12-27T15:00:00Z",
+  "sync_config": {
+    "archive_mode": "both",
+    "archive_configured": true,
+    "archive_target_label": "/Volumes/FamilySSD/HomeRoll + s3://family-archive/photos",
+    "screenshot_mode": "compress",
+    "burst_mode": "best_only",
+    "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",
+    "cloud_configured": true,
+    "cloud_endpoint": "https://oss-cn-hangzhou.aliyuncs.com",
+    "cloud_region": "oss-cn-hangzhou",
+    "cloud_bucket": "family-archive",
+    "cloud_prefix": "photos"
+  }
+}
+```
+
+`sync_config` is an optional non-secret mirror of the desktop's archive settings (`db.GetArchiveConfig()` + mobile `inbox_dir`) so scanning the pairing QR code immediately populates target visibility on mobile. **It NEVER contains any S3/OSS `AccessKeyID` or `SecretAccessKey`.**
+
+Clients MUST persist `bearer_token` in OS-protected secure storage (iOS Keychain / Android EncryptedSharedPreferences).
+
+---
+
+## 3. Isolated LAN Mobile Endpoints (`0.0.0.0:47892`)
+
+All authenticated requests pass:
+
+```http
+Authorization: Bearer <bearer_token>
+```
+
+Revoked or unknown tokens receive `401 Unauthorized`.
+
+### 3.1 `GET /api/v1/mobile/ping`
+
+Health & optional authentication probe.
+
+**Response (`200 OK`)**:
+
+```json
+{
+  "service": "homeroll-mobile-ingest",
+  "protocol_version": 1,
+  "status": "ok",
+  "authenticated": true,
+  "device_name": "Alex's iPhone 16 Pro"
+}
+```
+
+### 3.2 `POST /api/v1/mobile/pairing/complete`
+
+Consumes a single-use pairing session and returns the encrypted `PairingGrant`.
+
+**Request Body**:
+
+```json
+{
+  "session_id": "ps_0123456789abcdef01234567",
+  "mobile_pubkey": "<base64url-no-pad(32-byte X25519 pubkey)>",
+  "device_name": "Alex's iPhone 16 Pro",
+  "platform": "ios",
+  "app_version": "0.1.0"
+}
+```
+
+**Responses**:
+- `200 OK`: `{"session_id", "iv", "ciphertext"}`
+- `400 Bad Request`: missing fields or invalid 32-byte X25519 public key
+- `410 Gone`: unknown, expired, or already-used pairing session
+
+### 3.3 `GET /api/v1/mobile/manifest` *(Authenticated)*
+
+Returns the set of active SHA-256 digests already indexed across the entire family ledger so mobile clients can skip already-backed-up media before transmitting bytes.
+
+**Response (`200 OK`)**:
+
+```json
+{
+  "protocol_version": 1,
+  "family_id": "fam_default",
+  "family_name": "我的家庭",
+  "desktop_name": "Mac-mini",
+  "device_id": "mob_a1b2c3d4e5f67890",
+  "device_name": "Alex's iPhone 16 Pro",
+  "asset_count": 1240,
+  "device_uploaded_count": 85,
+  "sha256_hashes": ["0123...abcd"],
+  "generated_at": "2026-12-27T15:05:00Z",
+  "sync_config": {
+    "archive_mode": "local",
+    "archive_configured": true,
+    "archive_target_label": "/Volumes/FamilySSD/HomeRoll",
+    "screenshot_mode": "compress",
+    "burst_mode": "best_only",
+    "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",
+    "cloud_configured": false
+  }
+}
+```
+
+`sync_config` carries the same non-secret `MobileSyncConfig` schema as `PairingGrant.sync_config`, allowing paired mobile apps to stay in sync whenever the desktop user updates archive mode, screenshot/burst rules, or cloud routing metadata (still never exposing any cloud secret keys).
+
+### 3.4 `POST /api/v1/mobile/ingest` *(Authenticated)*
+
+Streams a single raw media file (photo, RAW, Live Photo still/video companion, or video; max 4 GiB per file) directly to disk while computing SHA-256 with bounded memory.
+
+**Request Headers**:
+- `Authorization: Bearer <bearer_token>` *(required)*
+- `X-HomeRoll-Filename`: Percent-encoded filename (e.g. `IMG_1234.HEIC` or URL-encoded UTF-8). Directory components are stripped and sanitized. *(recommended)*
+- `X-HomeRoll-SHA256`: 64-character lowercase hex SHA-256 digest of the raw request body. *(required)*
+- `X-HomeRoll-Capture-Time`: RFC 3339 capture timestamp (optional; embedded EXIF/QuickTime takes precedence when present).
+- `X-HomeRoll-Pair-Group`: Optional shared pair identifier (e.g. Live Photo `assetIdentifier` or RAW+JPEG stem).
+- `X-HomeRoll-Pair-Role`: Optional role within the pair (e.g. `still_image`, `motion_companion`, `raw_master`).
+
+**Request Body**: Raw binary file stream (`application/octet-stream` or media MIME type).
+
+**Responses**:
+- `201 Created` (new asset ingested, moved into `<inbox>/<safe_device_name>/<YYYY-MM>/<collision_safe_name>`, registered in SQLite ledger, and broadcast via desktop SSE):
+  ```json
+  {
+    "status": "ingested",
+    "sha256": "...",
+    "size_bytes": 4194304,
+    "asset_id": "ast_...",
+    "replica_id": "rep_...",
+    "stored_name": "IMG_1234.HEIC",
+    "stored_path": "/Users/.../Pictures/HomeRoll Mobile Inbox/Alex's iPhone 16 Pro/2026-12/IMG_1234.HEIC",
+    "pair_group": "live_1234"
+  }
+  ```
+- `200 OK` (exact SHA-256 already exists in family ledger; temp file deleted):
+  ```json
+  {
+    "status": "duplicate_skipped",
+    "sha256": "...",
+    "size_bytes": 4194304,
+    "asset_id": "ast_...",
+    "stored_name": "",
+    "pair_group": "live_1234"
+  }
+  ```
+- `400 Bad Request`: invalid/missing `X-HomeRoll-SHA256`, empty body, or computed SHA-256 mismatch (temp file immediately deleted)
+- `401 Unauthorized`: invalid or revoked bearer token
+- `413 Request Entity Too Large`: file exceeds 4 GiB safety cap
+
+---
+
+## 4. Loopback Desktop Management Endpoints (`127.0.0.1:47891`)
+
+These routes are mounted **only** on the loopback desktop HTTP server and guarded against untrusted browser origins:
+
+- `GET /api/mobile/status`: Returns listener status (`running`, `host`, `port`, `listen_addr`, `inbox_dir`, `protocol_version`, `total_ingested`) and all paired `devices` (never exposing `token_hash`).
+- `POST /api/mobile/pairing/start`: Ensures the isolated LAN listener is running, creates a 180-second single-use X25519 session, and returns `{"session_id","uri","qr_svg","host","port","expires_at","ttl_seconds":180}`.
+- `POST /api/mobile/devices/revoke`: Body `{"device_id":"mob_..."}` immediately revokes the device token and returns `{"ok":true,"device_id":"mob_..."}`.
+
+---
+
+## 5. Configuration Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `HOMEROLL_MOBILE_ADDR` | `0.0.0.0:47892` | Isolated LAN listener bind address (set to `off` / `disabled` to disable). |
+| `HOMEROLL_MOBILE_HOST` | Auto-detected LAN IPv4 | Optional explicit IP/hostname advertised in pairing QR payloads (useful for Docker/NAS setups). |
+| `HOMEROLL_MOBILE_INBOX` | `~/Pictures/HomeRoll Mobile Inbox` | Root directory where mobile uploads are stored by `<device>/<YYYY-MM>/`. |

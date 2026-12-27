@@ -1,0 +1,856 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
+	"github.com/zhoushoujianwork/homeroll/core/internal/places"
+)
+
+const (
+	defaultMobileAddr    = "0.0.0.0:47892"
+	defaultMobilePortNum = 47892
+	maxMobileIngestBytes = int64(4) << 30 // 4 GiB safety cap per single media file
+)
+
+func defaultMobileListenAddr() string {
+	if env := strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_ADDR")); env != "" {
+		return env
+	}
+	return defaultMobileAddr
+}
+
+func defaultMobileInboxDir() string {
+	if env := strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_INBOX")); env != "" {
+		return env
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return filepath.Join(".", "HomeRoll Mobile Inbox")
+	}
+	return filepath.Join(home, "Pictures", "HomeRoll Mobile Inbox")
+}
+
+// SetMobileListenAddr overrides the isolated LAN listener address (primarily for tests, e.g. "127.0.0.1:0").
+func (s *Server) SetMobileListenAddr(addr string) {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+	s.mobileListenAddr = strings.TrimSpace(addr)
+}
+
+// SetMobileInboxDir overrides the mobile ingest inbox directory (primarily for tests).
+func (s *Server) SetMobileInboxDir(dir string) {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+	s.mobileInboxDir = strings.TrimSpace(dir)
+}
+
+// Close cleanly shuts down background listeners (including the isolated LAN mobile listener).
+func (s *Server) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return s.StopMobileListener(ctx)
+}
+
+// StopMobileListener shuts down the isolated LAN mobile HTTP server if running.
+func (s *Server) StopMobileListener(ctx context.Context) error {
+	s.mobileMu.Lock()
+	srv := s.mobileServer
+	s.mobileServer = nil
+	s.mobileListener = nil
+	s.mobileRunning = false
+	s.mobilePort = 0
+	s.mobileMu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(ctx)
+}
+
+func (s *Server) maybeAutoStartMobileListener() {
+	s.mobileMu.Lock()
+	addr := s.mobileListenAddr
+	s.mobileMu.Unlock()
+	if strings.EqualFold(addr, "off") || strings.EqualFold(addr, "disabled") {
+		return
+	}
+	cnt, err := s.db.CountActiveMobileDevices()
+	if err != nil || cnt <= 0 {
+		return
+	}
+	if _, _, err := s.EnsureMobileListener(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to auto-start mobile LAN listener on %s: %v\n", addr, err)
+	}
+}
+
+// EnsureMobileListener idempotently starts the dedicated isolated LAN HTTP listener
+// serving ONLY /api/v1/mobile/* endpoints (never loopback desktop admin routes).
+func (s *Server) EnsureMobileListener() (host string, port int, err error) {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+
+	if s.mobileRunning && s.mobileListener != nil {
+		return s.resolveMobileAdvertisedHostLocked(), s.mobilePort, nil
+	}
+
+	addr := s.mobileListenAddr
+	if addr == "" {
+		addr = defaultMobileAddr
+	}
+	if strings.EqualFold(addr, "off") || strings.EqualFold(addr, "disabled") {
+		return "", 0, fmt.Errorf("mobile LAN listener is disabled")
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", 0, fmt.Errorf("listen mobile LAN %s: %w", addr, err)
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return "", 0, fmt.Errorf("unexpected mobile listener addr: %v", ln.Addr())
+	}
+
+	httpSrv := &http.Server{
+		Handler:           s.MobileHandler(),
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	s.mobileListener = ln
+	s.mobileServer = httpSrv
+	s.mobilePort = tcpAddr.Port
+	s.mobileRunning = true
+
+	go func() {
+		if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "mobile LAN listener stopped: %v\n", serveErr)
+			s.mobileMu.Lock()
+			if s.mobileServer == httpSrv {
+				s.mobileRunning = false
+				s.mobileListener = nil
+				s.mobileServer = nil
+				s.mobilePort = 0
+			}
+			s.mobileMu.Unlock()
+		}
+	}()
+
+	return s.resolveMobileAdvertisedHostLocked(), s.mobilePort, nil
+}
+
+func (s *Server) resolveMobileAdvertisedHostLocked() string {
+	if envHost := strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_HOST")); envHost != "" {
+		return envHost
+	}
+	if h, _, err := net.SplitHostPort(s.mobileListenAddr); err == nil {
+		h = strings.TrimSpace(h)
+		if h != "" && h != "0.0.0.0" && h != "::" {
+			return h
+		}
+	}
+	return mobile.DetectLANIP()
+}
+
+func (s *Server) mobileStatusSnapshot() (running bool, host string, port int, listenAddr string, inboxDir string) {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+
+	running = s.mobileRunning
+	host = s.resolveMobileAdvertisedHostLocked()
+	listenAddr = s.mobileListenAddr
+	if listenAddr == "" {
+		listenAddr = defaultMobileAddr
+	}
+	inboxDir = s.mobileInboxDir
+	if inboxDir == "" {
+		inboxDir = defaultMobileInboxDir()
+	}
+	if running && s.mobilePort > 0 {
+		port = s.mobilePort
+		if s.mobileListener != nil {
+			listenAddr = s.mobileListener.Addr().String()
+		}
+	} else {
+		port = defaultMobilePortNum
+		if _, pStr, err := net.SplitHostPort(listenAddr); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
+				port = p
+			}
+		}
+	}
+	return running, host, port, listenAddr, inboxDir
+}
+
+// MobileManifestResponse is returned by GET /api/v1/mobile/manifest.
+type MobileManifestResponse struct {
+	ProtocolVersion     int                      `json:"protocol_version"`
+	FamilyID            string                   `json:"family_id"`
+	FamilyName          string                   `json:"family_name"`
+	DesktopName         string                   `json:"desktop_name"`
+	DeviceID            string                   `json:"device_id"`
+	DeviceName          string                   `json:"device_name"`
+	AssetCount          int                      `json:"asset_count"`
+	DeviceUploadedCount int                      `json:"device_uploaded_count"`
+	SHA256Hashes        []string                 `json:"sha256_hashes"`
+	GeneratedAt         string                   `json:"generated_at"`
+	SyncConfig          *mobile.MobileSyncConfig `json:"sync_config,omitempty"`
+}
+
+func (s *Server) buildMobileSyncConfig() *mobile.MobileSyncConfig {
+	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+	cfg, err := s.db.GetArchiveConfig()
+	if err != nil {
+		return &mobile.MobileSyncConfig{
+			ArchiveMode:    string(domain.SourceLocal),
+			ScreenshotMode: "compress",
+			BurstMode:      "best_only",
+			InboxDir:       inboxDir,
+		}
+	}
+
+	mode := string(cfg.TargetKind)
+	if mode == "" {
+		mode = string(domain.SourceLocal)
+	}
+	cloudLabel := strings.TrimSpace(cfg.CloudLocation)
+	if cloudLabel == "" && cfg.Cloud != nil && strings.TrimSpace(cfg.Cloud.Bucket) != "" {
+		cloudLabel = strings.TrimSpace(cfg.Cloud.Bucket)
+		if prefix := strings.Trim(strings.TrimSpace(cfg.Cloud.Prefix), "/"); prefix != "" {
+			cloudLabel += "/" + prefix
+		}
+	}
+
+	targetLabel := strings.TrimSpace(cfg.TargetLocation)
+	switch cfg.TargetKind {
+	case domain.SourceS3OSS:
+		targetLabel = cloudLabel
+	case domain.ArchiveBoth:
+		switch {
+		case targetLabel != "" && cloudLabel != "":
+			targetLabel = targetLabel + " + " + cloudLabel
+		case targetLabel == "":
+			targetLabel = cloudLabel
+		}
+	default:
+		if targetLabel == "" {
+			targetLabel = strings.TrimSpace(cfg.VolumeName)
+		}
+	}
+
+	out := &mobile.MobileSyncConfig{
+		ArchiveMode:        mode,
+		ArchiveConfigured:  cfg.Configured,
+		ArchiveTargetLabel: targetLabel,
+		ScreenshotMode:     cfg.ScreenshotMode,
+		BurstMode:          cfg.BurstMode,
+		InboxDir:           inboxDir,
+	}
+	if cfg.Cloud != nil {
+		out.CloudEndpoint = strings.TrimSpace(cfg.Cloud.Endpoint)
+		out.CloudRegion = strings.TrimSpace(cfg.Cloud.Region)
+		out.CloudBucket = strings.TrimSpace(cfg.Cloud.Bucket)
+		out.CloudPrefix = strings.TrimSpace(cfg.Cloud.Prefix)
+		out.CloudConfigured = out.CloudBucket != "" || cloudLabel != ""
+	}
+	return out
+}
+
+func desktopDisplayName() string {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "HomeRoll Desktop"
+	}
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
+	if host == "" {
+		return "HomeRoll Desktop"
+	}
+	return host
+}
+
+// mobileRoutes registers loopback-only desktop management endpoints on s.mux.
+func (s *Server) mobileRoutes() {
+	s.mux.HandleFunc("GET /api/mobile/status", func(w http.ResponseWriter, r *http.Request) {
+		devices, err := s.db.ListMobileDevices()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		totalIngested := 0
+		for _, d := range devices {
+			totalIngested += d.UploadedCount
+		}
+		running, host, port, listenAddr, inboxDir := s.mobileStatusSnapshot()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"running":          running,
+			"host":             host,
+			"port":             port,
+			"listen_addr":      listenAddr,
+			"inbox_dir":        inboxDir,
+			"protocol_version": mobile.ProtocolVersion,
+			"total_ingested":   totalIngested,
+			"devices":          devices,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/mobile/pairing/start", func(w http.ResponseWriter, r *http.Request) {
+		host, port, err := s.EnsureMobileListener()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		res, err := s.mobilePairing.StartSession(host, port)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	s.mux.HandleFunc("POST /api/mobile/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			DeviceID string `json:"device_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.DeviceID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
+			return
+		}
+		devID := strings.TrimSpace(req.DeviceID)
+		if err := s.db.RevokeMobileDevice(devID); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("mobile_device_revoked", "ui", map[string]any{
+			"device_id": devID,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"device_id": devID,
+		})
+	})
+}
+
+// MobileHandler returns the isolated HTTP handler mounted ONLY on the LAN mobile listener.
+// Desktop loopback management routes are intentionally absent from this ServeMux.
+func (s *Server) MobileHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/mobile/ping", s.handleMobilePing)
+	mux.HandleFunc("POST /api/v1/mobile/pairing/complete", s.handleMobilePairingComplete)
+	mux.HandleFunc("GET /api/v1/mobile/manifest", s.handleMobileManifest)
+	mux.HandleFunc("POST /api/v1/mobile/ingest", s.handleMobileIngest)
+	return mux
+}
+
+func extractBearerToken(r *http.Request) string {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) < 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(auth[7:])
+}
+
+func (s *Server) authenticateMobileRequest(r *http.Request) (ledger.MobileDevice, bool) {
+	token := extractBearerToken(r)
+	if token == "" {
+		return ledger.MobileDevice{}, false
+	}
+	dev, ok, err := s.db.AuthenticateMobileToken(token)
+	if err != nil || !ok {
+		return ledger.MobileDevice{}, false
+	}
+	return dev, true
+}
+
+func (s *Server) handleMobilePing(w http.ResponseWriter, r *http.Request) {
+	authed := false
+	deviceName := ""
+	if dev, ok := s.authenticateMobileRequest(r); ok {
+		authed = true
+		deviceName = dev.Name
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"service":          "homeroll-mobile-ingest",
+		"protocol_version": mobile.ProtocolVersion,
+		"status":           "ok",
+		"authenticated":    authed,
+		"device_name":      deviceName,
+	})
+}
+
+func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID    string `json:"session_id"`
+		MobilePubKey string `json:"mobile_pubkey"`
+		DeviceName   string `json:"device_name"`
+		Platform     string `json:"platform"`
+		AppVersion   string `json:"app_version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+		return
+	}
+	if strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.MobilePubKey) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "session_id and mobile_pubkey are required"})
+		return
+	}
+
+	var pairedDev ledger.MobileDevice
+	encResp, err := s.mobilePairing.CompletePairing(req.SessionID, req.MobilePubKey, func(host string, port int) (mobile.PairingGrant, error) {
+		rawToken, err := mobile.GenerateBearerToken()
+		if err != nil {
+			return mobile.PairingGrant{}, err
+		}
+		dev, err := s.db.CreateMobileDevice(req.DeviceName, req.Platform, req.AppVersion, rawToken)
+		if err != nil {
+			return mobile.PairingGrant{}, err
+		}
+		pairedDev = dev
+		famID, famName, err := s.db.DefaultFamilyInfo()
+		if err != nil {
+			return mobile.PairingGrant{}, err
+		}
+		return mobile.PairingGrant{
+			DeviceID:        dev.ID,
+			DeviceName:      dev.Name,
+			BearerToken:     rawToken,
+			FamilyID:        famID,
+			FamilyName:      famName,
+			DesktopName:     desktopDisplayName(),
+			Host:            host,
+			Port:            port,
+			ProtocolVersion: mobile.ProtocolVersion,
+			PairedAt:        dev.CreatedAt,
+			SyncConfig:      s.buildMobileSyncConfig(),
+		}, nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, mobile.ErrSessionNotFound), errors.Is(err, mobile.ErrSessionExpired):
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+		case errors.Is(err, mobile.ErrInvalidPubKey):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+		return
+	}
+
+	s.hub.RecordLedgerMutation("mobile_device_paired", "mobile", map[string]any{
+		"device_id":   pairedDev.ID,
+		"device_name": pairedDev.Name,
+		"platform":    pairedDev.Platform,
+		"app_version": pairedDev.AppVersion,
+	})
+	writeJSON(w, http.StatusOK, encResp)
+}
+
+func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	famID, famName, err := s.db.DefaultFamilyInfo()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	shas, err := s.db.ListActiveAssetSHA256s()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, MobileManifestResponse{
+		ProtocolVersion:     mobile.ProtocolVersion,
+		FamilyID:            famID,
+		FamilyName:          famName,
+		DesktopName:         desktopDisplayName(),
+		DeviceID:            dev.ID,
+		DeviceName:          dev.Name,
+		AssetCount:          len(shas),
+		DeviceUploadedCount: dev.UploadedCount,
+		SHA256Hashes:        shas,
+		GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
+		SyncConfig:          s.buildMobileSyncConfig(),
+	})
+}
+
+func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+
+	rawFilename := r.Header.Get("X-HomeRoll-Filename")
+	if unescaped, err := url.PathUnescape(rawFilename); err == nil {
+		rawFilename = unescaped
+	}
+	sanitizedName := sanitizeMobileFilename(rawFilename)
+
+	expectedSHA := strings.ToLower(strings.TrimSpace(r.Header.Get("X-HomeRoll-SHA256")))
+	if !isValidSHA256Hex(expectedSHA) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "X-HomeRoll-SHA256 must be a 64-character lowercase hex digest"})
+		return
+	}
+
+	var headerCaptureTime time.Time
+	rawCaptureTime := strings.TrimSpace(r.Header.Get("X-HomeRoll-Capture-Time"))
+	if rawCaptureTime != "" {
+		if t, err := time.Parse(time.RFC3339Nano, rawCaptureTime); err == nil {
+			headerCaptureTime = t
+		} else if t, err := time.Parse(time.RFC3339, rawCaptureTime); err == nil {
+			headerCaptureTime = t
+		}
+	}
+
+	headerPairGroup := strings.TrimSpace(r.Header.Get("X-HomeRoll-Pair-Group"))
+	headerPairRole := strings.TrimSpace(r.Header.Get("X-HomeRoll-Pair-Role"))
+
+	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+	tmpDir := filepath.Join(inboxDir, ".tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("prepare mobile tmp dir: %v", err)})
+		return
+	}
+
+	safeExt := sanitizeFileExtension(filepath.Ext(sanitizedName))
+	tmpFile, err := os.CreateTemp(tmpDir, "ingest-*"+safeExt)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("create temp file: %v", err)})
+		return
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	hasher := sha256.New()
+	limited := io.LimitReader(r.Body, maxMobileIngestBytes+1)
+	written, copyErr := io.Copy(tmpFile, io.TeeReader(limited, hasher))
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("read upload body: %v", copyErr)})
+		return
+	}
+	if closeErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("flush temp file: %v", closeErr)})
+		return
+	}
+	if written > maxMobileIngestBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file exceeds 4 GiB safety limit"})
+		return
+	}
+	if written == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty upload body"})
+		return
+	}
+
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if actualSHA != expectedSHA {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":    "sha256 mismatch",
+			"expected": expectedSHA,
+			"actual":   actualSHA,
+		})
+		return
+	}
+
+	// Fast dedupe check against existing family ledger before moving into inbox.
+	if existingAssetID, found, err := s.db.FindAssetBySHA256(actualSHA); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	} else if found {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":      "duplicate_skipped",
+			"sha256":      actualSHA,
+			"size_bytes":  written,
+			"asset_id":    existingAssetID,
+			"stored_name": "",
+			"pair_group":  headerPairGroup,
+		})
+		return
+	}
+
+	// Extract embedded EXIF/QuickTime metadata from temp file (which preserves file extension).
+	metaVal, taken, dateSource, _ := media.ReadPhotoMetadata(tmpPath)
+	meta := &metaVal
+	dateReliable := !taken.IsZero()
+	if !dateReliable && !headerCaptureTime.IsZero() {
+		taken = headerCaptureTime
+		if strings.EqualFold(dev.Platform, "ios") || strings.EqualFold(dev.Platform, "ipados") || strings.EqualFold(dev.Platform, "macos") {
+			dateSource = domain.DateSourcePhotoKit
+		} else {
+			dateSource = domain.DateSourceMTime
+		}
+		dateReliable = true
+		if !strings.HasSuffix(rawCaptureTime, "Z") && !strings.HasSuffix(rawCaptureTime, "z") {
+			meta.LocalTime = taken.Format("2006-01-02T15:04:05")
+			meta.Offset = taken.Format("-07:00")
+		}
+	}
+	if !dateReliable {
+		taken, dateSource, dateReliable = media.ExtractCaptureDate(sanitizedName, time.Now().UTC())
+	}
+	localizeMobileMetadata(meta, taken, dateSource == domain.DateSourcePhotoKit || (dateSource == domain.DateSourceQuickTime && meta.Offset == "" && meta.LocalTime == ""))
+
+	folderTime := taken
+	if folderTime.IsZero() {
+		folderTime = time.Now().UTC()
+	}
+	yearMonth := folderTime.UTC().Format("2006-01")
+	safeDeviceName := sanitizePathComponent(dev.Name, "Mobile")
+	deviceRoot := filepath.Join(inboxDir, safeDeviceName)
+	destDir := filepath.Join(deviceRoot, yearMonth)
+
+	s.mobileIngestMu.Lock()
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		s.mobileIngestMu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("create inbox dir: %v", err)})
+		return
+	}
+	destPath := pickCollisionSafePath(destDir, sanitizedName, actualSHA)
+	if err := moveFileAtomic(tmpPath, destPath); err != nil {
+		s.mobileIngestMu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("store ingested file: %v", err)})
+		return
+	}
+	cleanupTmp = false
+	s.mobileIngestMu.Unlock()
+
+	mediaType, known := media.ClassifyMedia(destPath)
+	if !known {
+		mediaType = domain.MediaPhoto
+	}
+	var fp media.ImageFingerprint
+	if mediaType == domain.MediaPhoto {
+		if computed, fpErr := media.ComputeImageFingerprint(destPath); fpErr == nil {
+			fp = computed
+		}
+	}
+	fp.Width, fp.Height = meta.DisplaySize(fp.Width, fp.Height)
+
+	pairGroup, pairRole := headerPairGroup, headerPairRole
+	if pairGroup == "" {
+		pairGroup, pairRole = media.PairSignature(destPath)
+	}
+	category := media.DetectCategory(filepath.Base(destPath))
+	score := media.ComputeQualityScoreWithDims(domain.SourceLocal, mediaType, written, dateReliable, fp.Width, fp.Height)
+
+	src, err := s.db.UpsertSource("手机直传 · "+dev.Name, domain.SourceLocal, deviceRoot, 65)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("upsert mobile source: %v", err)})
+		return
+	}
+	assetID, replicaID, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{
+		Metadata:       meta,
+		SourceID:       src.ID,
+		URI:            destPath,
+		OriginalName:   filepath.Base(destPath),
+		SizeBytes:      written,
+		SHA256:         actualSHA,
+		PerceptualHash: fp.PerceptualHash,
+		Width:          fp.Width,
+		Height:         fp.Height,
+		MediaType:      mediaType,
+		CaptureTime:    taken,
+		DateSource:     dateSource,
+		DateReliable:   dateReliable,
+		PairGroup:      pairGroup,
+		PairRole:       pairRole,
+		BurstID:        media.ExtractBurstID(filepath.Base(destPath)),
+		Category:       category,
+		QualityScore:   score,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("register ingested asset: %v", err)})
+		return
+	}
+	_ = s.db.MarkSourceScanned(src.ID)
+	_ = s.db.TouchMobileDeviceUpload(dev.ID, 1)
+
+	storedName := filepath.Base(destPath)
+	s.hub.RecordLedgerMutation("mobile_ingest_completed", "mobile", map[string]any{
+		"device_id":   dev.ID,
+		"device_name": dev.Name,
+		"asset_id":    assetID,
+		"replica_id":  replicaID,
+		"sha256":      actualSHA,
+		"stored_name": storedName,
+		"size_bytes":  written,
+		"pair_group":  pairGroup,
+	})
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"status":      "ingested",
+		"sha256":      actualSHA,
+		"size_bytes":  written,
+		"asset_id":    assetID,
+		"replica_id":  replicaID,
+		"stored_name": storedName,
+		"stored_path": destPath,
+		"pair_group":  pairGroup,
+	})
+}
+
+func localizeMobileMetadata(m *domain.PhotoMetadata, taken time.Time, inferZone bool) {
+	if m == nil {
+		return
+	}
+	var zone *time.Location
+	if m.Latitude != nil && m.Longitude != nil {
+		m.Place, zone = places.Nearest(*m.Latitude, *m.Longitude)
+	}
+	if taken.IsZero() || !inferZone || m.LocalTime != "" {
+		return
+	}
+	m.TimeBasis = "place"
+	if zone == nil {
+		zone = time.Local
+		m.TimeBasis = "system"
+	}
+	local := taken.In(zone)
+	m.LocalTime = local.Format("2006-01-02T15:04:05")
+	m.Offset = local.Format("-07:00")
+}
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < 64; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeMobileFilename(raw string) string {
+	raw = strings.ReplaceAll(raw, "\\", "/")
+	base := filepath.Base(strings.TrimSpace(raw))
+	return sanitizePathComponent(base, "photo.bin")
+}
+
+func sanitizePathComponent(raw, fallback string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "." || raw == ".." {
+		return fallback
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsControl(r) || r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.Trim(b.String(), ". ")
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return fallback
+	}
+	if len(cleaned) > 180 {
+		ext := filepath.Ext(cleaned)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		stem := strings.TrimSuffix(cleaned, ext)
+		maxStem := 180 - len(ext)
+		if maxStem < 1 {
+			maxStem = 1
+		}
+		// Truncate on rune boundaries.
+		runes := []rune(stem)
+		if len(runes) > maxStem {
+			runes = runes[:maxStem]
+		}
+		cleaned = string(runes) + ext
+	}
+	return cleaned
+}
+
+func sanitizeFileExtension(ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	if ext == "" || len(ext) > 12 || ext[0] != '.' {
+		return ".tmp"
+	}
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return ".tmp"
+		}
+	}
+	return ext
+}
+
+func pickCollisionSafePath(dir, filename, sha256Hex string) string {
+	candidate := filepath.Join(dir, filename)
+	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+		return candidate
+	}
+	ext := filepath.Ext(filename)
+	stem := strings.TrimSuffix(filename, ext)
+	shortSHA := sha256Hex
+	if len(shortSHA) > 8 {
+		shortSHA = shortSHA[:8]
+	}
+	candidate = filepath.Join(dir, fmt.Sprintf("%s_%s%s", stem, shortSHA, ext))
+	if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+		return candidate
+	}
+	for i := 2; i < 10000; i++ {
+		candidate = filepath.Join(dir, fmt.Sprintf("%s_%s_%d%s", stem, shortSHA, i, ext))
+		if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+			return candidate
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext))
+}
+
+func moveFileAtomic(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	// Fallback if src and dst ever span filesystems.
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return os.Remove(src)
+}

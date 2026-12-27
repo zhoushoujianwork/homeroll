@@ -232,6 +232,19 @@ CREATE TABLE IF NOT EXISTS app_settings (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mobile_devices (
+	id TEXT PRIMARY KEY,
+	family_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	app_version TEXT NOT NULL DEFAULT '',
+	token_hash TEXT NOT NULL UNIQUE,
+	uploaded_count INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	last_seen_at TEXT NOT NULL,
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
@@ -239,6 +252,7 @@ CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_archived_records_asset ON archived_records(asset_id);
 CREATE INDEX IF NOT EXISTS idx_archived_records_target ON archived_records(target_location);
 CREATE INDEX IF NOT EXISTS idx_archived_records_sha ON archived_records(primary_sha256, target_location);
+CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash);
 `
 	_, err := db.sql.Exec(schema)
 	if err != nil {
