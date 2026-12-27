@@ -679,13 +679,13 @@ export const api = {
       discoveryRequest<{ ok: true }>("apply", confirmedIndex(preview)),
   },
   reviewPhotos: async (
-    limit: number, useOllama: boolean, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
+    limit: number, useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
   ) => {
     const response = await fetch(`${getCoreBase()}/api/ai/photo-review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
-      body: JSON.stringify({ limit, use_ollama: useOllama }),
+      body: JSON.stringify({ limit, use_ollama: useOllama, query: query || undefined }),
     });
     return readPhotoReview(response, onProgress);
   },
