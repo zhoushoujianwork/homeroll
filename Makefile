@@ -78,6 +78,7 @@ build-dev-app: build-core build-swift
 
 install-dev-app: install-plugin build-dev-app
 	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
+	@pkill -f "homeroll-core serve" 2>/dev/null || true
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
 	mkdir -p "$$HOME/.local/bin"
@@ -101,7 +102,8 @@ install-dev-app: install-plugin build-dev-app
 		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {id=$$2} END {print id}'); \
 	fi; \
 	if [ -n "$$SIGN_ID" ]; then \
-		echo "signing /Applications/HomeRoll Dev.app with $$SIGN_ID (persistent macOS TCC)"; \
+		echo "signing /Applications/HomeRoll Dev.app and homeroll-core with $$SIGN_ID (persistent macOS TCC & LAN Firewall)"; \
+		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.core" "$$HOME/.local/bin/homeroll-core"; \
 		codesign --force --sign "$$SIGN_ID" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
 		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
 	else \
