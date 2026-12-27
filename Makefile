@@ -47,8 +47,9 @@ e2e-functional: build-core
 	python3 tests/e2e_functional.py
 
 build-swift:
-	mkdir -p helpers/apple-photos/.build
+	mkdir -p helpers/apple-photos/.build helpers/vision-tagger/.build
 	swiftc -O helpers/apple-photos/Sources/main.swift -o helpers/apple-photos/.build/homeroll-apple-photos
+	swiftc -O helpers/vision-tagger/Sources/main.swift -o helpers/vision-tagger/.build/homeroll-vision-tagger
 
 check-tauri:
 	cd desktop/src-tauri && $(CARGO_ENV) cargo check
@@ -60,6 +61,10 @@ install-dev-app: install-plugin build-dev-app
 	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
+	mkdir -p "$$HOME/.local/bin"
+	cp "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
+	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
+	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
 	@xattr -cr "/Applications/HomeRoll Dev.app" 2>/dev/null || true
 	@SIGN_ID="$${DEV_SIGN_IDENTITY:-}"; \
 	if [ -z "$$SIGN_ID" ]; then \
@@ -70,6 +75,7 @@ install-dev-app: install-plugin build-dev-app
 	fi; \
 	if [ -n "$$SIGN_ID" ]; then \
 		echo "signing /Applications/HomeRoll Dev.app with $$SIGN_ID (persistent macOS TCC)"; \
+		codesign --force --sign "$$SIGN_ID" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
 		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
 	else \
 		echo "no Apple signing identity found; keeping ad-hoc signature"; \

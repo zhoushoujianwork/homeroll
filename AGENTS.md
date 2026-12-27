@@ -7,15 +7,15 @@ This file is the single source of truth for all AI agents (Antigravity, Claude C
 HomeRoll follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
 
 - **`core/` (Go, pure cross-platform, CGO-free)**:
-  - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), pure-Go screenshot compression on archive write, mounted external disk detection, background scan & alignment job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, and the 27-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
+  - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`, `asset_tags`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), App-Level smart tagging + OCR full-text search, pure-Go screenshot compression on archive write, mounted external disk detection, background scan/alignment/tag-indexing job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, and the 30-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
   - Must remain 100% buildable and headless-testable on macOS, Windows, and Linux (`go test ./...` + `GOOS=windows GOARCH=amd64 go build`).
   - **Safety invariant**: Scanning any source is strictly **read-only**. Destructive or mutating operations require Dry-Run preview + explicit user confirmation (`confirm: true`), and cleanup MUST move redundant local files to reversible Trash / `.HomeRoll-Trash` (never permanent `os.Remove`) after verifying the kept master exists on disk.
 - **`desktop/` (Tauri 2 + React + TypeScript + macOS Objective-C Bridge)**:
   - Thin Apple-HIG UI shell communicating with `homeroll-core` over local HTTP + SSE.
   - Owns native macOS adapters in `desktop/src-tauri/src/` (`PhotoKit` read-only indexing & Retina thumbnails, `NSOpenPanel` folder picker, zero-permission `WKWebView.takeSnapshot` window capture).
   - Must never embed domain business rules or open SQLite files directly.
-- **`helpers/apple-photos/` (macOS Swift)**:
-  - Standalone macOS CLI `PhotoKit` helper outputting structured JSON metadata without touching `.photoslibrary` private databases.
+- **`helpers/apple-photos/` & `helpers/vision-tagger/` (macOS Swift)**:
+  - Standalone macOS CLI helpers: `PhotoKit` read-only indexing without touching `.photoslibrary` private databases, and on-device Apple `Vision` (`VNClassifyImageRequest` + `VNRecognizeTextRequest` zh-Hans/en-US OCR) for private App-Level photo tagging.
 
 ## 2. Multi-Agent Development Requirements (Mandatory)
 

@@ -271,9 +271,44 @@ def main() -> int:
             compressed_jpg = aligned_out / "Screenshots" / "2025" / "06" / "Screenshot_20250602.jpg"
             assert compressed_jpg.exists() and compressed_jpg.read_bytes().startswith(b"\xff\xd8\xff"), f"missing compressed JPEG: {compressed_jpg}"
 
+            # 8b. Clutter exclusion + App-Level Smart Tags + Full-Library Search
+            code, clean_assets = http_json(base, "GET", "/api/assets?limit=50&exclude_clutter=1")
+            assert code == 200 and len(clean_assets["assets"]) == 2, f"exclude_clutter failed: {clean_assets}"
+            assert all(a["category"] != "screenshot" for a in clean_assets["assets"]), clean_assets
+
+            target_asset_id = clean_assets["assets"][0]["id"]
+            code, tag_res = http_json(base, "POST", "/api/assets/tags", {
+                "asset_id": target_asset_id,
+                "add": ["证件", "护照"],
+                "source": "user",
+            })
+            assert code == 200 and "证件" in tag_res.get("tags", []), tag_res
+
+            code, tags_summary = http_json(base, "GET", "/api/tags")
+            assert code == 200 and any(t["tag"] == "证件" and t["count"] >= 1 for t in tags_summary.get("tags", [])), tags_summary
+
+            code, tag_search = http_json(base, "GET", "/api/assets?q=%E8%AF%81%E4%BB%B6&limit=20")
+            assert code == 200 and any(a["id"] == target_asset_id for a in tag_search.get("assets", [])), tag_search
+
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 27, f"expected 27 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 30, f"expected 30 MCP tools, got {tools_cnt}"
+
+            r_tags = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 19,
+                "method": "tools/call",
+                "params": {"name": "homeroll_list_tags", "arguments": {}},
+            })
+            assert "error" not in r_tags, r_tags
+
+            r_search = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {"name": "homeroll_search_assets", "arguments": {"query": "证件"}},
+            })
+            assert "error" not in r_search, r_search
 
             r_cln = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",
