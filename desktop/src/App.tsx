@@ -2,6 +2,7 @@ import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./Copy
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
 import { ArchivePill } from "./ArchiveActivity";
+import { AdvisorActivity } from "./AdvisorActivity";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
 import { mobileReceiverLabel, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
@@ -25,7 +26,6 @@ import {
   Asset,
   BurstStack,
   CleanupActionItem,
-  CleanupAdviceResponse,
   CleanupLog,
   CleanupPlan,
   DedupeCluster,
@@ -1048,8 +1048,9 @@ export function App() {
     strategyBadge?: string;
     previewItems?: PreviewRow[];
   } | null>(null);
-  const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
-  const [aiAdviceScope, setAiAdviceScope] = useState<"all" | "bursts">("all");
+  const [dismissedAdvice, setDismissedAdvice] = useState<ReadonlySet<string>>(() => new Set());
+  const [stoppingAdvice, setStoppingAdvice] = useState<ReadonlySet<string>>(() => new Set());
+  const appliedBurstAdvice = useRef("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProviders, setAiProviders] = useState<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
   const [selectedProviderId, setSelectedProviderId] = useState<string>(() =>
@@ -1260,7 +1261,7 @@ export function App() {
   const photoReview = usePhotoReview();
   const indexBuild = useIndexBuild();
   const ollama = useOllama(
-    selectedProviderId === "ollama" && (tab === "ai" || tab === "dedupe"),
+    selectedProviderId === "ollama",
     coreOnline,
     savedAIConfig,
     config => hydrateAIConfig(config, aiProvidersRef.current, true)
@@ -1307,26 +1308,31 @@ export function App() {
   // tag extraction and the three multi-megabyte grouping responses.
   const libraryRead = useRef<AbortController | null>(null);
   const extrasRead = useRef(0);
-  const archiveEvent = useRef(0);
+  const jobEvent = useRef(0);
+  const jobsRead = useRef(0);
   const summaryRead = useRef(0);
   const refreshTimer = useRef<number | undefined>(undefined);
   const [initialPhotos, setInitialPhotos] = useState(true);
   const [initialClutter, setInitialClutter] = useState(true);
   const [photoError, setPhotoError] = useState("");
 
-  function refreshExtras() {
-    const id = ++extrasRead.current;
-    const before = archiveEvent.current;
+  function refreshJobs() {
+    const id = ++jobsRead.current;
+    const before = jobEvent.current;
     void api.listJobs().then(res => {
-      if (extrasRead.current !== id) return;
-      // An archive may have started after the server took this snapshot.
+      if (jobsRead.current !== id) return;
       const received = res.jobs ?? [];
-      const newerArchive = archiveEvent.current !== before;
+      const arrived = jobEvent.current !== before;
       setJobs(prev => [
-        ...prev.filter(j => newerArchive && j.kind === "archive_align" && !received.some(row => row.id === j.id)),
+        ...prev.filter(j => arrived && !received.some(row => row.id === j.id)),
         ...received.map(job => currentJob(prev.find(j => j.id === job.id), job)),
       ]);
     }).catch(() => {});
+  }
+
+  function refreshExtras() {
+    const id = ++extrasRead.current;
+    refreshJobs();
     void api.cleanupLogs().then(res => {
       if (extrasRead.current === id) setCleanupLogs(res.logs ?? []);
     }).catch(() => {});
@@ -1841,7 +1847,7 @@ export function App() {
   }
 
   function upsertJobState(job: ScanJob) {
-    if (job.kind === "archive_align") ++archiveEvent.current;
+    ++jobEvent.current;
     setJobs((prev) => {
       const idx = prev.findIndex((j) => j.id === job.id);
       if (idx >= 0) {
@@ -1849,7 +1855,8 @@ export function App() {
         next[idx] = currentJob(prev[idx], job);
         return next;
       }
-      return [job, ...prev].slice(0, 16);
+      const next = [job, ...prev];
+      return [...next.filter(j => j.status === "running"), ...next.filter(j => j.status !== "running").slice(0, 12)];
     });
   }
 
@@ -2098,7 +2105,6 @@ export function App() {
       return;
     }
     const targetScope = scopeOverride ?? dedupeMode;
-    const bannerScope: "all" | "bursts" = targetScope === "bursts" ? "bursts" : "all";
     setAiBusy(true);
     try {
       const job = await api.startAIAdviseJob({
@@ -2109,13 +2115,39 @@ export function App() {
         scope: targetScope,
         max_distance: targetScope === "bursts" ? 14 : 8,
       });
-      setAiAdviceScope(bannerScope);
       upsertJobState(job);
-      showToast(tr("已启动 AI 后台审图任务（低占用运行），可自由切换页面"));
+      showToast(tr("AI 审图已提交，可切换页面查看其他内容"));
     } catch (err) {
       showToast(tr("AI 审图失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  function dismissAdvisor(id: string) {
+    setDismissedAdvice(previous => new Set([...previous, id]));
+  }
+
+  async function cancelAdvisor(id: string) {
+    setStoppingAdvice(previous => new Set([...previous, id]));
+    const canceled = await handleCancelJob(id);
+    if (!canceled) {
+      setStoppingAdvice(previous => new Set([...previous].filter(jobId => jobId !== id)));
+    }
+    refreshJobs();
+    return canceled;
+  }
+
+  function openAdvisorResult(job: ScanJob) {
+    if (job.location === "bursts") {
+      setTimelineFilter("bursts");
+      navigateTab("timeline");
+    } else {
+      if (job.location === "exact" || job.location === "similar") setDedupeMode(job.location);
+      navigateTab("dedupe");
+    }
+    if (job.status === "running") {
+      requestAnimationFrame(() => scrollMainRef.current?.querySelector(".advisor-activity")?.scrollIntoView({ block: "start" }));
     }
   }
 
@@ -2672,7 +2704,7 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            if (job.archive_auto || job.kind === "photo_metadata" || job.kind === "cleanup_trash") return;
+            if (job.archive_auto || job.kind === "photo_metadata" || job.kind === "cleanup_trash" || job.kind === "ai_advise") return;
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2740,29 +2772,15 @@ export function App() {
             } else if (job.kind === "ai_advise") {
               if (job.status === "completed") {
                 const res = job.advice_result;
-                if (res) {
-                  setAiAdvice(res);
-                  const nextOverrides: Record<string, string> = {};
-                  for (const adv of res.advices ?? []) {
-                    // Only burst suggestions preselect a frame. File locations are user choices.
-                    if (adv.cluster_id?.startsWith("bst_") && adv.recommended_keep_replica_id) {
-                      nextOverrides[adv.cluster_id] = adv.recommended_keep_replica_id;
-                    }
-                  }
-                  if (Object.keys(nextOverrides).length > 0) {
-                    setKeepOverrides((prev) => ({ ...prev, ...nextOverrides }));
-                  }
-                  showToast(
-                    tr("AI 后台审图完成（{0}）：已为 {1} 组给出保留建议", res.model, res.advices?.length ?? 0)
-                  );
-                } else {
-                  showToast(tr("AI 后台审图已完成"));
-                }
+                showToast(res
+                  ? tr("AI 后台审图完成（{0}）：已为 {1} 组给出保留建议", res.model, res.advices?.length ?? 0)
+                  : tr("AI 后台审图已完成"));
               } else if (job.status === "cancelled") {
                 showToast(tr("已停止 AI 后台审图任务"));
               } else if (job.status === "failed") {
                 showToast(tr("AI 后台审图失败：{0}", job.error || tr("未知错误")));
               }
+              return;
             } else if (job.kind === "photo_metadata") {
               if (job.status === "failed") showToast(tr("拍摄信息读取失败 · {0}", job.error || tr("未知错误")));
               if (job.status === "cancelled") showToast(tr("已停止补全拍摄信息"));
@@ -2874,6 +2892,7 @@ export function App() {
       refreshTimer.current = undefined;
       libraryRead.current?.abort();
       ++extrasRead.current;
+      ++jobsRead.current;
       ++summaryRead.current;
       ++tagRead.current;
       es?.close();
@@ -4143,6 +4162,33 @@ export function App() {
     () => runningJobs.filter((j) => j.kind === "ai_advise"),
     [runningJobs]
   );
+  const finishedAdvisorJobs = useMemo(() => jobs
+    .filter(job => job.kind === "ai_advise" && job.status !== "running")
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)), [jobs]);
+  const latestDuplicateAdvice = finishedAdvisorJobs.find(job => job.location !== "bursts");
+  const aiAdvice = latestDuplicateAdvice && !dismissedAdvice.has(latestDuplicateAdvice.id)
+    ? latestDuplicateAdvice.advice_result : undefined;
+  const latestBurstAdvice = finishedAdvisorJobs.find(job => job.location === "bursts" && job.advice_result);
+  useEffect(() => {
+    if (!latestBurstAdvice?.advice_result || appliedBurstAdvice.current === latestBurstAdvice.id) return;
+    appliedBurstAdvice.current = latestBurstAdvice.id;
+    const picks = Object.fromEntries(latestBurstAdvice.advice_result.advices
+      .filter(advice => advice.cluster_id.startsWith("bst_") && advice.recommended_keep_replica_id)
+      .map(advice => [advice.cluster_id, advice.recommended_keep_replica_id]));
+    if (Object.keys(picks).length) setKeepOverrides(previous => ({ ...previous, ...picks }));
+  }, [latestBurstAdvice]);
+  useEffect(() => {
+    if (!coreOnline || !runningAIAdviseJobs.length) return;
+    const timer = window.setInterval(refreshJobs, 2500);
+    return () => window.clearInterval(timer);
+  }, [coreOnline, runningAIAdviseJobs.length]);
+  const advisorJobsFor = (area: "bursts" | "duplicates" | "all") => {
+    const matches = (job: ScanJob) => area === "all" || (area === "bursts") === (job.location === "bursts");
+    const running = runningAIAdviseJobs.filter(matches);
+    const last = finishedAdvisorJobs.find(matches);
+    return running.length ? running : last && !dismissedAdvice.has(last.id) ? [last] : [];
+  };
+
   const runningScanJobs = useMemo(
     () =>
       runningJobs.filter(
@@ -4636,60 +4682,53 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          {runningAlignJobs.length > 0 ? (
-            <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
-          ) : runningCleanupJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
-              title={tr("点击查看后台清理进度")}
-            >
-              <span className="status-dot scanning" />
-              <span>{tr("后台清理 (")}{runningCleanupJobs.length})</span>
-            </button>
-          ) : runningAIAdviseJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => {
-                if (aiAdviceScope === "bursts") {
-                  setTimelineFilter("bursts");
-                  navigateTab("timeline");
-                } else {
-                  navigateTab("dedupe");
-                }
-              }}
-              title={tr("点击查看 AI 后台审图进度")}
-            >
-              <span className="status-dot scanning" />
-              <span>{tr("AI 审图 (")}{runningAIAdviseJobs.length})</span>
-            </button>
-          ) : runningTagJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => {
-                navigateTab("timeline");
-                setTimelineFilter("tags");
-              }}
-              title={tr("点击查看智能标签识别进度")}
-            >
-              <span className="status-dot scanning" />
-              <span>{tr("标签识别 (")}{runningTagJobs.length})</span>
-            </button>
-          ) : runningJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => navigateTab("overview")}
-              title={tr("点击查看后台扫描进度")}
-            >
-              <span className="status-dot scanning" />
-              <span>{tr("后台扫描 (")}{runningJobs.length})</span>
-            </button>
-          ) : (
-            <div className="footer-status">
-              <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
-              <span>{coreOnline ? tr("MCP 就绪") : tr("连接中...")}</span>
-            </div>
-          )}
+          <div className="sidebar-activities">
+            {runningAlignJobs.length > 0 && (
+              <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
+            )}
+            {runningCleanupJobs.length > 0 && (
+              <button className="footer-job-pill" type="button" onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
+                title={tr("点击查看后台清理进度")}>
+                <span className="status-dot scanning" />
+                <span>{tr("后台清理 (")}{runningCleanupJobs.length})</span>
+              </button>
+            )}
+            {runningAIAdviseJobs.length > 0 && (
+              <button className="footer-job-pill" type="button" onClick={() => openAdvisorResult(runningAIAdviseJobs[0])}
+                title={tr("点击查看 AI 后台审图进度")}>
+                <span className="status-dot scanning" />
+                <span>{tr("AI 审图 (")}{runningAIAdviseJobs.length})</span>
+              </button>
+            )}
+            {(photoReview.phase === "running" || photoReview.phase === "saving" || indexBuild.running || ollama.busy) && (
+              <button className="footer-job-pill" type="button"
+                onClick={() => ollama.busy && !indexBuild.running && photoReview.phase !== "running" ? openAIModels() : navigateTab("ai")}>
+                <span className="status-dot scanning" />
+                <span>{tr("AI 助手")}</span>
+              </button>
+            )}
+            {runningTagJobs.length > 0 && (
+              <button className="footer-job-pill" type="button"
+                onClick={() => { setTimelineFilter("tags"); navigateTab("timeline"); }}
+                title={tr("点击查看智能标签识别进度")}>
+                <span className="status-dot scanning" />
+                <span>{tr("标签识别 (")}{runningTagJobs.length})</span>
+              </button>
+            )}
+            {runningScanJobs.length > 0 && (
+              <button className="footer-job-pill" type="button" onClick={() => navigateTab("overview")}
+                title={tr("点击查看后台扫描进度")}>
+                <span className="status-dot scanning" />
+                <span>{tr("后台扫描 (")}{runningScanJobs.length})</span>
+              </button>
+            )}
+            {runningJobs.length === 0 && photoReview.phase !== "running" && photoReview.phase !== "saving" && !indexBuild.running && !ollama.busy && (
+              <div className="footer-status">
+                <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
+                <span>{coreOnline ? tr("MCP 就绪") : tr("连接中...")}</span>
+              </div>
+            )}
+          </div>
           <button
             className="kbd-trigger"
             onClick={() => setShowShortcuts(true)}
@@ -5249,45 +5288,9 @@ export function App() {
                   </>
                 ) : (
                   <>
-                    {timelineFilter === "bursts" && runningAIAdviseJobs.length > 0 && (
-                      <div className="group-section" style={{ marginBottom: 12 }}>
-                        {runningAIAdviseJobs.map((job) => {
-                          const total = job.total_items ?? 0;
-                          const done = job.processed_items ?? 0;
-                          const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                          return (
-                            <div className="align-job-card" key={job.id}>
-                              <div className="align-job-top">
-                                <div className="job-title-row">
-                                  <span className="status-dot scanning" />
-                                  <span className="row-title">
-                                    {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
-                                  </span>
-                                  <span className={`pill ${job.queued ? "warn" : "info"}`}>
-                                    {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
-                                  </span>
-                                </div>
-                                <button
-                                  className="mini-btn danger"
-                                  type="button"
-                                  onClick={() => void handleCancelJob(job.id)}
-                                >
-                                  {tr("停止审图")}
-                                </button>
-                              </div>
-                              <div className="align-progress-track">
-                                <div
-                                  className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
-                                  style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
-                                />
-                              </div>
-                              {job.current_file && (
-                                <div className="row-sub mono">{job.current_file}</div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+                    {timelineFilter === "bursts" && (
+                      <AdvisorActivity jobs={advisorJobsFor("bursts")} online={coreOnline}
+                        stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} />
                     )}
 
                     {timelineFilter === "bursts" && cleanBurstStacks.length > 0 && (
@@ -5801,58 +5804,8 @@ export function App() {
                 </div>
               )}
 
-              {runningAIAdviseJobs.length > 0 && (
-                <div className="group-section">
-                  {runningAIAdviseJobs.map((job) => {
-                    const total = job.total_items ?? 0;
-                    const done = job.processed_items ?? 0;
-                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                    return (
-                      <div className="align-job-card" key={job.id}>
-                        <div className="align-job-top">
-                          <div className="job-title-row">
-                            <span className="status-dot scanning" />
-                            <span className="row-title">
-                              {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
-                            </span>
-                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
-                              {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
-                            </span>
-                          </div>
-                          <button
-                            className="mini-btn danger"
-                            type="button"
-                            onClick={() => void handleCancelJob(job.id)}
-                          >
-                            {tr("停止审图")}
-                          </button>
-                        </div>
-                        <div className="align-progress-track">
-                          <div
-                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
-                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
-                          />
-                        </div>
-                        {job.current_file && (
-                          <div className="row-sub mono">{job.current_file}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {aiAdvice && (
-                <div className="ai-advice-banner">
-                  <div className="row-main">
-                    <div className="row-title">{tr("AI 审图建议（")}{aiAdvice.model}{tr("）")}</div>
-                    <div className="row-sub">{aiAdvice.summary}</div>
-                  </div>
-                  <button className="mini-btn" onClick={() => setAiAdvice(null)}>
-                    {tr("收起")}
-                  </button>
-                </div>
-              )}
+              <AdvisorActivity jobs={advisorJobsFor("duplicates")} online={coreOnline}
+                stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} />
 
               {selectedGroups.error && <LoadError message={selectedGroups.error} retry={selectedGroups.retry} />}
               {!selectedGroups.ready && !selectedGroups.items.length ? (
@@ -6281,6 +6234,9 @@ export function App() {
           {/* AI 助手：状态概览 + 审图结果 + 模式 A (本机 AI Harness 插件中心) + 模式 B (内置 BYOK) */}
           {tab === "ai" && (
             <div className="page-stack">
+              <AdvisorActivity jobs={advisorJobsFor("all")} online={coreOnline}
+                stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} showResult={openAdvisorResult} />
+
               <DiscoveryPanel task={indexBuild} online={coreOnline} />
 
               <div className="metrics-strip">
@@ -6327,81 +6283,6 @@ export function App() {
               <PhotoReviewPanel state={photoReview} online={coreOnline} configure={openAIModels}
                 model={selectedProviderId === "ollama" && ollama.ready && ollama.sendThumbnails
                   ? ollama.id : ""} />
-
-              {runningAIAdviseJobs.length > 0 && (
-                <div className="group-section">
-                  {runningAIAdviseJobs.map((job) => {
-                    const total = job.total_items ?? 0;
-                    const done = job.processed_items ?? 0;
-                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                    return (
-                      <div className="align-job-card" key={job.id}>
-                        <div className="align-job-top">
-                          <div className="job-title-row">
-                            <span className="status-dot scanning" />
-                            <span className="row-title">
-                              {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
-                            </span>
-                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
-                              {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
-                            </span>
-                          </div>
-                          <button
-                            className="mini-btn danger"
-                            type="button"
-                            onClick={() => void handleCancelJob(job.id)}
-                          >
-                            {tr("停止审图")}
-                          </button>
-                        </div>
-                        <div className="align-progress-track">
-                          <div
-                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
-                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
-                          />
-                        </div>
-                        {job.current_file && (
-                          <div className="row-sub mono">{job.current_file}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {aiAdvice && (
-                <div className="ai-advice-banner">
-                  <div className="row-main">
-                    <div className="row-title">{tr("AI 审图建议（")}{aiAdvice.model}{tr("）")}</div>
-                    <div className="row-sub">{aiAdvice.summary}</div>
-                  </div>
-                  <div className="row-meta">
-                    {aiAdviceScope === "bursts" ? (
-                      <button
-                        className="mini-btn primary-lite"
-                        type="button"
-                        onClick={() => {
-                          setTimelineFilter("bursts");
-                          navigateTab("timeline", true);
-                        }}
-                      >
-                        {tr("前往照片连拍查看精选")}
-                      </button>
-                    ) : (
-                      <button
-                        className="mini-btn primary-lite"
-                        type="button"
-                        onClick={() => navigateTab("dedupe", true)}
-                      >
-                        {tr("前往重复项目查看与清理")}
-                      </button>
-                    )}
-                    <button className="mini-btn" type="button" onClick={() => setAiAdvice(null)}>
-                      {tr("收起")}
-                    </button>
-                  </div>
-                </div>
-              )}
 
               {/* 模式 A：本机 AI Harness 插件中心 */}
               <div className="group-section harness-section" ref={mcpSectionRef}>
