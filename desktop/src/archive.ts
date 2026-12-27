@@ -180,7 +180,7 @@ export function archiveMessage(error: unknown) {
     case "automatic archive is already enabled": return tr("自动归档已开启");
     case "could not save automatic archive authorization": return tr("未能保存自动归档授权，请重试。");
     case "insufficient space for automatic archive": return tr("归档盘可用空间不足，释放空间后自动继续。");
-    case "automatic archive failed; retrying": return tr("本批写入未完成，将自动重试。");
+    case "automatic archive failed; retrying": return tr("部分文件写入未完成，将自动重试。");
     case "local: local archive volume is offline": return tr("请检查目录或磁盘连接");
     case "invalid S3 endpoint: use the service origin without credentials or path":
       return tr("请填写服务地址，不含密钥、路径或参数。");

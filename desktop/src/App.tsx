@@ -1084,6 +1084,7 @@ export function App() {
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const providerSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
+  const lastAutoArchiveRefreshRef = useRef<number>(0);
   const finishedCleanupRef = useRef("");
 
   // Filters, search, tags, zoom & overlays
@@ -2771,7 +2772,15 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            if (job.archive_auto || job.kind === "photo_metadata" || job.kind === "cleanup_trash" || job.kind === "ai_advise") return;
+            if (job.archive_auto) {
+              const now = Date.now();
+              if (now - lastAutoArchiveRefreshRef.current > 5000) {
+                lastAutoArchiveRefreshRef.current = now;
+                void archive.reload(true);
+              }
+              return;
+            }
+            if (job.kind === "photo_metadata" || job.kind === "cleanup_trash" || job.kind === "ai_advise") return;
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2787,8 +2796,8 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            // Automatic batches are frequent. Refresh counts, but don't start
-            // source discovery, a cleanup preview or a notification per batch.
+            // Automatic archive runs continuously in the background. Refresh
+            // counts, but don't trigger source discovery, a cleanup preview, or a toast.
             if (job.archive_auto) {
               void archive.reload(true);
               void mobileReceiver.refresh();
