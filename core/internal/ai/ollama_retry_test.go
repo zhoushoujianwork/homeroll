@@ -20,7 +20,7 @@ func TestOllamaProxyRetry(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell as the desktop helper")
 	}
-	for _, tc := range []string{"success", "still-blocked", "wrong-catalog", "invalid-port", "cancel"} {
+	for _, tc := range []string{"success", "still-blocked", "wrong-catalog", "invalid-port", "cancel", "cancel-during-startup"} {
 		t.Run(tc, func(t *testing.T) {
 			const catalog = `{"models":[{"name":"local","digest":"abc"}]}`
 			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +73,13 @@ func TestOllamaProxyRetry(t *testing.T) {
 			helper := filepath.Join(dir, "helper")
 			script := "#!/bin/sh\n[ \"$1\" = --ollama-pull-helper ] || exit 1\necho " + port +
 				"\ncat >/dev/null\ntouch \"$0.stopped\"\n"
+			if tc == "cancel-during-startup" {
+				script = "#!/bin/sh\n[ \"$1\" = --ollama-pull-helper ] || exit 1\ncat >/dev/null\ntouch \"$0.stopped\"\n"
+				go func() {
+					time.Sleep(40 * time.Millisecond)
+					cancel()
+				}()
+			}
 			if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -93,7 +100,10 @@ func TestOllamaProxyRetry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case "cancel":
+			case "cancel", "cancel-during-startup":
+				if tc == "cancel-during-startup" {
+					want = 0
+				}
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("cancellation lost: %v", err)
 				}

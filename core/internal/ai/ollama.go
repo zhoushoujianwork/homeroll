@@ -270,7 +270,11 @@ func ollamaPullError(detail string) error {
 		}
 	}
 	detail = ollamaDownloadURL.ReplaceAllString(detail, "下载地址")
-	return fmt.Errorf("模型下载失败：%.200s", strings.Join(strings.Fields(detail), " "))
+	summary := strings.Join(strings.Fields(detail), " ")
+	if runes := []rune(summary); len(runes) > 200 {
+		summary = string(runes[:200])
+	}
+	return fmt.Errorf("模型下载失败：%s", summary)
 }
 
 func (p OllamaPlan) pullOnce(ctx context.Context, emit func(OllamaProgress) error) error {
