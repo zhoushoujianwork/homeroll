@@ -58,6 +58,14 @@ language, then select Light, Dark or System. Changes take effect immediately
 and stay on this device. Press Esc to return to the same view and scroll position.
 The first launch uses Simplified Chinese and follows the system theme.
 
+### Explore your library
+
+Choose **探索** in the sidebar. Pick a year, month, and day, or combine any of those with a nearby place, camera, lens, media type, frame orientation, or date source. Counts include every matching active asset once across its replicas. Search also matches places and equipment. Open a photo and expand its information to see available capture settings and time provenance.
+
+New scans read embedded EXIF and QuickTime data, authorized PhotoKit records, and Google Photos Takeout sidecars. Opening Explore starts a cancellable index pass for older local files and refreshes previously connected, authorized Apple Photos records. Reconnect offline disks and select **补全拍摄信息** to retry. No original is edited. Files with no usable location stay in the unknown group.
+
+Original camera wall times take precedence. Where only a PhotoKit or Takeout instant is available, the display marks whether the time zone was estimated from a nearby city or taken from the computer. File names and modification times are labeled separately. Place matching runs locally with a 40 km search radius using [GeoNames data under CC BY 4.0](core/internal/places/NOTICE.md). Coordinates outside that radius use a rounded area. Precise coordinates are excluded from family snapshots and AI review requests.
+
 ### Local photo review with Ollama
 
 Open **AI 助手 → 模式 B → 本地 Ollama**. HomeRoll checks the service on
