@@ -311,6 +311,15 @@ fn spawn_core_if_needed() -> Option<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(target_os = "macos")]
+    {
+        cmd.env_remove("HOMEROLL_OLLAMA_HELPER");
+        if let Ok(exe) = std::env::current_exe() {
+            if exe.is_absolute() {
+                cmd.env("HOMEROLL_OLLAMA_HELPER", exe);
+            }
+        }
+    }
     if let Ok(db) = std::env::var("HOMEROLL_DB") {
         if !db.trim().is_empty() {
             cmd.env("HOMEROLL_DB", db);
@@ -1197,6 +1206,12 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().skip(1).eq(["--ollama-pull-helper"]) {
+        ollama::pull_helper();
+        return;
+    }
+
     let app = tauri::Builder::default()
         .manage(ManagedCore(Mutex::new(None)))
         .manage(PendingUpdateInstall(Mutex::new(None)))

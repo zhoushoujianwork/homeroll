@@ -75,6 +75,14 @@ Ollama cloud models are excluded from local review.
    configuration. Only a subsequent review uses your photo metadata and,
    when **视觉看图** is enabled, thumbnails. No API key is required.
 
+On macOS, an independently launched Ollama may reject a download if a proxy
+resolves the registry or its storage host to a Fake-IP address. For known
+Ollama hosts, HomeRoll retries the confirmed download once with a temporary
+loopback-only Ollama process using the configured HTTPS proxy. It checks the
+model lists first and leaves the original service in charge of verification
+and inference. If the retry is unavailable, exclude the indicated download
+host from Fake-IP DNS in your proxy and retry. Keep TLS verification enabled.
+
 ## Contributing & License
 
 Contributions for new connectors (WebDAV, OneDrive, NAS, Baidu Netdisk, etc.) and mobile/multi-device companions are warmly welcomed! See [CONTRIBUTING.md](CONTRIBUTING.md).
