@@ -949,7 +949,19 @@ async fn apple_photos_request_auth() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn check_permissions() -> serde_json::Value {
+async fn check_permissions() -> Result<serde_json::Value, String> {
+    // Opening a protected directory may wait for a macOS privacy decision.
+    // Keep the WebView responsive and avoid queuing more probes on each focus.
+    static PROBE: Mutex<()> = Mutex::new(());
+    tauri::async_runtime::spawn_blocking(|| {
+        let _guard = PROBE.try_lock().map_err(|_| "正在检查文件访问权限")?;
+        Ok(permission_report())
+    })
+    .await
+    .map_err(|err| format!("权限检查任务失败：{err}"))?
+}
+
+fn permission_report() -> serde_json::Value {
     let home = std::env::var("HOME").unwrap_or_default();
     let dir_readable = |p: PathBuf| std::fs::read_dir(p).is_ok();
     let pictures_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Pictures"));
