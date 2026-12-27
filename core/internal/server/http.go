@@ -576,6 +576,7 @@ func (s *Server) routes() {
 			"new_assets":        report.NewAssets,
 			"skipped_unchanged": report.SkippedUnchanged,
 		})
+		s.wakeAutoArchive()
 		writeJSON(w, http.StatusOK, report)
 	})
 
@@ -695,6 +696,7 @@ func (s *Server) routes() {
 					"new_assets":     stats.NewAssets,
 					"duplicate_hits": stats.DuplicateHits,
 				})
+				s.wakeAutoArchive()
 			}
 		}()
 
@@ -746,6 +748,7 @@ func (s *Server) routes() {
 					"source_name":   stats.SourceName,
 					"media_indexed": stats.MediaIndexed,
 				})
+				s.wakeAutoArchive()
 			}
 		}()
 		writeJSON(w, http.StatusAccepted, job)
@@ -789,6 +792,7 @@ func (s *Server) routes() {
 					"new_assets":        report.NewAssets,
 					"skipped_unchanged": report.SkippedUnchanged,
 				})
+				s.wakeAutoArchive()
 			}
 		}()
 		writeJSON(w, http.StatusAccepted, job)
@@ -1420,6 +1424,7 @@ func (s *Server) routes() {
 			"source_name":   stats.SourceName,
 			"media_indexed": stats.MediaIndexed,
 		})
+		s.wakeAutoArchive()
 		writeJSON(w, http.StatusOK, stats)
 	})
 
@@ -1531,6 +1536,7 @@ func (s *Server) routes() {
 			"media_indexed":  stats.MediaIndexed,
 			"duplicate_hits": stats.DuplicateHits,
 		})
+		s.wakeAutoArchive()
 		writeJSON(w, http.StatusOK, stats)
 	})
 

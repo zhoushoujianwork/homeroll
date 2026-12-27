@@ -11,13 +11,29 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-// A single worker owns the retry cursor for this authorization. A replaced
+func waitAutoCooldown(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	case <-wake:
+		return ctx.Err() == nil
+	}
+}
+
+// A single worker owns the retry state for this authorization. A replaced
 // authorization can never inherit a stale worker's status or current job ID.
 func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
 	a := &s.autoArchive
 	delay, backoff := a.first, a.retry
-	offset := 0
-	for waitBackgroundCooldown(ctx, delay) {
+	var wake <-chan struct{}
+	for waitAutoCooldown(ctx, delay, wake) {
 		a.mu.Lock()
 		if ctx.Err() != nil || a.grant != grant {
 			a.mu.Unlock()
@@ -27,7 +43,7 @@ func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
 		a.status.State, a.status.Next, a.status.Error = "checking", nil, ""
 		a.mu.Unlock()
 
-		state := s.autoCycle(ctx, grant, &offset, &pending)
+		state := s.autoCycle(ctx, grant, &pending)
 
 		a.mu.Lock()
 		if ctx.Err() != nil || a.grant != grant {
@@ -40,6 +56,7 @@ func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
 			return
 		}
 		var msg string
+		wake = nil
 		switch state {
 		case "offline":
 			delay, msg = a.retry, autoOffline
@@ -49,12 +66,20 @@ func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
 			delay, msg = backoff, autoRetry
 			backoff = min(2*backoff, 15*time.Minute)
 		case "idle":
-			delay, backoff = a.idle, a.retry
+			delay, backoff, wake = a.idle, a.retry, a.wakeChanLocked()
 		default:
-			delay, backoff = a.batch, a.retry
+			delay, backoff = a.wait, a.retry
 		}
 		next := time.Now().UTC().Add(delay)
-		a.status = autoStatus{Enabled: true, State: state, Pending: pending, Reserve: grant.Reserve, Next: &next, Error: msg}
+		a.status = autoStatus{
+			Enabled:        true,
+			State:          state,
+			Pending:        pending,
+			Reserve:        grant.Reserve,
+			MaxConcurrency: planner.DefaultAutoArchiveConcurrency,
+			Next:           &next,
+			Error:          msg,
+		}
 		a.mu.Unlock()
 	}
 }
@@ -81,7 +106,7 @@ func (s *Server) checkAutoScope(grant *autoAuthorization) (domain.ArchiveConfig,
 
 // Give manual jobs priority. Never enqueue speculative background transfers
 // behind an existing manual archive or cleanup.
-func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset, pending *int) string {
+func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, pending *int) string {
 	select {
 	case s.ioSem <- struct{}{}:
 		defer func() { <-s.ioSem }()
@@ -95,6 +120,10 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset
 	if state != "" {
 		return state
 	}
+	a := &s.autoArchive
+	// Drain any pending wake right before planning so photos ingested while
+	// this continuous run is active immediately trigger a follow-up check.
+	a.drainWake()
 	plans, err := planner.BuildArchiveTargets(s.db, cfg)
 	if err != nil || len(plans) != 1 {
 		return "retry"
@@ -102,28 +131,26 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset
 	if ctx.Err() != nil {
 		return "paused"
 	}
-	batch, total, required := planner.AutoBatch(plans[0], *offset)
+	work, total, minRequired := planner.AutoPlan(plans[0])
 	*pending = total
 	if total == 0 {
-		*offset = 0
 		return "idle"
 	}
-	if len(batch.Items) == 0 || batch.TargetKind != domain.SourceLocal || batch.TargetLocation != cfg.TargetLocation {
+	if len(work.Items) == 0 || work.TargetKind != domain.SourceLocal || work.TargetLocation != cfg.TargetLocation {
 		return "retry"
 	}
 	if _, state := s.checkAutoScope(grant); state != "" {
 		return state
 	}
-	a := &s.autoArchive
 	online, free, _ := a.space(cfg.TargetLocation)
 	if !online {
 		return "offline"
 	}
-	if free < grant.Reserve || required < 0 || required > free-grant.Reserve {
+	if free < grant.Reserve || minRequired < 0 || minRequired > free-grant.Reserve {
 		return "low_space"
 	}
 
-	targets := []hruntime.ArchiveTarget{{TargetKind: string(batch.TargetKind), TargetLocation: batch.TargetLocation, TotalItems: len(batch.Items), Status: "pending"}}
+	targets := []hruntime.ArchiveTarget{{TargetKind: string(work.TargetKind), TargetLocation: work.TargetLocation, TotalItems: len(work.Items), Status: "pending"}}
 	a.mu.Lock()
 	if ctx.Err() != nil || a.grant != grant {
 		a.mu.Unlock()
@@ -131,7 +158,7 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset
 	}
 	job, jobCtx, busy := s.hub.StartJobWithProgress("archive_align", "自动归档", "archive-targets", func(j *hruntime.ScanJob) {
 		j.ArchiveAuto = true
-		j.PlanID = batch.ID
+		j.PlanID = work.ID
 		updateTargets(j, targets)
 	})
 	if busy {
@@ -147,9 +174,21 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset
 	if ctx.Err() != nil {
 		_, _ = s.hub.CancelJob(job.ID)
 	}
-	preview := archivePreview{ID: batch.ID, Plans: []domain.SyncPlan{batch}, settings: cfg}
+	preview := archivePreview{ID: work.ID, Plans: []domain.SyncPlan{work}, settings: cfg}
 	jobCtx = planner.WithAutoReserve(jobCtx, grant.Reserve, a.space)
-	final, cause := s.executeArchive(jobCtx, job.ID, &preview, targets, connector.CloudSyncConfig{}, len(batch.Items) == total)
+	onUpdate := func(cur []hruntime.ArchiveTarget) {
+		if len(cur) == 0 {
+			return
+		}
+		t := cur[0]
+		rem := max(0, total-t.CopiedCount-t.CompressedCount-t.SkippedExisting-t.SkippedArchived)
+		a.mu.Lock()
+		if a.grant == grant && a.status.JobID == job.ID {
+			a.status.Pending = rem
+		}
+		a.mu.Unlock()
+	}
+	final, cause := s.executeArchive(jobCtx, job.ID, &preview, targets, connector.CloudSyncConfig{}, true, onUpdate)
 	target := targets[0]
 	*pending = max(0, total-target.CopiedCount-target.CompressedCount-target.SkippedExisting-target.SkippedArchived)
 	switch final {
@@ -163,12 +202,8 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, offset
 		if free < grant.Reserve || errors.Is(cause, planner.ErrAutoLowSpace) {
 			return "low_space"
 		}
-		// A failed file near the front must not starve later work. Rebuild
-		// against the archive ledger on the next tick, skipping prior successes.
-		*offset += len(batch.Items)
 		return "retry"
 	}
-	*offset = 0
 	if *pending == 0 {
 		return "idle"
 	}

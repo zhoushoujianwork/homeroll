@@ -81,9 +81,9 @@ func TestArchiveEligibilityForLegacyLibraryPaths(t *testing.T) {
 					}
 				}
 			}
-			batch, pending, needed := planner.AutoBatch(plans[0], 0)
-			if pending != 2 || len(batch.Items) != 2 || needed != bytes {
-				t.Errorf("automatic batch: pending=%d selected=%d bytes=%d", pending, len(batch.Items), needed)
+			work, pending, minRequired := planner.AutoPlan(plans[0])
+			if pending != 2 || len(work.Items) != 2 || minRequired != work.Items[0].SizeBytes || work.TotalCopyBytes != bytes {
+				t.Errorf("automatic plan: pending=%d selected=%d minRequired=%d totalBytes=%d", pending, len(work.Items), minRequired, work.TotalCopyBytes)
 			}
 			res, err := planner.ApplyLocalTarget(context.Background(), db, plans[0], true, nil)
 			if err != nil || len(res.Errors) != 0 || res.SkippedNonLocal != unavailable || res.CopiedCount != 2 || res.BytesWritten != bytes {

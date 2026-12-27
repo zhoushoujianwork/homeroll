@@ -1471,6 +1471,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		"size_bytes":  written,
 		"pair_group":  pairGroup,
 	})
+	s.wakeAutoArchive()
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":      "ingested",

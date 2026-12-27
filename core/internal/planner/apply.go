@@ -133,7 +133,6 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		}
 	}
 
-	writtenOps := 0
 	startedWrite := false
 	for idx, item := range plan.Items {
 		if ctx != nil && ctx.Err() != nil {
@@ -226,14 +225,6 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 			res.CopiedCount++
 		}
 		emitProgress(idx+1, "", false)
-		writtenOps++
-		if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
-			res.Status = "cancelled"
-			if persisted {
-				_ = db.UpdatePlanStatus(plan.ID, res.Status)
-			}
-			return res, ctx.Err()
-		}
 	}
 
 	if len(res.Errors) > 0 {

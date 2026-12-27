@@ -28,13 +28,14 @@ const (
 )
 
 type autoStatus struct {
-	Enabled bool       `json:"enabled"`
-	State   string     `json:"state"`
-	Pending int        `json:"pending"`
-	Reserve int64      `json:"reserve_bytes"`
-	Next    *time.Time `json:"next_check_at,omitempty"`
-	Error   string     `json:"last_error,omitempty"`
-	JobID   string     `json:"job_id,omitempty"`
+	Enabled        bool       `json:"enabled"`
+	State          string     `json:"state"`
+	Pending        int        `json:"pending"`
+	Reserve        int64      `json:"reserve_bytes"`
+	MaxConcurrency int        `json:"max_concurrency,omitempty"`
+	Next           *time.Time `json:"next_check_at,omitempty"`
+	Error          string     `json:"last_error,omitempty"`
+	JobID          string     `json:"job_id,omitempty"`
 }
 
 // Only an explicit disposition or this complete authorization is stored in
@@ -63,8 +64,49 @@ type archiveScheduler struct {
 	cancel   context.CancelFunc
 
 	// Fixed before starting the worker. Tests use a short clock and simulated volume.
-	first, batch, idle, retry time.Duration
-	space                     func(string) (bool, int64, int64)
+	first, wait, idle, retry time.Duration
+	space                    func(string) (bool, int64, int64)
+	wake                     chan struct{}
+}
+
+func (a *archiveScheduler) wakeChanLocked() chan struct{} {
+	if a.wake == nil {
+		a.wake = make(chan struct{}, 1)
+	}
+	return a.wake
+}
+
+func (a *archiveScheduler) wakeChan() chan struct{} {
+	a.mu.Lock()
+	ch := a.wakeChanLocked()
+	a.mu.Unlock()
+	return ch
+}
+
+func (a *archiveScheduler) drainWake() {
+	ch := a.wakeChan()
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+func (s *Server) wakeAutoArchive() {
+	a := &s.autoArchive
+	a.mu.Lock()
+	if a.closed || a.grant == nil {
+		a.mu.Unlock()
+		return
+	}
+	ch := a.wakeChanLocked()
+	a.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 func (a *archiveScheduler) close() {
@@ -107,8 +149,9 @@ func (g *autoAuthorization) matches(cfg domain.ArchiveConfig) bool {
 
 func (s *Server) restoreAutoArchive() {
 	a := &s.autoArchive
-	a.first, a.batch, a.idle, a.retry = 2*time.Second, 10*time.Second, 5*time.Minute, time.Minute
+	a.first, a.wait, a.idle, a.retry = 2*time.Second, 10*time.Second, 5*time.Minute, time.Minute
 	a.space = connector.VolumeSpaceForPath
+	a.wake = make(chan struct{}, 1)
 	a.status = autoStatus{State: "off", Reserve: defaultReserve}
 	raw, ok, err := s.db.GetSetting(autoSetting)
 	if err != nil {
@@ -134,8 +177,13 @@ func (s *Server) restoreAutoArchive() {
 func (a *archiveScheduler) startLocked(s *Server, grant *autoAuthorization, pending int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.grant, a.cancel = grant, cancel
+	ch := a.wakeChanLocked()
+	select {
+	case <-ch:
+	default:
+	}
 	next := time.Now().UTC().Add(a.first)
-	a.status = autoStatus{Enabled: true, State: "waiting", Pending: pending, Reserve: grant.Reserve, Next: &next}
+	a.status = autoStatus{Enabled: true, State: "waiting", Pending: pending, Reserve: grant.Reserve, MaxConcurrency: planner.DefaultAutoArchiveConcurrency, Next: &next}
 	a.workers.Add(1)
 	go func() { defer a.workers.Done(); s.runAutoArchive(ctx, grant) }()
 }

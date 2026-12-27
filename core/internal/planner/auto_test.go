@@ -71,7 +71,10 @@ func TestAutoArchiveScope(t *testing.T) {
 	}
 }
 
-func TestAutoBatch(t *testing.T) {
+func TestAutoPlan(t *testing.T) {
+	if DefaultAutoArchiveConcurrency != 1 {
+		t.Fatalf("DefaultAutoArchiveConcurrency = %d, want 1", DefaultAutoArchiveConcurrency)
+	}
 	root := t.TempDir()
 	item := func(i int) domain.SyncPlanItem {
 		name := fmt.Sprintf("photo-%d.jpg", i)
@@ -88,26 +91,33 @@ func TestAutoBatch(t *testing.T) {
 	plan.Items[4].Action = domain.ActionArchiveCompress
 	plan.Items[4].EstimatedBytes = 256 << 10
 	plan.Items[5].Action = domain.ActionQuarantine
-	batch, pending, bytes := AutoBatch(plan, 0)
-	if pending != 62 || batch.TotalItems != 32 || batch.CopyCount != 30 || batch.QuarantineCount != 1 || batch.CompressCount != 1 || bytes != 32<<20 || batch.EstimatedSavedBytes != 768<<10 || batch.ID != plan.ID {
-		t.Fatal(pending, batch.TotalItems, bytes)
-	}
-	batch.Items[0].ReplicaID = "changed"
-	if plan.Items[4].ReplicaID == "changed" {
-		t.Fatal("batch aliased full preview")
-	}
 	plan.Items[6].SizeBytes = 700 << 20
-	batch, _, bytes = AutoBatch(plan, 0)
-	if batch.TotalItems != 2 || bytes != 2<<20 {
-		t.Fatal(batch.TotalItems, bytes)
+
+	work, pending, minRequired := AutoPlan(plan)
+	wantCopyBytes := int64(59<<20) + int64(700<<20)
+	if pending != 62 || work.TotalItems != 62 || len(work.Items) != 62 ||
+		work.CopyCount != 60 || work.QuarantineCount != 1 || work.CompressCount != 1 ||
+		work.TotalCopyBytes != wantCopyBytes || work.EstimatedSavedBytes != 768<<10 ||
+		minRequired != plan.Items[4].SizeBytes || work.ID != plan.ID {
+		t.Fatalf("unexpected auto plan: pending=%d total=%d copy=%d compress=%d quarantine=%d copyBytes=%d saved=%d minRequired=%d",
+			pending, work.TotalItems, work.CopyCount, work.CompressCount, work.QuarantineCount, work.TotalCopyBytes, work.EstimatedSavedBytes, minRequired)
 	}
-	batch, _, bytes = AutoBatch(plan, 2)
-	if batch.TotalItems != 1 || bytes != 700<<20 || batch.Items[0].ReplicaID != plan.Items[6].ReplicaID {
-		t.Fatal("large file must progress alone")
+	if work.Items[2].ReplicaID != plan.Items[6].ReplicaID || work.Items[2].SizeBytes != 700<<20 {
+		t.Fatalf("700 MiB file missing from continuous plan: %+v", work.Items[2])
 	}
-	batch, _, _ = AutoBatch(plan, 62)
-	if batch.TotalItems != 2 {
-		t.Fatal("cursor failed to wrap")
+	work.Items[0].ReplicaID = "changed"
+	if plan.Items[4].ReplicaID == "changed" {
+		t.Fatal("auto plan aliased full preview")
+	}
+
+	nonLocal := plan
+	nonLocal.TargetKind = domain.SourceS3OSS
+	if w, p, m := AutoPlan(nonLocal); p != 0 || len(w.Items) != 0 || m != 0 {
+		t.Fatalf("non-local plan should be empty: pending=%d len=%d min=%d", p, len(w.Items), m)
+	}
+	empty := domain.SyncPlan{ID: "empty", TargetKind: domain.SourceLocal, TargetLocation: root}
+	if w, p, m := AutoPlan(empty); p != 0 || len(w.Items) != 0 || m != 0 {
+		t.Fatalf("empty plan should have zero pending: pending=%d len=%d min=%d", p, len(w.Items), m)
 	}
 }
 
