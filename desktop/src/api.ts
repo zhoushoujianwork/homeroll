@@ -1,7 +1,7 @@
-import { readPhotoReview, type ReviewProgress } from "./photoReview";
+import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
 import {
-  confirmedIndex, readIndexBuild, type DiscoveryStatus, type IndexEdit, type IndexPreview,
-  type IndexProgress, type Search, type Results,
+  confirmedIndex, type DiscoveryStatus, type IndexEdit, type IndexEvent, type IndexPreview,
+  type Search, type Results,
 } from "./discovery";
 import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
@@ -741,7 +741,23 @@ function discoveryRequest<T>(action: string, data: object, signal?: AbortSignal)
   return request<T>(`/api/ai/discovery/${action}`, { method: "POST", body: JSON.stringify(data), signal });
 }
 
+export type PhotoTaskKind = "review" | "index";
+export interface PhotoTaskSnapshot<Event> {
+  id: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  events: Event[];
+  applied?: number;
+}
+
 export const api = {
+  getPhotoTask: <Event>(kind: PhotoTaskKind, signal: AbortSignal) =>
+    request<PhotoTaskSnapshot<Event> | null>(`/api/ai/photo-tasks/${kind}`, { signal, cache: "no-store" }),
+  cancelPhotoTask: <Event>(kind: PhotoTaskKind, id: string, signal: AbortSignal) =>
+    request<PhotoTaskSnapshot<Event>>(`/api/ai/photo-tasks/${kind}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ id }),
+      signal,
+    }),
   health: () => request<{ status: string; version: string; mcp_enabled?: boolean }>("/health"),
   connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
   discoverLocal: () => request<{ count: number; candidates: LocalCandidate[] }>("/api/discover/local"),
@@ -810,23 +826,22 @@ export const api = {
   discovery: {
     status: (signal: AbortSignal) => discoveryRequest<DiscoveryStatus>("status", {}, signal),
     preview: (limit: number) => discoveryRequest<IndexPreview>("preview", { limit }),
-    build: async (preview: IndexPreview, signal: AbortSignal, update: (p: IndexProgress) => void) => {
-      const response = await fetch(`${getCoreBase()}/api/ai/discovery/build`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(confirmedIndex(preview)),
-        signal,
-      });
-      return readIndexBuild(response, preview.total, update);
-    },
+    startBuild: (preview: IndexPreview, signal: AbortSignal) =>
+      discoveryRequest<PhotoTaskSnapshot<IndexEvent>>("build?background=1", confirmedIndex(preview), signal),
     search: (search: Search, limit: number, signal: AbortSignal) =>
       discoveryRequest<Results>("search", { ...search, limit }, signal),
     edit: (edit: IndexEdit) => discoveryRequest<{ preview_id: string; count: number }>("edit", edit),
     apply: (preview: { preview_id: string }) =>
       discoveryRequest<{ ok: true }>("apply", confirmedIndex(preview)),
   },
+  startPhotoReview: (batch: ReviewBatch, useOllama: boolean, signal: AbortSignal) =>
+    request<PhotoTaskSnapshot<ReviewEvent>>("/api/ai/photo-review?background=1", {
+      method: "POST",
+      body: JSON.stringify({ ...batch, use_ollama: useOllama }),
+      signal,
+    }),
   reviewPhotos: async (
-    batch: { limit: number; offset: number; check_chat?: boolean; sample_dates?: boolean },
+    batch: ReviewBatch,
     useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
   ) => {
     const response = await fetch(`${getCoreBase()}/api/ai/photo-review`, {

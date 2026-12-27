@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readPhotoReview, reviewBatch, searchMatches, visibleSelection } from "./photoReview.ts";
+import { readPhotoReview, readReviewSnapshot, reviewBatch, searchMatches, visibleSelection } from "./photoReview.ts";
 
 const start = { stage: "start", total: 1 };
 const row = { stage: "item", item: { asset_id: "a", tags: ["人像"], scene_tags: null } };
@@ -60,4 +60,12 @@ for (const bad of [
   assert.equal(failed.state, "unavailable");
   assert.deepEqual(failed.rows, []);
 }
-console.log("Photo review streaming, sampling, match visibility and selection checks passed");
+const recoveredStart = { ...start, limit: 24, offset: 48, check_chat: true };
+const running = readReviewSnapshot([recoveredStart, row]);
+assert.equal(running.done, undefined);
+assert.deepEqual(running.start, recoveredStart);
+assert.deepEqual(running.items[0].scene_tags, []);
+assert.deepEqual(readReviewSnapshot([recoveredStart, row, done]).done, done);
+assert.equal(readReviewSnapshot([recoveredStart, done]).done, undefined);
+assert.equal(readReviewSnapshot([recoveredStart, row, { stage: "error", message: "本机助手离线" }]).error, "本机助手离线");
+console.log("Photo review streaming, restart snapshots, sampling, match visibility and selection checks passed");

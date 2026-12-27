@@ -28,6 +28,8 @@ export type Search = { person_id: string; query: string; offset: number };
 export type Results = { total: number; items: DiscoveryPhoto[] };
 export type IndexProgress = { stage: "start" | "progress" | "done"; total: number; indexed: number; skipped: number };
 
+export type IndexEvent = IndexProgress | { stage: "error"; message: string };
+
 export function confirmedIndex(preview: { preview_id: string }) {
   if (!preview.preview_id?.trim()) throw new Error(tr("请重新预览本次操作"));
   return { preview_id: preview.preview_id, confirm: true };
@@ -35,7 +37,7 @@ export function confirmedIndex(preview: { preview_id: string }) {
 
 export async function readIndexBuild(response: Response, expected: number, update: (p: IndexProgress) => void) {
   let last: IndexProgress | undefined;
-  for await (const event of readJSONLines<IndexProgress | { stage: "error"; message: string }>(response)) {
+  for await (const event of readJSONLines<IndexEvent>(response)) {
     if (event.stage === "error") throw new Error(event.message || tr("建立索引失败"));
     const { stage, total, indexed, skipped } = event;
     if (total !== expected || !Number.isInteger(indexed) || !Number.isInteger(skipped)
