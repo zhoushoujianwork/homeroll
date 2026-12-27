@@ -843,11 +843,125 @@ func (r *Router) registerBuiltins() {
 			return out, nil
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_tags",
+		Description: "List aggregated App-Level photo tags (e.g. 证件, 票据账单, 聊天截图, 人像, 美食, 风景, 截图) with asset counts, groups, cover thumbnails, and Vision availability.",
+		Properties: map[string]any{
+			"exclude_clutter": map[string]any{"type": "boolean", "description": "Exclude screenshot and non_photo assets from tag aggregation (default false)."},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			excludeClutter, _ := args["exclude_clutter"].(bool)
+			tags, totalTagged, untaggedLocal, err := r.db.ListTagSummaries(excludeClutter)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"total_tagged_assets":   totalTagged,
+				"untagged_local_assets": untaggedLocal,
+				"vision_available":      connector.CheckVisionTaggerAvailable(""),
+				"tags":                  tags,
+			}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_set_asset_tags",
+		Description: "Add or remove App-Level tags on a logical photo asset in the SQLite ledger.",
+		Properties: map[string]any{
+			"asset_id": map[string]any{"type": "string", "description": "Logical asset ID."},
+			"add":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags to add to the asset."},
+			"remove":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags to remove from the asset."},
+			"source":   map[string]any{"type": "string", "enum": []string{"user", "rule", "vision", "ai"}, "description": "Tag source label (default user)."},
+		},
+		Required: []string{"asset_id"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			assetID := strArg(args, "asset_id")
+			addTags := strSliceArg(args, "add")
+			removeTags := strSliceArg(args, "remove")
+			source := strArg(args, "source")
+			if source == "" {
+				source = "user"
+			}
+			tags, err := r.db.SetAssetTags(assetID, addTags, removeTags, source, 1.0)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("asset_tagged", "mcp", map[string]any{
+				"asset_id": assetID,
+				"tags":     tags,
+			})
+			return map[string]any{
+				"ok":       true,
+				"asset_id": assetID,
+				"tags":     tags,
+			}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_search_assets",
+		Description: "Search across all deduplicated photos in SQLite by query (matches tags, OCR text, filename, path, and capture date), exact tag, category, media_type, or clutter filter.",
+		Properties: map[string]any{
+			"query":           map[string]any{"type": "string", "description": "Case-insensitive substring matching tags, OCR text, filename, path, or capture date."},
+			"tag":             map[string]any{"type": "string", "description": "Exact tag filter (e.g. 证件, 票据账单, 人像)."},
+			"category":        map[string]any{"type": "string", "enum": []string{"family", "non_photo", "screenshot", "unclassified"}},
+			"media_type":      map[string]any{"type": "string", "enum": []string{"photo", "raw", "video", "panorama360"}},
+			"exclude_clutter": map[string]any{"type": "boolean", "description": "When true, exclude screenshot and non_photo assets."},
+			"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			limit := 100
+			if v, ok := args["limit"].(float64); ok && v > 0 {
+				limit = int(v)
+			}
+			excludeClutter, _ := args["exclude_clutter"].(bool)
+			assets, err := r.db.SearchAssets(ledger.AssetQuery{
+				MediaType:      strArg(args, "media_type"),
+				Category:       strArg(args, "category"),
+				Tag:            strArg(args, "tag"),
+				Query:          strArg(args, "query"),
+				ExcludeClutter: excludeClutter,
+				Limit:          limit,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"count":  len(assets),
+				"assets": assets,
+			}, nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {
 	v, _ := args[key].(string)
 	return v
+}
+
+func strSliceArg(args map[string]any, key string) []string {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, elem := range v {
+			if s, ok := elem.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 type rpcRequest struct {

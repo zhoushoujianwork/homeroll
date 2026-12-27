@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -190,4 +191,208 @@ func TestAlignedStorageHTTPWorkflow(t *testing.T) {
 		t.Fatalf("POST /api/cleanup/preview status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
+}
+
+func TestSmartTagsSearchAndBackgroundIndexHTTP(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Disable any ambient Vision helper during deterministic HTTP test unless explicitly set
+	t.Setenv("HOMEROLL_VISION_HELPER", filepath.Join(tmp, "nonexistent-helper"))
+
+	photoDir := filepath.Join(tmp, "photos")
+	_ = os.MkdirAll(photoDir, 0o755)
+	_ = os.WriteFile(filepath.Join(photoDir, "身份证正面.jpg"), []byte("id-card-bytes"), 0o644)
+	_ = os.WriteFile(filepath.Join(photoDir, "Screenshot_20260401_发票.png"), []byte("invoice-bytes"), 0o644)
+	_ = os.WriteFile(filepath.Join(photoDir, "IMG_20260501_beach.jpg"), []byte("beach-bytes"), 0o644)
+
+	if _, err := connector.ScanLocalDirectory(db, "Photos", domain.SourceLocal, photoDir); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := hruntime.NewHub()
+	srv := server.New(db, hub)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postJSON := func(path string, body any) *http.Response {
+		raw, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// 1. GET /api/tags
+	resp, err := http.Get(ts.URL + "/api/tags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/tags status=%d", resp.StatusCode)
+	}
+	var tagsResp struct {
+		TotalTaggedAssets   int                 `json:"total_tagged_assets"`
+		UntaggedLocalAssets int                 `json:"untagged_local_assets"`
+		VisionAvailable     bool                `json:"vision_available"`
+		Tags                []domain.TagSummary `json:"tags"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tagsResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if tagsResp.TotalTaggedAssets != 2 || len(tagsResp.Tags) < 3 {
+		t.Fatalf("unexpected GET /api/tags response: %+v", tagsResp)
+	}
+
+	// 2. GET /api/assets?tag=证件
+	resp, err = http.Get(ts.URL + "/api/assets?tag=%E8%AF%81%E4%BB%B6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetsResp struct {
+		Assets []domain.Asset `json:"assets"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&assetsResp)
+	_ = resp.Body.Close()
+	if len(assetsResp.Assets) != 1 || assetsResp.Assets[0].OriginalName != "身份证正面.jpg" {
+		t.Fatalf("expected 1 asset for tag=证件, got %+v", assetsResp.Assets)
+	}
+	idAssetID := assetsResp.Assets[0].ID
+
+	// 3. POST /api/assets/tags -> add custom tag & remove
+	resp = postJSON("/api/assets/tags", map[string]any{
+		"asset_id": idAssetID,
+		"add":      []string{"家庭必备"},
+		"source":   "user",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/assets/tags status=%d", resp.StatusCode)
+	}
+	var tagUpdateResp struct {
+		OK      bool     `json:"ok"`
+		AssetID string   `json:"asset_id"`
+		Tags    []string `json:"tags"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&tagUpdateResp)
+	_ = resp.Body.Close()
+	if !tagUpdateResp.OK || len(tagUpdateResp.Tags) != 2 {
+		t.Fatalf("unexpected tag update response: %+v", tagUpdateResp)
+	}
+
+	// 4. GET /api/assets?q=家庭必备&exclude_clutter=1
+	resp, err = http.Get(ts.URL + "/api/assets?q=%E5%AE%B6%E5%BA%AD%E5%BF%85%E5%A4%87&exclude_clutter=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assetsResp.Assets = nil
+	_ = json.NewDecoder(resp.Body).Decode(&assetsResp)
+	_ = resp.Body.Close()
+	if len(assetsResp.Assets) != 1 || assetsResp.Assets[0].ID != idAssetID {
+		t.Fatalf("expected query match for custom tag, got %+v", assetsResp.Assets)
+	}
+
+	// 5. POST /api/jobs/tag-index -> 202 Accepted and completes
+	resp = postJSON("/api/jobs/tag-index", map[string]any{
+		"mode":  "rules",
+		"limit": 50,
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted for tag-index, got %d", resp.StatusCode)
+	}
+	var job hruntime.ScanJob
+	_ = json.NewDecoder(resp.Body).Decode(&job)
+	_ = resp.Body.Close()
+	if job.Kind != "tag_index" {
+		t.Fatalf("unexpected job kind: %+v", job)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	done := false
+	for time.Now().Before(deadline) {
+		for _, j := range hub.ListJobs() {
+			if j.ID == job.ID && j.Status == hruntime.JobCompleted {
+				if j.ScannedFiles != 3 || j.TaggedCount != 2 {
+					t.Fatalf("unexpected completed tag_index metrics: %+v", j)
+				}
+				done = true
+				break
+			}
+		}
+		if done {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !done {
+		t.Fatalf("tag_index job did not complete in time; jobs=%+v", hub.ListJobs())
+	}
+
+	// 6. On macOS, also test smart mode with a mock Vision helper binary verifying chunked OCR + Vision tags writeback
+	if runtime.GOOS == "darwin" {
+		mockBin := filepath.Join(tmp, "homeroll-vision-tagger")
+		script := `#!/bin/sh
+python3 -c '
+import json, sys
+items = json.load(sys.stdin)
+out = []
+for it in items:
+    out.append({"asset_id": it["asset_id"], "tags": ["风景"], "ocr_snippet": "三亚海滩 2026"})
+print(json.dumps(out, ensure_ascii=False))
+'
+`
+		if err := os.WriteFile(mockBin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOMEROLL_VISION_HELPER", mockBin)
+
+		resp = postJSON("/api/jobs/tag-index", map[string]any{
+			"mode":  "smart",
+			"limit": 20,
+		})
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("expected 202 Accepted for smart tag-index, got %d", resp.StatusCode)
+		}
+		var smartJob hruntime.ScanJob
+		_ = json.NewDecoder(resp.Body).Decode(&smartJob)
+		_ = resp.Body.Close()
+
+		deadline = time.Now().Add(8 * time.Second)
+		smartDone := false
+		for time.Now().Before(deadline) {
+			for _, j := range hub.ListJobs() {
+				if j.ID == smartJob.ID && j.Status == hruntime.JobCompleted {
+					if j.TotalItems != 3 || j.ProcessedItems != 3 {
+						t.Fatalf("unexpected smart tag_index metrics: %+v", j)
+					}
+					smartDone = true
+					break
+				}
+			}
+			if smartDone {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !smartDone {
+			t.Fatalf("smart tag_index job did not complete in time; jobs=%+v", hub.ListJobs())
+		}
+
+		// Verify OCR snippet written by Vision is searchable via GET /api/assets?q=三亚海滩
+		resp, err = http.Get(ts.URL + "/api/assets?q=%E4%B8%89%E4%BA%9A%E6%B5%B7%E6%BB%A9&tag=%E9%A3%8E%E6%99%AF")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetsResp.Assets = nil
+		_ = json.NewDecoder(resp.Body).Decode(&assetsResp)
+		_ = resp.Body.Close()
+		if len(assetsResp.Assets) != 3 {
+			t.Fatalf("expected 3 vision-tagged assets matching OCR+tag, got %d", len(assetsResp.Assets))
+		}
+	}
 }

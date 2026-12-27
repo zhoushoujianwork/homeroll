@@ -1,0 +1,522 @@
+package ledger
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+)
+
+type AssetQuery struct {
+	MediaType      string
+	Category       string
+	Tag            string
+	Query          string
+	ExcludeClutter bool
+	Limit          int
+}
+
+type VisionInputItem struct {
+	AssetID string `json:"asset_id"`
+	Path    string `json:"path"`
+}
+
+// TagGroupFor maps canonical Chinese App-Level tags into UI grouping buckets.
+func TagGroupFor(tag string) string {
+	switch strings.TrimSpace(tag) {
+	case "证件", "票据账单", "聊天截图", "文档白板", "快递物流":
+		return "document"
+	case "人像", "美食", "风景", "宠物动物", "交通出行", "花草自然", "建筑城市", "运动休闲":
+		return "scene"
+	case "截图", "视频", "RAW 原片", "全景":
+		return "media"
+	default:
+		return "custom"
+	}
+}
+
+func normalizeTagList(tags []string) []string {
+	seen := make(map[string]struct{}, len(tags))
+	out := make([]string, 0, len(tags))
+	for _, raw := range tags {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if _, exists := seen[t]; exists {
+			continue
+		}
+		seen[t] = struct{}{}
+		out = append(out, t)
+	}
+	return out
+}
+
+// SetAssetTags inserts/replaces addTags and deletes removeTags for assetID, returning the sorted current tag list.
+func (db *DB) SetAssetTags(assetID string, addTags []string, removeTags []string, source string, confidence float64) ([]string, error) {
+	assetID = strings.TrimSpace(assetID)
+	if assetID == "" {
+		return nil, fmt.Errorf("asset_id is required")
+	}
+	var exists int
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM assets WHERE id = ?`, assetID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists == 0 {
+		return nil, fmt.Errorf("asset not found: %s", assetID)
+	}
+
+	source = strings.TrimSpace(source)
+	if source == "" {
+		source = "user"
+	}
+	if confidence <= 0 {
+		confidence = 1.0
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, tag := range normalizeTagList(addTags) {
+		if _, err := db.sql.Exec(`
+			INSERT INTO asset_tags(asset_id, tag, source, confidence, created_at)
+			VALUES(?, ?, ?, ?, ?)
+			ON CONFLICT(asset_id, tag) DO UPDATE SET
+				source = excluded.source,
+				confidence = excluded.confidence,
+				created_at = excluded.created_at
+		`, assetID, tag, source, confidence, now); err != nil {
+			return nil, err
+		}
+	}
+	for _, tag := range normalizeTagList(removeTags) {
+		if _, err := db.sql.Exec(`DELETE FROM asset_tags WHERE asset_id = ? AND tag = ?`, assetID, tag); err != nil {
+			return nil, err
+		}
+	}
+
+	rows, err := db.sql.Query(`SELECT tag FROM asset_tags WHERE asset_id = ? ORDER BY tag ASC`, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tags := []string{}
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
+}
+
+// AddVisionTags inserts or upgrades non-user tags from macOS Vision without clobbering manual user tags.
+func (db *DB) AddVisionTags(assetID string, tags []string, confidence float64) error {
+	norm := normalizeTagList(tags)
+	if len(norm) == 0 {
+		return nil
+	}
+	if confidence <= 0 {
+		confidence = 0.85
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, tag := range norm {
+		if _, err := db.sql.Exec(`
+			INSERT INTO asset_tags(asset_id, tag, source, confidence, created_at)
+			VALUES(?, ?, 'vision', ?, ?)
+			ON CONFLICT(asset_id, tag) DO UPDATE SET
+				source = CASE WHEN asset_tags.source = 'user' THEN asset_tags.source ELSE excluded.source END,
+				confidence = CASE WHEN asset_tags.source = 'user' THEN asset_tags.confidence ELSE excluded.confidence END,
+				created_at = CASE WHEN asset_tags.source = 'user' THEN asset_tags.created_at ELSE excluded.created_at END
+		`, assetID, tag, confidence, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetAssetOCRSnippet trims snippet to max 400 runes and updates assets.ocr_text.
+func (db *DB) SetAssetOCRSnippet(assetID string, snippet string) error {
+	assetID = strings.TrimSpace(assetID)
+	if assetID == "" {
+		return fmt.Errorf("asset_id is required")
+	}
+	trimmed := strings.TrimSpace(snippet)
+	runes := []rune(trimmed)
+	if len(runes) > 400 {
+		trimmed = string(runes[:400])
+	}
+	res, err := db.sql.Exec(`UPDATE assets SET ocr_text = ? WHERE id = ?`, trimmed, assetID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("asset not found: %s", assetID)
+	}
+	return nil
+}
+
+// GetTagsForAssets loads tags for many asset IDs in batched IN (...) queries (zero N+1).
+func (db *DB) GetTagsForAssets(assetIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(assetIDs))
+	if len(assetIDs) == 0 {
+		return out, nil
+	}
+
+	// Deduplicate assetIDs and query in chunks of 500 to stay well under SQLite's bind limit.
+	unique := make([]string, 0, len(assetIDs))
+	seen := make(map[string]struct{}, len(assetIDs))
+	for _, id := range assetIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return out, nil
+	}
+
+	const chunkSize = 500
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+
+		rows, err := db.sql.Query(
+			`SELECT asset_id, tag FROM asset_tags WHERE asset_id IN (`+placeholders+`) ORDER BY asset_id ASC, tag ASC`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var aid, tag string
+			if err := rows.Scan(&aid, &tag); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[aid] = append(out[aid], tag)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	return out, nil
+}
+
+// ListTagSummaries aggregates tags across active assets, choosing the most recent asset's canonical replica as cover.
+func (db *DB) ListTagSummaries(excludeClutter bool) (tags []domain.TagSummary, totalTagged int, untaggedLocal int, err error) {
+	excludeInt := 0
+	if excludeClutter {
+		excludeInt = 1
+	}
+
+	rows, err := db.sql.Query(`
+		WITH ranked AS (
+			SELECT
+				t.tag,
+				a.id AS asset_id,
+				a.canonical_replica_id,
+				COALESCE(r.uri, '') AS uri,
+				COALESCE(r.original_name, '') AS original_name,
+				a.media_type,
+				COUNT(*) OVER (PARTITION BY t.tag) AS cnt,
+				ROW_NUMBER() OVER (
+					PARTITION BY t.tag
+					ORDER BY COALESCE(a.capture_time, a.created_at) DESC, a.id DESC
+				) AS rn
+			FROM asset_tags t
+			JOIN assets a ON a.id = t.asset_id
+			LEFT JOIN replicas r ON r.id = a.canonical_replica_id AND r.status = 'active'
+			WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')
+			  AND (? = 0 OR a.category NOT IN ('screenshot', 'non_photo'))
+		)
+		SELECT tag, cnt, asset_id, canonical_replica_id, uri, original_name, media_type
+		FROM ranked
+		WHERE rn = 1
+		ORDER BY cnt DESC, tag ASC
+	`, excludeInt)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer rows.Close()
+
+	tags = []domain.TagSummary{}
+	for rows.Next() {
+		var ts domain.TagSummary
+		if err := rows.Scan(
+			&ts.Tag, &ts.Count, &ts.CoverAssetID, &ts.CoverReplicaID,
+			&ts.CoverURI, &ts.CoverName, &ts.CoverMediaType,
+		); err != nil {
+			return nil, 0, 0, err
+		}
+		ts.Group = TagGroupFor(ts.Tag)
+		tags = append(tags, ts)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, 0, err
+	}
+
+	if err := db.sql.QueryRow(`
+		SELECT COUNT(DISTINCT t.asset_id)
+		FROM asset_tags t
+		JOIN assets a ON a.id = t.asset_id
+		WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')
+		  AND (? = 0 OR a.category NOT IN ('screenshot', 'non_photo'))
+	`, excludeInt).Scan(&totalTagged); err != nil {
+		return nil, 0, 0, err
+	}
+
+	if err := db.sql.QueryRow(`
+		SELECT COUNT(*)
+		FROM assets a
+		WHERE a.media_type IN ('photo', 'raw')
+		  AND COALESCE(a.ocr_text, '') = ''
+		  AND EXISTS (
+		      SELECT 1 FROM replicas r
+		      WHERE r.asset_id = a.id AND r.status = 'active' AND r.uri != '' AND instr(r.uri, '://') = 0
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM asset_tags t
+		      WHERE t.asset_id = a.id AND t.source = 'vision'
+		  )
+	`).Scan(&untaggedLocal); err != nil {
+		return nil, 0, 0, err
+	}
+
+	return tags, totalTagged, untaggedLocal, nil
+}
+
+// SearchAssets filters active assets by media_type, category, clutter, exact tag, and full-text substring query
+// across filename, path, capture_time, OCR snippet, and tags, attaching Tags and OCRSnippet in a single batch.
+func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+
+	var conds []string
+	var args []any
+
+	conds = append(conds, `EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')`)
+
+	if mt := strings.TrimSpace(opts.MediaType); mt != "" {
+		conds = append(conds, `a.media_type = ?`)
+		args = append(args, mt)
+	}
+	if cat := strings.TrimSpace(opts.Category); cat != "" {
+		conds = append(conds, `a.category = ?`)
+		args = append(args, cat)
+	}
+	if opts.ExcludeClutter {
+		conds = append(conds, `a.category NOT IN ('screenshot', 'non_photo')`)
+	}
+	if tag := strings.TrimSpace(opts.Tag); tag != "" {
+		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)
+		args = append(args, tag)
+	}
+	if q := strings.TrimSpace(opts.Query); q != "" {
+		pat := "%" + strings.ToLower(q) + "%"
+		conds = append(conds, `(
+			LOWER(COALESCE(r.original_name, '')) LIKE ?
+			OR LOWER(COALESCE(r.uri, '')) LIKE ?
+			OR LOWER(COALESCE(a.capture_time, '')) LIKE ?
+			OR LOWER(COALESCE(a.ocr_text, '')) LIKE ?
+			OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND LOWER(t.tag) LIKE ?)
+		)`)
+		args = append(args, pat, pat, pat, pat, pat)
+	}
+
+	args = append(args, limit)
+
+	sqlQuery := `
+		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
+		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
+		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
+		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(a.ocr_text, ''), a.created_at
+		FROM assets a
+		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
+		WHERE ` + strings.Join(conds, " AND ") + `
+		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
+		LIMIT ?
+	`
+
+	rows, err := db.sql.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	assets := []domain.Asset{}
+	assetIDs := []string{}
+	for rows.Next() {
+		var a domain.Asset
+		var capStr sql.NullString
+		var relInt int
+		var createdStr string
+		if err := rows.Scan(
+			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
+			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
+			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.OCRSnippet, &createdStr,
+		); err != nil {
+			return nil, err
+		}
+		a.DateReliable = relInt == 1
+		if capStr.Valid && capStr.String != "" {
+			t, _ := time.Parse(time.RFC3339, capStr.String)
+			a.CaptureTime = &t
+		}
+		a.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+		assets = append(assets, a)
+		assetIDs = append(assetIDs, a.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(assetIDs) > 0 {
+		tagsMap, err := db.GetTagsForAssets(assetIDs)
+		if err != nil {
+			return nil, err
+		}
+		for i := range assets {
+			if tags := tagsMap[assets[i].ID]; len(tags) > 0 {
+				assets[i].Tags = tags
+			}
+		}
+	}
+	return assets, nil
+}
+
+// ListLocalPhotosForVision returns local photo/raw assets with active non-"://" replicas ordered newest-first,
+// skipping assets that already have a 'vision' tag or non-empty ocr_text unless reprocess is true.
+func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInputItem, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	reprocessInt := 0
+	if reprocess {
+		reprocessInt = 1
+	}
+
+	rows, err := db.sql.Query(`
+		SELECT a.id,
+		       COALESCE(
+		           CASE WHEN cr.status = 'active' AND cr.uri != '' AND instr(cr.uri, '://') = 0 THEN cr.uri END,
+		           (
+		               SELECT r.uri FROM replicas r
+		               WHERE r.asset_id = a.id AND r.status = 'active' AND r.uri != '' AND instr(r.uri, '://') = 0
+		               ORDER BY r.quality_score DESC, r.size_bytes DESC
+		               LIMIT 1
+		           )
+		       ) AS local_uri
+		FROM assets a
+		LEFT JOIN replicas cr ON cr.id = a.canonical_replica_id
+		WHERE a.media_type IN ('photo', 'raw')
+		  AND EXISTS (
+		      SELECT 1 FROM replicas r
+		      WHERE r.asset_id = a.id AND r.status = 'active' AND r.uri != '' AND instr(r.uri, '://') = 0
+		  )
+		  AND (? = 1 OR (
+		      COALESCE(a.ocr_text, '') = ''
+		      AND NOT EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.source = 'vision')
+		  ))
+		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
+		LIMIT ?
+	`, reprocessInt, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := []VisionInputItem{}
+	for rows.Next() {
+		var it VisionInputItem
+		if err := rows.Scan(&it.AssetID, &it.Path); err != nil {
+			return nil, err
+		}
+		if it.Path != "" {
+			items = append(items, it)
+		}
+	}
+	return items, rows.Err()
+}
+
+type ruleTagCandidate struct {
+	id        string
+	mediaType domain.MediaType
+	category  domain.AssetCategory
+	name      string
+	uri       string
+}
+
+// IndexRuleTags runs the cross-platform rule tagger across all active assets in a single batch transaction.
+func (db *DB) IndexRuleTags() (scanned int, tagged int, err error) {
+	rows, err := db.sql.Query(`
+		SELECT a.id, a.media_type, a.category, COALESCE(r.original_name, ''), COALESCE(r.uri, '')
+		FROM assets a
+		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
+		WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')
+	`)
+	if err != nil {
+		return 0, 0, err
+	}
+	var cands []ruleTagCandidate
+	for rows.Next() {
+		var c ruleTagCandidate
+		if err := rows.Scan(&c.id, &c.mediaType, &c.category, &c.name, &c.uri); err != nil {
+			_ = rows.Close()
+			return 0, 0, err
+		}
+		cands = append(cands, c)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, 0, err
+	}
+	_ = rows.Close()
+
+	scanned = len(cands)
+	if scanned == 0 {
+		return 0, 0, nil
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	err = db.WithBatchTx(func() error {
+		for _, c := range cands {
+			ruleTags := media.InferRuleTags(c.name, c.uri, c.mediaType, c.category)
+			if len(ruleTags) == 0 {
+				continue
+			}
+			tagged++
+			for _, tag := range ruleTags {
+				if _, execErr := db.sql.Exec(`
+					INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at)
+					VALUES(?, ?, 'rule', 0.9, ?)
+				`, c.id, tag, now); execErr != nil {
+					return execErr
+				}
+			}
+		}
+		return nil
+	})
+	return scanned, tagged, err
+}

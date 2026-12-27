@@ -87,7 +87,20 @@ type Asset struct {
 	SizeBytes          int64         `json:"size_bytes,omitempty"`
 	Width              int           `json:"width,omitempty"`
 	Height             int           `json:"height,omitempty"`
+	Tags               []string      `json:"tags,omitempty"`
+	OCRSnippet         string        `json:"ocr_snippet,omitempty"`
 	CreatedAt          time.Time     `json:"created_at"`
+}
+
+type TagSummary struct {
+	Tag            string `json:"tag"`
+	Group          string `json:"group"` // "document" | "scene" | "media" | "custom"
+	Count          int    `json:"count"`
+	CoverAssetID   string `json:"cover_asset_id,omitempty"`
+	CoverReplicaID string `json:"cover_replica_id,omitempty"`
+	CoverURI       string `json:"cover_uri,omitempty"`
+	CoverName      string `json:"cover_name,omitempty"`
+	CoverMediaType string `json:"cover_media_type,omitempty"`
 }
 
 type Replica struct {

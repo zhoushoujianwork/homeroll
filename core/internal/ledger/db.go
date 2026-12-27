@@ -185,17 +185,58 @@ CREATE TABLE IF NOT EXISTS archive_configs (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS asset_tags (
+	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+	tag TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT 'rule',
+	confidence REAL NOT NULL DEFAULT 1.0,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (asset_id, tag)
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
+CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag);
 `
 	_, err := db.sql.Exec(schema)
 	if err != nil {
 		return err
 	}
-	// Idempotent column migration for existing SQLite ledgers
-	_, _ = db.sql.Exec(`ALTER TABLE assets ADD COLUMN burst_id TEXT NOT NULL DEFAULT ''`)
+	// Idempotent column migrations for existing SQLite ledgers
+	if err := db.ensureColumn("assets", "burst_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("assets", "ocr_text", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (db *DB) ensureColumn(table, column, definition string) error {
+	rows, err := db.sql.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.sql.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, definition))
+	return err
 }
 
 func (db *DB) EnsureDefaultFamily() (familyID string, memberID string, err error) {
@@ -478,6 +519,16 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		_, _ = db.sql.Exec(`UPDATE assets SET burst_id = ? WHERE id = ? AND burst_id = ''`, item.BurstID, assetID)
 	}
 
+	// Instant cross-platform rule tagging (INSERT OR IGNORE preserves user/vision tags).
+	if ruleTags := media.InferRuleTags(item.OriginalName, item.URI, item.MediaType, item.Category); len(ruleTags) > 0 {
+		for _, tag := range ruleTags {
+			_, _ = db.sql.Exec(`
+				INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at)
+				VALUES(?, ?, 'rule', 0.9, ?)
+			`, assetID, tag, now)
+		}
+	}
+
 	return assetID, replicaID, isDuplicate, nil
 }
 
@@ -571,50 +622,11 @@ func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
 }
 
 func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) ([]domain.Asset, error) {
-	if limit <= 0 {
-		limit = 200
-	}
-	query := `
-		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
-		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
-		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
-		       COALESCE(r.width, 0), COALESCE(r.height, 0), a.created_at
-		FROM assets a
-		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
-		WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')
-		  AND (? = '' OR a.media_type = ?)
-		  AND (? = '' OR a.category = ?)
-		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
-		LIMIT ?
-	`
-	rows, err := db.sql.Query(query, mediaType, mediaType, category, category, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var assets []domain.Asset
-	for rows.Next() {
-		var a domain.Asset
-		var capStr sql.NullString
-		var relInt int
-		var createdStr string
-		if err := rows.Scan(
-			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
-			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
-			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &createdStr,
-		); err != nil {
-			return nil, err
-		}
-		a.DateReliable = relInt == 1
-		if capStr.Valid && capStr.String != "" {
-			t, _ := time.Parse(time.RFC3339, capStr.String)
-			a.CaptureTime = &t
-		}
-		a.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
-		assets = append(assets, a)
-	}
-	return assets, rows.Err()
+	return db.SearchAssets(AssetQuery{
+		MediaType: mediaType,
+		Category:  category,
+		Limit:     limit,
+	})
 }
 
 func (db *DB) SetAssetCategory(assetID string, category domain.AssetCategory) error {
