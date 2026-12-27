@@ -92,7 +92,8 @@ def isolated_core(tmp: Path):
     address = f"127.0.0.1:{pick_free_port()}"
     base = "http://" + address
     args = [binary, "serve", "--db", tmp / "ledger.db", "--addr", address, "--mcp-socket", tmp / "bridge.sock"]
-    with subprocess.Popen(args, cwd=tmp, env=dict(os.environ, HOME=str(tmp))) as proc:
+    env = dict(os.environ, HOME=str(tmp), HOMEROLL_MOBILE_DISABLE_LAN="1", HOMEROLL_MOBILE_ADDR="off")
+    with subprocess.Popen(args, cwd=tmp, env=env) as proc:
         try:
             for _ in range(100):
                 if proc.poll() is not None:

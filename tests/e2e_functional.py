@@ -133,8 +133,12 @@ def main() -> int:
         # Smaller visually-similar version (different SHA-256, same scene dHash)
         make_scene_png(yike_dir / "yike_compressed.png", 72, tint=1)
 
+        core_env = os.environ.copy()
+        core_env["HOMEROLL_MOBILE_DISABLE_LAN"] = "1"
+        core_env["HOMEROLL_MOBILE_ADDR"] = "off"
         proc = subprocess.Popen(
             [str(core_bin), "serve", "--db", str(db_path), "--addr", f"127.0.0.1:{port}", "--mcp-socket", sock_path],
+            env=core_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
