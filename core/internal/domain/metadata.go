@@ -5,6 +5,7 @@ package domain
 type PhotoMetadata struct {
 	LocalTime      string   `json:"local_time,omitempty"` // YYYY-MM-DDTHH:MM:SS
 	Offset         string   `json:"offset,omitempty"`     // ±HH:MM when recorded
+	TimeBasis      string   `json:"time_basis,omitempty"` // place or system for inferred display zones
 	Camera         string   `json:"camera,omitempty"`
 	Lens           string   `json:"lens,omitempty"`
 	ISO            int      `json:"iso,omitempty"`
