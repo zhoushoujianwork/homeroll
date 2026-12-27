@@ -59,6 +59,7 @@ test-desktop:
 	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && node --experimental-strip-types src/updater.test.mjs && node --experimental-strip-types src/ollama.test.mjs && node --experimental-strip-types src/appearance.test.mjs && node --experimental-strip-types src/windowDrag.test.mjs && node --experimental-strip-types src/libraryRows.test.mjs && node --experimental-strip-types src/libraryRefresh.test.mjs && node --experimental-strip-types src/duplicateReview.test.mjs && node --experimental-strip-types src/archive.test.mjs && pnpm typecheck && pnpm build
 
 e2e-functional: build-core
+	python3 -B tests/test_install_core.py
 	python3 tests/e2e_functional.py
 	python3 -B tests/e2e_archive_destinations.py
 	python3 -B tests/e2e_auto_archive.py
@@ -77,14 +78,15 @@ check-tauri:
 build-dev-app: build-core build-swift
 	cd desktop && $(CARGO_ENV) pnpm tauri build --config src-tauri/tauri.dev.conf.json --bundles app
 
-install-dev-app: install-plugin build-dev-app
+install-dev-app: build-dev-app
+	./scripts/install-core.sh "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
+	./install-plugin.sh --skip-build
 	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
 	@pkill -f "homeroll-core serve" 2>/dev/null || true
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
 	mkdir -p "$$HOME/.local/bin"
-	# Replace the executable atomically so macOS doesn't reuse a stale code signature.
-	/usr/bin/install -S -m 755 "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
+	/usr/bin/install -S -m 755 "helpers/apple-photos/.build/homeroll-apple-photos" "$$HOME/.local/bin/homeroll-apple-photos"
 	/usr/bin/install -S -m 755 "helpers/photo-index/homeroll-photo-index" "$$HOME/.local/bin/homeroll-photo-index"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
@@ -95,21 +97,11 @@ install-dev-app: install-plugin build-dev-app
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$APP_BUILD" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $$APP_BUILD" "$$PLIST"; \
 	/usr/libexec/PlistBuddy -c "Set :HomeRollChannel dev" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string dev" "$$PLIST"
 	@xattr -cr "/Applications/HomeRoll Dev.app" 2>/dev/null || true
-	@SIGN_ID="$${DEV_SIGN_IDENTITY:-}"; \
-	if [ -z "$$SIGN_ID" ]; then \
-		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {id=$$2} END {print id}'); \
-	fi; \
-	if [ -z "$$SIGN_ID" ]; then \
-		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {id=$$2} END {print id}'); \
-	fi; \
-	if [ -n "$$SIGN_ID" ]; then \
-		echo "signing /Applications/HomeRoll Dev.app and homeroll-core with $$SIGN_ID (persistent macOS TCC & LAN Firewall)"; \
-		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.core" "$$HOME/.local/bin/homeroll-core"; \
-		codesign --force --sign "$$SIGN_ID" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
-		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
-	else \
-		echo "no Apple signing identity found; keeping ad-hoc signature"; \
-	fi
+	@set -e; SIGN_ID=$$(./scripts/install-core.sh --signing-identity); \
+	if [ -z "$$SIGN_ID" ]; then SIGN_ID=-; fi; \
+	codesign --force --sign "$$SIGN_ID" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
+	codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"
+	codesign --verify --deep --strict "/Applications/HomeRoll Dev.app"
 	@echo "installed /Applications/HomeRoll Dev.app"
 
 verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri

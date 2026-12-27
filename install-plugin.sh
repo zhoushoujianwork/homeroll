@@ -34,9 +34,12 @@ version="$(sed -n 's/^  version: "\(.*\)"/\1/p' "$skill_src/SKILL.md" | head -1)
 if [ "$skip_build" = 0 ]; then
   run mkdir -p "$bin_dir"
   if [ "$dry" = 1 ]; then
-    echo "+ (cd $here/core && go build -o $bin_path ./cmd/homeroll-core)"
+    echo "+ build in a temporary directory and run scripts/install-core.sh for $bin_path"
   else
-    (cd "$here/core" && go build -o "$bin_path" ./cmd/homeroll-core)
+    build_dir="$(mktemp -d "${TMPDIR:-/tmp}/homeroll-plugin.XXXXXXXX")"
+    trap 'rm -rf -- "$build_dir"' EXIT
+    (cd "$here/core" && go build -o "$build_dir/homeroll-core" ./cmd/homeroll-core)
+    "$here/scripts/install-core.sh" "$build_dir/homeroll-core" "$bin_path"
   fi
   echo "installed core binary: $bin_path"
 

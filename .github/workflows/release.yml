@@ -91,7 +91,7 @@ jobs:
           swiftc -O helpers/apple-photos/Sources/main.swift -o release-assets/homeroll-apple-photos-darwin-arm64
           swiftc -O helpers/vision-tagger/Sources/main.swift -o release-assets/homeroll-vision-tagger-darwin-arm64
           tar -czf "release-assets/homeroll-plugin-${{ needs.verify-and-version.outputs.tag }}.tar.gz" \
-            plugins/homeroll .claude-plugin .agents install-plugin.sh version.json README.md
+            plugins/homeroll .claude-plugin .agents install-plugin.sh scripts/install-core.sh version.json README.md
 
       - name: Upload core & plugin artifacts
         uses: actions/upload-artifact@v4
