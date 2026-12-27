@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { drillInto, exploreParams, groupLabel, metadataRows, photoDate, photoTime, regroup } from "./explore.ts";
+import {
+  canStepBack, drillInto, exploreParams, groupLabel, metadataRows,
+  photoDate, photoTime, regroup, removeFacet, selectedFacets, stepBack,
+} from "./explore.ts";
 
 const initial = { dimension: "year", facets: {} };
 const byYear = drillInto(initial, "2026");
@@ -13,6 +16,58 @@ assert.deepEqual(regroup(byDay.facets, "month"), byYear);
 assert.deepEqual(regroup(byDay.facets, "year"), initial);
 assert.equal(drillInto(initial, "unknown").dimension, "photos");
 assert.equal(groupLabel("year", "unknown"), "未知年份");
+
+// Tag-by-tag entry order & Esc stepBack (LIFO undo)
+assert.equal(canStepBack(initial), false);
+assert.equal(canStepBack(byYear), true);
+assert.deepEqual(selectedFacets(byDay.facets), ["year", "month", "day"]);
+const backToDay = stepBack(byDay);
+assert.deepEqual(backToDay, { dimension: "day", facets: { year: "2026", month: "2026-03" } });
+const backToMonth = stepBack(backToDay);
+assert.deepEqual(backToMonth, { dimension: "month", facets: { year: "2026" } });
+const backToYear = stepBack(backToMonth);
+assert.deepEqual(backToYear, initial);
+assert.deepEqual(stepBack(backToYear), initial);
+
+// Cross-dimension entry preserves actual click order and steps back in reverse order
+const startPlace = regroup(initial.facets, "place");
+assert.equal(canStepBack(startPlace), false);
+const inShanghai = drillInto(startPlace, "上海");
+const inCamera = drillInto(regroup(inShanghai.facets, "camera"), "Sony A7M4");
+const inYearAfterCamera = drillInto(regroup(inCamera.facets, "year"), "2026");
+const inMonthAfterYear = drillInto(inYearAfterCamera, "2026-03");
+assert.deepEqual(selectedFacets(inMonthAfterYear.facets), ["place", "camera", "year", "month"]);
+
+const undo1 = stepBack(inMonthAfterYear);
+assert.deepEqual(undo1.dimension, "month");
+assert.deepEqual(selectedFacets(undo1.facets), ["place", "camera", "year"]);
+const undo2 = stepBack(undo1);
+assert.deepEqual(undo2.dimension, "year");
+assert.deepEqual(selectedFacets(undo2.facets), ["place", "camera"]);
+const undo3 = stepBack(undo2);
+assert.deepEqual(undo3.dimension, "camera");
+assert.deepEqual(selectedFacets(undo3.facets), ["place"]);
+const undo4 = stepBack(undo3);
+assert.deepEqual(undo4, { dimension: "place", facets: {} });
+assert.equal(canStepBack(undo4), false);
+
+// Removing a middle tag never resurrects it on subsequent stepBack
+const withoutCamera = removeFacet(inMonthAfterYear, "camera");
+assert.deepEqual(withoutCamera.dimension, "day");
+assert.deepEqual(selectedFacets(withoutCamera.facets), ["place", "year", "month"]);
+const withoutYear = removeFacet(withoutCamera, "year");
+assert.deepEqual(selectedFacets(withoutYear.facets), ["place"]);
+assert.deepEqual(stepBack(withoutYear), { dimension: "place", facets: {} });
+
+// Re-entering a facet moves it to the tail of the tag stack
+const reEnteredPlace = drillInto({ dimension: "place", facets: { place: "上海", camera: "Sony A7M4" } }, "北京");
+assert.deepEqual(selectedFacets(reEnteredPlace.facets), ["camera", "place"]);
+assert.deepEqual(stepBack(reEnteredPlace), { dimension: "place", facets: { camera: "Sony A7M4" } });
+
+// Empty photos view steps back to fallback group dimension
+const allPhotos = { dimension: "photos", facets: {} };
+assert.equal(canStepBack(allPhotos), true);
+assert.deepEqual(stepBack(allPhotos, "camera"), { dimension: "camera", facets: {} });
 
 const city = drillInto(regroup(byMonth.facets, "place"), "北区 & South + West");
 const camera = drillInto(regroup(city.facets, "camera"), "A + B");
@@ -40,4 +95,4 @@ assert.equal(details["参数"], "1/250 s · ISO 125");
 assert.equal(details["地点"], undefined);
 assert.deepEqual(metadataRows({}), []);
 assert.equal(photoTime({ date_source: "filename", capture_time: "2026-01-01T00:00:00Z" }), "2026-01-01");
-console.log("Explore drill-down, cross-filtering and original photo metadata passed");
+console.log("Explore drill-down, cross-filtering, Esc tag undo and original photo metadata passed");

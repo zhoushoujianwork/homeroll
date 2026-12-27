@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Asset, type ScanJob } from "./api";
 import {
-  dimensionNames, drillInto, exploreParams, groupLabel, metadataRows, photoDate, regroup,
+  canStepBack, dimensionNames, drillInto, exploreParams, groupLabel, metadataRows,
+  photoDate, regroup, removeFacet, selectedFacets, stepBack,
   type Dimension, type GroupResponse, type View,
 } from "./explore";
 import { tr } from "./i18n";
@@ -27,10 +28,13 @@ interface Options {
   scrollTop: () => void;
 }
 
+type NavState = { view: View; fallback: Dimension };
+const initialNav: NavState = { view: firstView, fallback: "year" };
+
 export function useExplorer({
   active, online, search, hideArchived, refreshTick, busy, previewOpen, job, onJob, onApple, scrollTop,
 }: Options) {
-  const [history, setHistory] = useState<View[]>([firstView]);
+  const [nav, setNav] = useState<NavState>(initialNav);
   const [summary, setSummary] = useState<GroupResponse | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [error, setError] = useState("");
@@ -45,7 +49,7 @@ export function useExplorer({
   const page = useRef({ key: "", offset: 0 });
   const appleAttempted = useRef(false);
   const localAttempted = useRef(false);
-  const view = history[history.length - 1];
+  const { view } = nav;
   const { dimension } = view;
   const filters = exploreParams(view, search, hideArchived);
   const key = dimension + "?" + filters;
@@ -53,11 +57,24 @@ export function useExplorer({
   const isAlbum = dimension === "photos";
   const running = job?.status === "running";
 
-  function visit(next: View) {
-    setHistory(previous => [...previous.slice(-31), next]);
-  }
+  const visit = useCallback((next: View) => {
+    setNav(previous => ({
+      view: next,
+      fallback: previous.view.dimension !== "photos" ? previous.view.dimension : previous.fallback,
+    }));
+  }, []);
+  const back = useCallback(() => {
+    setNav(previous => {
+      const next = stepBack(previous.view, previous.fallback);
+      if (next === previous.view) return previous;
+      return {
+        view: next,
+        fallback: next.dimension !== "photos" ? next.dimension : previous.fallback,
+      };
+    });
+  }, []);
   function reset(to: Dimension = "year") {
-    setHistory([{ dimension: to, facets: {} }]);
+    setNav({ view: { dimension: to, facets: {} }, fallback: to });
     scrollTop();
   }
   function retry() {
@@ -171,8 +188,8 @@ export function useExplorer({
   return {
     view, summary: ready ? summary : null, assets, setAssets, error, jobError, job, starting,
     online, more, refreshing, loadMore, visibleGroups, startLocal, retry, reset, visit,
-    canBack: history.length > 1,
-    back() { setHistory(prev => prev.length > 1 ? prev.slice(0, -1) : prev); },
+    canBack: canStepBack(view),
+    back,
   };
 }
 
@@ -194,7 +211,7 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
 }) {
   const { view, assets, summary, job, visit, online, more, error } = state;
   const { dimension, facets } = view;
-  const selected = dimensions.filter(d => facets[d]);
+  const selected = selectedFacets(facets);
   const groups = summary?.groups ?? [];
   const album = dimension === "photos";
   const remaining = (album ? (summary?.total ?? 0) - assets.length : groups.length - state.visibleGroups);
@@ -220,12 +237,21 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
       </div>
       {(selected.length > 0 || state.canBack) && (
         <div className="explore-facets" aria-label={tr("当前筛选")}>
-          {state.canBack && <button type="button" className="explore-link" onClick={state.back}>‹ {tr("返回")}</button>}
-          {selected.map(d => {
+          {state.canBack && (
+            <button type="button" className="explore-link explore-back" onClick={state.back}
+              aria-label={tr("返回 (Esc)")}
+              title={selected.length > 0 ? tr("按 Esc 逐个撤回标签") : tr("按 Esc 返回分组视图")}>
+              <span>‹ {tr("返回")}</span>
+              <kbd className="explore-kbd" aria-hidden="true">Esc</kbd>
+            </button>
+          )}
+          {selected.map((d, index) => {
             const label = groupLabel(d, facets[d]!);
+            const isLast = index === selected.length - 1;
             return (
-              <button type="button" key={d} className="explore-chip" title={tr("移除{0} · {1}", tr(dimensionNames[d]), label)}
-                onClick={() => visit({ dimension, facets: regroup(facets, d).facets })}>
+              <button type="button" key={d} className="explore-chip"
+                title={isLast ? tr("移除{0} · {1} (Esc)", tr(dimensionNames[d]), label) : tr("移除{0} · {1}", tr(dimensionNames[d]), label)}
+                onClick={() => visit(removeFacet(view, d))}>
                 <span>{label}</span> ×
               </button>
             );

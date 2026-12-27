@@ -3673,6 +3673,11 @@ export function App() {
             setLightboxAssetId(null);
           } else if (searchQuery) {
             setSearchQuery("");
+          } else if (tab === "explore" && explorer.canBack) {
+            if (document.activeElement === searchInputRef.current) {
+              searchInputRef.current?.blur();
+            }
+            explorer.back();
           } else if (activeTag) {
             setActiveTag(null);
           }
@@ -3723,7 +3728,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [traceSelection, activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab]);
+  }, [traceSelection, activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
 
   const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
   const totalDupCount = (exactCount ?? 0) + similarClusters.length;

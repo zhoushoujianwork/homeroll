@@ -73,6 +73,12 @@ export function groupLabel(dimension: Dimension, key: string) {
   return key;
 }
 
+export function selectedFacets(facets: Facets): Dimension[] {
+  return (Object.keys(facets) as Dimension[]).filter(
+    (d): d is Dimension => d in dimensionNames && Boolean(facets[d])
+  );
+}
+
 // Regrouping replaces the selected dimension and its finer time units.
 // E.g. "月份" inside a day opens the months for that year, retaining place.
 export function regroup(facets: Facets, dimension: Dimension): View {
@@ -88,7 +94,29 @@ export function drillInto(view: View, key: string): View {
   if (dimension === "photos") return view;
   const next = key !== "unknown" && dimension === "year" ? "month" :
     key !== "unknown" && dimension === "month" ? "day" : "photos";
-  return { dimension: next, facets: { ...facets, [dimension]: key } };
+  const nextFacets = { ...facets };
+  delete nextFacets[dimension];
+  nextFacets[dimension] = key;
+  return { dimension: next, facets: nextFacets };
+}
+
+export function removeFacet(view: View, dimension: Dimension): View {
+  return { dimension: view.dimension, facets: regroup(view.facets, dimension).facets };
+}
+
+export function canStepBack(view: View): boolean {
+  return selectedFacets(view.facets).length > 0 || view.dimension === "photos";
+}
+
+export function stepBack(view: View, fallback: Dimension = "year"): View {
+  const selected = selectedFacets(view.facets);
+  if (selected.length > 0) {
+    return regroup(view.facets, selected[selected.length - 1]);
+  }
+  if (view.dimension === "photos") {
+    return { dimension: fallback, facets: {} };
+  }
+  return view;
 }
 
 export function exploreParams(view: View, query: string, hideArchived: boolean) {

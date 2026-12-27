@@ -38,6 +38,7 @@
 
 .explore-link, .explore-chip {
   display: inline-flex;
+  align-items: center;
   gap: 6px;
   border: 0;
   background: none;
@@ -48,6 +49,21 @@
 }
 
 .explore-link:hover { text-decoration: underline; }
+.explore-back:hover { text-decoration: none; }
+.explore-back:hover span { text-decoration: underline; }
+
+.explore-kbd {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
 
 .explore-chip {
   background: var(--accent-soft);
