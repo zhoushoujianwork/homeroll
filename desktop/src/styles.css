@@ -1622,3 +1622,285 @@ body,
   background: #34c759;
   border: 1.5px solid #fff;
 }
+
+/* Burst Filter Action Bar & Card Keep-Best Quick Action */
+.burst-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+}
+
+.burst-action-summary {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.burst-keep-btn {
+  background: rgba(0, 122, 255, 0.86);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+.burst-keep-btn:hover {
+  background: var(--accent);
+}
+
+/* Aligned Storage Nudge Card on Overview */
+.align-nudge-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 0.5px solid rgba(0, 122, 255, 0.24);
+}
+
+.align-nudge-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.align-nudge-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--accent);
+  border: 0.5px solid var(--sep);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.align-nudge-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.align-nudge-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Aligned Storage Volume Cards & Compact Plan Controls */
+.segmented.compact-seg {
+  padding: 2px;
+}
+
+.segmented.compact-seg button {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.volume-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.volume-card {
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--sep-strong);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--text);
+  min-width: 0;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+}
+
+.volume-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.volume-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.volume-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.volume-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.volume-bar {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+}
+
+.volume-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.volume-space {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.volume-path {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.volume-empty-hint {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 0.5px dashed var(--sep-strong);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.align-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.align-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-strategy-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 0;
+  font-size: 12px;
+}
+
+/* Background Align Progress Card */
+.align-job-card {
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+  border-radius: 12px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.align-job-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.align-progress-track {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--seg-bg);
+  overflow: hidden;
+}
+
+@keyframes alignPulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.align-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.align-progress-fill.indeterminate {
+  animation: alignPulse 1.2s ease-in-out infinite;
+}
+
+.align-warn-pill {
+  background: var(--orange-bg);
+  color: var(--orange);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Compact 4-Column Metrics Strip (fits cleanly at 880px narrow window) */
+.metrics-strip.four-col {
+  padding: 14px 12px;
+}
+
+.metrics-strip.four-col .metric-num {
+  font-size: 20px;
+}
+
+.metric-sub {
+  font-size: 11px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metric-sub.ok {
+  color: var(--green);
+}
+
+.metric-sub.warn {
+  color: var(--orange);
+}

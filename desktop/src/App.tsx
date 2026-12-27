@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
   ApplyResult,
+  ArchiveConfig,
   Asset,
   BurstStack,
   CleanupActionItem,
@@ -14,7 +15,9 @@ import {
   LocalCandidate,
   ScanJob,
   SimilarCluster,
+  StorageVolume,
   SyncPlan,
+  SyncPlanItem,
 } from "./api";
 import {
   IconCopy,
@@ -203,6 +206,27 @@ function sourceKindLabel(kind: string): string {
       return "一刻相册";
     default:
       return kind;
+  }
+}
+
+function planItemActionMeta(
+  action: SyncPlanItem["action"]
+): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
+  switch (action) {
+    case "archive_copy":
+      return { label: "归档原片", tone: "ok" };
+    case "archive_compress":
+      return { label: "压缩截图", tone: "info" };
+    case "skip_burst":
+      return { label: "跳过连拍", tone: "subtle" };
+    case "skip_duplicate":
+      return { label: "跳过重复", tone: "subtle" };
+    case "skip_screenshot":
+      return { label: "跳过截图", tone: "subtle" };
+    case "quarantine_nonphoto":
+      return { label: "隔离杂图", tone: "warn" };
+    default:
+      return { label: action, tone: "subtle" };
   }
 }
 
@@ -401,6 +425,7 @@ export function App() {
     title: string;
     items: CleanupActionItem[];
     totalBytes: number;
+    note?: string;
   } | null>(null);
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -456,9 +481,20 @@ export function App() {
   const [s3AK, setS3AK] = useState("");
   const [s3SK, setS3SK] = useState("");
 
-  // Plan & Family controls
+  // Plan, Aligned Storage & Family controls
+  const [storageVolumes, setStorageVolumes] = useState<StorageVolume[]>([]);
+  const [loadingVolumes, setLoadingVolumes] = useState(false);
+  const [archiveConfig, setArchiveConfig] = useState<ArchiveConfig | null>(null);
   const [targetKind, setTargetKind] = useState("local");
   const [targetLoc, setTargetLoc] = useState(() => loadGlobalSettings().defaultArchiveDir);
+  const [volumeName, setVolumeName] = useState("");
+  const [screenshotMode, setScreenshotMode] = useState<"compress" | "original" | "skip">("compress");
+  const [screenshotQuality, setScreenshotQuality] = useState<number>(78);
+  const [screenshotMaxEdge, setScreenshotMaxEdge] = useState<number>(1920);
+  const [burstMode, setBurstMode] = useState<"best_only" | "all">("best_only");
+  const [alignNudgeDismissed, setAlignNudgeDismissed] = useState(false);
+  const [savingArchiveConfig, setSavingArchiveConfig] = useState(false);
+  const archiveConfigHydratedRef = useRef(false);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
@@ -480,11 +516,55 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  function hydrateArchiveConfig(cfg: ArchiveConfig, vols: StorageVolume[], force = false) {
+    setArchiveConfig(cfg);
+    if (force || !archiveConfigHydratedRef.current) {
+      archiveConfigHydratedRef.current = true;
+      if (cfg.target_kind) setTargetKind(cfg.target_kind);
+      if (cfg.configured && cfg.target_location) {
+        setTargetLoc(cfg.target_location);
+        setVolumeName(cfg.volume_name || "");
+      } else if (!cfg.configured && vols.length > 0 && !force) {
+        const topVol = vols.find((v) => v.writable) ?? vols[0];
+        if (topVol?.suggested_path) {
+          setTargetLoc(topVol.suggested_path);
+          setVolumeName(topVol.name);
+        }
+      }
+      if (cfg.screenshot_mode) setScreenshotMode(cfg.screenshot_mode);
+      if (cfg.screenshot_quality) setScreenshotQuality(cfg.screenshot_quality);
+      if (typeof cfg.screenshot_max_edge === "number") {
+        setScreenshotMaxEdge(cfg.screenshot_max_edge);
+      }
+      if (cfg.burst_mode) setBurstMode(cfg.burst_mode);
+    }
+  }
+
+  async function refreshStorageVolumes(announce = false) {
+    setLoadingVolumes(true);
+    try {
+      const res = await api.storageVolumes();
+      const vols = res.volumes ?? [];
+      setStorageVolumes(vols);
+      if (announce) {
+        showToast(
+          vols.length > 0
+            ? `已检测到 ${vols.length} 块外接磁盘`
+            : "未检测到已挂载的外接磁盘，请插入后重试或选择本地目录"
+        );
+      }
+    } catch (err) {
+      if (announce) showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingVolumes(false);
+    }
+  }
+
   async function refreshAll(announce = false) {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, assetRes, dupRes, simRes, burstRes, jobRes, clnRes] = await Promise.all([
+      const [sum, assetRes, dupRes, simRes, burstRes, jobRes, clnRes, volRes, cfgRes] = await Promise.all([
         api.summary(),
         api.assets(300),
         api.duplicates(),
@@ -492,7 +572,10 @@ export function App() {
         api.bursts(8, 14).catch(() => ({ count: 0, stacks: [] })),
         api.listJobs().catch(() => ({ jobs: [] })),
         api.cleanupLogs().catch(() => ({ logs: [] })),
+        api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
+        api.getArchiveConfig().catch(() => null),
       ]);
+      const vols = volRes.volumes ?? [];
       setSummary(sum);
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
@@ -500,6 +583,10 @@ export function App() {
       setBurstStacks(burstRes.stacks ?? []);
       setJobs(jobRes.jobs ?? []);
       setCleanupLogs(clnRes.logs ?? []);
+      setStorageVolumes(vols);
+      if (cfgRes) {
+        hydrateArchiveConfig(cfgRes, vols, false);
+      }
       if (announce) showToast("已刷新照片台账");
     } catch {
       setCoreOnline(false);
@@ -1157,7 +1244,21 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            if (job.status === "completed") {
+            if (job.kind === "archive_align") {
+              if (job.status === "completed") {
+                showToast(
+                  `后台对齐完成：写入原片 ${job.copied_count ?? 0}，压缩截图 ${job.compressed_count ?? 0}${
+                    job.bytes_saved ? `（已省 ${formatBytes(job.bytes_saved)}）` : ""
+                  }，跳过已有 ${job.skipped_existing ?? 0}`
+                );
+              } else if (job.status === "cancelled") {
+                showToast(
+                  `已停止后台对齐（已处理 ${job.processed_items ?? 0} / ${job.total_items ?? 0} 项）`
+                );
+              } else if (job.status === "failed") {
+                showToast(`后台对齐失败：${job.error || "未知错误"}`);
+              }
+            } else if (job.status === "completed") {
               showToast(
                 `后台扫描完成「${job.source_name}」：索引 ${job.media_indexed} 项（新增 ${job.new_assets}，去重 ${job.duplicate_hits}）`
               );
@@ -1171,6 +1272,16 @@ export function App() {
           } catch {
             // ignore
           }
+        });
+        es.addEventListener("archive_config_updated", () => {
+          void Promise.all([
+            api.getArchiveConfig().catch(() => null),
+            api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
+          ]).then(([cfg, volRes]) => {
+            const vols = volRes.volumes ?? [];
+            setStorageVolumes(vols);
+            if (cfg) hydrateArchiveConfig(cfg, vols, true);
+          });
         });
         for (const evName of [
           "scan_completed",
@@ -1354,8 +1465,11 @@ export function App() {
         a.canonical_uri &&
         !a.canonical_uri.includes("://")
     );
+    const remoteOthers = stack.assets.filter(
+      (a) => a.id !== keepAsset.id && (!a.canonical_uri || a.canonical_uri.includes("://"))
+    );
     if (localOthers.length === 0) {
-      showToast("该组连拍为 Mac 苹果相册原片或远程文件，HomeRoll 保持只读不删原图（归档时可仅导出封面）");
+      showToast("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选");
       return;
     }
     setActiveBurstId(null);
@@ -1367,7 +1481,86 @@ export function App() {
         reason: `连拍精选保留 ${keepAsset.original_name || keepAsset.id}`,
       })),
       totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
+      note:
+        remoteOthers.length > 0
+          ? `另有 ${remoteOthers.length} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。`
+          : undefined,
     });
+  }
+
+  function queueBurstKeepBest(stack: BurstStack) {
+    const best = stack.assets.find((a) => a.id === stack.cover_asset_id) ?? stack.assets[0];
+    if (!best) return;
+    const keepRepId = best.canonical_replica_id;
+    if (!keepRepId) return;
+    const localOthers = stack.assets.filter(
+      (a) =>
+        a.id !== best.id &&
+        a.canonical_replica_id &&
+        a.canonical_uri &&
+        !a.canonical_uri.includes("://")
+    );
+    const remoteOthers = stack.assets.filter(
+      (a) => a.id !== best.id && (!a.canonical_uri || a.canonical_uri.includes("://"))
+    );
+    if (localOthers.length === 0) {
+      showToast("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选");
+      return;
+    }
+    setActiveBurstId(null);
+    setPendingCleanup({
+      title: `保留推荐最佳「${best.original_name || "封面照片"}」，清理其余 ${localOthers.length} 张连拍`,
+      items: localOthers.map((a) => ({
+        replica_id: a.canonical_replica_id!,
+        keep_replica_id: keepRepId,
+        reason: `连拍一键保留最佳 ${best.original_name || best.id}`,
+      })),
+      totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
+      note:
+        remoteOthers.length > 0
+          ? `另有 ${remoteOthers.length} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。`
+          : undefined,
+    });
+  }
+
+  async function handleBatchBurstKeepBest() {
+    setBusy(true);
+    try {
+      const res = await api.previewCleanup({ scope: "bursts" });
+      const items: CleanupActionItem[] = [];
+      for (const g of res.groups ?? []) {
+        for (const cand of g.redundant ?? []) {
+          if (cand.action === "move_to_trash") {
+            items.push({
+              replica_id: cand.replica_id,
+              keep_replica_id: cand.keep_replica_id,
+              reason: cand.reason || "连拍一键保留全部最佳",
+            });
+          }
+        }
+      }
+      if (items.length === 0 || res.trashable_count === 0) {
+        showToast(
+          res.skipped_remote_count > 0
+            ? `全部 ${res.skipped_remote_count} 张冗余连拍位于只读苹果相册，可点击「归档仅留最佳」在「归档同步」自动筛选`
+            : "当前连拍组暂无可移入废纸篓的本地冗余帧"
+        );
+        return;
+      }
+      setPendingCleanup({
+        title: `一键保留全部 ${res.group_count} 组连拍最佳（清理 ${items.length} 张）`,
+        items,
+        totalBytes: res.reclaimable_bytes,
+        note:
+          res.skipped_remote_count > 0
+            ? `另有 ${res.skipped_remote_count} 张只读苹果相册/远程连拍帧已安全跳过，绝不修改系统图库；可在「归档同步」开启「仅归档最佳张」统一筛选。`
+            : undefined,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const lightboxIndex = useMemo(
@@ -1635,17 +1828,64 @@ export function App() {
     }
   }
 
+  async function handleSaveArchiveConfig(announce = true) {
+    if (!targetLoc.trim()) {
+      if (announce) showToast("请先选择或填写对齐存储目标路径");
+      return null;
+    }
+    setSavingArchiveConfig(true);
+    try {
+      const saved = await api.saveArchiveConfig({
+        configured: true,
+        target_kind: targetKind,
+        target_location: targetLoc.trim(),
+        volume_name: targetKind === "local" ? volumeName : "",
+        screenshot_mode: screenshotMode,
+        screenshot_quality: screenshotQuality,
+        screenshot_max_edge: screenshotMaxEdge,
+        burst_mode: burstMode,
+      });
+      setArchiveConfig(saved);
+      if (targetKind === "local") {
+        updateGlobalSettings({ defaultArchiveDir: targetLoc.trim() });
+      }
+      void refreshStorageVolumes(false);
+      if (announce) {
+        showToast(`已保存对齐存储配置：${saved.target_location}`);
+      }
+      return saved;
+    } catch (err) {
+      if (announce) showToast(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setSavingArchiveConfig(false);
+    }
+  }
+
   async function handlePreviewPlan() {
+    if (!targetLoc.trim()) {
+      showToast("请先选择外接磁盘或填写对齐存储目录");
+      return;
+    }
     setBusy(true);
     setApplyRes(null);
     try {
+      await handleSaveArchiveConfig(false);
       const p = await api.previewPlan({
         target_kind: targetKind,
-        target_location: targetLoc,
+        target_location: targetLoc.trim(),
         persist: true,
+        screenshot_mode: screenshotMode,
+        screenshot_quality: screenshotQuality,
+        screenshot_max_edge: screenshotMaxEdge,
+        burst_mode: burstMode,
       });
       setPlan(p);
-      showToast(`已生成预览计划 · 归档 ${p.copy_count} 项`);
+      showToast(
+        `已生成对齐预览 · 原片 ${p.copy_count} 项${
+          p.compress_count ? ` · 压缩截图 ${p.compress_count} 项` : ""
+        }`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1653,14 +1893,14 @@ export function App() {
     }
   }
 
-  async function handleApplyPlan() {
+  async function handleStartApplyPlanJob() {
     if (!plan) return;
     setBusy(true);
     try {
-      const res = await api.applyPlan({ plan_id: plan.id, confirm: true });
-      setApplyRes(res);
-      showToast(`归档完成：写入 ${res.copied_count}，跳过 ${res.skipped_existing}`);
-      await refreshAll();
+      const job = await api.startApplyPlanJob({ plan_id: plan.id, confirm: true });
+      upsertJobState(job);
+      setApplyRes(null);
+      showToast("已启动后台对齐归档（源目录只读），可自由切换页面浏览照片");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1745,7 +1985,48 @@ export function App() {
   const permAttentionCount = (needsPhotoAuth ? 1 : 0) + (!coreOnline ? 1 : 0);
 
   const runningJobs = useMemo(() => jobs.filter((j) => j.status === "running"), [jobs]);
+  const runningAlignJobs = useMemo(
+    () => runningJobs.filter((j) => j.kind === "archive_align"),
+    [runningJobs]
+  );
+  const runningScanJobs = useMemo(
+    () => runningJobs.filter((j) => j.kind !== "archive_align"),
+    [runningJobs]
+  );
+  const latestFinishedAlignJob = useMemo(
+    () => jobs.find((j) => j.kind === "archive_align" && j.status !== "running") ?? null,
+    [jobs]
+  );
   const runningLocations = useMemo(() => new Set(runningJobs.map((j) => j.location)), [runningJobs]);
+
+  const needsAlignConfig = Boolean(
+    (summary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
+  );
+  const totalBurstFrames = useMemo(
+    () => burstStacks.reduce((acc, s) => acc + s.count, 0),
+    [burstStacks]
+  );
+  const hasReadOnlyBursts = useMemo(
+    () =>
+      burstStacks.some((st) =>
+        st.assets.some((a) => !a.canonical_uri || a.canonical_uri.includes("://"))
+      ),
+    [burstStacks]
+  );
+  const selectedVolume = useMemo(
+    () =>
+      storageVolumes.find(
+        (v) =>
+          targetLoc === v.suggested_path ||
+          (v.mount_path && targetLoc.startsWith(v.mount_path))
+      ) ?? null,
+    [storageVolumes, targetLoc]
+  );
+  const effectiveFreeBytes = selectedVolume
+    ? selectedVolume.free_bytes
+    : archiveConfig?.volume_online
+    ? archiveConfig.free_bytes
+    : 0;
 
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
@@ -1798,6 +2079,7 @@ export function App() {
           >
             <span className="nav-icon"><IconSync /></span>
             <span className="nav-label">归档同步</span>
+            {needsAlignConfig && <span className="pill warn nav-pill">待配置</span>}
           </button>
           <button
             className={`nav-item ${tab === "family" ? "active" : ""}`}
@@ -1836,7 +2118,16 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          {runningJobs.length > 0 ? (
+          {runningAlignJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => navigateTab("plan")}
+              title="点击查看后台对齐进度"
+            >
+              <span className="status-dot scanning" />
+              <span>后台对齐 ({runningAlignJobs.length})</span>
+            </button>
+          ) : runningJobs.length > 0 ? (
             <button
               className="footer-job-pill"
               onClick={() => navigateTab("overview")}
@@ -2012,6 +2303,34 @@ export function App() {
           {/* 主页：聚合照片浏览（含连拍组图自动折叠与组图精选） */}
           {tab === "timeline" && (
             <div className="page-stack">
+              {timelineFilter === "bursts" && burstStacks.length > 0 && (
+                <div className="burst-action-bar">
+                  <span className="burst-action-summary">
+                    共 {burstStacks.length} 组连拍（{totalBurstFrames} 张）· 支持逐组精选或一键保留每组推荐最佳
+                  </span>
+                  <div className="header-actions">
+                    {hasReadOnlyBursts && (
+                      <button
+                        className="mini-btn"
+                        type="button"
+                        onClick={() => navigateTab("plan", true)}
+                        title="对只读苹果相册连拍，可在归档同步开启仅归档最佳张"
+                      >
+                        归档仅留最佳
+                      </button>
+                    )}
+                    <button
+                      className="apple-btn primary compact-btn"
+                      type="button"
+                      onClick={() => void handleBatchBurstKeepBest()}
+                      disabled={busy || !coreOnline}
+                    >
+                      一键保留全部最佳
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {displayTimelineEntries.length === 0 ? (
                 <div className="empty-card hero-empty">
                   <div className="empty-icon"><IconPhotos /></div>
@@ -2068,10 +2387,23 @@ export function App() {
                           appleAuthorized={isAppleAuthorized}
                         />
                         {burst ? (
-                          <span className="burst-pill">
-                            <IconStack />
-                            <span>连拍 · {burst.count}</span>
-                          </span>
+                          <>
+                            <span className="burst-pill">
+                              <IconStack />
+                              <span>连拍 · {burst.count}</span>
+                            </span>
+                            <button
+                              className="tile-action burst-keep-btn"
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                queueBurstKeepBest(burst);
+                              }}
+                              title="保留推荐最佳封面，其余本地连拍帧移入废纸篓"
+                            >
+                              保留最佳
+                            </button>
+                          </>
                         ) : (
                           <button
                             className="tile-action"
@@ -2139,12 +2471,50 @@ export function App() {
                 </div>
               </div>
 
+              {/* 推动配置对齐存储（仅已接入输入源且未配置对齐目标时展示，可随时关闭） */}
+              {needsAlignConfig && !alignNudgeDismissed && (
+                <div className="align-nudge-card">
+                  <div className="align-nudge-body">
+                    <div className="align-nudge-icon">
+                      <IconDrive />
+                    </div>
+                    <div className="row-main">
+                      <div className="row-title">下一步：配置本地外接磁盘作为对齐存储</div>
+                      <div className="align-nudge-sub">
+                        {storageVolumes.length > 0
+                          ? `已检测到 ${storageVolumes.length} 块外接磁盘（如「${storageVolumes[0].name}」剩余 ${formatBytes(
+                              storageVolumes[0].free_bytes
+                            )}），开启归档对齐可自动去重、按年月整理，并在写入时压缩截图节省空间。`
+                          : "插入外接硬盘或选择本地冷备目录作为对齐存储，开启后可自动去重、按年月整理，并在写入时压缩截图节省空间。"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="align-nudge-actions">
+                    <button
+                      className="apple-btn primary compact-btn"
+                      type="button"
+                      onClick={() => navigateTab("plan", true)}
+                    >
+                      去配置外接盘
+                    </button>
+                    <button
+                      className="banner-close"
+                      type="button"
+                      onClick={() => setAlignNudgeDismissed(true)}
+                      title="暂不提醒"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* 后台独立运行中的扫描任务（不阻塞界面，可随时停止） */}
-              {runningJobs.length > 0 && (
+              {runningScanJobs.length > 0 && (
                 <div className="group-section">
-                  <div className="group-header">后台扫描任务 ({runningJobs.length}) · 不阻塞界面，可自由切换页面</div>
+                  <div className="group-header">后台扫描任务 ({runningScanJobs.length}) · 不阻塞界面，可自由切换页面</div>
                   <div className="inset-list">
-                    {runningJobs.map((job) => (
+                    {runningScanJobs.map((job) => (
                       <div className="list-row" key={job.id}>
                         <div className="row-main">
                           <div className="job-title-row">
@@ -2613,124 +2983,484 @@ export function App() {
             </div>
           )}
 
-          {/* 归档同步 */}
+          {/* 归档同步：对齐存储目标 (v1 外接盘) + 后台存储压缩策略 + 后台对齐进度与计划预览 */}
           {tab === "plan" && (
             <div className="page-stack">
+              {/* Section 1 · 对齐存储目标（首个版本：本地外接磁盘） */}
               <div className="group-section">
-                <div className="group-header">归档目标（先预览计划，再确认执行）</div>
-                <div className="inset-panel">
-                  <div className="form-row">
-                    <select
-                      className="apple-input"
-                      value={targetKind}
-                      onChange={(e) => setTargetKind(e.target.value)}
-                    >
-                      <option value="local">外接硬盘 / 本地冷备目录</option>
-                      <option value="google-photos">Google Photos（合规 appendonly 归档）</option>
-                      <option value="s3-oss">阿里云 OSS / S3 归档桶</option>
-                    </select>
-                    <input
-                      className="apple-input grow"
-                      value={targetLoc}
-                      onChange={(e) => setTargetLoc(e.target.value)}
-                      placeholder="/Volumes/1TB/HomeRoll-Archive"
-                    />
+                <div className="group-header-row">
+                  <span className="group-header">对齐存储目标 · 本地外接磁盘 (v1)</span>
+                  <div className="header-actions">
+                    <div className="segmented compact-seg">
+                      <button
+                        type="button"
+                        className={targetKind === "local" ? "active" : ""}
+                        onClick={() => setTargetKind("local")}
+                      >
+                        本地外接盘
+                      </button>
+                      <button
+                        type="button"
+                        className={targetKind === "google-photos" ? "active" : ""}
+                        onClick={() => setTargetKind("google-photos")}
+                      >
+                        Google Photos
+                      </button>
+                      <button
+                        type="button"
+                        className={targetKind === "s3-oss" ? "active" : ""}
+                        onClick={() => setTargetKind("s3-oss")}
+                      >
+                        阿里云 OSS
+                      </button>
+                    </div>
                     {targetKind === "local" && (
                       <button
-                        className="apple-btn secondary"
+                        className="mini-btn"
                         type="button"
-                        onClick={() => {
-                          void pickNativeFolders(false, true, "选择归档写入的目标文件夹（支持新建文件夹）").then(
-                            (paths) => {
-                              if (paths[0]) setTargetLoc(paths[0]);
-                            }
-                          );
-                        }}
+                        onClick={() => void refreshStorageVolumes(true)}
+                        disabled={loadingVolumes || !coreOnline}
                       >
-                        选择目录…
+                        {loadingVolumes ? "检测中..." : "重新检测外接盘"}
                       </button>
                     )}
+                  </div>
+                </div>
+
+                <div className="inset-panel">
+                  {targetKind === "local" ? (
+                    <>
+                      {storageVolumes.length > 0 ? (
+                        <div className="volume-cards">
+                          {storageVolumes.map((vol) => {
+                            const usedPct =
+                              vol.total_bytes > 0
+                                ? Math.min(100, Math.round((vol.used_bytes / vol.total_bytes) * 100))
+                                : 0;
+                            const isSelected =
+                              targetLoc === vol.suggested_path ||
+                              (Boolean(vol.mount_path) && targetLoc.startsWith(vol.mount_path));
+                            return (
+                              <button
+                                key={vol.mount_path}
+                                type="button"
+                                className={`volume-card ${isSelected ? "selected" : ""}`}
+                                onClick={() => {
+                                  setTargetLoc(vol.suggested_path);
+                                  setVolumeName(vol.name);
+                                }}
+                              >
+                                <div className="volume-card-top">
+                                  <span className="volume-name" title={vol.name}>
+                                    {vol.name}
+                                  </span>
+                                  <span
+                                    className={`pill ${
+                                      vol.already_configured
+                                        ? "ok"
+                                        : vol.writable
+                                        ? "info"
+                                        : "warn"
+                                    }`}
+                                  >
+                                    {vol.already_configured
+                                      ? "已配置"
+                                      : vol.writable
+                                      ? "已挂载"
+                                      : "只读"}
+                                  </span>
+                                </div>
+                                <div className="volume-bar" aria-hidden="true">
+                                  <div
+                                    className="volume-bar-fill"
+                                    style={{ width: `${usedPct}%` }}
+                                  />
+                                </div>
+                                <div className="volume-space">
+                                  剩余 {formatBytes(vol.free_bytes)} / 共 {formatBytes(vol.total_bytes)}
+                                </div>
+                                <div className="volume-path mono" title={vol.suggested_path}>
+                                  {vol.suggested_path}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="volume-empty-hint">
+                          未检测到已挂载的外接磁盘 · 插入 USB / 雷雳移动硬盘后点右上角「重新检测外接盘」，或直接选择下方自定义目录。
+                        </div>
+                      )}
+
+                      <div className="form-row" style={{ marginTop: 12 }}>
+                        <input
+                          className="apple-input grow"
+                          value={targetLoc}
+                          onChange={(e) => {
+                            setTargetLoc(e.target.value);
+                            const matched = storageVolumes.find(
+                              (v) => v.mount_path && e.target.value.startsWith(v.mount_path)
+                            );
+                            setVolumeName(matched?.name ?? "");
+                          }}
+                          placeholder="/Volumes/1TB/HomeRoll-Archive"
+                        />
+                        <button
+                          className="apple-btn secondary"
+                          type="button"
+                          onClick={() => {
+                            void pickNativeFolders(
+                              false,
+                              true,
+                              "选择对齐归档写入的目标文件夹（支持新建文件夹）"
+                            ).then((paths) => {
+                              if (paths[0]) {
+                                setTargetLoc(paths[0]);
+                                const matched = storageVolumes.find(
+                                  (v) => v.mount_path && paths[0].startsWith(v.mount_path)
+                                );
+                                setVolumeName(matched?.name ?? "");
+                              }
+                            });
+                          }}
+                        >
+                          选择自定义目录…
+                        </button>
+                        <button
+                          className="apple-btn primary"
+                          type="button"
+                          onClick={() => void handleSaveArchiveConfig(true)}
+                          disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
+                        >
+                          {savingArchiveConfig ? "保存中..." : "保存为对齐目标"}
+                        </button>
+                      </div>
+
+                      {archiveConfig?.configured && (
+                        <div className="align-status-line">
+                          <span
+                            className={`status-dot ${
+                              archiveConfig.volume_online ? "online" : "offline"
+                            }`}
+                          />
+                          <span className="align-status-text">
+                            当前对齐目标：<code className="mono">{archiveConfig.target_location}</code>
+                            {" · "}
+                            {archiveConfig.volume_online
+                              ? `外接盘在线 · 剩余 ${formatBytes(archiveConfig.free_bytes)}`
+                              : "外接盘未连接，请插入后同步"}
+                            {archiveConfig.last_aligned_at
+                              ? ` · 上次对齐 ${archiveConfig.last_aligned_at.slice(0, 16).replace("T", " ")}`
+                              : ""}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="form-row">
+                      <input
+                        className="apple-input grow"
+                        value={targetLoc}
+                        onChange={(e) => setTargetLoc(e.target.value)}
+                        placeholder={
+                          targetKind === "google-photos"
+                            ? "HomeRoll Family Archive"
+                            : "s3://your-bucket/homeroll-archive"
+                        }
+                      />
+                      <button
+                        className="apple-btn primary"
+                        type="button"
+                        onClick={() => void handleSaveArchiveConfig(true)}
+                        disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
+                      >
+                        {savingArchiveConfig ? "保存中..." : "保存为对齐目标"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 2 · 后台存储策略（截图压缩与连拍筛选） */}
+              <div className="group-section">
+                <div className="group-header">后台存储策略 · 截图压缩与连拍筛选</div>
+                <div className="inset-list">
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">截图归档压缩（后台写入时压缩，不改源文件）</div>
+                      <div className="row-sub">
+                        {archiveConfig && archiveConfig.screenshot_count > 0
+                          ? `当前已识别 ${archiveConfig.screenshot_count} 张截图（共 ${formatBytes(
+                              archiveConfig.screenshot_bytes
+                            )}），开启压缩预计可省 ${formatBytes(
+                              archiveConfig.estimated_screenshot_savings
+                            )}`
+                          : "后台写入对齐磁盘时自动将大体积 PNG 截图转为紧凑 JPG，原始目录保持只读不变。"}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <select
+                        className="apple-input compact-select"
+                        value={screenshotMode}
+                        onChange={(e) =>
+                          setScreenshotMode(e.target.value as "compress" | "original" | "skip")
+                        }
+                      >
+                        <option value="compress">压缩为紧凑 JPG（推荐）</option>
+                        <option value="original">原样归档</option>
+                        <option value="skip">跳过不归档</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {screenshotMode === "compress" && (
+                    <div className="list-row">
+                      <div className="row-main">
+                        <div className="row-title">压缩画质与分辨率上限</div>
+                        <div className="row-sub">
+                          平衡截图文字锐度与外接盘空间占用，仅对归档副本生效。
+                        </div>
+                      </div>
+                      <div className="row-meta">
+                        <select
+                          className="apple-input compact-select"
+                          value={screenshotQuality}
+                          onChange={(e) => setScreenshotQuality(Number(e.target.value))}
+                        >
+                          <option value={70}>70% 极致省空间</option>
+                          <option value={78}>78% 清晰平衡（推荐）</option>
+                          <option value={85}>85% 高画质</option>
+                        </select>
+                        <select
+                          className="apple-input compact-select"
+                          value={screenshotMaxEdge}
+                          onChange={(e) => setScreenshotMaxEdge(Number(e.target.value))}
+                        >
+                          <option value={1920}>1920px（推荐）</option>
+                          <option value={2560}>2560px 2K</option>
+                          <option value={0}>保持原尺寸</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">连拍组图归档策略</div>
+                      <div className="row-sub">
+                        仅归档每组连拍推荐最佳封面（兼容只读苹果相册与本地目录），避免外接盘堆积重复连拍。
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        type="button"
+                        className={`mini-btn ${burstMode === "best_only" ? "active-toggle" : ""}`}
+                        onClick={() =>
+                          setBurstMode((m) => (m === "best_only" ? "all" : "best_only"))
+                        }
+                      >
+                        {burstMode === "best_only" ? "仅归档最佳张（推荐）" : "归档全部连拍"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="plan-strategy-actions">
+                  <span className="muted">源目录始终只读，先预览再执行后台对齐</span>
+                  <div className="header-actions">
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleSaveArchiveConfig(true)}
+                      disabled={savingArchiveConfig || busy || !coreOnline || !targetLoc.trim()}
+                    >
+                      保存存储配置
+                    </button>
                     <button
                       className="apple-btn primary"
+                      type="button"
                       onClick={() => void handlePreviewPlan()}
-                      disabled={busy || !coreOnline}
+                      disabled={busy || !coreOnline || !targetLoc.trim()}
                     >
-                      {busy ? "计算中..." : "预览归档计划"}
+                      {busy ? "计算中..." : "预览对齐计划 (Dry-Run)"}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {plan && (
-                <>
-                  <div className="metrics-strip">
-                    <div className="metric-cell">
-                      <div className="metric-num">{plan.copy_count}</div>
-                      <div className="metric-label">归档主原件 ({formatBytes(plan.total_copy_bytes)})</div>
-                    </div>
-                    <div className="metric-divider" />
-                    <div className="metric-cell">
-                      <div className="metric-num">{plan.skip_count}</div>
-                      <div className="metric-label">自动跳过重复副本</div>
-                    </div>
-                    <div className="metric-divider" />
-                    <div className="metric-cell">
-                      <div className="metric-num">{plan.quarantine_count}</div>
-                      <div className="metric-label">隔离截图/杂图</div>
-                    </div>
-                  </div>
-
-                  <div className="group-section">
-                    <div className="group-header-row">
-                      <span className="group-header">计划明细 · {plan.id}</span>
-                      {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
-                        <button
-                          className="apple-btn success"
-                          onClick={() => void handleApplyPlan()}
-                          disabled={busy || !coreOnline}
-                        >
-                          确认执行幂等归档（不删源文件）
-                        </button>
-                      )}
-                    </div>
-
-                    {applyRes && (
-                      <div className="result-pill">
-                        已安全写入 {applyRes.copied_count} 项、隔离 {applyRes.quarantined_count} 项、幂等跳过{" "}
-                        {applyRes.skipped_existing} 项（共 {formatBytes(applyRes.bytes_written)}）
-                      </div>
-                    )}
-
-                    <div className="inset-list">
-                      {plan.items.slice(0, 60).map((it, i) => (
-                        <div className="list-row" key={`${it.replica_id}-${i}`}>
-                          <div className="row-main">
-                            <div className="row-title mono">{it.target_rel_path || "跳过重复项"}</div>
-                            <div className="row-sub mono">{it.source_uri}</div>
-                          </div>
-                          <div className="row-meta">
-                            <span
-                              className={`pill ${
-                                it.action === "archive_copy"
-                                  ? "ok"
-                                  : it.action === "quarantine_nonphoto"
-                                  ? "warn"
-                                  : "subtle"
-                              }`}
-                            >
-                              {it.action === "archive_copy"
-                                ? "归档主原件"
-                                : it.action === "quarantine_nonphoto"
-                                ? "隔离杂图"
-                                : "跳过重复"}
+              {/* Section 3 · 后台对齐任务进度 & 计划预览明细 */}
+              {runningAlignJobs.length > 0 && (
+                <div className="group-section">
+                  <div className="group-header">后台对齐进度 · 不阻塞界面，可随时停止</div>
+                  {runningAlignJobs.map((job) => {
+                    const total = job.total_items ?? 0;
+                    const done = job.processed_items ?? 0;
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    return (
+                      <div className="align-job-card" key={job.id}>
+                        <div className="align-job-top">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">
+                              后台对齐 · {job.source_name || job.location}
+                            </span>
+                            <span className="pill info">
+                              {total > 0 ? `${pct}%` : "准备中"}
                             </span>
                           </div>
+                          <button
+                            className="mini-btn danger"
+                            type="button"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            停止对齐
+                          </button>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                </>
+                        <div className="align-progress-track">
+                          <div
+                            className={`align-progress-fill ${total === 0 ? "indeterminate" : ""}`}
+                            style={{ width: total > 0 ? `${pct}%` : "38%" }}
+                          />
+                        </div>
+                        <div className="row-sub mono">
+                          已处理 {done} / {total} · 写入原片 {job.copied_count ?? 0} · 压缩截图{" "}
+                          {job.compressed_count ?? 0}
+                          {job.bytes_saved ? `（已省 ${formatBytes(job.bytes_saved)}）` : ""} · 跳过已有{" "}
+                          {job.skipped_existing ?? 0}
+                        </div>
+                        {job.current_file && (
+                          <div className="row-sub mono">当前文件：{job.current_file}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
+
+              {runningAlignJobs.length === 0 && latestFinishedAlignJob && (
+                <div
+                  className={
+                    latestFinishedAlignJob.status === "completed"
+                      ? "result-pill"
+                      : "align-warn-pill"
+                  }
+                >
+                  {latestFinishedAlignJob.status === "completed"
+                    ? `最近后台对齐完成：写入原片 ${latestFinishedAlignJob.copied_count ?? 0} · 压缩截图 ${
+                        latestFinishedAlignJob.compressed_count ?? 0
+                      }${
+                        latestFinishedAlignJob.bytes_saved
+                          ? `（已省 ${formatBytes(latestFinishedAlignJob.bytes_saved)}）`
+                          : ""
+                      } · 跳过已有 ${latestFinishedAlignJob.skipped_existing ?? 0}${
+                        latestFinishedAlignJob.skipped_non_local
+                          ? ` · 只读跳过 ${latestFinishedAlignJob.skipped_non_local}`
+                          : ""
+                      }（共写入 ${formatBytes(latestFinishedAlignJob.bytes_written ?? 0)}）`
+                    : latestFinishedAlignJob.status === "cancelled"
+                    ? `最近后台对齐已停止（已处理 ${latestFinishedAlignJob.processed_items ?? 0} / ${
+                        latestFinishedAlignJob.total_items ?? 0
+                      } 项）`
+                    : `最近后台对齐失败：${latestFinishedAlignJob.error || "请检查外接盘连接状态"}`}
+                </div>
+              )}
+
+              {plan && (() => {
+                const compressCount = plan.compress_count ?? plan.quarantine_count;
+                const skippedTotal = (plan.skip_count ?? 0) + (plan.burst_skipped_count ?? 0);
+                const writeBytes = plan.estimated_write_bytes ?? plan.total_copy_bytes;
+                const hasFreeInfo = targetKind === "local" && effectiveFreeBytes > 0;
+                const enoughSpace = !hasFreeInfo || writeBytes <= effectiveFreeBytes;
+                return (
+                  <>
+                    <div className="metrics-strip four-col">
+                      <div className="metric-cell">
+                        <div className="metric-num">{plan.copy_count}</div>
+                        <div className="metric-label">归档原片</div>
+                      </div>
+                      <div className="metric-divider" />
+                      <div className="metric-cell">
+                        <div className="metric-num">{compressCount}</div>
+                        <div className="metric-label">压缩截图</div>
+                        {(plan.estimated_saved_bytes ?? 0) > 0 && (
+                          <div className="metric-sub ok">
+                            预计省 {formatBytes(plan.estimated_saved_bytes ?? 0)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="metric-divider" />
+                      <div className="metric-cell">
+                        <div className="metric-num">{skippedTotal}</div>
+                        <div className="metric-label">跳过重复/连拍</div>
+                      </div>
+                      <div className="metric-divider" />
+                      <div className="metric-cell">
+                        <div className="metric-num">{formatBytes(writeBytes)}</div>
+                        <div className="metric-label">预计写入</div>
+                        {hasFreeInfo && (
+                          <div className={`metric-sub ${enoughSpace ? "ok" : "warn"}`}>
+                            {enoughSpace
+                              ? `空间充足（余 ${formatBytes(effectiveFreeBytes)}）`
+                              : `空间不足（余 ${formatBytes(effectiveFreeBytes)}）`}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="group-section">
+                      <div className="group-header-row">
+                        <span className="group-header">计划预览明细 · {plan.id}</span>
+                        {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
+                          <button
+                            className="apple-btn success"
+                            type="button"
+                            onClick={() => void handleStartApplyPlanJob()}
+                            disabled={busy || runningAlignJobs.length > 0 || !coreOnline}
+                          >
+                            {runningAlignJobs.length > 0
+                              ? "后台对齐执行中..."
+                              : "开始后台对齐归档（源目录只读）"}
+                          </button>
+                        )}
+                      </div>
+
+                      {applyRes && (
+                        <div className="result-pill">
+                          已安全写入 {applyRes.copied_count} 项、压缩{" "}
+                          {applyRes.compressed_count ?? applyRes.quarantined_count} 项、幂等跳过{" "}
+                          {applyRes.skipped_existing} 项（共 {formatBytes(applyRes.bytes_written)}）
+                        </div>
+                      )}
+
+                      <div className="inset-list">
+                        {plan.items.slice(0, 60).map((it, i) => {
+                          const badge = planItemActionMeta(it.action);
+                          return (
+                            <div className="list-row" key={`${it.replica_id}-${i}`}>
+                              <div className="row-main">
+                                <div className="row-title mono">
+                                  {it.target_rel_path || it.reason || badge.label}
+                                </div>
+                                <div className="row-sub mono">{it.source_uri}</div>
+                              </div>
+                              <div className="row-meta">
+                                {it.action === "archive_compress" &&
+                                  it.estimated_bytes &&
+                                  it.estimated_bytes < it.size_bytes && (
+                                    <span className="muted mono">
+                                      {formatBytes(it.size_bytes)} → ~{formatBytes(it.estimated_bytes)}
+                                    </span>
+                                  )}
+                                <span className={`pill ${badge.tone}`}>{badge.label}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -3617,6 +4347,14 @@ export function App() {
         const cur = activeBurst.assets[Math.min(activeBurstIndex, activeBurst.assets.length - 1)] ?? activeBurst.assets[0];
         if (!cur) return null;
         const isRecommended = cur.id === activeBurst.cover_asset_id;
+        const localRedundantForCur = activeBurst.assets.filter(
+          (a) =>
+            a.id !== cur.id &&
+            a.canonical_replica_id &&
+            a.canonical_uri &&
+            !a.canonical_uri.includes("://")
+        );
+        const hasLocalTrashable = localRedundantForCur.length > 0;
         return (
           <div className="lightbox-backdrop" onClick={() => setActiveBurstId(null)}>
             <div className="lightbox-card burst-picker-card" onClick={(e) => e.stopPropagation()}>
@@ -3629,6 +4367,9 @@ export function App() {
                   {isRecommended && <span className="pill ok">推荐最佳封面</span>}
                   {activeBurst.span_seconds > 0 && (
                     <span className="muted">跨度 {activeBurst.span_seconds} 秒</span>
+                  )}
+                  {!hasLocalTrashable && (
+                    <span className="pill subtle">系统图库只读：可在「归档同步」自动仅归档最佳张</span>
                   )}
                 </div>
                 <button className="sheet-close" onClick={() => setActiveBurstId(null)}>
@@ -3677,12 +4418,37 @@ export function App() {
                   </div>
                 </div>
                 <div className="row-meta">
-                  <button
-                    className="apple-btn primary"
-                    onClick={() => queueBurstKeepSelectedCleanup(activeBurst, cur)}
-                  >
-                    保留此张，其余 {activeBurst.count - 1} 张移入废纸篓
-                  </button>
+                  {hasLocalTrashable ? (
+                    <>
+                      {!isRecommended && (
+                        <button
+                          className="apple-btn secondary"
+                          type="button"
+                          onClick={() => queueBurstKeepBest(activeBurst)}
+                        >
+                          一键保留推荐最佳
+                        </button>
+                      )}
+                      <button
+                        className="apple-btn primary"
+                        type="button"
+                        onClick={() => queueBurstKeepSelectedCleanup(activeBurst, cur)}
+                      >
+                        保留此张，其余 {localRedundantForCur.length} 张移入废纸篓
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => {
+                        setActiveBurstId(null);
+                        navigateTab("plan", true);
+                      }}
+                    >
+                      前往「归档同步」仅归档最佳张
+                    </button>
+                  )}
                   <button className="apple-btn secondary" onClick={() => setActiveBurstId(null)}>
                     关闭 (Esc)
                   </button>
@@ -3754,6 +4520,11 @@ export function App() {
                 • 每组选中的主原件会先校验存在且完好，<strong>绝不会被触碰</strong>。<br />
                 • 绝不执行永久删除，清理后可随时在页面底部点击「撤销恢复」一键放回原处。
               </div>
+              {pendingCleanup.note && (
+                <div style={{ marginTop: 8, color: "var(--accent)" }}>
+                  • {pendingCleanup.note}
+                </div>
+              )}
             </div>
             <div className="sheet-actions">
               <button
