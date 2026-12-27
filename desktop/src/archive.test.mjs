@@ -53,6 +53,8 @@ assert.match(archiveAutoLabel("changed"), /重新确认/);
 assert.match(archiveAutoLabel("paused"), /重新确认/);
 assert.match(archiveAutoLabel("low_space"), /空间/);
 assert.match(archiveMessage("automatic archive preview expired or settings changed; preview again"), /重新预览/);
+assert.match(archiveMessage("automatic archive failed; retrying"), /部分文件/);
+assert.doesNotMatch(archiveMessage("automatic archive failed; retrying"), /本批/);
 for (const mode of ["both", "s3-oss"]) {
   assert.equal(archiveAutoRequest(emptyPreview, mode, 10_000_000_000), null);
   assert.equal(archiveRequest("preview", mode, emptyKeys), null);

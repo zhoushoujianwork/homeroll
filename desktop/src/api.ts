@@ -236,6 +236,7 @@ export interface ArchiveAuto {
   state: "off" | "waiting" | "checking" | "running" | "idle" | "offline" | "low_space" | "retry" | "changed" | "paused";
   reserve_bytes: number;
   pending: number;
+  max_concurrency?: number;
   next_check_at?: string;
   last_error?: string;
   job_id?: string;
