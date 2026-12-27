@@ -1,6 +1,7 @@
 //! Native bootstrap only. The core owns model discovery, installation and inference.
+use crate::background_process::BackgroundProcess;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
@@ -16,7 +17,7 @@ pub(crate) struct Runtime {
 }
 
 static BOOTSTRAP: Mutex<()> = Mutex::new(());
-static OWNED_SERVER: Mutex<Option<Child>> = Mutex::new(None);
+static OWNED_SERVER: Mutex<Option<BackgroundProcess>> = Mutex::new(None);
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -107,10 +108,8 @@ fn start_server(cli: &Path) -> Result<(), String> {
     let mut server = OWNED_SERVER
         .lock()
         .map_err(|_| "无法读取 Ollama 进程状态")?;
-    if let Some(child) = server.as_mut() {
-        if child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            return Ok(());
-        }
+    if server.as_ref().is_some_and(BackgroundProcess::is_running) {
+        return Ok(());
     }
     // An independently launched instance belongs to the user.
     if std::net::TcpStream::connect_timeout(
@@ -124,32 +123,17 @@ fn start_server(cli: &Path) -> Result<(), String> {
     let mut command = Command::new(cli);
     #[cfg(target_os = "macos")]
     macos::use_system_proxy(&mut command);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
+    command
+        .arg("serve")
+        .env("OLLAMA_HOST", "127.0.0.1:11434")
+        .env("OLLAMA_NO_CLOUD", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     *server = Some(
-        command
-            .arg("serve")
-            .env("OLLAMA_HOST", "127.0.0.1:11434")
-            .env("OLLAMA_NO_CLOUD", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("启动 Ollama 失败：{e}"))?,
+        BackgroundProcess::spawn(&mut command).map_err(|e| format!("启动 Ollama 失败：{e}"))?,
     );
     Ok(())
-}
-
-pub(crate) fn stop_owned_server() {
-    if let Ok(mut guard) = OWNED_SERVER.lock() {
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
 }
 
 #[cfg(test)]
