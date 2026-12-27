@@ -244,3 +244,106 @@ func TestPhotoGroupsAndSearch(t *testing.T) {
 		t.Fatal("invalid dimension accepted")
 	}
 }
+
+func TestPhotoGroupsCoverSelectionEdgeCases(t *testing.T) {
+	db := testPhotoDB(t, ":memory:")
+	dir := t.TempDir()
+	src := photoSource(t, db, domain.SourceLocal, dir)
+
+	// Seed one asset to read default family_id / owner_member_id, then delete it so all test rows have deterministic IDs and insertion order.
+	seedID := putPhoto(t, db, IngestItem{
+		SourceID: src, URI: filepath.Join(dir, "seed.jpg"), SHA256: "seed",
+		MediaType: domain.MediaPhoto, DateSource: domain.DateSourceUnknown,
+	})
+	var familyID, memberID string
+	if err := db.sql.QueryRow(`SELECT family_id, owner_member_id FROM assets WHERE id = ?`, seedID).Scan(&familyID, &memberID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sql.Exec(`DELETE FROM replicas WHERE asset_id = ?; DELETE FROM assets WHERE id = ?`, seedID, seedID); err != nil {
+		t.Fatal(err)
+	}
+
+	insertRow := func(assetID string, captureTime any, createdAt, place string, width, height int) {
+		t.Helper()
+		repID := "rep_" + assetID
+		meta := `{"place":"` + place + `"}`
+		_, err := db.sql.Exec(`
+			INSERT INTO assets(
+				id, family_id, owner_member_id, media_type, capture_time,
+				date_source, date_reliable, pair_group, pair_role, category,
+				canonical_replica_id, primary_sha256, created_at, photo_metadata
+			) VALUES(?, ?, ?, 'photo', ?, 'exif', 1, '', '', 'unclassified', ?, ?, ?, ?)
+		`, assetID, familyID, memberID, captureTime, repID, "sha_"+assetID, createdAt, meta)
+		if err != nil {
+			t.Fatalf("insert asset %s: %v", assetID, err)
+		}
+		_, err = db.sql.Exec(`
+			INSERT INTO replicas(
+				id, asset_id, source_id, uri, original_name, size_bytes,
+				sha256, perceptual_hash, width, height, quality_score, status, discovered_at, metadata_indexed
+			) VALUES(?, ?, ?, ?, ?, 100, ?, '', ?, ?, 100, 'active', ?, 1)
+		`, repID, assetID, src, filepath.Join(dir, assetID+".jpg"), assetID+".jpg", "sha_"+assetID, width, height, createdAt)
+		if err != nil {
+			t.Fatalf("insert replica %s: %v", assetID, err)
+		}
+	}
+
+	// 1. Tied capture_time: insert lexicographically largest ID first so scan order != winner.
+	insertRow("ast_tied_z", "2024-06-15T08:00:00Z", "2025-01-01T00:00:00Z", "tied", 800, 600)
+	insertRow("ast_tied_m", "2024-06-15T08:00:00Z", "2025-01-02T00:00:00Z", "tied", 800, 600)
+	insertRow("ast_tied_a", "2024-06-15T08:00:00Z", "2025-01-03T00:00:00Z", "tied", 800, 600)
+
+	// 2. Prefix capture_time: shorter prefix with larger ID must lose to longer timestamp with smaller ID.
+	insertRow("ast_pfx_z", "2023-05-01", "2025-01-01T00:00:00Z", "prefix", 600, 800)
+	insertRow("ast_pfx_a", "2023-05-01T10:00:00Z", "2025-01-01T00:00:00Z", "prefix", 600, 800)
+
+	// 3. NULL vs empty capture_time + tied created_at: NULL falls back to created_at and beats '' (which stays '').
+	insertRow("ast_null_z", nil, "2025-02-01T00:00:00Z", "null_vs_empty", 500, 500)
+	insertRow("ast_null_a", nil, "2025-02-01T00:00:00Z", "null_vs_empty", 500, 500)
+	insertRow("ast_null_old", nil, "2025-01-01T00:00:00Z", "null_vs_empty", 500, 500)
+	insertRow("ast_empty_late_created", "", "2026-12-31T00:00:00Z", "null_vs_empty", 500, 500)
+
+	// 4. Empty-only capture_time bucket: ties on '' break by id DESC.
+	insertRow("ast_empty_z", "", "2025-01-01T00:00:00Z", "empty_only", 0, 0)
+	insertRow("ast_empty_a", "", "2026-01-01T00:00:00Z", "empty_only", 0, 0)
+
+	wantPlaceCover := map[string]string{
+		"tied":          "ast_tied_z",
+		"prefix":        "ast_pfx_a",
+		"null_vs_empty": "ast_null_z",
+		"empty_only":    "ast_empty_z",
+	}
+
+	for _, dim := range []string{"place", "year", "orientation"} {
+		groups, err := db.PhotoGroups(AssetQuery{}, dim)
+		if err != nil {
+			t.Fatalf("PhotoGroups(%s): %v", dim, err)
+		}
+		for _, g := range groups {
+			assets, err := db.SearchAssets(AssetQuery{Facets: map[string]string{dim: g.Key}})
+			if err != nil {
+				t.Fatalf("SearchAssets(%s=%s): %v", dim, g.Key, err)
+			}
+			if len(assets) != g.Count {
+				t.Fatalf("%s=%s count mismatch: group=%d search=%d", dim, g.Key, g.Count, len(assets))
+			}
+			if assets[0].ID != g.CoverID {
+				t.Fatalf("%s=%s cover mismatch: group=%s search=%s", dim, g.Key, g.CoverID, assets[0].ID)
+			}
+			if dim == "place" {
+				if want := wantPlaceCover[g.Key]; g.CoverID != want {
+					t.Fatalf("place=%s cover=%s, want %s", g.Key, g.CoverID, want)
+				}
+			}
+		}
+	}
+
+	// Verify replica-dependent filters (orientation facet + query text) still work when grouping by non-replica dimension.
+	filtered, err := db.PhotoGroups(AssetQuery{
+		Query:  "ast_tied",
+		Facets: map[string]string{"orientation": "landscape"},
+	}, "year")
+	if err != nil || len(filtered) != 1 || filtered[0].Key != "2024" || filtered[0].Count != 3 || filtered[0].CoverID != "ast_tied_z" {
+		t.Fatalf("filtered PhotoGroups mismatch: %+v %v", filtered, err)
+	}
+}

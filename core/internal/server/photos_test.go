@@ -134,3 +134,89 @@ done:
 		}
 	}
 }
+
+func TestPhotoGroupsCountsOnly(t *testing.T) {
+	dir := t.TempDir()
+	db, err := ledger.Open(filepath.Join(dir, "local.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := server.New(db, hruntime.NewHub()).Handler()
+
+	localSrc, err := db.UpsertSource("Local", domain.SourceLocal, dir, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appleSrc, err := db.UpsertSource("Apple Photos", domain.SourceApplePhotos, "apple-photos://library", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Local photo pending local metadata (2024).
+	_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID: localSrc.ID, URI: filepath.Join(dir, "pending.jpg"), OriginalName: "pending.jpg",
+		SHA256: "local-pending", SizeBytes: 100, MediaType: domain.MediaPhoto, Width: 800, Height: 600,
+		CaptureTime: time.Date(2024, 5, 1, 10, 0, 0, 0, time.UTC), DateSource: domain.DateSourceEXIF, DateReliable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2. Local screenshot already metadata-indexed (2025).
+	_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID: localSrc.ID, URI: filepath.Join(dir, "shot.png"), OriginalName: "shot.png",
+		SHA256: "local-indexed", SizeBytes: 50, MediaType: domain.MediaPhoto, Width: 400, Height: 800,
+		Category: domain.CategoryScreenshot, CaptureTime: time.Date(2025, 1, 2, 12, 0, 0, 0, time.UTC),
+		DateSource: domain.DateSourceEXIF, DateReliable: true, Metadata: &domain.PhotoMetadata{Place: "上海"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3. Apple Photos asset pending Apple metadata (2025).
+	_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID: appleSrc.ID, URI: "apple-photos://asset-1", OriginalName: "IMG_0001.HEIC",
+		SHA256: "apple-pending", SizeBytes: 200, MediaType: domain.MediaPhoto, Width: 1200, Height: 900,
+		CaptureTime: time.Date(2025, 2, 3, 12, 0, 0, 0, time.UTC), DateSource: domain.DateSourcePhotoKit, DateReliable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type groupsResp struct {
+		Dimension    string              `json:"dimension"`
+		Groups       []ledger.PhotoGroup `json:"groups"`
+		Pending      int                 `json:"pending"`
+		ApplePending int                 `json:"apple_pending"`
+		Total        int                 `json:"total"`
+	}
+	fetch := func(path string) (groupsResp, string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", path, w.Code, w.Body.String())
+		}
+		var out groupsResp
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		return out, w.Body.String()
+	}
+
+	got, raw := fetch("/api/assets/groups?dimension=year&counts_only=1")
+	if got.Dimension != "year" || got.Groups == nil || len(got.Groups) != 0 || got.Total != 3 || got.Pending != 1 || got.ApplePending != 1 {
+		t.Fatalf("counts_only=1 unexpected response: %+v (raw=%s)", got, raw)
+	}
+	if !strings.Contains(raw, `"groups":[]`) {
+		t.Fatalf("expected non-null empty groups array in JSON: %s", raw)
+	}
+
+	// Verify counts_only=true and filter parity with full PhotoGroups.
+	filteredFast, _ := fetch("/api/assets/groups?dimension=year&counts_only=true&exclude_clutter=1&year=2025")
+	filteredFull, _ := fetch("/api/assets/groups?dimension=year&exclude_clutter=1&year=2025")
+	if len(filteredFast.Groups) != 0 || filteredFast.Total != 1 || filteredFast.Total != filteredFull.Total ||
+		filteredFast.Pending != filteredFull.Pending || filteredFast.ApplePending != filteredFull.ApplePending {
+		t.Fatalf("filtered counts_only mismatch: fast=%+v full=%+v", filteredFast, filteredFull)
+	}
+}
