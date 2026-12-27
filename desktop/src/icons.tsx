@@ -83,3 +83,13 @@ export function IconShield() {
     </svg>
   );
 }
+
+export function IconStack() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 2.2h6" />
+      <path d="M3.5 4.5h9" />
+      <rect x="2" y="6.8" width="12" height="7.2" rx="1.6" />
+    </svg>
+  );
+}

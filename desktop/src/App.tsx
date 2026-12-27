@@ -24,6 +24,7 @@ import {
   IconRefresh,
   IconSettings,
   IconShield,
+  IconStack,
   IconSync,
   IconUsers,
 } from "./icons";
@@ -1066,12 +1067,21 @@ export function App() {
             let reqId = "";
             try {
               const ev = JSON.parse((e as MessageEvent).data) as {
-                payload?: { request_id?: string; tab?: Tab; width?: number; height?: number };
+                payload?: {
+                  request_id?: string;
+                  tab?: Tab | "timeline_bursts";
+                  filter?: "all" | "family" | "clutter" | "bursts";
+                  width?: number;
+                  height?: number;
+                };
               };
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
-              if (
+              if (nextTab === "timeline_bursts") {
+                navigateTab("timeline", true);
+                setTimelineFilter("bursts");
+              } else if (
                 nextTab === "overview" ||
                 nextTab === "timeline" ||
                 nextTab === "dedupe" ||
@@ -1080,6 +1090,9 @@ export function App() {
                 nextTab === "settings"
               ) {
                 navigateTab(nextTab, true);
+                if (nextTab === "timeline") {
+                  setTimelineFilter(ev.payload?.filter ?? "all");
+                }
               }
               if (isTauriRuntime() && ev.payload?.width && ev.payload?.height) {
                 await invoke("resize_window", {
@@ -2050,42 +2063,56 @@ export function App() {
                 >
                   {displayTimelineEntries.map(({ asset: a, burst }) => {
                     const isClutter = a.category === "screenshot" || a.category === "non_photo";
+                    const frameEl = (
+                      <div
+                        className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
+                        onClick={() => {
+                          if (burst) {
+                            openBurstPicker(burst);
+                          } else {
+                            setLightboxAssetId(a.id);
+                          }
+                        }}
+                      >
+                        <MediaThumb
+                          replicaId={a.canonical_replica_id}
+                          name={a.original_name}
+                          uri={a.canonical_uri}
+                          mediaType={a.media_type}
+                          appleAuthorized={isAppleAuthorized}
+                        />
+                        {burst ? (
+                          <span className="burst-pill">
+                            <IconStack />
+                            <span>连拍 · {burst.count}</span>
+                          </span>
+                        ) : (
+                          <button
+                            className="tile-action"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleCategory(a);
+                            }}
+                          >
+                            {isClutter ? "移回家庭" : "标为杂图"}
+                          </button>
+                        )}
+                        <span className="tile-date">
+                          {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
+                        </span>
+                      </div>
+                    );
                     return (
                       <div className="photo-tile" key={burst ? burst.stack_id : a.id}>
-                        <div
-                          className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
-                          onClick={() => {
-                            if (burst) {
-                              openBurstPicker(burst);
-                            } else {
-                              setLightboxAssetId(a.id);
-                            }
-                          }}
-                        >
-                          <MediaThumb
-                            replicaId={a.canonical_replica_id}
-                            name={a.original_name}
-                            uri={a.canonical_uri}
-                            mediaType={a.media_type}
-                            appleAuthorized={isAppleAuthorized}
-                          />
-                          {burst ? (
-                            <span className="burst-pill">连拍 · {burst.count} 张</span>
-                          ) : (
-                            <button
-                              className="tile-action"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleToggleCategory(a);
-                              }}
-                            >
-                              {isClutter ? "移回家庭" : "标为杂图"}
-                            </button>
-                          )}
-                          <span className="tile-date">
-                            {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
-                          </span>
-                        </div>
+                        {burst ? (
+                          <div className="burst-stack-shell">
+                            <div className="stack-card-back stack-back-2" aria-hidden="true" />
+                            <div className="stack-card-back stack-back-1" aria-hidden="true" />
+                            {frameEl}
+                          </div>
+                        ) : (
+                          <div className="single-frame-shell">{frameEl}</div>
+                        )}
                         <div className="tile-caption">
                           <span className="tile-name">
                             {burst ? `${burst.reason} · ${a.original_name || ""}` : a.original_name || a.primary_sha256.slice(0, 10)}

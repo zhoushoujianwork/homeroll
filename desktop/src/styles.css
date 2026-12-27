@@ -1431,27 +1431,112 @@ body,
   flex-wrap: wrap;
 }
 
+.single-frame-shell {
+  padding-top: 12px;
+}
+
+.burst-stack-shell {
+  position: relative;
+  padding-top: 12px;
+}
+
+.stack-card-back {
+  position: absolute;
+  border-radius: 10px;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+
+.stack-back-2 {
+  top: 0;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  background: rgba(142, 142, 147, 0.22);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  transform: rotate(2deg);
+  z-index: 0;
+}
+
+.stack-back-1 {
+  top: 5px;
+  left: 7px;
+  right: 7px;
+  bottom: 6px;
+  background: var(--surface);
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.10);
+  transform: rotate(-1.4deg);
+  z-index: 1;
+}
+
 .photo-frame.burst-stacked {
-  box-shadow:
-    0 -3px 0 -1px var(--surface),
-    0 -4px 0 0 var(--sep-strong),
-    0 -7px 0 -3px var(--surface),
-    0 -8px 0 -2px var(--sep-strong);
-  margin-top: 6px;
+  position: relative;
+  z-index: 2;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+
+.burst-stack-shell:hover .stack-back-1 {
+  transform: translateY(-2px) rotate(-2.5deg);
+}
+
+.burst-stack-shell:hover .stack-back-2 {
+  transform: translateY(-4px) rotate(3.2deg);
+}
+
+.burst-stack-shell:hover .photo-frame.burst-stacked {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.20);
+}
+
+@media (prefers-color-scheme: dark) {
+  .stack-back-2 {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+
+  .stack-back-1 {
+    background: #38383a;
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.36);
+  }
+
+  .photo-frame.burst-stacked {
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  }
+
+  .burst-stack-shell:hover .photo-frame.burst-stacked {
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.56);
+  }
 }
 
 .burst-pill {
   position: absolute;
   top: 7px;
   left: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10.5px;
   font-weight: 600;
+  line-height: 1;
   color: #fff;
-  background: rgba(0, 0, 0, 0.58);
+  background: rgba(18, 22, 32, 0.72);
+  border: 0.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26), inset 0 0.5px 0 rgba(120, 188, 255, 0.34);
   backdrop-filter: blur(10px);
-  padding: 2px 8px;
+  -webkit-backdrop-filter: blur(10px);
+  padding: 3px 8px;
   border-radius: 999px;
   letter-spacing: 0.01em;
+}
+
+.burst-pill svg {
+  flex-shrink: 0;
+  color: #93c5fd;
 }
 
 .burst-picker-card {
