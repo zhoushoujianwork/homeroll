@@ -745,9 +745,9 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 	}
 	switch strings.ToLower(strings.TrimSpace(q.Get("filter"))) {
 	case "favorite":
-		opts.Tag = "favorite"
+		opts.Tag = mobileFavoriteTag
 	case "discard":
-		opts.Tag = "discard"
+		opts.Tag = mobileDiscardTag
 	}
 
 	total, err := s.db.CountAssets(opts)
@@ -802,8 +802,8 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 			CameraModel:  cam,
 			PlaceName:    place,
 			Tags:         a.Tags,
-			Favorite:     favMeta || hasTag(a.Tags, "favorite"),
-			Discarded:    hasTag(a.Tags, "discard"),
+			Favorite:     favMeta || isFavoriteTagged(a.Tags),
+			Discarded:    isDiscardedTagged(a.Tags) || a.Category == domain.CategoryNonPhoto,
 			ThumbURL:     "/api/v1/mobile/thumb/" + escapedID,
 			FileURL:      "/api/v1/mobile/photo/" + escapedID,
 			VideoURL:     videoURL,
@@ -904,8 +904,8 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 				SizeBytes:       m.Replica.SizeBytes,
 				SourceName:      sourceNames[m.AssetID],
 				Tags:            tags,
-				Favorite:        hasTag(tags, "favorite"),
-				Discarded:       hasTag(tags, "discard"),
+				Favorite:        isFavoriteTagged(tags),
+				Discarded:       isDiscardedTagged(tags),
 				HammingDistance: &dist,
 				Relation:        m.Relation,
 				ThumbURL:        "/api/v1/mobile/thumb/" + escapedID,
@@ -931,6 +931,19 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const (
+	mobileFavoriteTag = "收藏"
+	mobileDiscardTag  = "待清理"
+)
+
+func isFavoriteTagged(tags []string) bool {
+	return hasTag(tags, mobileFavoriteTag) || hasTag(tags, "favorite")
+}
+
+func isDiscardedTagged(tags []string) bool {
+	return hasTag(tags, mobileDiscardTag) || hasTag(tags, "discard")
+}
+
 func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request) {
 	dev, ok := s.authenticateMobileRequest(r)
 	if !ok {
@@ -953,18 +966,22 @@ func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request)
 	}
 
 	var addTags, removeTags []string
+	var nextCategory domain.AssetCategory
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	switch action {
 	case "favorite":
-		addTags = []string{"favorite"}
-		removeTags = []string{"discard"}
+		addTags = []string{mobileFavoriteTag}
+		removeTags = []string{mobileDiscardTag, "discard", "favorite"}
+		nextCategory = domain.CategoryFamily
 	case "unfavorite":
-		removeTags = []string{"favorite"}
+		removeTags = []string{mobileFavoriteTag, "favorite"}
 	case "discard":
-		addTags = []string{"discard"}
-		removeTags = []string{"favorite"}
+		addTags = []string{mobileDiscardTag}
+		removeTags = []string{mobileFavoriteTag, "favorite", "discard"}
+		nextCategory = domain.CategoryNonPhoto
 	case "restore":
-		removeTags = []string{"discard"}
+		removeTags = []string{mobileDiscardTag, "discard"}
+		nextCategory = domain.CategoryFamily
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be favorite, unfavorite, discard, or restore"})
 		return
@@ -980,16 +997,33 @@ func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if nextCategory != "" {
+		if err := s.db.SetAssetCategory(assetID, nextCategory); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("asset_categorized", "mobile", map[string]any{
+			"asset_id": assetID,
+			"category": string(nextCategory),
+		})
+	}
+
+	s.hub.RecordLedgerMutation("asset_tagged", "mobile", map[string]any{
+		"asset_id": assetID,
+		"tags":     tags,
+	})
 	s.hub.RecordLedgerMutation("mobile_photo_triaged", "mobile", map[string]any{
 		"device_id":   dev.ID,
 		"device_name": dev.Name,
 		"asset_id":    assetID,
 		"action":      action,
+		"category":    string(nextCategory),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"asset_id":  assetID,
-		"favorite":  hasTag(tags, "favorite"),
-		"discarded": hasTag(tags, "discard"),
+		"favorite":  isFavoriteTagged(tags),
+		"discarded": isDiscardedTagged(tags),
+		"category":  string(nextCategory),
 		"tags":      tags,
 	})
 }

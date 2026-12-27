@@ -426,7 +426,7 @@ const DEFAULT_TILE_SIZE = 160;
 const MIN_TILE_SIZE = 104;
 const MAX_TILE_SIZE = 280;
 
-const PRESET_QUICK_TAGS = ["证件", "票据账单", "重要原片", "家人", "旅行"];
+const PRESET_QUICK_TAGS = ["收藏", "证件", "票据账单", "重要原片", "家人", "旅行"];
 const PRIORITY_CARD_TAGS = new Set(PRESET_QUICK_TAGS);
 
 function isClutterCategory(category?: string): boolean {
@@ -2878,6 +2878,8 @@ export function App() {
           "plan_applied",
           "asset_categorized",
           "asset_tagged",
+          "mobile_photo_triaged",
+          "mobile_ingested",
           "tags_indexed",
           "member_added",
           "snapshot_merged",
@@ -3840,6 +3842,13 @@ export function App() {
     }
     try {
       await api.setCategory({ asset_id: asset.id, category: next });
+      if (next === "family" && (asset.tags ?? []).some((t) => t === "待清理" || t === "discard")) {
+        await api.setAssetTags({
+          asset_id: asset.id,
+          remove: ["待清理", "discard"],
+          source: "user",
+        });
+      }
       showToast(
         next === "family"
           ? tr("已移回「全部」照片")
@@ -3849,6 +3858,47 @@ export function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
       await refreshAll();
+    }
+  }
+
+  async function handlePreviewDiscardedCleanup() {
+    setBusy(true);
+    try {
+      const res = await api.previewCleanup({ scope: "discarded" });
+      const items: CleanupActionItem[] = [];
+      for (const g of res.groups ?? []) {
+        for (const cand of g.redundant ?? []) {
+          if (cand.action === "move_to_trash") {
+            items.push({
+              cluster_kind: "discarded",
+              cluster_id: g.cluster_id,
+              replica_id: cand.replica_id,
+              reason: cand.reason || "手机/桌面标记「待清理」",
+            });
+          }
+        }
+      }
+      if (items.length === 0 || res.trashable_count === 0) {
+        showToast(
+          res.skipped_remote_count > 0
+            ? tr("已标记待清理的 {0} 项位于只读系统相册/云端，已自动排除出归档且不修改原图库", res.skipped_remote_count)
+            : tr("当前暂无可移入废纸篓的本地「待清理」文件")
+        );
+        return;
+      }
+      setPendingCleanup({
+        title: tr("将 {0} 份「待清理」本地照片移入废纸篓", items.length),
+        items,
+        totalBytes: res.reclaimable_bytes,
+        note:
+          res.skipped_remote_count > 0
+            ? tr("另有 {0} 份位于只读苹果相册/云端已安全跳过；移入废纸篓的文件随时可在「去重与清理」一键恢复。", res.skipped_remote_count)
+            : tr("文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。"),
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -5351,6 +5401,30 @@ export function App() {
                         </div>
                       </div>
                     )}
+
+                    {timelineFilter === "clutter" && (() => {
+                      const discardedCount = filteredAssets.filter((a) =>
+                        (a.tags ?? []).some((t) => t === "待清理" || t === "discard")
+                      ).length;
+                      if (discardedCount === 0) return null;
+                      return (
+                        <div className="burst-action-bar">
+                          <span className="burst-action-summary">
+                            {tr("已标记 {0} 项「待清理」（手机/桌面同步，已排除出常规归档）", discardedCount)}
+                          </span>
+                          <div className="header-actions">
+                            <button
+                              className="apple-btn primary compact-btn"
+                              type="button"
+                              onClick={() => void handlePreviewDiscardedCleanup()}
+                              disabled={busy || !coreOnline || runningCleanupJobs.length > 0}
+                            >
+                              {tr("预览移入废纸篓")}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {searchQuery.trim() && timelineFilter !== "bursts" && (
                       <div className="search-result-bar">
@@ -7832,6 +7906,22 @@ export function App() {
                       {tr("系统播放器")}
                     </button>
                   )}
+                  <button
+                    className="apple-btn secondary"
+                    type="button"
+                    disabled={tagSaving}
+                    onClick={() => {
+                      const isFav = currentTags.some((t) => t === "收藏" || t === "favorite");
+                      void handleUpdateAssetTags(
+                        lightboxAsset,
+                        isFav
+                          ? { remove: ["收藏", "favorite"] }
+                          : { add: ["收藏"], remove: ["待清理", "discard"] }
+                      );
+                    }}
+                  >
+                    {currentTags.some((t) => t === "收藏" || t === "favorite") ? tr("已收藏") : tr("收藏")}
+                  </button>
                   <button
                     className="apple-btn secondary"
                     type="button"

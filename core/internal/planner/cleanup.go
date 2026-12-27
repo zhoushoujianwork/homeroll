@@ -157,7 +157,7 @@ func (dirs cleanupDirs) localArchivePresent(rec domain.ArchivedRecord) bool {
 	return true
 }
 
-// BuildCleanupPlanWithOptions dispatches to either post-alignment cleanup preview or dedupe/burst cleanup preview.
+// BuildCleanupPlanWithOptions dispatches to post-alignment, discarded-tag, or dedupe/burst cleanup preview.
 func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
 	if opts.AssetID != "" && opts.Scope != "exact" {
 		return CleanupPlan{}, fmt.Errorf("asset_id requires scope=exact")
@@ -165,7 +165,106 @@ func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (Cle
 	if opts.Scope == "post_align" {
 		return BuildPostAlignCleanupPlan(db, opts.TargetLocation, opts.KeepOneSource)
 	}
+	if opts.Scope == "discarded" {
+		return BuildDiscardedCleanupPlan(db)
+	}
 	return buildCleanupPlan(context.Background(), db, opts)
+}
+
+// BuildDiscardedCleanupPlan previews recoverable OS Trash moves for local replicas explicitly
+// tagged 「待清理」 (by Mobile or Desktop triage). Read-only Apple Photos / remote replicas and
+// files inside the active local archive target are safely skipped.
+func BuildDiscardedCleanupPlan(db *ledger.DB) (CleanupPlan, error) {
+	plan := CleanupPlan{
+		Scope:  "discarded",
+		Groups: []CleanupGroup{},
+	}
+	assets, err := db.SearchAssets(ledger.AssetQuery{
+		Tag:   "待清理",
+		Limit: 5000,
+	})
+	if err != nil {
+		return plan, err
+	}
+	if len(assets) == 0 {
+		return plan, nil
+	}
+
+	cfg, _ := db.GetArchiveConfig()
+	localArchiveRoot := ""
+	if cfg.Configured && cfg.TargetKind == domain.SourceLocal && isLocalTrashableURI(cfg.TargetLocation) {
+		localArchiveRoot = filepath.Clean(strings.TrimSpace(cfg.TargetLocation))
+	}
+
+	assetIDs := make([]string, 0, len(assets))
+	for _, a := range assets {
+		assetIDs = append(assetIDs, a.ID)
+	}
+	replicasByAsset, _, err := db.ListActiveReplicasForAssets(assetIDs)
+	if err != nil {
+		return plan, err
+	}
+
+	var dirs cleanupDirs
+	for _, a := range assets {
+		reps := replicasByAsset[a.ID]
+		if len(reps) == 0 {
+			continue
+		}
+		var groupReclaim int64
+		var cands []CleanupCandidate
+		for _, r := range reps {
+			cand := CleanupCandidate{
+				ClusterID:    a.ID,
+				ClusterKind:  "discarded",
+				ReplicaID:    r.ID,
+				OriginalName: r.OriginalName,
+				URI:          r.URI,
+				Width:        r.Width,
+				Height:       r.Height,
+				SizeBytes:    r.SizeBytes,
+			}
+			switch {
+			case !isLocalTrashableURI(r.URI):
+				cand.Action = "skip_non_local"
+				cand.Reason = "只读系统相册或云端副本，安全跳过"
+				plan.SkippedRemoteCount++
+			case localArchiveRoot != "" && isPathInsideTarget(r.URI, localArchiveRoot):
+				cand.Action = "skip_unverified"
+				cand.Reason = "归档目标目录内受保护文件，已跳过"
+				plan.SkippedOfflineCount++
+			case dirs.checkPath(r.URI) != nil:
+				cand.Action = "skip_unverified"
+				cand.Reason = "文件所在磁盘未挂载或路径不可访问"
+				plan.SkippedOfflineCount++
+			default:
+				if st, sErr := os.Lstat(r.URI); sErr != nil || !st.Mode().IsRegular() {
+					cand.Action = "skip_unverified"
+					cand.Reason = "本地文件已不存在或非普通文件"
+					plan.SkippedOfflineCount++
+				} else {
+					cand.Action = "move_to_trash"
+					cand.Reason = "手机/桌面标记「待清理」"
+					plan.TrashableCount++
+					plan.ReclaimableBytes += r.SizeBytes
+					groupReclaim += r.SizeBytes
+				}
+			}
+			cands = append(cands, cand)
+		}
+		if len(cands) > 0 {
+			plan.Groups = append(plan.Groups, CleanupGroup{
+				ClusterID:        a.ID,
+				ClusterKind:      "discarded",
+				KeepOriginalName: a.OriginalName,
+				KeepSizeBytes:    a.SizeBytes,
+				ReclaimableBytes: groupReclaim,
+				Redundant:        cands,
+			})
+		}
+	}
+	plan.GroupCount = len(plan.Groups)
+	return plan, nil
 }
 
 // BuildPostAlignCleanupPlan computes a strictly read-only Dry-Run cleanup preview for assets already archived
@@ -772,7 +871,7 @@ func ExecuteTrashCleanupWithProgress(
 		}
 		seen[it.ReplicaID] = true
 
-		if it.KeepReplicaID == "" && it.KeepArchivePath == "" {
+		if it.ClusterKind != "discarded" && it.KeepReplicaID == "" && it.KeepArchivePath == "" {
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("safety check: keep_replica_id or keep_archive_path required for %s", it.ReplicaID))
 			emitProgress(currentFile, false)
