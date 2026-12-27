@@ -1,3 +1,4 @@
+import "./explore.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -9,6 +10,7 @@ import { general } from "./locales/general.ts";
 import { library } from "./locales/library.ts";
 import { preferences } from "./locales/preferences.ts";
 import { controls } from "./locales/controls.ts";
+import { explore } from "./locales/explore.ts";
 
 const defaults = { language: "zh-CN", theme: "system" };
 for (const raw of [null, "null", "{", "[]", '{"theme":"sepia","language":"fr"}']) {
@@ -30,6 +32,7 @@ const events = [];
 const stop = subscribeAppearance(() => events.push(getAppearance()));
 assert(setAppearance({ language: "en" }));
 assert.equal(tr("照片"), "Photos");
+assert.equal(tr("探索"), "Explore");
 assert(setAppearance({ theme: "dark" }));
 assert.deepEqual(parseAppearance(saved.get(appearanceKey)), { theme: "dark", language: "en" });
 assert.equal(saved.size, 1);
@@ -39,7 +42,7 @@ assert.equal(setAppearance(defaults), false);
 assert.equal(tr("照片"), "照片");
 assert.equal(events.length, 2);
 
-const entries = [general, library, preferences, controls].flatMap(Object.entries);
+const entries = [general, library, preferences, controls, explore].flatMap(Object.entries);
 assert.equal(new Set(entries.map(([s]) => s)).size, entries.length, "Duplicate translation");
 for (const [source, english] of entries) {
   const tokens = s => (s.match(/\{\d+\}/g) || []).sort();
@@ -54,7 +57,7 @@ assert.equal(translate("en", "toString"), "toString");
 
 // Verify every literal UI message has a translation and enough values for interpolation.
 const messages = new Map(entries);
-for (const name of ["App.tsx", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts"]) {
+for (const name of ["App.tsx", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "explore.ts"]) {
   const file = ts.createSourceFile(name, readFileSync(new URL(name, import.meta.url), "utf8"), ts.ScriptTarget.Latest);
   function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&

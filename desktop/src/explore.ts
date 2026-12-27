@@ -1,4 +1,5 @@
 import type { Asset } from "./api";
+import { tr } from "./i18n.ts";
 
 export const dimensionNames = {
   year: "年份", month: "月份", day: "日期", place: "地点", camera: "相机",
@@ -57,15 +58,15 @@ const mediaNames: Record<string, string> = {
 };
 
 export function groupLabel(dimension: Dimension, key: string) {
-  if (key === "unknown") return "未知" + dimensionNames[dimension];
-  if (dimension === "year") return key + " 年";
+  if (key === "unknown") return tr("未知{0}", tr(dimensionNames[dimension]));
+  if (dimension === "year") return tr("{0} 年", key);
   if (dimension === "month" || dimension === "day") {
     const [year, month, day] = key.split("-");
-    return year + " 年 " + Number(month) + " 月" + (day ? " " + Number(day) + " 日" : "");
+    return day ? tr("{0} 年 {1} 月 {2} 日", year, Number(month), Number(day)) : tr("{0} 年 {1} 月", year, Number(month));
   }
-  if (dimension === "date_source") return sourceNames[key] ?? key;
-  if (dimension === "media_type") return mediaNames[key] ?? key;
-  if (dimension === "orientation") return orientationNames[key] ?? key;
+  if (dimension === "date_source") return tr(sourceNames[key] ?? key);
+  if (dimension === "media_type") return tr(mediaNames[key] ?? key);
+  if (dimension === "orientation") return tr(orientationNames[key] ?? key);
   return key;
 }
 
@@ -97,18 +98,18 @@ export function exploreParams(view: View, query: string, hideArchived: boolean) 
 // Do not run local_time through JS Date. It represents the original wall
 // clock and can differ by a calendar day from the UTC timestamp.
 export function photoDate(asset: Asset) {
-  return (asset.metadata?.local_time || asset.capture_time)?.slice(0, 10) || "未知日期";
+  return (asset.metadata?.local_time || asset.capture_time)?.slice(0, 10) || tr("未知日期");
 }
 
 export function photoTime(asset: Asset) {
   const m = asset.metadata;
   const stamp = m?.local_time || asset.capture_time;
-  if (!stamp) return "未知时间";
+  if (!stamp) return tr("未知时间");
   const value = stamp.replace("T", " ").slice(0, 19);
   if (asset.date_source === "filename" && value.endsWith(" 00:00:00")) return value.slice(0, 10);
   if (!m?.local_time) return value + (stamp.endsWith("Z") ? " UTC" : "");
   const offset = m.offset ? " UTC" + m.offset : "";
-  const basis = m.time_basis === "place" ? " · 按地点估算时区" : m.time_basis === "system" ? " · 本机时区" : "";
+  const basis = m.time_basis === "place" ? " · " + tr("按地点估算时区") : m.time_basis === "system" ? " · " + tr("本机时区") : "";
   return value + offset + basis;
 }
 
@@ -116,22 +117,22 @@ export function metadataRows(asset: Asset) {
   const m = asset.metadata;
   const rows: [string, string][] = [];
   if (m?.local_time || asset.capture_time) {
-    rows.push(["时间", photoTime(asset) + " · " + groupLabel("date_source", asset.date_source || "unknown")]);
+    rows.push([tr("时间"), photoTime(asset) + " · " + groupLabel("date_source", asset.date_source || "unknown")]);
   }
-  if (m?.place) rows.push(["地点", m.place + " · 附近区域"]);
+  if (m?.place) rows.push([tr("地点"), tr("{0} 附近", m.place)]);
   if (m?.latitude != null && m.longitude != null) {
-    const source = m.location_source ? sourceNames[m.location_source] ?? m.location_source : "";
+    const source = m.location_source ? tr(sourceNames[m.location_source] ?? m.location_source) : "";
     rows.push(["GPS", m.latitude.toFixed(5) + ", " + m.longitude.toFixed(5) +
-      (m.altitude != null ? " · 海拔 " + Math.round(m.altitude) + " m" : "") +
+      (m.altitude != null ? " · " + tr("海拔 {0} m", Math.round(m.altitude)) : "") +
       (source ? " · " + source : "")]);
   }
-  if (m?.camera) rows.push(["相机", m.camera]);
-  if (m?.lens) rows.push(["镜头", m.lens]);
+  if (m?.camera) rows.push([tr("相机"), m.camera]);
+  if (m?.lens) rows.push([tr("镜头"), m.lens]);
   const settings = [
     m?.focal_length && m.focal_length + " mm", m?.aperture && "ƒ/" + m.aperture,
-    m?.exposure && m.exposure.replace(/\s*s?$/, " s"), m?.iso && "ISO " + m.iso,
+    m?.exposure && m.exposure + " s", m?.iso && "ISO " + m.iso,
   ].filter(Boolean);
-  if (settings.length) rows.push(["参数", settings.join(" · ")]);
-  if (m?.favorite) rows.push(["收藏", "已在 Apple 照片中收藏"]);
+  if (settings.length) rows.push([tr("参数"), settings.join(" · ")]);
+  if (m?.favorite) rows.push([tr("收藏"), tr("已在 Apple 照片中收藏")]);
   return rows;
 }

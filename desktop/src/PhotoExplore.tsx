@@ -4,6 +4,7 @@ import {
   dimensionNames, drillInto, exploreParams, groupLabel, metadataRows, photoDate, regroup,
   type Dimension, type GroupResponse, type View,
 } from "./explore";
+import { tr } from "./i18n";
 import "./explore.css";
 
 const dimensions = Object.keys(dimensionNames) as Dimension[];
@@ -36,6 +37,7 @@ export function useExplorer({
   const [jobError, setJobError] = useState("");
   const [starting, setStarting] = useState(false);
   const [more, setMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [visibleGroups, setVisibleGroups] = useState(pageSize);
   const [dataKey, setDataKey] = useState("");
@@ -75,6 +77,7 @@ export function useExplorer({
       scrollTop();
     }
     setMore(false);
+    setRefreshing(true);
     setError("");
     // The core counts the entire filtered library. Refreshes keep all loaded
     // pages, while a filter change starts at offset zero again.
@@ -93,6 +96,8 @@ export function useExplorer({
         setDataKey(key);
       } catch (err) {
         if (!signal.aborted) setError(message(err));
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
       }
     }, changing && search.trim() ? 240 : 0);
     return () => {
@@ -125,7 +130,7 @@ export function useExplorer({
   // One pass per app session, including across tab switches and Strict Mode.
   // Existing Apple sources are refreshed only after the shell confirms access.
   useEffect(() => {
-    if (!active || !online || busy || !ready || !summary) return;
+    if (!active || !online || busy || previewOpen || !ready || !summary) return;
     if (summary.apple_pending > 0 && onApple && !appleAttempted.current) {
       appleAttempted.current = true;
       void onApple();
@@ -133,7 +138,7 @@ export function useExplorer({
     }
     if (running || job?.status === "cancelled") localAttempted.current = true;
     if (summary.pending > 0 && !localAttempted.current) void startLocal();
-  }, [active, online, busy, ready, summary, onApple, running, job?.status]);
+  }, [active, online, busy, previewOpen, ready, summary, onApple, running, job?.status]);
 
   async function loadMore() {
     if (!isAlbum) {
@@ -141,7 +146,7 @@ export function useExplorer({
       return;
     }
     const signal = control.current?.signal;
-    if (!signal || signal.aborted || !ready || more) return;
+    if (!signal || signal.aborted || !ready || more || refreshing) return;
     setMore(true);
     setError("");
     try {
@@ -165,7 +170,7 @@ export function useExplorer({
 
   return {
     view, summary: ready ? summary : null, assets, setAssets, error, jobError, job, starting,
-    online, more, loadMore, visibleGroups, startLocal, retry, reset, visit,
+    online, more, refreshing, loadMore, visibleGroups, startLocal, retry, reset, visit,
     canBack: history.length > 1,
     back() { setHistory(prev => prev.length > 1 ? prev.slice(0, -1) : prev); },
   };
@@ -198,61 +203,61 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
   const completed = job?.processed_items ?? job?.scanned_files ?? 0;
   const total = job?.total_items ?? 0;
   return (
-    <section className="page-stack photo-explore" aria-label="探索照片">
+    <section className="page-stack photo-explore" aria-label={tr("探索照片")}>
       <div className="explore-tools">
-        <div className="segmented explore-modes" role="group" aria-label="选择分组方式">
+        <div className="segmented explore-modes" role="group" aria-label={tr("选择分组方式")}>
           {dimensions.map(d => (
             <button type="button" key={d} className={dimension === d ? "active" : ""}
               aria-pressed={dimension === d} onClick={() => dimension !== d && visit(regroup(facets, d))}>
-              {dimensionNames[d]}
+              {tr(dimensionNames[d])}
             </button>
           ))}
         </div>
         <button type="button" className={album ? "mini-btn active-toggle" : "mini-btn"}
           aria-pressed={album} onClick={() => !album && visit({ dimension: "photos", facets })}>
-          查看照片
+          {tr("查看照片")}
         </button>
       </div>
       {(selected.length > 0 || state.canBack) && (
-        <div className="explore-facets" aria-label="当前筛选">
-          {state.canBack && <button type="button" className="explore-link" onClick={state.back}>‹ 返回</button>}
+        <div className="explore-facets" aria-label={tr("当前筛选")}>
+          {state.canBack && <button type="button" className="explore-link" onClick={state.back}>‹ {tr("返回")}</button>}
           {selected.map(d => {
             const label = groupLabel(d, facets[d]!);
             return (
-              <button type="button" key={d} className="explore-chip" title={"移除" + dimensionNames[d] + " · " + label}
+              <button type="button" key={d} className="explore-chip" title={tr("移除{0} · {1}", tr(dimensionNames[d]), label)}
                 onClick={() => visit({ dimension, facets: regroup(facets, d).facets })}>
                 <span>{label}</span> ×
               </button>
             );
           })}
-          {selected.length > 0 && <button type="button" className="explore-link" onClick={() => state.reset()}>清除筛选</button>}
+          {selected.length > 0 && <button type="button" className="explore-link" onClick={() => state.reset()}>{tr("清除筛选")}</button>}
         </div>
       )}
       <div className="explore-summary">
         <div>
-          <strong>{album ? "照片" : dimensionNames[dimension]}</strong>
-          {summary && <span>{album ? "" : formatCount(groups.length) + " 组 · "}{formatCount(summary.total)} 项</span>}
+          <strong>{album ? tr("照片") : tr(dimensionNames[dimension])}</strong>
+          {summary && <span>{album ? tr("{0} 项", formatCount(summary.total)) : tr("{0} 组 · {1} 项", formatCount(groups.length), formatCount(summary.total))}</span>}
         </div>
         {online && (running || state.starting || pending > 0) && (
           <div className="explore-progress" role="status">
             {running ? (
               <>
-                <span>正在补全拍摄信息 · {formatCount(completed)}{total ? " / " + formatCount(total) : ""}</span>
-                <button type="button" className="explore-link" onClick={() => onCancel(job.id)}>停止</button>
+                <span>{tr("正在补全拍摄信息")} · {formatCount(completed)}{total ? " / " + formatCount(total) : ""}</span>
+                <button type="button" className="explore-link" onClick={() => onCancel(job.id)}>{tr("停止")}</button>
               </>
-            ) : state.starting ? "正在准备补全拍摄信息…" : (
+            ) : state.starting ? tr("正在准备补全拍摄信息…") : (
               <button type="button" className="explore-link" onClick={state.startLocal}>
-                补全拍摄信息（{formatCount(pending)} 项）
+                {tr("补全拍摄信息（{0} 项）", formatCount(pending))}
               </button>
             )}
           </div>
         )}
       </div>
-      {dimension === "place" && <span className="explore-hint">根据 GPS 离线匹配附近城市 · GeoNames</span>}
+      {dimension === "place" && <span className="explore-hint">{tr("根据 GPS 离线匹配附近城市 · GeoNames")}</span>}
       {state.jobError && <div role="alert" className="explore-error">{state.jobError}</div>}
-      {!online ? <div className="explore-empty">等待连接 HomeRoll 核心服务…</div> :
-        !summary && !error ? <div className="explore-empty" role="status">正在整理照片…</div> :
-        summary && summary.total === 0 ? <div className="explore-empty">没有符合条件的照片</div> :
+      {!online ? <div className="explore-empty">{tr("等待连接 HomeRoll 核心服务…")}</div> :
+        !summary && !error ? <div className="explore-empty" role="status">{tr("正在整理照片…")}</div> :
+        summary && summary.total === 0 ? <div className="explore-empty">{tr("没有符合条件的照片")}</div> :
         summary && (album ? (
           <div className="photo-grid explore-photos" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))` }}>
             {assets.map(asset => (
@@ -260,7 +265,7 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
                 onClick={() => onOpen(asset.id)}>
                 {thumb(asset)}
                 <span className="tile-date">{photoDate(asset)}</span>
-                {asset.archived && <span className="tile-archived-badge">已归档</span>}
+                {asset.archived && <span className="tile-archived-badge">{tr("已归档")}</span>}
               </button>
             ))}
           </div>
@@ -269,23 +274,23 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
             {groups.slice(0, state.visibleGroups).map(group => {
               const label = groupLabel(dimension, group.key);
               return (
-                <button type="button" key={group.key} className="explore-group" title={label}
+                <button type="button" key={group.key} className="explore-group" title={label} aria-label={label + " · " + tr("{0} 项", formatCount(group.count))}
                   onClick={() => visit(drillInto(view, group.key))}>
                   {thumb({ id: group.cover_id, canonical_replica_id: group.cover_replica_id,
                     canonical_uri: group.cover_uri, original_name: group.cover_name, media_type: group.cover_media_type })}
                   <span className="explore-caption">
                     <strong>{label}</strong>
-                    <span>{formatCount(group.count)} 项</span>
+                    <span>{tr("{0} 项", formatCount(group.count))}</span>
                   </span>
                 </button>
               );
             })}
           </div>
         ))}
-      {online && error && <div className="explore-error" role="alert">{error} <button type="button" className="explore-link" onClick={state.retry}>重试</button></div>}
+      {online && error && <div className="explore-error" role="alert">{error} <button type="button" className="explore-link" onClick={state.retry}>{tr("重试")}</button></div>}
       {online && remaining > 0 && (
-        <button className="apple-btn secondary explore-more" disabled={more} type="button" onClick={state.loadMore}>
-          {more ? "正在载入…" : "载入更多 · 还有 " + formatCount(remaining) + (album ? " 项" : " 组")}
+        <button className="apple-btn secondary explore-more" disabled={more || (album && state.refreshing)} type="button" onClick={state.loadMore}>
+          {more ? tr("正在载入…") : album ? tr("载入更多 · 还有 {0} 项", formatCount(remaining)) : tr("载入更多 · 还有 {0} 组", formatCount(remaining))}
         </button>
       )}
     </section>
@@ -296,11 +301,11 @@ export function CaptureInfo({ asset }: { asset: Asset }) {
   const rows = metadataRows(asset);
   if (!rows.length) return null;
   const highlights = [
-    photoDate(asset), asset.metadata?.place && asset.metadata.place + " 附近", asset.metadata?.camera,
+    photoDate(asset), asset.metadata?.place && tr("{0} 附近", asset.metadata.place), asset.metadata?.camera,
   ].filter(Boolean);
   return (
     <details className="capture-info">
-      <summary><b>拍摄信息</b><span>{highlights.join(" · ")}</span></summary>
+      <summary><b>{tr("拍摄信息")}</b><span>{highlights.join(" · ")}</span></summary>
       <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     </details>
   );
