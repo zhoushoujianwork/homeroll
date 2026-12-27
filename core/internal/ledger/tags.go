@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -19,6 +20,9 @@ type AssetQuery struct {
 	ExcludeArchived bool
 	OnlyArchived    bool
 	Limit           int
+	Offset          int
+	Facets          map[string]string
+	IncludeMetadata bool
 }
 
 type VisionInputItem struct {
@@ -307,14 +311,8 @@ func (db *DB) ListTagSummaries(excludeClutter bool) (tags []domain.TagSummary, t
 	return tags, totalTagged, untaggedLocal, nil
 }
 
-// SearchAssets filters active assets by media_type, category, clutter, exact tag, and full-text substring query
-// across filename, path, capture_time, OCR snippet, and tags, attaching Tags and OCRSnippet in a single batch.
-func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 200
-	}
-
+// Both the group overview and the asset pages must see exactly the same set of photos.
+func assetFilter(opts AssetQuery) (string, []any, error) {
 	var conds []string
 	var args []any
 
@@ -348,24 +346,50 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 			OR LOWER(COALESCE(r.uri, '')) LIKE ?
 			OR LOWER(COALESCE(a.capture_time, '')) LIKE ?
 			OR LOWER(COALESCE(a.ocr_text, '')) LIKE ?
+			OR LOWER(json_extract(a.photo_metadata, '$.local_time')) LIKE ?
+			OR LOWER(json_extract(a.photo_metadata, '$.place')) LIKE ?
+			OR LOWER(json_extract(a.photo_metadata, '$.camera')) LIKE ?
+			OR LOWER(json_extract(a.photo_metadata, '$.lens')) LIKE ?
 			OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND LOWER(t.tag) LIKE ?)
 		)`)
-		args = append(args, pat, pat, pat, pat, pat)
+		args = append(args, pat, pat, pat, pat, pat, pat, pat, pat, pat)
 	}
 
-	args = append(args, limit)
+	for name, value := range opts.Facets {
+		expr, err := photoFacet(name)
+		if err != nil {
+			return "", nil, err
+		}
+		conds = append(conds, expr+" = ?")
+		args = append(args, value)
+	}
+	return strings.Join(conds, " AND "), args, nil
+}
 
+const assetFrom = ` FROM assets a LEFT JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id=a.id AND r.status='active' WHERE `
+const assetOrder = `COALESCE(a.capture_time, a.created_at) DESC, a.id DESC`
+
+// SearchAssets filters active assets before pagination and fetches tags and archive status in batches.
+func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
+	where, args, err := assetFilter(opts)
+	if err != nil {
+		return nil, err
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	args = append(args, limit, max(0, opts.Offset))
+	metadata := "NULL"
+	if opts.IncludeMetadata {
+		metadata = "a.photo_metadata"
+	}
 	sqlQuery := `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
 		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
 		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
-		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(a.ocr_text, ''), a.created_at
-		FROM assets a
-		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
-		LIMIT ?
-	`
+		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(a.ocr_text, ''), a.created_at, ` + metadata +
+		assetFrom + where + ` ORDER BY ` + assetOrder + ` LIMIT ? OFFSET ?`
 
 	rows, err := db.sql.Query(sqlQuery, args...)
 	if err != nil {
@@ -377,15 +401,20 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 	assetIDs := []string{}
 	for rows.Next() {
 		var a domain.Asset
-		var capStr sql.NullString
+		var capStr, rawMetadata sql.NullString
 		var relInt int
 		var createdStr string
 		if err := rows.Scan(
 			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
 			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
-			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.OCRSnippet, &createdStr,
+			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.OCRSnippet, &createdStr, &rawMetadata,
 		); err != nil {
 			return nil, err
+		}
+		if rawMetadata.Valid && rawMetadata.String != "{}" {
+			if err := json.Unmarshal([]byte(rawMetadata.String), &a.Metadata); err != nil {
+				return nil, fmt.Errorf("decode photo metadata: %w", err)
+			}
 		}
 		a.DateReliable = relInt == 1
 		if capStr.Valid && capStr.String != "" {

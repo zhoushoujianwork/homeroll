@@ -93,6 +93,9 @@ type Asset struct {
 	ArchivedAt         *time.Time    `json:"archived_at,omitempty"`
 	ArchivedPath       string        `json:"archived_path,omitempty"`
 	CreatedAt          time.Time     `json:"created_at"`
+
+	// Only requested by the local photo browser, never included in ledger exports.
+	Metadata *PhotoMetadata `json:"metadata,omitempty"`
 }
 
 type TagSummary struct {

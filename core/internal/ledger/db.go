@@ -19,8 +19,9 @@ import (
 )
 
 type DB struct {
-	sql *sql.DB
-	mu  sync.Mutex
+	sql     *sql.DB
+	mu      sync.Mutex
+	photoMu sync.Mutex // serializes metadata merges during concurrent scans and backfill
 }
 
 // WithBatchTx runs fn inside a single SQLite IMMEDIATE transaction (safe because MaxOpenConns=1),
@@ -249,7 +250,7 @@ CREATE INDEX IF NOT EXISTS idx_archived_records_sha ON archived_records(primary_
 	if err := db.ensureColumn("assets", "ocr_text", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	return nil
+	return db.migratePhotoMetadata()
 }
 
 func (db *DB) ensureColumn(table, column, definition string) error {
@@ -450,6 +451,7 @@ func (db *DB) DeleteSource(sourceID string) (removedReplicas int, removedOrphanA
 }
 
 type IngestItem struct {
+	Metadata       *domain.PhotoMetadata
 	SourceID       string
 	URI            string
 	OriginalName   string
@@ -482,6 +484,14 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		captureStr = sql.NullString{String: item.CaptureTime.UTC().Format(time.RFC3339), Valid: true}
 	}
 
+	metadata := "{}"
+	if item.Metadata != nil {
+		raw, err := json.Marshal(item.Metadata)
+		if err != nil {
+			return "", "", false, err
+		}
+		metadata = string(raw)
+	}
 	err = db.sql.QueryRow(`SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?`, familyID, item.SHA256).Scan(&assetID)
 	if err == sql.ErrNoRows {
 		assetID = newID("ast")
@@ -493,11 +503,11 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 			INSERT INTO assets(
 				id, family_id, owner_member_id, media_type, capture_time,
 				date_source, date_reliable, pair_group, pair_role, burst_id, category,
-				canonical_replica_id, primary_sha256, created_at
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+				canonical_replica_id, primary_sha256, created_at, photo_metadata
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
 		`, assetID, familyID, memberID, string(item.MediaType), captureStr,
 			string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
-			item.SHA256, now)
+			item.SHA256, now, metadata)
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert asset: %w", err)
 		}
@@ -505,6 +515,11 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		return "", "", false, err
 	} else {
 		isDuplicate = true
+		if item.Metadata != nil || captureStr.Valid {
+			if err := db.mergePhotoMetadata(assetID, item.Metadata, item.CaptureTime, item.DateSource, item.DateReliable, nil); err != nil {
+				return "", "", false, err
+			}
+		}
 	}
 
 	// Upsert replica for (source_id, uri)
@@ -514,18 +529,20 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		_, err = db.sql.Exec(`
 			INSERT INTO replicas(
 				id, asset_id, source_id, uri, original_name, size_bytes,
-				sha256, perceptual_hash, width, height, quality_score, status, discovered_at
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+				sha256, perceptual_hash, width, height, quality_score, status, discovered_at, metadata_indexed
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
 		`, replicaID, assetID, item.SourceID, item.URI, item.OriginalName, item.SizeBytes,
-			item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now)
+			item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
 		}
 	} else if err == nil {
 		_, err = db.sql.Exec(`
-			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?
+			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?,
+				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END
 			WHERE id = ?
-		`, assetID, item.SizeBytes, item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, replicaID)
+		`, assetID, item.SizeBytes, item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now,
+			item.Metadata != nil, assetID, item.SizeBytes, item.SHA256, replicaID)
 		if err != nil {
 			return "", "", false, fmt.Errorf("update replica: %w", err)
 		}
@@ -547,13 +564,6 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
 	}
 
-	// Upgrade capture time if newly ingested replica has a reliable capture date while existing asset did not.
-	if item.DateReliable && captureStr.Valid {
-		_, _ = db.sql.Exec(`
-			UPDATE assets SET capture_time = ?, date_source = ?, date_reliable = 1
-			WHERE id = ? AND date_reliable = 0
-		`, captureStr, string(item.DateSource), assetID)
-	}
 	if item.BurstID != "" {
 		_, _ = db.sql.Exec(`UPDATE assets SET burst_id = ? WHERE id = ? AND burst_id = ''`, item.BurstID, assetID)
 	}
