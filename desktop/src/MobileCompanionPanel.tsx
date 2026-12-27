@@ -297,8 +297,7 @@ export function MobileCompanionPanel({
     : "—";
 
   const pairingExpired = !!pairing && remainingSec <= 0;
-  const canGenerateQr =
-    online && !busy && !pairingLoading && (status === null || status.running);
+  const canGenerateQr = online && !busy && !pairingLoading;
 
   return (
     <>
@@ -311,7 +310,7 @@ export function MobileCompanionPanel({
             ) : status?.running ? (
               <span className="pill ok">{tr("局域网监听中")}</span>
             ) : status ? (
-              <span className="pill subtle">{tr("未启动")}</span>
+              <span className="pill subtle">{tr("待配对")}</span>
             ) : null}
           </div>
           <div className="header-actions">
@@ -342,7 +341,7 @@ export function MobileCompanionPanel({
                       ? tr("读取中…")
                       : status?.running
                         ? tr("局域网接收服务已就绪")
-                        : tr("局域网接收服务未启动")}
+                        : tr("局域网接收待命（生成二维码时自动开启）")}
                 </span>
                 {status?.protocol_version ? (
                   <span className="pill subtle mono">
