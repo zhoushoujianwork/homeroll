@@ -82,6 +82,153 @@
   user-select: text;
 }
 
+/* Live LAN Auto-Discovery Approval Banner */
+.mobile-discovery-banner {
+  padding: 14px 16px;
+  border-top: 0.5px solid var(--sep);
+  background: linear-gradient(
+    180deg,
+    var(--accent-soft) 0%,
+    rgba(0, 122, 255, 0.04) 100%
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+:root[data-theme="dark"] .mobile-discovery-banner {
+  background: linear-gradient(
+    180deg,
+    rgba(10, 132, 255, 0.16) 0%,
+    rgba(10, 132, 255, 0.05) 100%
+  );
+}
+
+.mobile-discovery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-discovery-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mobile-discovery-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.mobile-discovery-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.mobile-discovery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mobile-discovery-card {
+  background: var(--surface);
+  border: 1px solid rgba(0, 122, 255, 0.24);
+  border-radius: 11px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+:root[data-theme="dark"] .mobile-discovery-card {
+  border-color: rgba(10, 132, 255, 0.34);
+}
+
+.mobile-discovery-card.expired {
+  opacity: 0.72;
+}
+
+.mobile-discovery-device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mobile-discovery-avatar {
+  background: var(--accent-soft);
+  border-color: rgba(0, 122, 255, 0.22);
+  color: var(--accent);
+}
+
+.mobile-discovery-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sep);
+}
+
+.mobile-sas-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mobile-sas-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.mobile-sas-code {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep-strong);
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.mobile-discovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mobile-discovery-actions button,
+.mobile-device-row .mini-btn {
+  white-space: nowrap;
+}
+
 /* Live QR Pairing Stage */
 .mobile-qr-stage {
   display: grid;
@@ -251,7 +398,18 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px 6px;
+}
+
+.mobile-model-pill {
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mobile-discovery-card .mobile-model-pill {
+  background: var(--bg-subtle);
 }
 
 /* Open-Core Official Companion Showcase Card */
@@ -395,6 +553,21 @@
 
 /* Narrow Window Guardrails (880x620) */
 @media (max-width: 940px) {
+  .mobile-discovery-banner {
+    padding: 12px 14px;
+  }
+
+  .mobile-discovery-card {
+    padding: 11px 12px;
+    gap: 10px;
+  }
+
+  .mobile-sas-code {
+    font-size: 18px;
+    padding: 4px 10px;
+    letter-spacing: 0.12em;
+  }
+
   .mobile-qr-stage {
     grid-template-columns: 148px minmax(0, 1fr);
     gap: 14px;

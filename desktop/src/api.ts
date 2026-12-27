@@ -631,12 +631,28 @@ export interface UIState {
 export interface MobileDeviceInfo {
   id: string;
   name: string;
+  device_model?: string;
+  device_model_id?: string;
+  os_version?: string;
   platform: string;
   app_version: string;
   created_at: string;
   last_seen_at: string;
   uploaded_count: number;
   revoked: boolean;
+}
+
+export interface PendingMobileRequest {
+  request_id: string;
+  device_name: string;
+  device_model?: string;
+  device_model_id?: string;
+  os_version?: string;
+  platform: string;
+  app_version?: string;
+  sas_code: string;
+  created_at: string;
+  expires_at: number;
 }
 
 export interface MobileStatus {
@@ -648,6 +664,7 @@ export interface MobileStatus {
   protocol_version: number;
   total_ingested: number;
   devices: MobileDeviceInfo[];
+  pending_requests?: PendingMobileRequest[];
 }
 
 export interface MobilePairingSession {
@@ -1135,6 +1152,19 @@ export const api = {
     request<{ ok: boolean; device_id?: string }>("/api/mobile/devices/revoke", {
       method: "POST",
       body: JSON.stringify({ device_id: deviceId }),
+    }),
+  approveMobileDiscovery: (requestId: string) =>
+    request<{ ok: boolean; request_id?: string; device_id?: string }>(
+      "/api/mobile/discovery/approve",
+      {
+        method: "POST",
+        body: JSON.stringify({ request_id: requestId }),
+      }
+    ),
+  rejectMobileDiscovery: (requestId: string) =>
+    request<{ ok: boolean; request_id?: string }>("/api/mobile/discovery/reject", {
+      method: "POST",
+      body: JSON.stringify({ request_id: requestId }),
     }),
   eventsURL: () => `${runtimeCoreBase}/api/events`,
 };
