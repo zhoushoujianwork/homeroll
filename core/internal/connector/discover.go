@@ -86,6 +86,24 @@ var skipVolumeNames = map[string]bool{
 	"timemachine":         true,
 }
 
+func readDirBounded(dir string, timeout time.Duration) ([]os.DirEntry, error) {
+	type res struct {
+		entries []os.DirEntry
+		err     error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		entries, err := os.ReadDir(dir)
+		ch <- res{entries: entries, err: err}
+	}()
+	select {
+	case r := <-ch:
+		return r.entries, r.err
+	case <-time.After(timeout):
+		return nil, fmt.Errorf("readDir timeout: %s", dir)
+	}
+}
+
 func isBundleDir(name string) bool {
 	lower := strings.ToLower(name)
 	for _, suf := range []string{".photoslibrary", ".photoboothlibrary", ".app", ".framework", ".bundle", ".xcodeproj", ".xcworkspace", ".sparsebundle", ".dmg"} {
@@ -254,7 +272,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 
 			// 2. ~/Pictures subfolders & direct files
 			picturesDir := filepath.Join(home, "Pictures")
-			if entries, err := os.ReadDir(picturesDir); err == nil {
+			if entries, err := readDirBounded(picturesDir, 300*time.Millisecond); err == nil {
 				for _, e := range entries {
 					if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 						continue
@@ -273,7 +291,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 				{"Downloads", "下载 (Downloads)"},
 			} {
 				p := filepath.Join(home, sub.rel)
-				if entries, err := os.ReadDir(p); err == nil {
+				if entries, err := readDirBounded(p, 300*time.Millisecond); err == nil {
 					for _, e := range entries {
 						if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 							continue
@@ -290,14 +308,14 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 							enqueueDir(filepath.Join(p, e.Name()), sub.rel+" / "+e.Name(), false, 3)
 						}
 					}
+					enqueueDir(p, sub.label, false, 1)
 				}
-				enqueueDir(p, sub.label, false, 1)
 			}
 		}
 
 		// 4. Mounted external volumes on macOS (/Volumes/*)
 		if runtime.GOOS == "darwin" {
-			if vols, err := os.ReadDir("/Volumes"); err == nil {
+			if vols, err := readDirBounded("/Volumes", 300*time.Millisecond); err == nil {
 				for _, v := range vols {
 					vName := v.Name()
 					if strings.HasPrefix(vName, ".") || skipVolumeNames[strings.ToLower(vName)] {
@@ -307,15 +325,15 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 					if target, linkErr := os.Readlink(volPath); linkErr == nil && target == "/" {
 						continue
 					}
-					if entries, err := os.ReadDir(volPath); err == nil {
+					if entries, err := readDirBounded(volPath, 300*time.Millisecond); err == nil {
 						for _, e := range entries {
 							if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 								continue
 							}
 							enqueueDir(filepath.Join(volPath, e.Name()), vName+" / "+e.Name(), true, 3)
 						}
+						enqueueDir(volPath, "外接盘 "+vName, true, 1)
 					}
-					enqueueDir(volPath, "外接盘 "+vName, true, 1)
 				}
 			}
 		}
@@ -367,7 +385,19 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 			mu.Unlock()
 		}(task)
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	mu.Lock()
+	result := append([]LocalCandidate(nil), out...)
+	mu.Unlock()
+	out = result
 
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].AlreadyConnected != out[j].AlreadyConnected {

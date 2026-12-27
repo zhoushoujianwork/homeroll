@@ -359,7 +359,7 @@ def main() -> int:
                 "jsonrpc": "2.0",
                 "id": 15,
                 "method": "tools/call",
-                "params": {"name": "homeroll_discover_local", "arguments": {}},
+                "params": {"name": "homeroll_discover_local", "arguments": {"roots": [str(mac_dir)]}},
             })
             assert "error" not in r_disc, r_disc
 
