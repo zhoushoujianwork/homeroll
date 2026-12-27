@@ -121,17 +121,31 @@ export interface ApplyResult {
   skipped_existing: number;
   skipped_duplicates: number;
   bytes_written: number;
+  compressed_count?: number;
+  bytes_saved?: number;
+  skipped_burst?: number;
+  skipped_non_local?: number;
   errors?: string[];
 }
 
 export interface SyncPlanItem {
   asset_id: string;
   replica_id: string;
-  action: "archive_copy" | "skip_duplicate" | "quarantine_nonphoto";
+  action:
+    | "archive_copy"
+    | "archive_compress"
+    | "skip_duplicate"
+    | "skip_burst"
+    | "skip_screenshot"
+    | "quarantine_nonphoto";
   source_uri: string;
   target_rel_path: string;
   size_bytes: number;
   reason: string;
+  compress?: boolean;
+  quality?: number;
+  max_edge?: number;
+  estimated_bytes?: number;
 }
 
 export interface SyncPlan {
@@ -146,6 +160,82 @@ export interface SyncPlan {
   total_copy_bytes: number;
   created_at: string;
   items: SyncPlanItem[];
+  compress_count?: number;
+  burst_skipped_count?: number;
+  estimated_saved_bytes?: number;
+  estimated_write_bytes?: number;
+  screenshot_mode?: string;
+  burst_mode?: string;
+}
+
+export interface StorageVolume {
+  name: string;
+  mount_path: string;
+  suggested_path: string;
+  total_bytes: number;
+  free_bytes: number;
+  used_bytes: number;
+  writable: boolean;
+  is_external: boolean;
+  already_configured: boolean;
+}
+
+export interface ArchiveConfig {
+  configured: boolean;
+  target_kind: string;
+  target_location: string;
+  volume_name: string;
+  screenshot_mode: "compress" | "original" | "skip";
+  screenshot_quality: number;
+  screenshot_max_edge: number;
+  burst_mode: "best_only" | "all";
+  last_aligned_at?: string;
+  last_plan_id?: string;
+  updated_at?: string;
+  volume_online: boolean;
+  free_bytes: number;
+  total_bytes: number;
+  screenshot_count: number;
+  screenshot_bytes: number;
+  estimated_screenshot_savings: number;
+}
+
+export interface CleanupCandidate {
+  cluster_id: string;
+  cluster_kind: string; // "exact" | "similar" | "burst"
+  replica_id: string;
+  keep_replica_id: string;
+  original_name: string;
+  uri: string;
+  width?: number;
+  height?: number;
+  size_bytes: number;
+  hamming_distance?: number;
+  action: "move_to_trash" | "skip_non_local";
+  reason: string;
+}
+
+export interface CleanupGroup {
+  cluster_id: string;
+  cluster_kind: string;
+  keep_replica_id: string;
+  keep_original_name: string;
+  keep_uri: string;
+  keep_width?: number;
+  keep_height?: number;
+  keep_size_bytes: number;
+  reclaimable_bytes: number;
+  redundant: CleanupCandidate[];
+}
+
+export interface CleanupPlan {
+  scope: string;
+  max_distance: number;
+  group_count: number;
+  trashable_count: number;
+  skipped_remote_count: number;
+  reclaimable_bytes: number;
+  groups: CleanupGroup[];
 }
 
 export interface LocalCandidate {
@@ -188,6 +278,15 @@ export interface ScanJob {
   started_at: string;
   updated_at: string;
   finished_at?: string;
+  plan_id?: string;
+  total_items?: number;
+  processed_items?: number;
+  copied_count?: number;
+  compressed_count?: number;
+  skipped_existing?: number;
+  skipped_non_local?: number;
+  bytes_written?: number;
+  bytes_saved?: number;
 }
 
 export interface CleanupLog {
@@ -379,8 +478,35 @@ export const api = {
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
-  previewPlan: (payload: { target_kind: string; target_location: string; persist: boolean }) =>
+  storageVolumes: () => request<{ count: number; volumes: StorageVolume[] }>("/api/storage/volumes"),
+  getArchiveConfig: () => request<ArchiveConfig>("/api/archive/config"),
+  saveArchiveConfig: (payload: Partial<ArchiveConfig>) =>
+    request<ArchiveConfig>("/api/archive/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  previewCleanup: (payload: {
+    scope: string;
+    window?: number;
+    max_distance?: number;
+    keep_overrides?: Record<string, string>;
+  }) =>
+    request<CleanupPlan>("/api/cleanup/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  previewPlan: (payload: {
+    target_kind: string;
+    target_location: string;
+    persist: boolean;
+    screenshot_mode?: string;
+    screenshot_quality?: number;
+    screenshot_max_edge?: number;
+    burst_mode?: string;
+  }) =>
     request<SyncPlan>("/api/plans/preview", { method: "POST", body: JSON.stringify(payload) }),
+  startApplyPlanJob: (payload: { plan_id: string; confirm: boolean }) =>
+    request<ScanJob>("/api/jobs/apply-plan", { method: "POST", body: JSON.stringify(payload) }),
   applyPlan: (payload: { plan_id: string; confirm: boolean }) =>
     request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
   syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
