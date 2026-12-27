@@ -673,9 +673,24 @@ func (r *Router) registerBuiltins() {
 	r.register(Tool{
 		Name:        "homeroll_discover_local",
 		Description: "Safely probe common local photo directories (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) read-only to discover candidate sources.",
-		ReadOnly:    true,
-		Handler: func(_ map[string]any) (any, error) {
-			candidates, err := connector.DiscoverLocalCandidates(r.db, nil)
+		Properties: map[string]any{
+			"roots": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": "Optional explicit root directories to probe instead of default system folders.",
+			},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			var roots []string
+			if raw, ok := args["roots"].([]any); ok {
+				for _, item := range raw {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						roots = append(roots, s)
+					}
+				}
+			}
+			candidates, err := connector.DiscoverLocalCandidates(r.db, roots)
 			if err != nil {
 				return nil, err
 			}
