@@ -65,6 +65,7 @@ func (s *Server) SetMobileInboxDir(dir string) {
 
 // Close cleanly shuts down background listeners (including the isolated LAN mobile listener).
 func (s *Server) Close() error {
+	s.autoArchive.close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return s.StopMobileListener(ctx)
