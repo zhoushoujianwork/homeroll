@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  AIProviderPreset,
   api,
   ApplyResult,
   ArchiveConfig,
@@ -15,6 +16,7 @@ import {
   HarnessStatus,
   LedgerSummary,
   LocalCandidate,
+  SavedAIConfig,
   ScanJob,
   SimilarCluster,
   StorageVolume,
@@ -28,6 +30,7 @@ import {
   IconArchiveCheck,
   IconCopy,
   IconDrive,
+  IconExternalLink,
   IconPhotos,
   IconPlus,
   IconRefresh,
@@ -127,6 +130,191 @@ function photosStatusMeta(status: string): { label: string; tone: "ok" | "warn" 
     default:
       return { label: status || "未知状态", tone: "subtle" };
   }
+}
+
+const FALLBACK_AI_PROVIDERS: AIProviderPreset[] = [
+  {
+    id: "qwen",
+    name: "通义千问",
+    badge: "国内直连 · 视觉强",
+    region: "cn",
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    default_model: "qwen-vl-max-latest",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "sk-...",
+    console_url: "https://bailian.console.aliyun.com/?apiKey=1",
+    key_hint: "前往阿里云百炼网页登录并创建 API Key，回到此处粘贴即可使用（HomeRoll 仅在本地保存 Key，绝不经手账号密码）。",
+    models: [
+      { id: "qwen-vl-max-latest", label: "Qwen-VL Max（视觉旗舰）", vision: true },
+      { id: "qwen-vl-plus-latest", label: "Qwen-VL Plus（高性价比）", vision: true },
+      { id: "qwen-plus", label: "Qwen Plus（纯文本）", vision: false },
+    ],
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    badge: "免费视觉",
+    region: "global",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    default_model: "gemini-2.5-flash",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "AIza...",
+    console_url: "https://aistudio.google.com/apikey",
+    key_hint: "前往 Google AI Studio 创建免费 API Key，复制后回到此处一键粘贴测试保存。",
+    models: [
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash（推荐）", vision: true },
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", vision: true },
+    ],
+  },
+  {
+    id: "zhipu",
+    name: "智谱 GLM",
+    badge: "国内直连 · 免费视觉",
+    region: "cn",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    default_model: "glm-4v-flash",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "智谱 API Key",
+    console_url: "https://open.bigmodel.cn/usercenter/apikeys",
+    key_hint: "前往智谱开放平台创建 API Key（GLM-4V-Flash 支持免费视觉看图），回到此处粘贴即可。",
+    models: [
+      { id: "glm-4v-flash", label: "GLM-4V-Flash（免费视觉）", vision: true },
+      { id: "glm-4v-plus", label: "GLM-4V-Plus", vision: true },
+    ],
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    badge: "多模态旗舰",
+    region: "global",
+    base_url: "https://api.openai.com/v1",
+    default_model: "gpt-4.1-mini",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "sk-proj-...",
+    console_url: "https://platform.openai.com/api-keys",
+    key_hint: "前往 OpenAI Platform 创建 API Key，回到此处一键粘贴测试保存。",
+    models: [
+      { id: "gpt-4.1-mini", label: "GPT-4.1 mini（推荐）", vision: true },
+      { id: "gpt-4.1", label: "GPT-4.1", vision: true },
+      { id: "gpt-4o-mini", label: "GPT-4o mini", vision: true },
+    ],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    badge: "国内直连 · 元数据",
+    region: "cn",
+    base_url: "https://api.deepseek.com/v1",
+    default_model: "deepseek-chat",
+    requires_key: true,
+    supports_vision: false,
+    key_placeholder: "sk-...",
+    console_url: "https://platform.deepseek.com/api_keys",
+    key_hint: "前往 DeepSeek 开放平台创建 API Key（按拍摄时间、分辨率与文件体积审图推荐）。",
+    models: [
+      { id: "deepseek-chat", label: "DeepSeek Chat", vision: false },
+      { id: "deepseek-reasoner", label: "DeepSeek Reasoner", vision: false },
+    ],
+  },
+  {
+    id: "siliconflow",
+    name: "硅基流动",
+    badge: "国内聚合 · 多模型",
+    region: "cn",
+    base_url: "https://api.siliconflow.cn/v1",
+    default_model: "Qwen/Qwen2.5-VL-72B-Instruct",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "sk-...",
+    console_url: "https://cloud.siliconflow.cn/account/ak",
+    key_hint: "前往硅基流动控制台创建 API Key，支持一键切换 Qwen2.5-VL 等视觉模型。",
+    models: [
+      { id: "Qwen/Qwen2.5-VL-72B-Instruct", label: "Qwen2.5-VL-72B", vision: true },
+      { id: "Qwen/Qwen2.5-VL-7B-Instruct", label: "Qwen2.5-VL-7B", vision: true },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    badge: "全球聚合路由",
+    region: "global",
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: "google/gemini-2.5-flash",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "sk-or-v1-...",
+    console_url: "https://openrouter.ai/keys",
+    key_hint: "前往 OpenRouter 创建统一 API Key，可路由调用 Gemini、Claude、GPT 等视觉模型。",
+    models: [
+      { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash", vision: true },
+      { id: "openai/gpt-4.1-mini", label: "GPT-4.1 mini", vision: true },
+    ],
+  },
+  {
+    id: "ollama",
+    name: "本地 Ollama",
+    badge: "本地零 Key",
+    region: "local",
+    base_url: "http://127.0.0.1:11434/v1",
+    default_model: "qwen2.5vl:7b",
+    requires_key: false,
+    supports_vision: true,
+    key_placeholder: "本地运行无需 API Key",
+    console_url: "https://ollama.com/download",
+    key_hint: "完全在 Mac 本机离线运行，无需 API Key，照片数据绝不离开本机。",
+    models: [
+      { id: "qwen2.5vl:7b", label: "Qwen2.5-VL 7B（推荐）", vision: true },
+      { id: "llama3.2-vision:11b", label: "Llama 3.2 Vision 11B", vision: true },
+    ],
+  },
+  {
+    id: "custom",
+    name: "自定义",
+    badge: "OpenAI 兼容端点",
+    region: "global",
+    base_url: "",
+    default_model: "",
+    requires_key: true,
+    supports_vision: true,
+    key_placeholder: "输入你的 API Key（如不需要可留空）",
+    key_hint: "支持任意 OpenAI 兼容接口（自建 One API / New API / vLLM / LM Studio / 企业中转）。",
+    models: [],
+  },
+];
+
+function inferAIProviderId(
+  providers: AIProviderPreset[],
+  cfg?: { provider_id?: string; base_url?: string }
+): string {
+  if (cfg?.provider_id && providers.some((p) => p.id === cfg.provider_id)) {
+    return cfg.provider_id;
+  }
+  const normalized = (cfg?.base_url || "").trim().replace(/\/+$/, "").toLowerCase();
+  if (normalized) {
+    for (const p of providers) {
+      if (p.id === "custom" || !p.base_url) continue;
+      const presetUrl = p.base_url.trim().replace(/\/+$/, "").toLowerCase();
+      if (normalized === presetUrl || normalized.startsWith(presetUrl)) {
+        return p.id;
+      }
+    }
+    if (normalized.includes("dashscope.aliyuncs.com")) return "qwen";
+    if (normalized.includes("generativelanguage.googleapis.com")) return "gemini";
+    if (normalized.includes("bigmodel.cn")) return "zhipu";
+    if (normalized.includes("api.openai.com")) return "openai";
+    if (normalized.includes("api.deepseek.com")) return "deepseek";
+    if (normalized.includes("siliconflow")) return "siliconflow";
+    if (normalized.includes("openrouter.ai")) return "openrouter";
+    if (normalized.includes("127.0.0.1:11434") || normalized.includes("localhost:11434")) {
+      return "ollama";
+    }
+    if (providers.some((p) => p.id === "custom")) return "custom";
+  }
+  return providers[0]?.id ?? "qwen";
 }
 
 function harnessHealthMeta(status: string): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
@@ -517,7 +705,22 @@ export function App() {
     note?: string;
   } | null>(null);
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
+  const [aiAdviceScope, setAiAdviceScope] = useState<"all" | "bursts">("all");
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiProviders, setAiProviders] = useState<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>(() =>
+    inferAIProviderId(FALLBACK_AI_PROVIDERS, { base_url: loadGlobalSettings().aiBaseUrl })
+  );
+  const [savedAIConfig, setSavedAIConfig] = useState<SavedAIConfig | null>(null);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [showAdvancedAI, setShowAdvancedAI] = useState(false);
+  const [useCustomModelInput, setUseCustomModelInput] = useState(false);
+  const aiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const aiConfigHydratedRef = useRef(false);
+  const aiProvidersRef = useRef<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
+  aiProvidersRef.current = aiProviders;
   const [harnessReport, setHarnessReport] = useState<HarnessReport | null>(null);
   const [harnessBusyId, setHarnessBusyId] = useState<string | null>(null);
   const [showManualMcpCode, setShowManualMcpCode] = useState(false);
@@ -641,6 +844,42 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  function hydrateAIConfig(
+    cfg: SavedAIConfig | null,
+    providers: AIProviderPreset[],
+    force = false
+  ) {
+    if (cfg) {
+      setSavedAIConfig(cfg);
+    }
+    if (cfg && cfg.configured && (force || !aiConfigHydratedRef.current)) {
+      aiConfigHydratedRef.current = true;
+      const pid = inferAIProviderId(providers, cfg);
+      setSelectedProviderId(pid);
+      if (pid === "custom") {
+        setShowAdvancedAI(true);
+      }
+      const patch: Partial<GlobalSettings> = {
+        aiBaseUrl: cfg.base_url || "",
+        aiModel: cfg.model || "",
+        aiSendThumbnails: Boolean(cfg.send_thumbnails),
+      };
+      if (cfg.api_key) {
+        patch.aiApiKey = cfg.api_key;
+      } else if (!cfg.has_api_key) {
+        patch.aiApiKey = "";
+      }
+      updateGlobalSettings(patch);
+    } else if (!aiConfigHydratedRef.current && providers.length > 0) {
+      aiConfigHydratedRef.current = true;
+      const pid = inferAIProviderId(providers, { base_url: globalSettings.aiBaseUrl });
+      setSelectedProviderId(pid);
+      if (pid === "custom") {
+        setShowAdvancedAI(true);
+      }
+    }
+  }
+
   function hydrateArchiveConfig(cfg: ArchiveConfig, vols: StorageVolume[], force = false) {
     setArchiveConfig(cfg);
     if (force || !archiveConfigHydratedRef.current) {
@@ -713,6 +952,8 @@ export function App() {
         volRes,
         cfgRes,
         harnessRes,
+        aiProvidersRes,
+        aiCfgRes,
       ] = await Promise.all([
         api.summary(),
         api.assets({ limit: 300, exclude_clutter: true, exclude_archived: excludeArchived }),
@@ -731,6 +972,8 @@ export function App() {
         api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
         api.getArchiveConfig().catch(() => null),
         api.harnesses(false).catch(() => null),
+        api.aiProviders().catch(() => null),
+        api.getAIConfig().catch(() => null),
       ]);
       const vols = volRes.volumes ?? [];
       setSummary(sum);
@@ -755,6 +998,16 @@ export function App() {
       }
       if (harnessRes) {
         setHarnessReport(harnessRes);
+      }
+      const nextProviders =
+        aiProvidersRes?.providers && aiProvidersRes.providers.length > 0
+          ? aiProvidersRes.providers
+          : aiProvidersRef.current;
+      if (aiProvidersRes?.providers && aiProvidersRes.providers.length > 0) {
+        setAiProviders(aiProvidersRes.providers);
+      }
+      if (aiCfgRes || aiProvidersRes) {
+        hydrateAIConfig(aiCfgRes, nextProviders, false);
       }
       setQueryRefreshTick((n) => n + 1);
       if (announce) showToast("已刷新照片台账");
@@ -1038,20 +1291,101 @@ export function App() {
     });
   }
 
-  async function handleTestBYOK() {
-    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
-      showToast("请先填写模型 Base URL 和 Model 名称");
+  function handleSelectAIProvider(p: AIProviderPreset) {
+    setSelectedProviderId(p.id);
+    setFetchedModels([]);
+    setUseCustomModelInput(p.id === "custom");
+    setShowAdvancedAI(p.id === "custom");
+    const nextModel =
+      p.default_model ||
+      (p.id === "ollama" && p.local_models && p.local_models.length > 0 ? p.local_models[0] : "");
+    const nextKey =
+      !p.requires_key
+        ? ""
+        : savedAIConfig?.provider_id === p.id && savedAIConfig.api_key
+        ? savedAIConfig.api_key
+        : selectedProviderId === p.id
+        ? globalSettings.aiApiKey
+        : "";
+    updateGlobalSettings({
+      aiBaseUrl: p.base_url,
+      aiModel: nextModel,
+      aiSendThumbnails: p.supports_vision,
+      aiApiKey: nextKey,
+    });
+    showToast(`已一键套用「${p.name}」配置（推荐模型：${nextModel || "自定义"}）`);
+  }
+
+  async function handleOpenAIProviderConsole(p: AIProviderPreset) {
+    if (!p.console_url) return;
+    try {
+      await api.openAIProviderConsole({ provider_id: p.id, url: p.console_url });
+      if (p.id === "ollama") {
+        showToast("已在系统浏览器打开 Ollama 页面");
+      } else {
+        showToast(`已在系统浏览器打开 ${p.name} 控制台，创建 Key 后回到此处粘贴即可`);
+      }
+    } catch (err) {
+      showToast(`无法打开浏览器：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function handleTestBYOK(options?: { apiKeyOverride?: string; saveOnSuccess?: boolean }) {
+    const baseUrl = globalSettings.aiBaseUrl.trim();
+    const model = globalSettings.aiModel.trim();
+    const apiKey =
+      options?.apiKeyOverride !== undefined
+        ? options.apiKeyOverride.trim()
+        : globalSettings.aiApiKey.trim();
+    const activePreset = aiProviders.find((p) => p.id === selectedProviderId);
+    const hasSavedServerKey = Boolean(
+      savedAIConfig?.has_api_key && savedAIConfig.provider_id === selectedProviderId
+    );
+    if (!baseUrl || !model) {
+      showToast("请先选择供应商并确认 Base URL 和模型名称");
       return;
     }
+    if (activePreset?.requires_key && selectedProviderId !== "custom" && !apiKey && !hasSavedServerKey) {
+      aiKeyInputRef.current?.focus();
+      showToast(`请先粘贴或输入「${activePreset.name}」的 API Key`);
+      return;
+    }
+    const saveOnSuccess = options?.saveOnSuccess ?? true;
     setAiBusy(true);
     try {
       const res = await api.testAI({
-        base_url: globalSettings.aiBaseUrl.trim(),
-        api_key: globalSettings.aiApiKey.trim(),
-        model: globalSettings.aiModel.trim(),
+        base_url: baseUrl,
+        api_key: apiKey,
+        model,
         send_thumbnails: globalSettings.aiSendThumbnails,
+        provider_id: selectedProviderId,
+        save_on_success: saveOnSuccess,
       });
-      showToast(`模型连接成功（${res.model}）：${res.reply.slice(0, 48)}`);
+      if (saveOnSuccess) {
+        if (res.config) {
+          setSavedAIConfig(res.config);
+        } else {
+          const refreshed = await api.getAIConfig().catch(() => null);
+          if (refreshed) {
+            setSavedAIConfig(refreshed);
+          } else {
+            setSavedAIConfig({
+              configured: true,
+              provider_id: selectedProviderId,
+              base_url: baseUrl,
+              api_key: apiKey,
+              has_api_key: Boolean(apiKey || hasSavedServerKey),
+              model: res.model || model,
+              send_thumbnails: globalSettings.aiSendThumbnails,
+              verified_at: new Date().toISOString(),
+              last_test_reply: res.reply,
+            });
+          }
+        }
+      }
+      showToast(
+        `${saveOnSuccess ? "已保存并连通" : "模型连接成功"}（${res.model}）：${res.reply.slice(0, 48)}`
+      );
     } catch (err) {
       showToast(`模型连接失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -1059,23 +1393,84 @@ export function App() {
     }
   }
 
-  async function handleRunBYOKAdvisor() {
-    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
-      navigateTab("ai", true);
-      showToast("请先在「AI 助手」配置自带模型（支持本地 Ollama / OpenAI / Gemini / DeepSeek）");
+  async function handlePasteAndTestAI() {
+    if (!navigator.clipboard?.readText) {
+      aiKeyInputRef.current?.focus();
+      showToast("请在输入框中按 ⌘V 粘贴 API Key，然后点击「一键测试并保存」");
       return;
     }
+    try {
+      const raw = await navigator.clipboard.readText();
+      const pasted = raw.trim();
+      if (!pasted) {
+        aiKeyInputRef.current?.focus();
+        showToast("剪贴板为空，请先复制 API Key，或在输入框按 ⌘V 粘贴");
+        return;
+      }
+      updateGlobalSettings({ aiApiKey: pasted });
+      await handleTestBYOK({ apiKeyOverride: pasted, saveOnSuccess: true });
+    } catch {
+      aiKeyInputRef.current?.focus();
+      showToast("无法自动读取剪贴板，请在输入框中按 ⌘V 粘贴 API Key 后测试保存");
+    }
+  }
+
+  async function handleFetchAIModels() {
+    const baseUrl = globalSettings.aiBaseUrl.trim();
+    if (!baseUrl) {
+      showToast("请先选择供应商或填写 Base URL");
+      return;
+    }
+    setFetchingModels(true);
+    try {
+      const res = await api.fetchAIModels({
+        base_url: baseUrl,
+        api_key: globalSettings.aiApiKey.trim(),
+        model: globalSettings.aiModel.trim(),
+        send_thumbnails: globalSettings.aiSendThumbnails,
+      });
+      const list = res.models ?? [];
+      setFetchedModels(list);
+      if (!globalSettings.aiModel.trim() && list.length > 0) {
+        updateGlobalSettings({ aiModel: list[0] });
+        setUseCustomModelInput(false);
+      }
+      showToast(
+        list.length > 0 ? `已拉取 ${res.count || list.length} 个可用模型` : "端点未返回可用模型列表"
+      );
+    } catch (err) {
+      showToast(`拉取模型列表失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setFetchingModels(false);
+    }
+  }
+
+  async function handleRunBYOKAdvisor(
+    scopeOverride?: "all" | "bursts" | "exact" | "similar"
+  ) {
+    if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
+      navigateTab("ai", true);
+      showToast("请先在「AI 助手」一键配置 AI 模型供应商（通义千问 / Gemini / OpenAI / Ollama 等）");
+      return;
+    }
+    const targetScope = scopeOverride ?? dedupeMode;
+    const bannerScope: "all" | "bursts" = targetScope === "bursts" ? "bursts" : "all";
     setAiBusy(true);
-    showToast(`正在调用 ${globalSettings.aiModel} 审阅当前重复与相似照片...`);
+    showToast(
+      targetScope === "bursts"
+        ? `正在调用 ${globalSettings.aiModel} 挑选连拍最佳照片...`
+        : `正在调用 ${globalSettings.aiModel} 审阅当前重复与相似照片...`
+    );
     try {
       const res = await api.adviseCleanup({
         base_url: globalSettings.aiBaseUrl.trim(),
         api_key: globalSettings.aiApiKey.trim(),
         model: globalSettings.aiModel.trim(),
         send_thumbnails: globalSettings.aiSendThumbnails,
-        scope: dedupeMode,
-        max_distance: 8,
+        scope: targetScope,
+        max_distance: targetScope === "bursts" ? 14 : 8,
       });
+      setAiAdviceScope(bannerScope);
       setAiAdvice(res);
       const nextOverrides: Record<string, string> = {};
       for (const adv of res.advices ?? []) {
@@ -1086,7 +1481,11 @@ export function App() {
       if (Object.keys(nextOverrides).length > 0) {
         setKeepOverrides((prev) => ({ ...prev, ...nextOverrides }));
       }
-      showToast(`AI 审图完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组给出保留建议`);
+      showToast(
+        targetScope === "bursts"
+          ? `AI 连拍精选完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组推荐最佳照片`
+          : `AI 审图完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组给出保留建议`
+      );
     } catch (err) {
       showToast(`AI 审图失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -1549,6 +1948,23 @@ export function App() {
             .then((rep) => setHarnessReport(rep))
             .catch(() => {});
         });
+        es.addEventListener("ai_config_updated", () => {
+          void Promise.all([
+            api.aiProviders().catch(() => null),
+            api.getAIConfig().catch(() => null),
+          ]).then(([provRes, cfg]) => {
+            const nextProviders =
+              provRes?.providers && provRes.providers.length > 0
+                ? provRes.providers
+                : aiProvidersRef.current;
+            if (provRes?.providers && provRes.providers.length > 0) {
+              setAiProviders(provRes.providers);
+            }
+            if (cfg) {
+              hydrateAIConfig(cfg, nextProviders, true);
+            }
+          });
+        });
         for (const evName of [
           "scan_completed",
           "source_removed",
@@ -1602,16 +2018,28 @@ export function App() {
     void runDiscoverLocal(true);
   }, [coreOnline, globalSettings.autoDiscoverOnLaunch]);
 
-  // Run a live harness verification pass whenever the user opens the AI Hub tab
+  // Run a live harness verification pass + refresh AI providers & config whenever opening the AI Hub tab
   useEffect(() => {
     if (tab !== "ai" || !coreOnline) return;
     let cancelled = false;
-    void api
-      .harnesses(true)
-      .then((rep) => {
-        if (!cancelled) setHarnessReport(rep);
-      })
-      .catch(() => {});
+    void Promise.all([
+      api.harnesses(true).catch(() => null),
+      api.aiProviders().catch(() => null),
+      api.getAIConfig().catch(() => null),
+    ]).then(([rep, provRes, aiCfg]) => {
+      if (cancelled) return;
+      if (rep) setHarnessReport(rep);
+      const nextProviders =
+        provRes?.providers && provRes.providers.length > 0
+          ? provRes.providers
+          : aiProvidersRef.current;
+      if (provRes?.providers && provRes.providers.length > 0) {
+        setAiProviders(provRes.providers);
+      }
+      if (aiCfg || provRes) {
+        hydrateAIConfig(aiCfg, nextProviders, false);
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -2106,6 +2534,42 @@ export function App() {
       ).length,
     [detectedHarnesses]
   );
+  const activeAIProvider = useMemo<AIProviderPreset>(
+    () =>
+      aiProviders.find((p) => p.id === selectedProviderId) ??
+      aiProviders[0] ??
+      FALLBACK_AI_PROVIDERS[0],
+    [aiProviders, selectedProviderId]
+  );
+  const aiModelOptions = useMemo(() => {
+    const out: Array<{ id: string; label: string; vision?: boolean }> = [];
+    const seen = new Set<string>();
+    for (const m of activeAIProvider.models ?? []) {
+      if (!m.id || seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push({
+        id: m.id,
+        label: m.label || m.id,
+        vision: m.vision,
+      });
+    }
+    for (const id of activeAIProvider.local_models ?? []) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, label: `${id}（本机已下载）` });
+    }
+    for (const id of fetchedModels) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, label: id });
+    }
+    const curr = globalSettings.aiModel.trim();
+    if (curr && !seen.has(curr)) {
+      seen.add(curr);
+      out.push({ id: curr, label: `${curr}（当前）` });
+    }
+    return out;
+  }, [activeAIProvider, fetchedModels, globalSettings.aiModel]);
   const coreBinCmd = harnessReport?.core_binary || "homeroll-core";
   const codexTomlSnippet = `[mcp_servers.homeroll]\ncommand = "${coreBinCmd}"\nargs = ["mcp"]`;
   const claudeJsonSnippet = JSON.stringify(
@@ -4588,13 +5052,26 @@ export function App() {
                     <div className="row-sub">{aiAdvice.summary}</div>
                   </div>
                   <div className="row-meta">
-                    <button
-                      className="mini-btn primary-lite"
-                      type="button"
-                      onClick={() => navigateTab("dedupe", true)}
-                    >
-                      前往重复项目查看与清理
-                    </button>
+                    {aiAdviceScope === "bursts" ? (
+                      <button
+                        className="mini-btn primary-lite"
+                        type="button"
+                        onClick={() => {
+                          setTimelineFilter("bursts");
+                          navigateTab("timeline", true);
+                        }}
+                      >
+                        前往照片连拍查看精选
+                      </button>
+                    ) : (
+                      <button
+                        className="mini-btn primary-lite"
+                        type="button"
+                        onClick={() => navigateTab("dedupe", true)}
+                      >
+                        前往重复项目查看与清理
+                      </button>
+                    )}
                     <button className="mini-btn" type="button" onClick={() => setAiAdvice(null)}>
                       收起
                     </button>
@@ -4858,84 +5335,168 @@ export function App() {
                 )}
               </div>
 
-              {/* 模式 B：App 内置自带模型（BYOK） */}
+              {/* 模式 B：一键配置 AI 模型供应商 (BYOK) */}
               <div className="group-section">
                 <div className="group-header-row">
-                  <span className="group-header">模式 B · App 内置自带模型 (BYOK)</span>
-                  <div className="header-actions">
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "http://127.0.0.1:11434/v1",
-                          aiModel: "qwen2.5vl:7b",
-                          aiApiKey: "",
-                        })
-                      }
-                    >
-                      本地 Ollama
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://api.openai.com/v1",
-                          aiModel: "gpt-4.1-mini",
-                        })
-                      }
-                    >
-                      OpenAI
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-                          aiModel: "gemini-2.5-flash",
-                        })
-                      }
-                    >
-                      Gemini
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://api.deepseek.com/v1",
-                          aiModel: "deepseek-chat",
-                        })
-                      }
-                    >
-                      DeepSeek
-                    </button>
+                  <div className="group-header-left">
+                    <span className="group-header">模式 B · 一键配置 AI 模型供应商 (BYOK)</span>
+                    {savedAIConfig?.verified_at ? (
+                      <span
+                        className="pill ok provider-status-pill"
+                        title={`已验证连通：${savedAIConfig.model}`}
+                      >
+                        已连通 · {savedAIConfig.model}
+                      </span>
+                    ) : savedAIConfig?.configured ? (
+                      <span className="pill info provider-status-pill">已配置</span>
+                    ) : (
+                      <span className="pill subtle provider-status-pill">未配置</span>
+                    )}
                   </div>
                 </div>
-                <div className="inset-panel">
-                  <p className="panel-hint">
-                    兼容 App Store 与本地 Ollama，不依赖外部 CLI；由 HomeRoll 直接调用你自己的模型给出每组保留建议（严格只读参谋，最终清理仍需你点确认）。
-                  </p>
-                  <div className="form-row" style={{ marginBottom: 8 }}>
-                    <input
-                      className="apple-input grow"
-                      value={globalSettings.aiBaseUrl}
-                      onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
-                      placeholder="Base URL（如 http://127.0.0.1:11434/v1）"
-                    />
-                    <input
-                      className="apple-input"
-                      value={globalSettings.aiModel}
-                      onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
-                      placeholder="模型名（如 gpt-4.1-mini）"
-                    />
+
+                {/* Step 1 · 选择模型供应商（一键填入端点与推荐视觉模型） */}
+                <div className="provider-grid" role="radiogroup" aria-label="AI 模型供应商">
+                  {aiProviders.map((p) => {
+                    const isSelected = p.id === activeAIProvider.id;
+                    const isOllamaRunning = p.id === "ollama" && Boolean(p.local_detected);
+                    const badgeText = isOllamaRunning
+                      ? `本机已运行 (${p.local_models?.length ?? 0})`
+                      : p.badge;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        className={`provider-card ${isSelected ? "selected" : ""}`}
+                        onClick={() => handleSelectAIProvider(p)}
+                        title={`${p.name} · ${badgeText}${p.default_model ? ` · 推荐 ${p.default_model}` : ""}`}
+                      >
+                        <div className="provider-card-top">
+                          <span className="provider-card-name">{p.name}</span>
+                          {isSelected && <span className="provider-selected-dot" aria-hidden="true" />}
+                        </div>
+                        <span
+                          className={`provider-card-badge ${isOllamaRunning ? "ok" : ""}`}
+                        >
+                          {badgeText}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Step 2 & Step 3 · 跳转官网获取 Key + 一键粘贴测试保存 + 立即使用 AI 审图 */}
+                <div className="inset-panel provider-config-panel">
+                  <div className="provider-key-guide">
+                    <div className="provider-key-guide-hint">
+                      {activeAIProvider.key_hint ||
+                        "填写 OpenAI 兼容端点与模型名称即可直接审图（严格只读参谋，最终清理仍需你点确认）。"}
+                    </div>
+                    {activeAIProvider.console_url && (
+                      <button
+                        type="button"
+                        className="apple-btn secondary compact-btn provider-console-btn"
+                        onClick={() => void handleOpenAIProviderConsole(activeAIProvider)}
+                        disabled={!coreOnline}
+                        title={activeAIProvider.console_url}
+                      >
+                        <span>
+                          {activeAIProvider.id === "ollama" && !activeAIProvider.local_detected
+                            ? "下载安装 Ollama"
+                            : activeAIProvider.id === "ollama"
+                            ? "Ollama 官网"
+                            : `前往 ${activeAIProvider.name} 获取 Key`}
+                        </span>
+                        <IconExternalLink />
+                      </button>
+                    )}
                   </div>
-                  <div className="form-row" style={{ marginBottom: 10 }}>
-                    <input
-                      className="apple-input grow"
-                      type="password"
-                      value={globalSettings.aiApiKey}
-                      onChange={(e) => updateGlobalSettings({ aiApiKey: e.target.value })}
-                      placeholder="API Key（本地 Ollama 可留空）"
-                    />
+
+                  {(activeAIProvider.requires_key || selectedProviderId === "custom") && (
+                    <div className="provider-key-row">
+                      <input
+                        ref={aiKeyInputRef}
+                        className="apple-input provider-flex-input"
+                        type={showApiKey ? "text" : "password"}
+                        value={globalSettings.aiApiKey}
+                        onChange={(e) => updateGlobalSettings({ aiApiKey: e.target.value })}
+                        placeholder={
+                          savedAIConfig?.has_api_key &&
+                          savedAIConfig.provider_id === selectedProviderId &&
+                          !globalSettings.aiApiKey &&
+                          savedAIConfig.api_key_masked
+                            ? `已保存 ${savedAIConfig.api_key_masked}（留空沿用或粘贴替换）`
+                            : activeAIProvider.key_placeholder || "粘贴 API Key"
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => setShowApiKey((v) => !v)}
+                      >
+                        {showApiKey ? "隐藏" : "显示"}
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn primary-lite"
+                        onClick={() => void handlePasteAndTestAI()}
+                        disabled={aiBusy || !coreOnline}
+                        title="读取剪贴板中的 API Key 并立即测试连接与本地保存"
+                      >
+                        {aiBusy ? "测试中..." : "粘贴并一键测试保存"}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="provider-model-row">
+                    {selectedProviderId !== "custom" && aiModelOptions.length > 0 ? (
+                      <select
+                        className="apple-input compact-select provider-model-select"
+                        aria-label="选择 AI 模型"
+                        value={useCustomModelInput ? "__custom__" : globalSettings.aiModel}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "__custom__") {
+                            setUseCustomModelInput(true);
+                            return;
+                          }
+                          setUseCustomModelInput(false);
+                          const matched = activeAIProvider.models.find((m) => m.id === val);
+                          updateGlobalSettings({
+                            aiModel: val,
+                            ...(matched ? { aiSendThumbnails: matched.vision } : {}),
+                          });
+                        }}
+                      >
+                        {aiModelOptions.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                            {m.vision === true ? " · 视觉" : m.vision === false ? " · 元数据" : ""}
+                          </option>
+                        ))}
+                        <option value="__custom__">手动输入其他模型名…</option>
+                      </select>
+                    ) : (
+                      <input
+                        className="apple-input provider-flex-input"
+                        value={globalSettings.aiModel}
+                        onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
+                        placeholder="模型名（如 qwen-vl-max-latest / gpt-4.1-mini）"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => void handleFetchAIModels()}
+                      disabled={fetchingModels || !coreOnline}
+                      title="实时请求当前端点的 /models 接口拉取可用模型"
+                    >
+                      {fetchingModels ? "拉取中..." : "拉取可用模型"}
+                    </button>
                     <button
                       className={`mini-btn ${globalSettings.aiSendThumbnails ? "active-toggle" : ""}`}
                       type="button"
@@ -4944,27 +5505,99 @@ export function App() {
                       }
                       title="开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张"
                     >
-                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "仅传元数据"}
+                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "视觉看图：关"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`mini-btn ${
+                        showAdvancedAI || selectedProviderId === "custom" ? "active-toggle" : ""
+                      }`}
+                      onClick={() => {
+                        if (selectedProviderId !== "custom") {
+                          setShowAdvancedAI((v) => !v);
+                        }
+                      }}
+                      title="展开或收起 Base URL 高级端点设置（支持自定义代理/中转站）"
+                    >
+                      端点设置
                     </button>
                   </div>
-                  <div className="form-row">
+
+                  {useCustomModelInput && selectedProviderId !== "custom" && (
+                    <div className="provider-endpoint-row">
+                      <span className="provider-endpoint-label">自定义模型</span>
+                      <input
+                        className="apple-input provider-flex-input"
+                        value={globalSettings.aiModel}
+                        onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
+                        placeholder="输入完整模型 ID（例如 qwen2.5-vl-72b-instruct）"
+                      />
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => setUseCustomModelInput(false)}
+                      >
+                        返回推荐
+                      </button>
+                    </div>
+                  )}
+
+                  {(showAdvancedAI || selectedProviderId === "custom") && (
+                    <div className="provider-endpoint-row">
+                      <span className="provider-endpoint-label">Base URL</span>
+                      <input
+                        className="apple-input provider-flex-input"
+                        value={globalSettings.aiBaseUrl}
+                        onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
+                        placeholder="OpenAI 兼容接口地址（如 https://api.openai.com/v1）"
+                      />
+                      {activeAIProvider.base_url &&
+                        globalSettings.aiBaseUrl.trim() !== activeAIProvider.base_url && (
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            onClick={() =>
+                              updateGlobalSettings({ aiBaseUrl: activeAIProvider.base_url })
+                            }
+                          >
+                            恢复默认
+                          </button>
+                        )}
+                    </div>
+                  )}
+
+                  <div className="provider-action-row">
                     <button
                       className="apple-btn secondary"
                       type="button"
-                      onClick={() => void handleTestBYOK()}
+                      onClick={() => void handleTestBYOK({ saveOnSuccess: true })}
                       disabled={aiBusy || !coreOnline}
                     >
-                      {aiBusy ? "测试中..." : "测试模型连接"}
+                      {aiBusy ? "测试中..." : "一键测试并保存"}
                     </button>
                     <button
                       className="apple-btn primary"
                       type="button"
-                      onClick={() => void handleRunBYOKAdvisor()}
+                      onClick={() => void handleRunBYOKAdvisor("all")}
                       disabled={aiBusy || !coreOnline}
                     >
-                      {aiBusy ? "AI 审图中..." : "立即运行 AI 审图"}
+                      {aiBusy ? "AI 审图中..." : "AI 审重复与相似"}
+                    </button>
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleRunBYOKAdvisor("bursts")}
+                      disabled={aiBusy || !coreOnline}
+                    >
+                      {aiBusy ? "AI 挑图中..." : "AI 选连拍最佳"}
                     </button>
                   </div>
+
+                  {savedAIConfig?.verified_at && savedAIConfig.last_test_reply && (
+                    <div className="provider-verified-note" title={savedAIConfig.last_test_reply}>
+                      最近连通回复（{savedAIConfig.model}）：{savedAIConfig.last_test_reply}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
