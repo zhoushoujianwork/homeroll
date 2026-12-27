@@ -1,3 +1,5 @@
+import { useLibraryGroups } from "./useLibraryGroups";
+import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
 import "./windowDrag.css";
 import { tr, statusText, candidateLabel } from "./i18n";
@@ -608,7 +610,7 @@ function enqueueAppleThumb(localId: string, maxPx: number, onDone: (dataUrl: str
   };
 }
 
-function MediaThumb({
+const MediaThumb = React.memo(function MediaThumb({
   replicaId,
   name,
   uri,
@@ -690,7 +692,8 @@ function MediaThumb({
         className="thumb-img"
         src={appleDataUrl}
         alt={name || "apple photo"}
-        loading="lazy"
+        loading={highRes ? "eager" : "lazy"}
+        decoding="async"
         onError={() => setFailed(true)}
       />
     );
@@ -714,7 +717,8 @@ function MediaThumb({
         className="thumb-img"
         src={api.mediaFileURL(replicaId)}
         alt={name || "photo"}
-        loading="lazy"
+        loading={highRes ? "eager" : "lazy"}
+        decoding="async"
         onError={() => setFailed(true)}
       />
     );
@@ -744,7 +748,7 @@ function MediaThumb({
       <span className="thumb-ext">{name ? name.split(".").pop()?.toUpperCase() : "FILE"}</span>
     </div>
   );
-}
+});
 
 function LightboxVideoPlayer({
   asset,
@@ -958,6 +962,23 @@ function LightboxVideoPlayer({
   );
 }
 
+function LoadingGrid() {
+  return (
+    <div className="loading-grid" role="status" aria-label={tr("加载中...")}>
+      {Array.from({ length: 12 }, (_, index) => <span key={index} />)}
+    </div>
+  );
+}
+
+function LoadError({ message, retry }: { message: string; retry: () => void }) {
+  return <div role="alert" className="library-error">
+    {message} <button className="mini-btn" onClick={retry}>{tr("重试")}</button>
+  </div>;
+}
+
+const replicaCount = (group: DedupeCluster) => group.replicas.length;
+const memberCount = (group: SimilarCluster) => group.members.length;
+
 export function App() {
   const { locale, theme } = React.useSyncExternalStore(subscribeAppearance, getAppearance);
   useEffect(() => {
@@ -1039,9 +1060,7 @@ export function App() {
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
-  const [clusters, setClusters] = useState<DedupeCluster[]>([]);
-  const [similarClusters, setSimilarClusters] = useState<SimilarCluster[]>([]);
-  const [burstStacks, setBurstStacks] = useState<BurstStack[]>([]);
+  const [groupRevision, setGroupRevision] = useState(0);
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
   const [toast, setToast] = useState<string>("");
@@ -1100,6 +1119,15 @@ export function App() {
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
   const [searchQuery, setSearchQuery] = useState("");
   const [tileSize, setTileSize] = useState(DEFAULT_TILE_SIZE);
+  const groups = useLibraryGroups(groupRevision, tab, dedupeMode, timelineFilter);
+  const { items: clusters } = groups.exact;
+  const { items: similarClusters } = groups.similar;
+  const { items: burstStacks } = groups.bursts;
+  const selectedGroups = groups[dedupeMode];
+  const reclaimableBytes = useMemo(() => dedupeMode === "exact"
+    ? clusters.reduce((total, c) => total + c.reclaimable_bytes, 0)
+    : similarClusters.reduce((total, c) => total + c.reclaimable_bytes, 0),
+    [dedupeMode, clusters, similarClusters]);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1134,6 +1162,22 @@ export function App() {
   const hideArchivedRef = useRef(globalSettings.hideArchived);
   hideArchivedRef.current = globalSettings.hideArchived;
 
+  const scrollPositions = useRef(new Map<string, number>());
+  const pageKey = tab === "timeline" ? tab + ":" + timelineFilter : tab === "dedupe" ? tab + ":" + dedupeMode : tab;
+  const initialOffset = scrollPositions.current.get(pageKey) ?? 0;
+  React.useLayoutEffect(() => {
+    const main = scrollMainRef.current;
+    if (!main) return;
+    main.scrollTop = initialOffset;
+    const save = () => scrollPositions.current.set(pageKey, main.scrollTop);
+    main.addEventListener("scroll", save, { passive: true });
+    return () => main.removeEventListener("scroll", save);
+  }, [pageKey]);
+  React.useLayoutEffect(() => {
+    scrollPositions.current.clear();
+    scrollMainRef.current?.scrollTo({ top: 0 });
+  }, [searchQuery, activeTag, globalSettings.hideArchived]);
+
   function updateGlobalSettings(patch: Partial<GlobalSettings>) {
     setGlobalSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -1158,7 +1202,7 @@ export function App() {
       showToast(tr("已恢复展示全部照片（含已归档项）"));
     }
     if (coreOnline) {
-      void refreshAll(false, target);
+      void refreshAll(false, "filter");
     }
   }
 
@@ -1304,96 +1348,121 @@ export function App() {
     }
   }
 
+  const tagRead = useRef(0);
   async function refreshTags() {
+    const id = ++tagRead.current;
     try {
       const res = await api.tags(false);
-      setTagData(res);
+      if (tagRead.current === id) setTagData(res);
     } catch {
       // ignore if endpoint unavailable
     }
   }
 
-  async function refreshAll(announce = false, hideArchivedOverride?: boolean) {
-    try {
-      await api.health();
-      setCoreOnline(true);
-      const excludeArchived = hideArchivedOverride ?? hideArchivedRef.current;
-      const [
-        sum,
-        normalAssetRes,
-        screenshotRes,
-        nonPhotoRes,
-        tagRes,
-        dupRes,
-        simRes,
-        burstRes,
-        jobRes,
-        clnRes,
-        volRes,
-        cfgRes,
-        harnessRes,
-        aiProvidersRes,
-        aiCfgRes,
-      ] = await Promise.all([
-        api.summary(),
-        api.assets({ limit: 300, exclude_clutter: true, exclude_archived: excludeArchived }),
-        api
-          .assets({ limit: 200, category: "screenshot", exclude_archived: excludeArchived })
-          .catch(() => ({ assets: [] })),
-        api
-          .assets({ limit: 100, category: "non_photo", exclude_archived: excludeArchived })
-          .catch(() => ({ assets: [] })),
-        api.tags(false).catch(() => null),
-        api.duplicates(),
-        api.similar(8),
-        api.bursts(8, 14).catch(() => ({ count: 0, stacks: [] })),
-        api.listJobs().catch(() => ({ jobs: [] })),
-        api.cleanupLogs().catch(() => ({ logs: [] })),
-        api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
-        api.getArchiveConfig().catch(() => null),
-        api.harnesses(false).catch(() => null),
-        api.aiProviders().catch(() => null),
-        api.getAIConfig().catch(() => null),
-      ]);
-      const vols = volRes.volumes ?? [];
-      setSummary(sum);
-      setAssets(
-        mergeAssetsById(
-          normalAssetRes.assets ?? [],
-          screenshotRes.assets ?? [],
-          nonPhotoRes.assets ?? []
-        )
-      );
-      if (tagRes) {
-        setTagData(tagRes);
-      }
-      setClusters(dupRes.clusters ?? []);
-      setSimilarClusters(simRes.clusters ?? []);
-      setBurstStacks(burstRes.stacks ?? []);
-      setJobs(jobRes.jobs ?? []);
-      setCleanupLogs(clnRes.logs ?? []);
-      setStorageVolumes(vols);
-      if (cfgRes) {
-        hydrateArchiveConfig(cfgRes, vols, false);
-      }
-      if (harnessRes) {
-        setHarnessReport(harnessRes);
-      }
-      const nextProviders =
-        aiProvidersRes?.providers && aiProvidersRes.providers.length > 0
-          ? aiProvidersRes.providers
-          : aiProvidersRef.current;
-      if (aiProvidersRes?.providers && aiProvidersRes.providers.length > 0) {
-        setAiProviders(aiProvidersRes.providers);
-      }
-      if (aiCfgRes || aiProvidersRes) {
-        hydrateAIConfig(aiCfgRes, nextProviders, false);
-      }
-      setQueryRefreshTick((n) => n + 1);
-      if (announce) showToast(tr("已刷新照片台账"));
-    } catch {
-      setCoreOnline(false);
+  // Keep the common navigation path independent of disks, AI services,
+  // tag extraction and the three multi-megabyte grouping responses.
+  const libraryRead = useRef<AbortController | null>(null);
+  const extrasRead = useRef(0);
+  const summaryRead = useRef(0);
+  const refreshTimer = useRef<number | undefined>(undefined);
+  const [initialPhotos, setInitialPhotos] = useState(true);
+  const [initialClutter, setInitialClutter] = useState(true);
+  const [photoError, setPhotoError] = useState("");
+
+  function refreshExtras() {
+    const id = ++extrasRead.current;
+    void api.listJobs().then(res => {
+      if (extrasRead.current === id) setJobs(res.jobs ?? []);
+    }).catch(() => {});
+    void api.cleanupLogs().then(res => {
+      if (extrasRead.current === id) setCleanupLogs(res.logs ?? []);
+    }).catch(() => {});
+    void api.harnesses(false).then(report => {
+      if (extrasRead.current === id && report) setHarnessReport(report);
+    }).catch(() => {});
+    void Promise.all([
+      api.storageVolumes().catch(() => null),
+      api.getArchiveConfig().catch(() => null),
+    ]).then(([volumes, cfg]) => {
+      if (extrasRead.current !== id) return;
+      const vols = volumes?.volumes ?? [];
+      if (volumes) setStorageVolumes(vols);
+      if (cfg) hydrateArchiveConfig(cfg, vols, false);
+    });
+    void Promise.all([
+      api.aiProviders().catch(() => null),
+      api.getAIConfig().catch(() => null),
+    ]).then(([providers, config]) => {
+      if (extrasRead.current !== id) return;
+      const presets = providers?.providers?.length ? providers.providers : aiProvidersRef.current;
+      if (providers?.providers?.length) setAiProviders(presets);
+      if (config || providers) hydrateAIConfig(config, presets, false);
+    });
+  }
+
+  async function refreshAll(announce = false, mode: "full" | "startup" | "progress" | "filter" = "full") {
+    if (mode === "progress" && (libraryRead.current || refreshTimer.current !== undefined)) return;
+    if (mode === "full") {
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = undefined;
     }
+    libraryRead.current?.abort();
+    const controller = new AbortController();
+    libraryRead.current = controller;
+    const { signal } = controller;
+    const exclude_archived = hideArchivedRef.current;
+    try {
+      if (mode === "full") await api.health();
+      if (signal.aborted) return;
+      setCoreOnline(true);
+      const photos = api.assets({ limit: 300, exclude_clutter: true, exclude_archived }, signal);
+      if (mode !== "filter") {
+        const id = ++summaryRead.current;
+        void api.summary().then(sum => {
+          if (summaryRead.current === id) setSummary(sum);
+        }).catch(error => {
+          if (summaryRead.current === id) showToast(String(error));
+        });
+      }
+      if (mode === "startup" || mode === "full") {
+        setGroupRevision(n => n + 1);
+        void refreshTags();
+        refreshExtras();
+      }
+      const normal = (await photos).assets ?? [];
+      if (signal.aborted) return;
+      setAssets(prev => mergeAssetsById(normal, prev.filter(a => isClutterCategory(a.category))));
+      setPhotoError("");
+      setInitialPhotos(false);
+      if (mode === "progress") return;
+      const others = Promise.all([
+        api.assets({ limit: 200, category: "screenshot", exclude_archived }, signal),
+        api.assets({ limit: 100, category: "non_photo", exclude_archived }, signal),
+      ]);
+      setQueryRefreshTick(n => n + 1);
+      const [screenshots, other] = await others;
+      if (signal.aborted) return;
+      setInitialClutter(false);
+      setAssets(prev => mergeAssetsById(prev.filter(a => !isClutterCategory(a.category)),
+        screenshots.assets ?? [], other.assets ?? []));
+      if (announce) showToast(tr("已刷新照片台账"));
+    } catch (error) {
+      if (signal.aborted) return;
+      setInitialPhotos(false);
+      setInitialClutter(false);
+      setPhotoError(error instanceof Error ? error.message : String(error));
+      void api.health().catch(() => {
+        if (!signal.aborted) setCoreOnline(false);
+      });
+    } finally {
+      if (libraryRead.current === controller) libraryRead.current = null;
+    }
+  }
+
+  // job_completed and scan_completed commonly describe the same mutation.
+  function scheduleRefresh() {
+    if (refreshTimer.current !== undefined) return;
+    refreshTimer.current = window.setTimeout(() => void refreshAll(), 90);
   }
 
   function syncAppUIState(overrides?: { active_tab?: Tab; update_popover_open?: boolean }) {
@@ -2454,6 +2523,7 @@ export function App() {
         await api.health();
         if (!active) return;
 
+        void refreshAll(false, "startup");
         try {
           const configured = await api.configureUpdater({
             installed_version: resolvedInfo.version,
@@ -2491,8 +2561,6 @@ export function App() {
         });
 
         es = new EventSource(api.eventsURL());
-        // Hydrate large photo ledgers without blocking SSE, updater, or MCP readiness.
-        void refreshAll();
         es.addEventListener("update_state", (e) => {
           try {
             const ev = JSON.parse((e as MessageEvent).data) as {
@@ -2662,7 +2730,7 @@ export function App() {
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
-              void refreshAll();
+              void refreshAll(false, "progress");
             }
           } catch {
             // ignore
@@ -2755,7 +2823,7 @@ export function App() {
             } else if (job.status === "failed") {
               showToast(tr("扫描失败「{0}」：{1}", job.source_name, job.error || tr("未知错误")));
             }
-            void refreshAll();
+            scheduleRefresh();
             void runDiscoverLocal(true);
           } catch {
             // ignore
@@ -2818,9 +2886,7 @@ export function App() {
           "member_added",
           "snapshot_merged",
         ]) {
-          es.addEventListener(evName, () => {
-            void refreshAll();
-          });
+          es.addEventListener(evName, scheduleRefresh);
         }
       } catch {
         if (active) {
@@ -2834,6 +2900,12 @@ export function App() {
     return () => {
       active = false;
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = undefined;
+      libraryRead.current?.abort();
+      ++extrasRead.current;
+      ++summaryRead.current;
+      ++tagRead.current;
       es?.close();
     };
   }, []);
@@ -2972,7 +3044,8 @@ export function App() {
   // Debounced full-library SQLite search & tag query (searches filename, tags, and OCR text)
   useEffect(() => {
     const trimmedQ = searchQuery.trim();
-    if (!coreOnline || tab !== "timeline" || (!trimmedQ && !activeTag)) {
+    const reqId = ++searchReqIdRef.current;
+    if (!coreOnline || tab !== "timeline" || timelineFilter === "bursts" || (!trimmedQ && !activeTag)) {
       prevActiveTagRef.current = activeTag;
       setQueryAssets(null);
       setQueryLoading(false);
@@ -2983,8 +3056,8 @@ export function App() {
     prevActiveTagRef.current = activeTag;
     const delayMs = tagChanged ? 0 : 220;
 
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      const reqId = ++searchReqIdRef.current;
       setQueryLoading(true);
       void api
         .assets({
@@ -2993,7 +3066,7 @@ export function App() {
           tag: activeTag || undefined,
           exclude_clutter: timelineFilter === "all" && !activeTag,
           exclude_archived: globalSettings.hideArchived || undefined,
-        })
+        }, controller.signal)
         .then((res) => {
           if (searchReqIdRef.current === reqId) {
             setQueryAssets(res.assets ?? []);
@@ -3011,7 +3084,10 @@ export function App() {
         });
     }, delayMs);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [
     coreOnline,
     tab,
@@ -3149,6 +3225,7 @@ export function App() {
   );
 
   const filteredBurstStacks = useMemo(() => {
+    if (tab !== "timeline" || timelineFilter !== "bursts") return [];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return cleanBurstStacks;
     return cleanBurstStacks.filter((st) =>
@@ -3158,7 +3235,7 @@ export function App() {
           .includes(q)
       )
     );
-  }, [cleanBurstStacks, searchQuery]);
+  }, [cleanBurstStacks, searchQuery, tab, timelineFilter]);
 
   const displayTimelineEntries = useMemo(() => {
     if (timelineFilter === "bursts") {
@@ -4164,6 +4241,9 @@ export function App() {
   );
   const permAttentionCount = (needsPhotoAuth ? 1 : 0) + (!coreOnline ? 1 : 0);
 
+  const timelinePending = timelineFilter === "bursts" ? groups.bursts.pending
+    : timelineFilter === "clutter" ? initialClutter : initialPhotos;
+  const timelineError = timelineFilter === "bursts" ? groups.bursts.error : photoError;
   const runningJobs = useMemo(() => jobs.filter((j) => j.status === "running"), [jobs]);
   useEffect(() => {
     runningJobsCountRef.current = runningJobs.length;
@@ -4840,13 +4920,13 @@ export function App() {
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
                 >
-                  {tr("精确重复 (")}{clusters.length})
+                  {tr("精确重复 (")}{summary?.duplicate_groups ?? (groups.exact.ready ? clusters.length : "…")})
                 </button>
                 <button
                   className={dedupeMode === "similar" ? "active" : ""}
                   onClick={() => setDedupeMode("similar")}
                 >
-                  {tr("视觉相似 (")}{similarClusters.length})
+                  {tr("视觉相似 (")}{groups.similar.ready || similarClusters.length ? similarClusters.length : "…"})
                 </button>
               </div>
             )}
@@ -4951,13 +5031,8 @@ export function App() {
           {/* 主页：聚合照片浏览（含连拍组图、App 级智能标签聚合墙、杂图隔离与全库搜索） */}
           {tab === "timeline" && (() => {
             const renderPhotoGrid = (entries: Array<{ asset: Asset; burst?: BurstStack }>) => (
-              <div
-                className="photo-grid"
-                style={{
-                  gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`,
-                }}
-              >
-                {entries.map(({ asset: a, burst }) => {
+              <PhotoGrid key={pageKey} initialOffset={initialOffset} scroll={scrollMainRef} items={entries} size={tileSize}>
+                {({ asset: a, burst }) => {
                   const isClutter = isClutterCategory(a.category);
                   const displayTags = burst ? [] : pickCardDisplayTags(a.tags);
                   const frameEl = (
@@ -5068,8 +5143,8 @@ export function App() {
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                }}
+              </PhotoGrid>
             );
 
             return (
@@ -5384,7 +5459,7 @@ export function App() {
                             className="apple-btn primary compact-btn"
                             type="button"
                             onClick={() => void handleBatchBurstKeepBest()}
-                            disabled={busy || !coreOnline}
+                            disabled={busy || !groups.bursts.ready || !coreOnline}
                           >
                             {tr("一键保留全部最佳")}
                           </button>
@@ -5410,7 +5485,12 @@ export function App() {
                       </div>
                     )}
 
-                    {displayTimelineEntries.length === 0 ? (() => {
+                    {timelineError && (
+                      <LoadError message={timelineError} retry={timelineFilter === "bursts" ? groups.bursts.retry : () => void refreshAll()} />
+                    )}
+                    {displayTimelineEntries.length === 0 && (timelinePending || timelineError) ? (
+                      timelinePending && <LoadingGrid />
+                    ) : displayTimelineEntries.length === 0 ? (() => {
                       const allHiddenByArchive =
                         globalSettings.hideArchived &&
                         !searchQuery &&
@@ -5795,11 +5875,7 @@ export function App() {
                     </strong>
                     <span className="muted">
                       {tr("预计可释放")}{" "}
-                      {formatBytes(
-                        dedupeMode === "exact"
-                          ? clusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
-                          : similarClusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
-                      )}
+                      {formatBytes(reclaimableBytes)}
                       {" · "}{tr("点任意照片可切换「保留原图」")}
                     </span>
                   </div>
@@ -5819,7 +5895,7 @@ export function App() {
                     <button
                       className="apple-btn primary compact-btn"
                       onClick={queueAllCurrentModeCleanup}
-                      disabled={busy || !coreOnline}
+                      disabled={busy || !selectedGroups.ready || !coreOnline}
                     >
                       {tr("一键清理全部冗余 → 废纸篓")}
                     </button>
@@ -5930,7 +6006,10 @@ export function App() {
                 </div>
               )}
 
-              {dedupeMode === "exact" ? (
+              {selectedGroups.error && <LoadError message={selectedGroups.error} retry={selectedGroups.retry} />}
+              {!selectedGroups.ready && !selectedGroups.items.length ? (
+                selectedGroups.pending && <LoadingGrid />
+              ) : dedupeMode === "exact" ? (
                 clusters.length === 0 ? (
                   <div className="empty-card">
                     <div className="empty-icon"><IconCopy /></div>
@@ -5938,62 +6017,64 @@ export function App() {
                     <p className="empty-desc">{tr("接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。")}</p>
                   </div>
                 ) : (
-                  clusters.map((c) => {
-                    const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
-                    const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
-                    return (
-                      <div className="dedupe-card" key={c.asset_id}>
-                        <div className="dedupe-card-head">
-                          <div className="dedupe-head-left">
-                            <span>{c.replica_count} {tr("份完全一致副本")}</span>
-                            <span className="muted">{tr("可节省")} {formatBytes(c.reclaimable_bytes)}</span>
-                            {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
-                          </div>
-                          <button
-                            className="mini-btn danger"
-                            onClick={() => queueExactClusterCleanup(c)}
-                            disabled={busy}
-                          >
-                            {tr("清理本组冗余")}
-                          </button>
-                        </div>
-                        <div className="dedupe-grid">
-                          {c.replicas.map((r) => {
-                            const isMaster = r.id === keepId;
-                            return (
-                              <div
-                                className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
-                                key={r.id}
-                                onClick={() =>
-                                  setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
-                                }
-                                title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
-                              >
-                                <div className="dedupe-thumb">
-                                  <MediaThumb
-                                    replicaId={r.id}
-                                    name={r.original_name}
-                                    uri={r.uri}
-                                    appleAuthorized={isAppleAuthorized}
-                                  />
-                                </div>
-                                <div className="dedupe-info">
-                                  <div className="dedupe-top">
-                                    <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
-                                      {isMaster ? tr("保留主原件") : tr("冗余副本 · 点此改保留")}
-                                    </span>
-                                    <span className="muted">{formatBytes(r.size_bytes)}</span>
+                  <ClusterGrid key="clusters" initialOffset={initialOffset} scroll={scrollMainRef} items={clusters} count={replicaCount}>
+                    {(c, start, end) => {
+                      const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
+                      const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
+                      return (
+                        <>
+                          {start === 0 && <div className="dedupe-card-head">
+                            <div className="dedupe-head-left">
+                              <span>{c.replica_count} {tr("份完全一致副本")}</span>
+                              <span className="muted">{tr("可节省")} {formatBytes(c.reclaimable_bytes)}</span>
+                              {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
+                            </div>
+                            <button
+                              className="mini-btn danger"
+                              onClick={() => queueExactClusterCleanup(c)}
+                              disabled={busy || !selectedGroups.ready}
+                            >
+                              {tr("清理本组冗余")}
+                            </button>
+                          </div>}
+                          <div className="dedupe-grid">
+                            {c.replicas.slice(start, end).map((r) => {
+                              const isMaster = r.id === keepId;
+                              return (
+                                <div
+                                  className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                                  key={r.id}
+                                  onClick={() =>
+                                    setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
+                                  }
+                                  title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
+                                >
+                                  <div className="dedupe-thumb">
+                                    <MediaThumb
+                                      replicaId={r.id}
+                                      name={r.original_name}
+                                      uri={r.uri}
+                                      appleAuthorized={isAppleAuthorized}
+                                    />
                                   </div>
-                                  <div className="row-title">{r.original_name}</div>
-                                  <div className="row-sub mono">{r.uri}</div>
+                                  <div className="dedupe-info">
+                                    <div className="dedupe-top">
+                                      <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
+                                        {isMaster ? tr("保留主原件") : tr("冗余副本 · 点此改保留")}
+                                      </span>
+                                      <span className="muted">{formatBytes(r.size_bytes)}</span>
+                                    </div>
+                                    <div className="row-title">{r.original_name}</div>
+                                    <div className="row-sub mono">{r.uri}</div>
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })
+                              );
+                            })}
+                          </div>
+                        </>
+                      );
+                    }}
+                  </ClusterGrid>
                 )
               ) : similarClusters.length === 0 ? (
                 <div className="empty-card">
@@ -6002,70 +6083,72 @@ export function App() {
                   <p className="empty-desc">{tr("当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。")}</p>
                 </div>
               ) : (
-                similarClusters.map((sc) => {
-                  const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
-                  const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
-                  return (
-                    <div className="dedupe-card" key={sc.cluster_id}>
-                      <div className="dedupe-card-head">
-                        <div className="dedupe-head-left">
-                          <span>{sc.members.length} {tr("张视觉相似照片 · 汉明距离 ≤")} {sc.max_distance}</span>
-                          <span className="muted">{tr("预计可省")} {formatBytes(sc.reclaimable_bytes)}</span>
-                          {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
-                        </div>
-                        <button
-                          className="mini-btn danger"
-                          onClick={() => queueSimilarClusterCleanup(sc)}
-                          disabled={busy}
-                        >
-                          {tr("清理本组冗余")}
-                        </button>
-                      </div>
-                      <div className="dedupe-grid">
-                        {sc.members.map((m) => {
-                          const isMaster = m.replica.id === keepId;
-                          return (
-                            <div
-                              className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
-                              key={m.replica.id}
-                              onClick={() =>
-                                setKeepOverrides((prev) => ({
-                                  ...prev,
-                                  [sc.cluster_id]: m.replica.id,
-                                }))
-                              }
-                              title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
-                            >
-                              <div className="dedupe-thumb">
-                                <MediaThumb
-                                  replicaId={m.replica.id}
-                                  name={m.replica.original_name}
-                                  uri={m.replica.uri}
-                                  appleAuthorized={isAppleAuthorized}
-                                />
-                              </div>
-                              <div className="dedupe-info">
-                                <div className="dedupe-top">
-                                  <span className={`pill ${isMaster ? "ok" : "warn"}`}>
-                                    {isMaster ? tr("推荐保留原图") : tr("相似距离 {0}", m.hamming_distance)}
-                                  </span>
-                                  <span className="muted">
-                                    {m.replica.width && m.replica.height
-                                      ? `${m.replica.width}×${m.replica.height} · `
-                                      : ""}
-                                    {formatBytes(m.replica.size_bytes)}
-                                  </span>
+                <ClusterGrid key="similarClusters" initialOffset={initialOffset} scroll={scrollMainRef} items={similarClusters} count={memberCount}>
+                  {(sc, start, end) => {
+                    const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
+                    const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
+                    return (
+                      <>
+                        {start === 0 && <div className="dedupe-card-head">
+                          <div className="dedupe-head-left">
+                            <span>{sc.members.length} {tr("张视觉相似照片 · 汉明距离 ≤")} {sc.max_distance}</span>
+                            <span className="muted">{tr("预计可省")} {formatBytes(sc.reclaimable_bytes)}</span>
+                            {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            onClick={() => queueSimilarClusterCleanup(sc)}
+                            disabled={busy || !selectedGroups.ready}
+                          >
+                            {tr("清理本组冗余")}
+                          </button>
+                        </div>}
+                        <div className="dedupe-grid">
+                          {sc.members.slice(start, end).map((m) => {
+                            const isMaster = m.replica.id === keepId;
+                            return (
+                              <div
+                                className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                                key={m.replica.id}
+                                onClick={() =>
+                                  setKeepOverrides((prev) => ({
+                                    ...prev,
+                                    [sc.cluster_id]: m.replica.id,
+                                  }))
+                                }
+                                title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
+                              >
+                                <div className="dedupe-thumb">
+                                  <MediaThumb
+                                    replicaId={m.replica.id}
+                                    name={m.replica.original_name}
+                                    uri={m.replica.uri}
+                                    appleAuthorized={isAppleAuthorized}
+                                  />
                                 </div>
-                                <div className="row-title">{m.replica.original_name}</div>
-                                <div className="row-sub mono">{m.replica.uri}</div>
+                                <div className="dedupe-info">
+                                  <div className="dedupe-top">
+                                    <span className={`pill ${isMaster ? "ok" : "warn"}`}>
+                                      {isMaster ? tr("推荐保留原图") : tr("相似距离 {0}", m.hamming_distance)}
+                                    </span>
+                                    <span className="muted">
+                                      {m.replica.width && m.replica.height
+                                        ? `${m.replica.width}×${m.replica.height} · `
+                                        : ""}
+                                      {formatBytes(m.replica.size_bytes)}
+                                    </span>
+                                  </div>
+                                  <div className="row-title">{m.replica.original_name}</div>
+                                  <div className="row-sub mono">{m.replica.uri}</div>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  }}
+                </ClusterGrid>
               )}
 
               {/* 安全废纸篓撤销恢复区 */}

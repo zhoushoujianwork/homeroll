@@ -748,7 +748,8 @@ export const api = {
           exclude_clutter?: boolean;
           exclude_archived?: boolean;
           only_archived?: boolean;
-        } = 100
+        } = 100,
+    signal?: AbortSignal
   ) => {
     const params = new URLSearchParams();
     if (typeof limitOrOpts === "number") {
@@ -763,7 +764,7 @@ export const api = {
       if (limitOrOpts.exclude_archived) params.set("exclude_archived", "1");
       if (limitOrOpts.only_archived) params.set("only_archived", "1");
     }
-    return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`);
+    return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`, { signal });
   },
   photoGroups: (dimension: Dimension, filters: string, signal: AbortSignal) => {
     const params = new URLSearchParams(filters);
@@ -795,12 +796,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload ?? { mode: "smart", limit: 300 }),
     }),
-  duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),
-  similar: (maxDistance = 8) =>
-    request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`),
-  bursts: (windowSec = 8, maxDistance = 14) =>
+  duplicates: (signal?: AbortSignal) => request<{ clusters: DedupeCluster[] }>("/api/duplicates", { signal }),
+  similar: (maxDistance = 8, signal?: AbortSignal) =>
+    request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`, { signal }),
+  bursts: (windowSec = 8, maxDistance = 14, signal?: AbortSignal) =>
     request<{ count: number; stacks: BurstStack[] }>(
-      `/api/bursts?window=${windowSec}&max_distance=${maxDistance}`
+      `/api/bursts?window=${windowSec}&max_distance=${maxDistance}`, { signal }
     ),
   scanLocal: (payload: { source_name: string; kind: string; path: string }) =>
     request<{
