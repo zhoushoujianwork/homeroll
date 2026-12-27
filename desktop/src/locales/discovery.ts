@@ -1,4 +1,5 @@
 export const discovery: Record<string, string> = {
+  "仅允许本机访问": "Only available on this device.",
   "请重新预览本次操作": "Preview this change again.",
   "建立索引失败": "Couldn’t build the index.",
   "索引进度中断，请检查已完成的数量": "Indexing was interrupted. Check the indexed count.",
