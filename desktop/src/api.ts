@@ -162,6 +162,22 @@ export const api = {
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/local", { method: "POST", body: JSON.stringify(payload) }),
+  scanTakeout: (payload: { source_name: string; path: string }) =>
+    request<{
+      source_id: string;
+      media_indexed: number;
+      new_assets: number;
+      duplicate_hits: number;
+    }>("/api/scan/takeout", { method: "POST", body: JSON.stringify(payload) }),
+  applePhotosStatus: () =>
+    request<{ platform: string; authorizationStatus: string; error?: string }>("/api/apple-photos/status"),
+  scanApplePhotos: (payload: { source_name?: string; limit?: number }) =>
+    request<{
+      source_id: string;
+      media_indexed: number;
+      new_assets: number;
+      duplicate_hits: number;
+    }>("/api/scan/apple-photos", { method: "POST", body: JSON.stringify(payload) }),
   scanS3: (payload: {
     source_name: string;
     endpoint: string;

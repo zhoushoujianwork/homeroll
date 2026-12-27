@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -26,6 +29,51 @@ type ApplePhotoRecord struct {
 type ApplePhotosStatus struct {
 	Platform            string `json:"platform"`
 	AuthorizationStatus string `json:"authorizationStatus"`
+}
+
+// ResolveApplePhotosHelper finds the compiled macOS PhotoKit helper binary.
+func ResolveApplePhotosHelper(explicit string) string {
+	candidates := []string{explicit, os.Getenv("HOMEROLL_APPLE_PHOTOS_BIN")}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", "homeroll-apple-photos"))
+	}
+	candidates = append(candidates, "helpers/apple-photos/.build/homeroll-apple-photos")
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			return c
+		}
+	}
+	return "homeroll-apple-photos"
+}
+
+// ScanApplePhotosViaHelper invokes the native macOS PhotoKit helper read-only and ingests results into SQLite.
+func ScanApplePhotosViaHelper(ctx context.Context, db *ledger.DB, sourceName, helperBin string, limit int) (ScanStats, error) {
+	if runtime.GOOS != "darwin" {
+		return ScanStats{}, fmt.Errorf("Apple Photos PhotoKit helper is only available on macOS")
+	}
+	bin := ResolveApplePhotosHelper(helperBin)
+	st, err := CheckApplePhotosStatus(ctx, bin)
+	if err != nil {
+		return ScanStats{}, err
+	}
+	if st.AuthorizationStatus != "authorized" && st.AuthorizationStatus != "limited" {
+		return ScanStats{}, fmt.Errorf("Apple Photos access status is %q; grant Photos permission in macOS System Settings > Privacy & Security > Photos", st.AuthorizationStatus)
+	}
+	if limit <= 0 {
+		limit = 2000
+	}
+	out, err := exec.CommandContext(ctx, bin, "list", strconv.Itoa(limit)).CombinedOutput()
+	if err != nil {
+		return ScanStats{}, fmt.Errorf("apple-photos helper list failed: %v (%s)", err, string(out))
+	}
+	var records []ApplePhotoRecord
+	if err := json.Unmarshal(out, &records); err != nil {
+		return ScanStats{}, fmt.Errorf("parse apple-photos list json: %w", err)
+	}
+	return IngestApplePhotosRecords(db, sourceName, records)
 }
 
 // CheckApplePhotosStatus invokes the macOS Swift PhotoKit helper to inspect Photos permission status.

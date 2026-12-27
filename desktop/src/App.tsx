@@ -118,17 +118,46 @@ export function App() {
     setBusy(true);
     setStatusMsg("");
     try {
-      const res = await api.scanLocal({
-        source_name: scanName.trim() || scanPath.trim(),
-        kind: scanKind,
-        path: scanPath.trim(),
-      });
+      const res =
+        scanKind === "google-takeout"
+          ? await api.scanTakeout({
+              source_name: scanName.trim() || "Google Takeout",
+              path: scanPath.trim(),
+            })
+          : await api.scanLocal({
+              source_name: scanName.trim() || scanPath.trim(),
+              kind: scanKind,
+              path: scanPath.trim(),
+            });
       setStatusMsg(
         `扫描完成：索引 ${res.media_indexed} 个媒体文件（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
       );
       await refreshAll();
     } catch (err) {
       setStatusMsg(`扫描失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplePhotosScan() {
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const st = await api.applePhotosStatus();
+      if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
+        setStatusMsg(
+          `Apple Photos 权限状态：${st.authorizationStatus}。请在 macOS「系统设置 → 隐私与安全性 → 照片」授权后再扫描。`
+        );
+        return;
+      }
+      const res = await api.scanApplePhotos({ source_name: "Mac Apple Photos", limit: 2000 });
+      setStatusMsg(
+        `Apple Photos 扫描完成：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
+      );
+      await refreshAll();
+    } catch (err) {
+      setStatusMsg(`Apple Photos 扫描失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -273,7 +302,17 @@ export function App() {
             </section>
 
             <section className="card">
-              <h2>只读扫描本地目录 / 一刻导出包</h2>
+              <div className="topbar">
+                <h2>只读扫描本地目录 / 一刻导出 / Google Takeout / Apple Photos</h2>
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => void handleApplePhotosScan()}
+                  disabled={busy || !coreOnline}
+                >
+                  扫描 Mac 苹果相册 (PhotoKit)
+                </button>
+              </div>
               <form className="scan-form" onSubmit={handleScan}>
                 <input
                   value={scanName}
@@ -283,6 +322,7 @@ export function App() {
                 <select value={scanKind} onChange={(e) => setScanKind(e.target.value)}>
                   <option value="local">本地目录 / 外接盘</option>
                   <option value="yike-import">一刻相册导出包</option>
+                  <option value="google-takeout">Google Photos Takeout 导出包</option>
                 </select>
                 <input
                   className="grow"

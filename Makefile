@@ -1,4 +1,6 @@
-.PHONY: test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop typecheck-swift install-plugin verify
+.PHONY: test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri install-plugin verify
+
+CARGO_ENV := RUSTUP_HOME=$${RUSTUP_HOME:-/Volumes/1TB/dev-tools/rustup} CARGO_HOME=$${CARGO_HOME:-/Volumes/1TB/dev-tools/cargo} PATH="$$HOME/.cargo/bin:/Volumes/1TB/dev-tools/cargo/bin:$$PATH"
 
 test-core:
 	cd core && go test -v ./...
@@ -41,7 +43,11 @@ install-plugin:
 test-desktop:
 	cd desktop && pnpm typecheck && pnpm build
 
-typecheck-swift:
-	swiftc -typecheck helpers/apple-photos/Sources/main.swift
+build-swift:
+	mkdir -p helpers/apple-photos/.build
+	swiftc -O helpers/apple-photos/Sources/main.swift -o helpers/apple-photos/.build/homeroll-apple-photos
 
-verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop typecheck-swift
+check-tauri:
+	cd desktop/src-tauri && $(CARGO_ENV) cargo check
+
+verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri

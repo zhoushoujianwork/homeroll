@@ -30,7 +30,7 @@ plugin_src="$here/plugins/homeroll"
 skill_src="$plugin_src/skills/homeroll"
 version="$(sed -n 's/^  version: "\(.*\)"/\1/p' "$skill_src/SKILL.md" | head -1)"
 
-# 0. Build & install portable Go Core binary to ~/.local/bin/homeroll-core
+# 0. Build & install portable Go Core binary (and macOS PhotoKit helper) to ~/.local/bin
 if [ "$skip_build" = 0 ]; then
   run mkdir -p "$bin_dir"
   if [ "$dry" = 1 ]; then
@@ -39,6 +39,16 @@ if [ "$skip_build" = 0 ]; then
     (cd "$here/core" && go build -o "$bin_path" ./cmd/homeroll-core)
   fi
   echo "installed core binary: $bin_path"
+
+  if [ "$(uname -s)" = "Darwin" ] && command -v swiftc >/dev/null 2>&1; then
+    helper_path="$bin_dir/homeroll-apple-photos"
+    if [ "$dry" = 1 ]; then
+      echo "+ swiftc -O $here/helpers/apple-photos/Sources/main.swift -o $helper_path"
+    else
+      swiftc -O "$here/helpers/apple-photos/Sources/main.swift" -o "$helper_path"
+    fi
+    echo "installed macOS PhotoKit helper: $helper_path"
+  fi
 fi
 
 # 1. Shared skill in ~/.agents/skills/homeroll (Codex native + source for Claude symlink)

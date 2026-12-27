@@ -65,7 +65,7 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
 			"service":     "homeroll-core",
-			"version":     "0.3.0",
+			"version":     "0.4.0",
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
 		})
@@ -182,6 +182,86 @@ func (s *Server) routes() {
 			"media_indexed": stats.MediaIndexed,
 		})
 		writeJSON(w, http.StatusOK, stats)
+	})
+
+	s.mux.HandleFunc("POST /api/scan/takeout", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName string `json:"source_name"`
+			Path       string `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
+			return
+		}
+		stats, err := connector.ScanGoogleTakeoutDirectory(s.db, req.SourceName, req.Path)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"source_id":     stats.SourceID,
+			"source_name":   stats.SourceName,
+			"media_indexed": stats.MediaIndexed,
+		})
+		writeJSON(w, http.StatusOK, stats)
+	})
+
+	s.mux.HandleFunc("GET /api/apple-photos/status", func(w http.ResponseWriter, r *http.Request) {
+		bin := connector.ResolveApplePhotosHelper("")
+		st, err := connector.CheckApplePhotosStatus(r.Context(), bin)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"platform": "macos", "authorizationStatus": "helper_not_built", "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/scan/apple-photos", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName string `json:"source_name"`
+			Limit      int    `json:"limit"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		stats, err := connector.ScanApplePhotosViaHelper(r.Context(), s.db, req.SourceName, "", req.Limit)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"source_id":     stats.SourceID,
+			"source_name":   stats.SourceName,
+			"media_indexed": stats.MediaIndexed,
+		})
+		writeJSON(w, http.StatusOK, stats)
+	})
+
+	s.mux.HandleFunc("POST /api/plans/sync-google-photos", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PlanID      string `json:"plan_id"`
+			AccessToken string `json:"access_token"`
+			AlbumTitle  string `json:"album_title"`
+			Confirm     bool   `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		res, err := connector.SyncPlanToGooglePhotos(r.Context(), s.db, connector.GooglePhotosSyncConfig{
+			PlanID:      req.PlanID,
+			AccessToken: req.AccessToken,
+			AlbumTitle:  req.AlbumTitle,
+			Confirm:     req.Confirm,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{
+			"plan_id":        res.PlanID,
+			"uploaded_count": res.UploadedCount,
+			"status":         res.Status,
+		})
+		writeJSON(w, http.StatusOK, res)
 	})
 
 	s.mux.HandleFunc("POST /api/scan/local", func(w http.ResponseWriter, r *http.Request) {

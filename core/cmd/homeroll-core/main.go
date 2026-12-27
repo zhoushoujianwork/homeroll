@@ -48,7 +48,7 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|summary|dedupe|similar|plan|apply|connectors|serve|mcp> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|connectors|serve|mcp> [flags]")
 		os.Exit(2)
 	}
 
@@ -189,6 +189,75 @@ func main() {
 		res, err := planner.ApplyLocalPlan(db, *planID, *confirm)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "apply failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(res)
+
+	case "scan-takeout":
+		fs := flag.NewFlagSet("scan-takeout", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		sourceName := fs.String("source-name", "Google Photos Takeout", "Source label")
+		takeoutPath := fs.String("path", "", "Extracted Google Takeout directory")
+		_ = fs.Parse(args)
+		if *takeoutPath == "" {
+			fmt.Fprintln(os.Stderr, "--path is required")
+			os.Exit(2)
+		}
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		stats, err := connector.ScanGoogleTakeoutDirectory(db, *sourceName, *takeoutPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scan-takeout failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(stats)
+
+	case "scan-apple-photos":
+		fs := flag.NewFlagSet("scan-apple-photos", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		sourceName := fs.String("source-name", "Mac Apple Photos", "Source label")
+		helperBin := fs.String("helper", "", "Optional explicit path to homeroll-apple-photos binary")
+		limit := fs.Int("limit", 2000, "Maximum PhotoKit records to fetch")
+		_ = fs.Parse(args)
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		stats, err := connector.ScanApplePhotosViaHelper(context.Background(), db, *sourceName, *helperBin, *limit)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scan-apple-photos failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(stats)
+
+	case "sync-google-photos":
+		fs := flag.NewFlagSet("sync-google-photos", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		planID := fs.String("plan-id", "", "Dry-run plan ID")
+		token := fs.String("token", os.Getenv("HOMEROLL_GOOGLE_TOKEN"), "Google OAuth access token (photoslibrary.appendonly)")
+		album := fs.String("album", "HomeRoll Family", "Album title to create")
+		confirm := fs.Bool("confirm", false, "Explicitly confirm upload")
+		_ = fs.Parse(args)
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		res, err := connector.SyncPlanToGooglePhotos(context.Background(), db, connector.GooglePhotosSyncConfig{
+			PlanID:      *planID,
+			AccessToken: *token,
+			AlbumTitle:  *album,
+			Confirm:     *confirm,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sync-google-photos failed: %v\n", err)
 			os.Exit(1)
 		}
 		printJSON(res)

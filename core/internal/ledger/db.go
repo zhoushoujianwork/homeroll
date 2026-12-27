@@ -590,6 +590,18 @@ func (db *DB) UpdatePlanStatus(planID, status string) error {
 	return err
 }
 
+// AssetHasSourceKind returns true if an active replica of assetID already exists on any source of the given kind.
+func (db *DB) AssetHasSourceKind(assetID string, kind domain.SourceKind) (bool, error) {
+	var cnt int
+	err := db.sql.QueryRow(`
+		SELECT COUNT(*)
+		FROM replicas r
+		JOIN sources s ON s.id = r.source_id
+		WHERE r.asset_id = ? AND r.status = 'active' AND s.kind = ?
+	`, assetID, string(kind)).Scan(&cnt)
+	return cnt > 0, err
+}
+
 // ListSimilarClusters finds distinct assets whose canonical replicas are visually similar by 64-bit dHash.
 func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, error) {
 	if maxDistance <= 0 {

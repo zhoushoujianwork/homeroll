@@ -1,10 +1,10 @@
 {
-  "name": "homeroll-ai-native-mcp-baseline",
+  "name": "homeroll-m3-full-stack",
   "target_score": 20.0,
   "gates": [
     {
       "id": "go_core_tests",
-      "description": "Go Core unit, dedupe, plan, and MCP protocol/bridge tests",
+      "description": "Go Core unit, dHash, S3 SigV4, Google Takeout/appendonly sync, Apple Photos, Plan Apply, and MCP tests",
       "command": "cd core && go test ./..."
     },
     {
@@ -18,9 +18,15 @@
       "command": "cd desktop && pnpm typecheck && pnpm build"
     },
     {
-      "id": "swift_photokit_helper_typecheck",
-      "description": "macOS Swift PhotoKit helper typecheck",
-      "command": "swiftc -typecheck helpers/apple-photos/Sources/main.swift"
+      "id": "swift_photokit_helper_build",
+      "description": "Compile macOS Swift PhotoKit helper binary",
+      "command": "make -s build-swift"
+    },
+    {
+      "id": "tauri_rust_shell_check",
+      "description": "Typecheck & link-check Tauri 2 Rust desktop shell",
+      "command": "make -s check-tauri",
+      "timeout_sec": 300
     },
     {
       "id": "plugin_manifest_validation",
@@ -41,11 +47,11 @@
     },
     {
       "id": "mcp_tools_exposed",
-      "description": "Native MCP server exposes all 12 allowlisted HomeRoll tools",
+      "description": "Native MCP server exposes all 15 allowlisted HomeRoll tools",
       "command": "make -s smoke-mcp",
       "json_path": "result.tools.length",
       "op": "gte",
-      "target": 12,
+      "target": 15,
       "weight": 10.0,
       "hard": true
     }

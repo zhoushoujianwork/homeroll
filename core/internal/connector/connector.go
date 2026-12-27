@@ -49,10 +49,10 @@ func BuiltinSpecs() []ConnectorSpec {
 		{
 			Kind:         domain.SourceGooglePhotos,
 			DisplayName:  "Google Photos（官方合规双通道）",
-			Status:       "planned",
+			Status:       "ready",
 			Platforms:    []string{"macos", "windows", "linux"},
-			Capabilities: []Capability{CapArchiveWrite, CapCloudSync},
-			Description:  "写入走官方 photoslibrary.appendonly + 建相册 API；存量历史对齐支持 Google Takeout 索引导入。",
+			Capabilities: []Capability{CapReadOnlyScan, CapArchiveWrite, CapCloudSync},
+			Description:  "存量对齐走 Google Takeout sidecar 索引导入；归档推送走官方 photoslibrary.appendonly + 建相册 API（自动防重传）。",
 		},
 		{
 			Kind:         domain.SourceYiKeImport,

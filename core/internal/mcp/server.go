@@ -19,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.3.0"
+const ServerVersion = "0.4.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -352,6 +352,89 @@ func (r *Router) registerBuiltins() {
 				"plan_id":      res.PlanID,
 				"copied_count": res.CopiedCount,
 				"status":       res.Status,
+			})
+			return res, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_scan_takeout",
+		Description: "Perform a strictly read-only scan of an extracted Google Photos Takeout folder, recovering capture dates from sidecar JSON files for cross-source deduplication.",
+		Properties: map[string]any{
+			"path":        map[string]any{"type": "string", "description": "Absolute path to extracted Google Takeout directory."},
+			"source_name": map[string]any{"type": "string"},
+		},
+		Required: []string{"path"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			path := strArg(args, "path")
+			name := strArg(args, "source_name")
+			stats, err := connector.ScanGoogleTakeoutDirectory(r.db, name, path)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
+				"source_id":     stats.SourceID,
+				"source_name":   stats.SourceName,
+				"media_indexed": stats.MediaIndexed,
+			})
+			return stats, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_scan_apple_photos",
+		Description: "Invoke the macOS native Swift PhotoKit helper read-only to index Apple Photos metadata without touching .photoslibrary database files.",
+		Properties: map[string]any{
+			"source_name": map[string]any{"type": "string"},
+			"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": 50000},
+		},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			name := strArg(args, "source_name")
+			limit := 2000
+			if v, ok := args["limit"].(float64); ok && v > 0 {
+				limit = int(v)
+			}
+			stats, err := connector.ScanApplePhotosViaHelper(context.Background(), r.db, name, "", limit)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
+				"source_id":     stats.SourceID,
+				"source_name":   stats.SourceName,
+				"media_indexed": stats.MediaIndexed,
+			})
+			return stats, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_sync_google_photos",
+		Description: "Upload canonical family assets from an approved plan to Google Photos using official photoslibrary.appendonly API (idempotent, requires confirm=true and OAuth access_token).",
+		Properties: map[string]any{
+			"plan_id":      map[string]any{"type": "string"},
+			"access_token": map[string]any{"type": "string", "description": "Google OAuth 2.0 access token with photoslibrary.appendonly scope."},
+			"album_title":  map[string]any{"type": "string", "description": "Optional album name to create and attach uploaded items to."},
+			"confirm":      map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
+		},
+		Required: []string{"plan_id", "access_token", "confirm"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			confirm, _ := args["confirm"].(bool)
+			res, err := connector.SyncPlanToGooglePhotos(context.Background(), r.db, connector.GooglePhotosSyncConfig{
+				PlanID:      strArg(args, "plan_id"),
+				AccessToken: strArg(args, "access_token"),
+				AlbumTitle:  strArg(args, "album_title"),
+				Confirm:     confirm,
+			})
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("plan_applied", "mcp", map[string]any{
+				"plan_id":        res.PlanID,
+				"uploaded_count": res.UploadedCount,
+				"status":         res.Status,
 			})
 			return res, nil
 		},
