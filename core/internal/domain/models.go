@@ -308,3 +308,17 @@ type SnapshotMergeResult struct {
 	CrossDeviceDupes  int    `json:"cross_device_duplicates"`
 	NewFamilyAssets   int    `json:"new_family_assets"`
 }
+
+type SavedAIConfig struct {
+	Configured     bool       `json:"configured"`
+	ProviderID     string     `json:"provider_id"`
+	BaseURL        string     `json:"base_url"`
+	APIKey         string     `json:"api_key"`
+	HasAPIKey      bool       `json:"has_api_key"`
+	APIKeyMasked   string     `json:"api_key_masked,omitempty"`
+	Model          string     `json:"model"`
+	SendThumbnails bool       `json:"send_thumbnails"`
+	VerifiedAt     *time.Time `json:"verified_at,omitempty"`
+	LastTestReply  string     `json:"last_test_reply,omitempty"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}

@@ -185,6 +185,18 @@ CREATE TABLE IF NOT EXISTS archive_configs (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai_configs (
+	id TEXT PRIMARY KEY,
+	provider_id TEXT NOT NULL DEFAULT 'ollama',
+	base_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:11434/v1',
+	api_key TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT 'qwen2.5vl:7b',
+	send_thumbnails INTEGER NOT NULL DEFAULT 1,
+	verified_at TEXT,
+	last_test_reply TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS asset_tags (
 	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
 	tag TEXT NOT NULL,

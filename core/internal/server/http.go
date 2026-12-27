@@ -25,12 +25,18 @@ type Server struct {
 	hub                *hruntime.Hub
 	mux                *http.ServeMux
 	harnessEnvOverride *ai.HarnessEnv
+	ollamaHostOverride string
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
 func (s *Server) SetHarnessEnv(env ai.HarnessEnv) {
 	cp := env
 	s.harnessEnvOverride = &cp
+}
+
+// SetOllamaHost overrides the Ollama probe host URL (primarily for hermetic tests).
+func (s *Server) SetOllamaHost(host string) {
+	s.ollamaHostOverride = strings.TrimSpace(host)
 }
 
 func (s *Server) harnessEnv() ai.HarnessEnv {
@@ -1247,19 +1253,171 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, entry)
 	})
 
-	// Mode B Extension: Built-in BYOK OpenAI-compatible AI Photo Advisor (read-only recommendation)
-	s.mux.HandleFunc("POST /api/ai/test", func(w http.ResponseWriter, r *http.Request) {
+	// Mode B Extension: Built-in BYOK AI Providers, Persistent Config, Model Discovery & Photo Advisor
+	s.mux.HandleFunc("GET /api/ai/providers", func(w http.ResponseWriter, r *http.Request) {
+		presets := ai.ListProviderPresets(r.Context(), s.ollamaHostOverride)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"providers": presets,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/ai/providers/open-console", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProviderID string `json:"provider_id"`
+			URL        string `json:"url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		openedURL, err := ai.OpenProviderConsole(r.Context(), req.ProviderID, req.URL)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"provider_id": strings.TrimSpace(req.ProviderID),
+			"url":         openedURL,
+		})
+	})
+
+	s.mux.HandleFunc("GET /api/ai/config", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := s.db.GetAIConfig()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg)
+	})
+
+	s.mux.HandleFunc("POST /api/ai/config", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProviderID     *string `json:"provider_id"`
+			BaseURL        *string `json:"base_url"`
+			APIKey         *string `json:"api_key"`
+			Model          *string `json:"model"`
+			SendThumbnails *bool   `json:"send_thumbnails"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		cur, err := s.db.GetAIConfig()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.ProviderID != nil {
+			cur.ProviderID = *req.ProviderID
+		}
+		if req.BaseURL != nil {
+			cur.BaseURL = *req.BaseURL
+		}
+		if req.APIKey != nil {
+			cur.APIKey = *req.APIKey
+		}
+		if req.Model != nil {
+			cur.Model = *req.Model
+		}
+		if req.SendThumbnails != nil {
+			cur.SendThumbnails = *req.SendThumbnails
+		}
+		saved, err := s.db.SaveAIConfig(cur)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		// Never broadcast api_key over SSE!
+		s.hub.RecordLedgerMutation("ai_config_updated", "ui", map[string]any{
+			"provider_id": saved.ProviderID,
+			"model":       saved.Model,
+			"configured":  saved.Configured,
+			"has_api_key": saved.HasAPIKey,
+		})
+		writeJSON(w, http.StatusOK, saved)
+	})
+
+	s.mux.HandleFunc("POST /api/ai/models", func(w http.ResponseWriter, r *http.Request) {
 		var req ai.BYOKConfig
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 			return
 		}
-		reply, err := ai.TestBYOKConnection(r.Context(), req)
+		models, err := ai.FetchAvailableModels(r.Context(), req)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "model": req.Model, "reply": reply})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":  len(models),
+			"models": models,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/ai/test", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProviderID     string `json:"provider_id"`
+			BaseURL        string `json:"base_url"`
+			APIKey         string `json:"api_key"`
+			Model          string `json:"model"`
+			SendThumbnails *bool  `json:"send_thumbnails"`
+			SaveOnSuccess  bool   `json:"save_on_success"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		sendThumbs := true
+		if cur, err := s.db.GetAIConfig(); err == nil {
+			sendThumbs = cur.SendThumbnails
+		}
+		if req.SendThumbnails != nil {
+			sendThumbs = *req.SendThumbnails
+		}
+		byok := ai.BYOKConfig{
+			BaseURL:        req.BaseURL,
+			APIKey:         req.APIKey,
+			Model:          req.Model,
+			SendThumbnails: sendThumbs,
+		}
+		reply, err := ai.TestBYOKConnection(r.Context(), byok)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		respPayload := map[string]any{
+			"ok":    true,
+			"model": req.Model,
+			"reply": reply,
+		}
+		if req.SaveOnSuccess {
+			cur, _ := s.db.GetAIConfig()
+			if strings.TrimSpace(req.ProviderID) != "" {
+				cur.ProviderID = strings.TrimSpace(req.ProviderID)
+			} else if cur.ProviderID == "" {
+				cur.ProviderID = "custom"
+			}
+			cur.BaseURL = req.BaseURL
+			cur.APIKey = req.APIKey
+			cur.Model = req.Model
+			cur.SendThumbnails = sendThumbs
+			if _, saveErr := s.db.SaveAIConfig(cur); saveErr == nil {
+				_ = s.db.MarkAIConfigVerified(reply)
+				if saved, getErr := s.db.GetAIConfig(); getErr == nil {
+					respPayload["saved"] = true
+					respPayload["config"] = saved
+					s.hub.RecordLedgerMutation("ai_config_updated", "ui", map[string]any{
+						"provider_id": saved.ProviderID,
+						"model":       saved.Model,
+						"configured":  saved.Configured,
+						"has_api_key": saved.HasAPIKey,
+					})
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, respPayload)
 	})
 
 	s.mux.HandleFunc("POST /api/ai/advise-cleanup", func(w http.ResponseWriter, r *http.Request) {
