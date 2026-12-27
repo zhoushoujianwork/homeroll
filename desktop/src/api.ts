@@ -1,3 +1,4 @@
+import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
 
 export interface Source {
@@ -48,6 +49,7 @@ export interface Asset {
   id: string;
   media_type: string;
   capture_time?: string;
+  metadata?: PhotoMetadata;
   date_source: string;
   date_reliable: boolean;
   pair_group?: string;
@@ -715,6 +717,19 @@ export const api = {
     }
     return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`);
   },
+  photoGroups: (dimension: Dimension, filters: string, signal: AbortSignal) => {
+    const params = new URLSearchParams(filters);
+    params.set("dimension", dimension);
+    return request<GroupResponse>(`/api/assets/groups?${params}`, { signal, cache: "no-store" });
+  },
+  exploreAssets: (filters: string, offset: number, limit: number, signal: AbortSignal) => {
+    const params = new URLSearchParams(filters);
+    params.set("offset", String(offset));
+    params.set("limit", String(limit));
+    return request<{ assets: Asset[] }>(`/api/assets?${params}`, { signal, cache: "no-store" });
+  },
+  startPhotoMetadata: () =>
+    request<ScanJob>("/api/jobs/photo-metadata", { method: "POST", body: "{}" }),
   tags: (excludeClutter = false) =>
     request<TagListResponse>(`/api/tags?exclude_clutter=${excludeClutter ? "1" : "0"}`),
   setAssetTags: (payload: {
