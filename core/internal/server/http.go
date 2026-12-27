@@ -1575,10 +1575,7 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		s.hub.RecordLedgerMutation("cleanup_executed", "ui", map[string]any{
-			"trashed_count":   res.TrashedCount,
-			"reclaimed_bytes": res.ReclaimedByte,
-		})
+		s.hub.RecordLedgerMutation("cleanup_executed", "ui", res.EventPayload(s.db))
 		writeJSON(w, http.StatusOK, res)
 	})
 
@@ -1642,6 +1639,12 @@ func (s *Server) routes() {
 				finalStatus = hruntime.JobFailed
 				errMsg = execErr.Error()
 			}
+			// Resolve the delta before job_completed can trigger new library reads.
+			var payload map[string]any
+			if res.TrashedCount > 0 {
+				payload = res.EventPayload(s.db)
+				payload["job_id"] = job.ID
+			}
 			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
 				j.TotalItems = len(itemsCopy)
 				if finalStatus == hruntime.JobCompleted {
@@ -1653,12 +1656,8 @@ func (s *Server) routes() {
 				j.SkippedCount = res.SkippedCount
 				j.ReclaimedBytes = res.ReclaimedByte
 			})
-			if res.TrashedCount > 0 {
-				s.hub.RecordLedgerMutation("cleanup_executed", "ui", map[string]any{
-					"job_id":          job.ID,
-					"trashed_count":   res.TrashedCount,
-					"reclaimed_bytes": res.ReclaimedByte,
-				})
+			if payload != nil {
+				s.hub.RecordLedgerMutation("cleanup_executed", "ui", payload)
 			}
 		}()
 

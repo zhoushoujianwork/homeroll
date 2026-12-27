@@ -1108,6 +1108,42 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 	return out, rows.Err()
 }
 
+// RemovedAssetIDs checks the successful moves together at the end of a cleanup.
+// A frame may still have another active replica, or have been restored mid-job.
+func (db *DB) RemovedAssetIDs(logs []CleanupLog) ([]string, error) {
+	if len(logs) == 0 {
+		return []string{}, nil
+	}
+	ids := make([]string, len(logs))
+	for i, entry := range logs {
+		ids[i] = entry.AssetID
+	}
+	// A single JSON parameter avoids SQLite's bind limit for large jobs.
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.sql.Query(`
+		SELECT DISTINCT item.value FROM json_each(?) AS item
+		WHERE NOT EXISTS (
+			SELECT 1 FROM replicas r WHERE r.asset_id = item.value AND r.status = 'active'
+		)
+	`, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	removed := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		removed = append(removed, id)
+	}
+	return removed, rows.Err()
+}
+
 // GetSetting reads a persisted key-value setting from app_settings.
 func (db *DB) GetSetting(key string) (string, bool, error) {
 	var val string

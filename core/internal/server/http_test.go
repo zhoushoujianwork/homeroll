@@ -1511,6 +1511,8 @@ func TestBackgroundCleanupAndAIAdviseJobsHTTP(t *testing.T) {
 	}
 
 	// 4. POST /api/jobs/cleanup with confirm=true -> 202 Accepted and completes with trashed_count=2
+	events, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
 	resp = postJSON("/api/jobs/cleanup", map[string]any{
 		"items":   items,
 		"confirm": true,
@@ -1545,6 +1547,24 @@ func TestBackgroundCleanupAndAIAdviseJobsHTTP(t *testing.T) {
 	}
 	if !cleanDone {
 		t.Fatalf("background cleanup_trash job did not complete in time; jobs=%+v", hub.ListJobs())
+	}
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type != "cleanup_executed" {
+				continue
+			}
+			// Both replicas belong to the same asset. Send its ID once.
+			ids, ok := ev.Payload["removed_asset_ids"].([]string)
+			if !ok || len(ids) != 1 || ids[0] != preview.Groups[0].ClusterID ||
+				ev.Payload["job_id"] != cleanJob.ID || ev.Payload["trashed_count"] != 2 {
+				t.Fatalf("unexpected cleanup event: %+v", ev)
+			}
+		case <-timeout:
+			t.Fatal("missing cleanup_executed event")
+		}
+		break
 	}
 	if _, err := os.Stat(pA); !os.IsNotExist(err) {
 		t.Fatalf("expected pA moved to trash")

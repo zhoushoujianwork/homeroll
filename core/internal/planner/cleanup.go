@@ -83,6 +83,19 @@ type CleanupResult struct {
 	Errors        []string            `json:"errors,omitempty"`
 }
 
+// EventPayload exposes only confirmed changes. If the active replicas cannot
+// be checked, consumers can still refresh from the original counts-only event.
+func (res CleanupResult) EventPayload(db *ledger.DB) map[string]any {
+	payload := map[string]any{
+		"trashed_count":   res.TrashedCount,
+		"reclaimed_bytes": res.ReclaimedByte,
+	}
+	if ids, err := db.RemovedAssetIDs(res.Logs); err == nil {
+		payload["removed_asset_ids"] = ids
+	}
+	return payload
+}
+
 type CleanupProgress struct {
 	TotalItems     int    `json:"total_items"`
 	ProcessedItems int    `json:"processed_items"`

@@ -352,6 +352,7 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 			})
 		}
 	}
+	events, unsubscribe := hub.Subscribe()
 	trashArchRes := callRPC(t, router, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      39,
@@ -373,6 +374,12 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(trashText), &trashOut); err != nil || trashOut.TrashedCount != 2 {
 		t.Fatalf("expected trashed_count=2 via keep_archive_path, got err=%v body=%s", err, trashText)
+	}
+	unsubscribe()
+	event := <-events
+	ids, ok := event.Payload["removed_asset_ids"].([]string)
+	if event.Type != "cleanup_executed" || event.Actor != "mcp" || !ok || len(ids) != 1 || ids[0] != targetAssetID {
+		t.Fatalf("unexpected MCP cleanup event: %+v", event)
 	}
 
 	// 5. Trigger DeskLoop allowlisted App Action

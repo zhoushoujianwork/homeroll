@@ -801,10 +801,7 @@ func (r *Router) registerBuiltins() {
 			if err != nil {
 				return nil, err
 			}
-			r.hub.RecordLedgerMutation("cleanup_executed", "mcp", map[string]any{
-				"trashed_count":   res.TrashedCount,
-				"reclaimed_bytes": res.ReclaimedByte,
-			})
+			r.hub.RecordLedgerMutation("cleanup_executed", "mcp", res.EventPayload(r.db))
 			return res, nil
 		},
 	})

@@ -75,6 +75,9 @@ func TestSafeTrashCleanupAndOneClickRestore(t *testing.T) {
 	if res.TrashedCount != 1 || len(res.Logs) != 1 {
 		t.Fatalf("unexpected cleanup result: %+v", res)
 	}
+	if ids, ok := res.EventPayload(db)["removed_asset_ids"].([]string); !ok || len(ids) != 0 {
+		t.Fatalf("asset must stay visible while its master remains active: %v", ids)
+	}
 	if _, err := os.Stat(origPath); err != nil {
 		t.Fatalf("master file must remain untouched: %v", err)
 	}
@@ -167,7 +170,7 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 
 	// Remote Apple Photos burst stack (2 frames)
 	_ = ingest(srcApple.ID, "apple-photos://asset/A1", "IMG_2001.HEIC", "4444444444444444444444444444444444444444444444444444444444444444", "BURST_REMOTE_1", 500000, 95)
-	_ = ingest(srcApple.ID, "apple-photos://asset/A2", "IMG_2002.HEIC", "5555555555555555555555555555555555555555555555555555555555555555", "BURST_REMOTE_1", 400000, 80)
+	remote := ingest(srcApple.ID, "apple-photos://asset/A2", "IMG_2002.HEIC", "5555555555555555555555555555555555555555555555555555555555555555", "BURST_REMOTE_1", 400000, 80)
 
 	// 1. Bursts scope preview
 	burstPlan, err := planner.BuildCleanupPlan(db, "bursts", 0, nil)
@@ -236,6 +239,29 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 			Reason:        c.Reason,
 		})
 	}
+	// A cancelled job must only report the moved frame, not the skipped
+	// read-only frame or the pending second local frame.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	partial := append([]planner.CleanupActionItem{{ReplicaID: remote, KeepReplicaID: rep2}}, actions...)
+	result, err := planner.ExecuteTrashCleanupWithProgress(ctx, db, partial, true, 0, func(p planner.CleanupProgress) {
+		if p.TrashedCount == 1 {
+			cancel()
+		}
+	})
+	if err != context.Canceled || result.SkippedCount != 1 || len(result.Logs) != 1 {
+		t.Fatalf("unexpected partial burst cleanup: %+v, %v", result, err)
+	}
+	if ids, ok := result.EventPayload(db)["removed_asset_ids"].([]string); !ok || len(ids) != 1 || ids[0] != result.Logs[0].AssetID {
+		t.Fatalf("unexpected partial burst delta: %v", ids)
+	}
+	if _, err := planner.RestoreTrashedItem(db, result.Logs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if ids, ok := result.EventPayload(db)["removed_asset_ids"].([]string); !ok || len(ids) != 0 {
+		t.Fatalf("restored assets must stay visible: %v", ids)
+	}
+
 	execRes, err := planner.ExecuteTrashCleanup(db, actions, true)
 	if err != nil {
 		t.Fatalf("ExecuteTrashCleanup bursts: %v", err)
