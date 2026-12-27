@@ -3847,240 +3847,13 @@ export function App() {
           onMouseDown={handleWindowDragMouseDown}
           onDoubleClick={handleWindowDragDoubleClick}
         >
-          <BrandLogo size={26} className="sidebar-brand-logo" />
-          <span className="sidebar-brand-name">HomeRoll</span>
-          {isDevBuild && <span className="sidebar-dev-badge">DEV</span>}
-        </div>
-
-        <div className="sidebar-section">
-          <button
-            className={`nav-item ${tab === "timeline" ? "active" : ""}`}
-            onClick={() => navigateTab("timeline")}
-            title="照片 (⌘1)"
-          >
-            <span className="nav-icon"><IconPhotos /></span>
-            <span className="nav-label">照片</span>
-            <span className="nav-count">{summary?.assets_count ?? 0}</span>
-          </button>
-          <button
-            className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
-            onClick={() => navigateTab("dedupe")}
-            title="重复项目 (⌘2)"
-          >
-            <span className="nav-icon"><IconCopy /></span>
-            <span className="nav-label">重复项目</span>
-            {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
-          </button>
-        </div>
-
-        <div className="sidebar-section">
-          <div className="sidebar-heading">数据源与同步</div>
-          <button
-            className={`nav-item ${tab === "overview" ? "active" : ""}`}
-            onClick={() => navigateTab("overview")}
-            title="输入源 (⌘3)"
-          >
-            <span className="nav-icon"><IconDrive /></span>
-            <span className="nav-label">输入源</span>
-            <span className="nav-count">{summary?.sources_count ?? 0}</span>
-          </button>
-          <button
-            className={`nav-item ${tab === "plan" ? "active" : ""}`}
-            onClick={() => navigateTab("plan")}
-            title="归档同步 (⌘4)"
-          >
-            <span className="nav-icon"><IconSync /></span>
-            <span className="nav-label">归档同步</span>
-            {needsAlignConfig && <span className="pill warn nav-pill">待配置</span>}
-          </button>
-          <button
-            className={`nav-item ${tab === "family" ? "active" : ""}`}
-            onClick={() => navigateTab("family")}
-            title="家庭空间 (⌘5)"
-          >
-            <span className="nav-icon"><IconUsers /></span>
-            <span className="nav-label">家庭空间</span>
-            <span className="nav-count">{summary?.members_count ?? 1}</span>
-          </button>
-        </div>
-
-        <div className="sidebar-section">
-          <div className="sidebar-heading">AI 与系统</div>
-          <button
-            className={`nav-item ${tab === "ai" ? "active" : ""}`}
-            onClick={() => navigateTab("ai")}
-            title="AI 助手 (⌘6)"
-          >
-            <span className="nav-icon"><IconSparkles /></span>
-            <span className="nav-label">AI 助手</span>
-            {aiAdvice && <span className="pill info nav-pill">已审</span>}
-          </button>
-          <button
-            className={`nav-item ${tab === "settings" ? "active" : ""}`}
-            onClick={() => {
-              navigateTab("settings");
-              void runPermissionCheck(false);
-            }}
-            title="设置与权限 (⌘7 / ⌘,)"
-          >
-            <span className="nav-icon"><IconSettings /></span>
-            <span className="nav-label">设置与权限</span>
-            {permAttentionCount > 0 && <span className="nav-alert-dot" title="有待补检授权项" />}
-          </button>
-        </div>
-
-        <div className="sidebar-footer">
-          {runningAlignJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => navigateTab("plan")}
-              title="点击查看后台对齐进度"
-            >
-              <span className="status-dot scanning" />
-              <span>后台对齐 ({runningAlignJobs.length})</span>
-            </button>
-          ) : runningTagJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => {
-                navigateTab("timeline");
-                setTimelineFilter("tags");
-              }}
-              title="点击查看智能标签识别进度"
-            >
-              <span className="status-dot scanning" />
-              <span>标签识别 ({runningTagJobs.length})</span>
-            </button>
-          ) : runningJobs.length > 0 ? (
-            <button
-              className="footer-job-pill"
-              onClick={() => navigateTab("overview")}
-              title="点击查看后台扫描进度"
-            >
-              <span className="status-dot scanning" />
-              <span>后台扫描 ({runningJobs.length})</span>
-            </button>
-          ) : (
-            <div className="footer-status">
-              <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
-              <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
+          <BrandLogo size={32} className="sidebar-brand-logo" />
+          <div className="sidebar-brand-info">
+            <div className="sidebar-brand-title">
+              <span className="sidebar-brand-name">HomeRoll</span>
+              {isDevBuild && <span className="sidebar-dev-badge">DEV</span>}
             </div>
-          )}
-          <button
-            className="kbd-trigger"
-            onClick={() => setShowShortcuts(true)}
-            title="快捷键一览 (⌘/)"
-          >
-            ⌘/
-          </button>
-        </div>
-      </aside>
-
-      <div className="mac-main">
-        <header
-          className="mac-toolbar"
-          data-tauri-drag-region
-          onMouseDown={handleWindowDragMouseDown}
-          onDoubleClick={handleWindowDragDoubleClick}
-        >
-          <div className="toolbar-left">
-            <h1 className="page-title">{pageTitle[tab]}</h1>
-
-            {tab === "timeline" && (
-              <div className="segmented no-drag">
-                <button
-                  className={timelineFilter === "all" ? "active" : ""}
-                  onClick={() => {
-                    setActiveTag(null);
-                    setTimelineFilter("all");
-                  }}
-                >
-                  全部
-                </button>
-                <button
-                  className={timelineFilter === "bursts" ? "active" : ""}
-                  onClick={() => {
-                    setActiveTag(null);
-                    setTimelineFilter("bursts");
-                  }}
-                >
-                  连拍{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
-                </button>
-                <button
-                  className={timelineFilter === "tags" ? "active" : ""}
-                  onClick={() => setTimelineFilter("tags")}
-                >
-                  标签
-                </button>
-                <button
-                  className={timelineFilter === "clutter" ? "active" : ""}
-                  onClick={() => {
-                    setActiveTag(null);
-                    setTimelineFilter("clutter");
-                  }}
-                >
-                  杂图{clutterCount > 0 ? ` (${clutterCount})` : ""}
-                </button>
-              </div>
-            )}
-
-            {tab === "timeline" && timelineFilter !== "tags" && (
-              <button
-                type="button"
-                className={`toolbar-toggle-pill no-drag ${globalSettings.hideArchived ? "active" : ""}`}
-                aria-pressed={globalSettings.hideArchived}
-                onClick={() => handleToggleHideArchived()}
-                title={
-                  globalSettings.hideArchived
-                    ? "已隐藏已归档照片（点击恢复显示全部）"
-                    : "一键隐藏已归档到外接盘的照片，仅观察未归档新照片"
-                }
-              >
-                <IconArchiveCheck />
-                <span className="toggle-label-full">隐藏已归档</span>
-                <span className="toggle-label-compact">隐归档</span>
-              </button>
-            )}
-
-            {tab === "dedupe" && (
-              <div className="segmented no-drag">
-                <button
-                  className={dedupeMode === "exact" ? "active" : ""}
-                  onClick={() => setDedupeMode("exact")}
-                >
-                  精确重复 ({clusters.length})
-                </button>
-                <button
-                  className={dedupeMode === "similar" ? "active" : ""}
-                  onClick={() => setDedupeMode("similar")}
-                >
-                  视觉相似 ({similarClusters.length})
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="toolbar-right no-drag">
-            <div className="search-wrap">
-              <input
-                ref={searchInputRef}
-                className="apple-search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索照片/证件 (⌘F)"
-              />
-              {searchQuery && (
-                <button
-                  className="search-clear"
-                  onClick={() => setSearchQuery("")}
-                  title="清空 (Esc)"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-
-            <div className="version-badge-anchor" ref={versionPopoverWrapRef}>
+            <div className="version-badge-anchor no-drag" ref={versionPopoverWrapRef}>
               <button
                 type="button"
                 className={`version-badge tone-${badgeView.tone}${updatePopoverOpen ? " open" : ""}`}
@@ -4091,7 +3864,9 @@ export function App() {
                 onClick={() => setPopoverOpen(!updatePopoverOpen)}
               >
                 {badgeView.showDot && <span className={`version-dot tone-${badgeView.tone}`} aria-hidden="true" />}
-                <span className="version-badge-text">{badgeView.label}</span>
+                <span className="version-badge-text">
+                  {badgeView.tone === "neutral" ? formatVersionTag(effectiveInstalledVersion) : badgeView.label}
+                </span>
               </button>
 
               {updatePopoverOpen && (
@@ -4383,6 +4158,236 @@ export function App() {
                     </button>
                   </div>
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="sidebar-section">
+          <button
+            className={`nav-item ${tab === "timeline" ? "active" : ""}`}
+            onClick={() => navigateTab("timeline")}
+            title="照片 (⌘1)"
+          >
+            <span className="nav-icon"><IconPhotos /></span>
+            <span className="nav-label">照片</span>
+            <span className="nav-count">{summary?.assets_count ?? 0}</span>
+          </button>
+          <button
+            className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
+            onClick={() => navigateTab("dedupe")}
+            title="重复项目 (⌘2)"
+          >
+            <span className="nav-icon"><IconCopy /></span>
+            <span className="nav-label">重复项目</span>
+            {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
+          </button>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-heading">数据源与同步</div>
+          <button
+            className={`nav-item ${tab === "overview" ? "active" : ""}`}
+            onClick={() => navigateTab("overview")}
+            title="输入源 (⌘3)"
+          >
+            <span className="nav-icon"><IconDrive /></span>
+            <span className="nav-label">输入源</span>
+            <span className="nav-count">{summary?.sources_count ?? 0}</span>
+          </button>
+          <button
+            className={`nav-item ${tab === "plan" ? "active" : ""}`}
+            onClick={() => navigateTab("plan")}
+            title="归档同步 (⌘4)"
+          >
+            <span className="nav-icon"><IconSync /></span>
+            <span className="nav-label">归档同步</span>
+            {needsAlignConfig && <span className="pill warn nav-pill">待配置</span>}
+          </button>
+          <button
+            className={`nav-item ${tab === "family" ? "active" : ""}`}
+            onClick={() => navigateTab("family")}
+            title="家庭空间 (⌘5)"
+          >
+            <span className="nav-icon"><IconUsers /></span>
+            <span className="nav-label">家庭空间</span>
+            <span className="nav-count">{summary?.members_count ?? 1}</span>
+          </button>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-heading">AI 与系统</div>
+          <button
+            className={`nav-item ${tab === "ai" ? "active" : ""}`}
+            onClick={() => navigateTab("ai")}
+            title="AI 助手 (⌘6)"
+          >
+            <span className="nav-icon"><IconSparkles /></span>
+            <span className="nav-label">AI 助手</span>
+            {aiAdvice && <span className="pill info nav-pill">已审</span>}
+          </button>
+          <button
+            className={`nav-item ${tab === "settings" ? "active" : ""}`}
+            onClick={() => {
+              navigateTab("settings");
+              void runPermissionCheck(false);
+            }}
+            title="设置与权限 (⌘7 / ⌘,)"
+          >
+            <span className="nav-icon"><IconSettings /></span>
+            <span className="nav-label">设置与权限</span>
+            {permAttentionCount > 0 && <span className="nav-alert-dot" title="有待补检授权项" />}
+          </button>
+        </div>
+
+        <div className="sidebar-footer">
+          {runningAlignJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => navigateTab("plan")}
+              title="点击查看后台对齐进度"
+            >
+              <span className="status-dot scanning" />
+              <span>后台对齐 ({runningAlignJobs.length})</span>
+            </button>
+          ) : runningTagJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => {
+                navigateTab("timeline");
+                setTimelineFilter("tags");
+              }}
+              title="点击查看智能标签识别进度"
+            >
+              <span className="status-dot scanning" />
+              <span>标签识别 ({runningTagJobs.length})</span>
+            </button>
+          ) : runningJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => navigateTab("overview")}
+              title="点击查看后台扫描进度"
+            >
+              <span className="status-dot scanning" />
+              <span>后台扫描 ({runningJobs.length})</span>
+            </button>
+          ) : (
+            <div className="footer-status">
+              <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
+              <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
+            </div>
+          )}
+          <button
+            className="kbd-trigger"
+            onClick={() => setShowShortcuts(true)}
+            title="快捷键一览 (⌘/)"
+          >
+            ⌘/
+          </button>
+        </div>
+      </aside>
+
+      <div className="mac-main">
+        <header
+          className="mac-toolbar"
+          data-tauri-drag-region
+          onMouseDown={handleWindowDragMouseDown}
+          onDoubleClick={handleWindowDragDoubleClick}
+        >
+          <div className="toolbar-left">
+            <h1 className="page-title">{pageTitle[tab]}</h1>
+
+            {tab === "timeline" && (
+              <div className="segmented no-drag">
+                <button
+                  className={timelineFilter === "all" ? "active" : ""}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("all");
+                  }}
+                >
+                  全部
+                </button>
+                <button
+                  className={timelineFilter === "bursts" ? "active" : ""}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("bursts");
+                  }}
+                >
+                  连拍{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
+                </button>
+                <button
+                  className={timelineFilter === "tags" ? "active" : ""}
+                  onClick={() => setTimelineFilter("tags")}
+                >
+                  标签
+                </button>
+                <button
+                  className={timelineFilter === "clutter" ? "active" : ""}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("clutter");
+                  }}
+                >
+                  杂图{clutterCount > 0 ? ` (${clutterCount})` : ""}
+                </button>
+              </div>
+            )}
+
+            {tab === "timeline" && timelineFilter !== "tags" && (
+              <button
+                type="button"
+                className={`toolbar-toggle-pill no-drag ${globalSettings.hideArchived ? "active" : ""}`}
+                aria-pressed={globalSettings.hideArchived}
+                onClick={() => handleToggleHideArchived()}
+                title={
+                  globalSettings.hideArchived
+                    ? "已隐藏已归档照片（点击恢复显示全部）"
+                    : "一键隐藏已归档到外接盘的照片，仅观察未归档新照片"
+                }
+              >
+                <IconArchiveCheck />
+                <span className="toggle-label-full">隐藏已归档</span>
+                <span className="toggle-label-compact">隐归档</span>
+              </button>
+            )}
+
+            {tab === "dedupe" && (
+              <div className="segmented no-drag">
+                <button
+                  className={dedupeMode === "exact" ? "active" : ""}
+                  onClick={() => setDedupeMode("exact")}
+                >
+                  精确重复 ({clusters.length})
+                </button>
+                <button
+                  className={dedupeMode === "similar" ? "active" : ""}
+                  onClick={() => setDedupeMode("similar")}
+                >
+                  视觉相似 ({similarClusters.length})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="toolbar-right no-drag">
+            <div className="search-wrap">
+              <input
+                ref={searchInputRef}
+                className="apple-search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索照片/证件 (⌘F)"
+              />
+              {searchQuery && (
+                <button
+                  className="search-clear"
+                  onClick={() => setSearchQuery("")}
+                  title="清空 (Esc)"
+                >
+                  ✕
+                </button>
               )}
             </div>
 
