@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   archiveAutoLabel, archiveAutoRequest,
-  archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
+  archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePacingLabel, archivePacingReasonLabel, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
 
@@ -89,3 +89,26 @@ const start = "2026-12-27T11:11:11Z";
 assert.equal(archiveElapsed(start, Date.parse(start) - 1), "00:00");
 assert.equal(archiveElapsed(start, Date.parse(start) + 75000), "01:15");
 assert.equal(archiveElapsed(start, Date.parse(start) + 3661000), "1:01:01");
+
+assert.equal(archivePacingReasonLabel("probing"), "探测磁盘中");
+assert.equal(archivePacingReasonLabel("scaling_up"), "自动提速中");
+assert.equal(archivePacingReasonLabel("optimal"), "");
+assert.equal(archivePacingReasonLabel("high_load"), "高负载降速");
+assert.equal(archivePacingReasonLabel("battery_saver"), "电池节能");
+assert.equal(archivePacingReasonLabel("io_contention"), "磁盘拥塞降速");
+assert.equal(archivePacingReasonLabel("io_error"), "遇错降速");
+assert.equal(archivePacingReasonLabel("co_running"), "多任务错峰");
+assert.equal(archivePacingReasonLabel(""), "");
+assert.equal(archivePacingReasonLabel("unknown"), "");
+
+assert.equal(archivePacingLabel(3, 4, "optimal"), "动态并发 3/4 路");
+assert.equal(archivePacingLabel(1, 4, "high_load"), "动态并发 1/4 路 · 高负载降速");
+assert.equal(archivePacingLabel(2, 2, "battery_saver"), "动态并发 2/2 路 · 电池节能");
+assert.equal(archivePacingLabel(1, 2, "io_contention"), "动态并发 1/2 路 · 磁盘拥塞降速");
+assert.equal(archivePacingLabel(2, 4, "probing"), "动态并发 2/4 路 · 探测磁盘中");
+assert.equal(archivePacingLabel(3, 4, "scaling_up"), "动态并发 3/4 路 · 自动提速中");
+assert.equal(archivePacingLabel(1, 4, "io_error"), "动态并发 1/4 路 · 遇错降速");
+assert.equal(archivePacingLabel(2, 4, "co_running"), "动态并发 2/4 路 · 多任务错峰");
+assert.equal(archivePacingLabel(1, 1, ""), "动态并发 1 路");
+assert.equal(archivePacingLabel(0, 4, "probing"), "动态并发上限 4 路 · 探测磁盘中");
+assert.equal(archivePacingLabel(0, 0, ""), "");
