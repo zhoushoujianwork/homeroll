@@ -173,6 +173,11 @@ func allowedOrigin(origin string) bool {
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
+		if r.Method == http.MethodPost && !allowedOrigin(origin) &&
+			(strings.HasPrefix(r.URL.Path, "/api/archive/") || r.URL.Path == "/api/jobs/archive" || r.URL.Path == "/api/sync/cloud") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "untrusted request origin"})
+			return
+		}
 		if allowedOrigin(origin) {
 			if origin != "" {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -408,6 +413,9 @@ func (s *Server) routes() {
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+		if previous := s.archivePreview.Load(); previous != nil && !sameArchiveSettings(previous.settings, saved) {
+			s.archivePreview.CompareAndSwap(previous, nil)
 		}
 		if saved.TargetLocation != "" {
 			saved.VolumeOnline, saved.FreeBytes, saved.TotalBytes = connector.VolumeSpaceForPath(saved.TargetLocation)

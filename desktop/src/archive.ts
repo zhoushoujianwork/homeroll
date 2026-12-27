@@ -126,10 +126,32 @@ export function formatBytes(bytes: number): string {
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
+// Job snapshots retain their own destination even after settings change.
+export function displayDestination(value: string) {
+  const parts = /^s3\+(https?:\/\/[^/]+)\/(?:path|virtual)\/(.+)$/.exec(value);
+  if (!parts) return value;
+  try {
+    return parts[1] + " · " + decodeURIComponent(parts[2]) + "/";
+  } catch {
+    return value;
+  }
+}
+
 // Translate stable Core validation errors. Keep unfamiliar diagnostics intact.
 export function archiveMessage(error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
+  const failed = /^(?:s3-oss: )?S3 archive item (\d+): S3 (?:upload|object check|readback) failed \(HTTP (\d+)\)$/.exec(text);
+  if (failed) {
+    if (failed[2] === "403" || failed[2] === "401") {
+      return tr("云端拒绝访问，请检查密钥和存储桶权限（HTTP {0}）。", failed[2]);
+    }
+    return tr("云端第 {0} 项归档失败（HTTP {1}），可重新预览补传。", failed[1], failed[2]);
+  }
+  if (/^(?:s3-oss: )?S3 archive item \d+: S3 (?:verification|upload) request failed$/.test(text)) {
+    return tr("无法连接云端，请检查服务地址和网络。");
+  }
   switch (text) {
+    case "local: local archive volume is offline": return tr("请检查目录或磁盘连接");
     case "invalid S3 endpoint: use the service origin without credentials or path":
       return tr("请填写服务地址，不含密钥、路径或参数。");
     case "S3 requires HTTPS except for path-style loopback testing":

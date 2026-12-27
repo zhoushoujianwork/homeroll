@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArchiveConfig, ArchiveTarget, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
-import { archiveMessage, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
+import { archiveMessage, cloudKey, cloudPath, displayDestination, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
@@ -290,7 +290,7 @@ function JobProgress({ job, cancel, retry }: {
                   {statusLabel(target.status)} · {done} / {total}
                 </span>
               </div>
-              {"target_location" in target && <div className="archive-path">{target.target_location}</div>}
+              {"target_location" in target && <div className="archive-path">{displayDestination(target.target_location)}</div>}
               {active && <progress value={done} max={total || 1} />}
               <div className="row-sub">
                 {tr("写入 {0} 项 · {1} · 跳过已有 {2} · 无本地文件 {3}",

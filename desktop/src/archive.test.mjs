@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  archiveDraft, archiveError, archiveRequest, cloudKey, cloudPath, configKey, emptyCloud,
+  archiveDraft, archiveError, archiveMessage, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
 
@@ -51,4 +51,8 @@ for (const edit of [{ target_kind: "local" }, { target_location: "/new" }, { bur
   assert.notEqual(settingsKey({ ...dual, ...edit }), settingsKey(dual));
 }
 assert.equal(previewWrites({ copy_count: 2, compress_count: 3, quarantine_count: 1, non_local_count: 42, skip_count: 77 }), 6);
+assert.equal(displayDestination("s3+https://example.org/path/photos/%E6%97%85%E8%A1%8C/homeroll-archive"),
+  "https://example.org · photos/旅行/homeroll-archive/");
+assert.equal(displayDestination("/Volumes/Backup"), "/Volumes/Backup");
+assert.match(archiveMessage("s3-oss: S3 archive item 2: S3 upload failed (HTTP 503)"), /HTTP 503/);
 console.log("Archive destinations, previews and session credential isolation passed");
