@@ -82,6 +82,16 @@ func (s *Server) photoReviewRoutes() {
 			return
 		}
 		req.Query = strings.TrimSpace(req.Query)
+		background := r.URL.Query().Get("background") == "1"
+		if background {
+			if !localPhotoTaskRequest(w, r) {
+				return
+			}
+			if req.Query != "" {
+				writeJSON(w, 400, map[string]string{"error": "快速搜图需要保持请求连接"})
+				return
+			}
+		}
 		if req.Offset < 0 || (req.SampleDates && (req.CheckChat || req.AssetIDs != nil)) || (req.AssetIDs != nil && (len(req.AssetIDs) == 0 || req.Offset != 0 || req.CheckChat)) {
 			writeJSON(w, 400, map[string]string{"error": "审阅范围无效"})
 			return
@@ -105,14 +115,23 @@ func (s *Server) photoReviewRoutes() {
 			writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
 			return
 		}
-		defer analyze.Unlock()
-		if req.Query == "" {
-			if !tags.TryLock() {
-				writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
-				return
-			}
-			defer tags.Unlock()
+		if req.Query == "" && !tags.TryLock() {
+			analyze.Unlock()
+			writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
+			return
 		}
+		release := func() {
+			if req.Query == "" {
+				tags.Unlock()
+			}
+			analyze.Unlock()
+		}
+		transferred := false
+		defer func() {
+			if !transferred {
+				release()
+			}
+		}()
 		var candidates []ledger.PhotoCandidate
 		var err error
 		if req.SampleDates {
@@ -128,6 +147,26 @@ func (s *Server) photoReviewRoutes() {
 		if more {
 			candidates = candidates[:req.Limit]
 		}
+		if background {
+			start := map[string]any{
+				"stage": "start", "total": len(candidates), "limit": req.Limit,
+				"offset": req.Offset, "check_chat": req.CheckChat, "sample_dates": req.SampleDates,
+			}
+			transferred = true
+			task := s.photoReviewTask.start(start, true, func(ctx context.Context, emit func(any) bool) photoTaskResult {
+				preview, terminal, failed := s.completePhotoReview(ctx, candidates, req, more, emit)
+				return photoTaskResult{
+					event: terminal, failed: failed, previewID: preview.id,
+					commit: func() { current = preview },
+				}
+			}, release)
+			if task == nil {
+				writeJSON(w, 503, map[string]string{"error": "暂时无法启动后台照片审阅"})
+				return
+			}
+			writeJSON(w, 202, task)
+			return
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
 		enc := json.NewEncoder(w)
 		ctrl := http.NewResponseController(w)
@@ -135,21 +174,12 @@ func (s *Server) photoReviewRoutes() {
 		if !emit(map[string]any{"stage": "start", "total": len(candidates)}) {
 			return
 		}
-		preview, calls, warning, err := s.runReview(r.Context(), candidates, req, func(it photoreview.Item) bool {
-			return emit(map[string]any{"stage": "item", "item": it})
-		})
-		if err != nil {
-			emit(map[string]string{"stage": "error", "message": "无法完成本地照片审阅"})
-			return
-		}
-		done := map[string]any{"stage": "done", "preview_id": preview.id, "model_calls": calls, "warning": warning, "ranked_ids": preview.ranked, "has_more": more}
-		if req.Query != "" {
-			done["matched_ids"], done["search_state"] = preview.matched, preview.searchState
-		}
+		preview, terminal, failed := s.completePhotoReview(r.Context(), candidates, req, more, emit)
 		// Search streams retain a nonempty ID for NDJSON clients, but it
 		// never becomes a token accepted by /photo-review/apply.
-		if emit(done) && req.Query == "" {
+		if emit(terminal) && !failed && req.Query == "" {
 			current = preview
+			s.photoReviewTask.invalidateReview(preview.id)
 		}
 	})
 	s.mux.HandleFunc("POST /api/ai/photo-review/apply", func(w http.ResponseWriter, r *http.Request) {
@@ -195,12 +225,27 @@ func (s *Server) photoReviewRoutes() {
 			writeJSON(w, 500, map[string]string{"error": "标签保存失败"})
 			return
 		}
+		s.photoReviewTask.markApplied(current.id, n)
 		current = reviewPreview{}
 		if n > 0 {
 			s.hub.RecordLedgerMutation("tags_indexed", "ui", map[string]any{"added": n})
 		}
 		writeJSON(w, 200, map[string]int64{"added": n})
 	})
+}
+
+func (s *Server) completePhotoReview(ctx context.Context, candidates []ledger.PhotoCandidate, req reviewRequest, more bool, emit func(any) bool) (reviewPreview, map[string]any, bool) {
+	preview, calls, warning, err := s.runReview(ctx, candidates, req, func(it photoreview.Item) bool {
+		return emit(map[string]any{"stage": "item", "item": it})
+	})
+	if err != nil {
+		return reviewPreview{}, map[string]any{"stage": "error", "message": "无法完成本地照片审阅"}, true
+	}
+	done := map[string]any{"stage": "done", "preview_id": preview.id, "model_calls": calls, "warning": warning, "ranked_ids": preview.ranked, "has_more": more}
+	if req.Query != "" {
+		done["matched_ids"], done["search_state"] = preview.matched, preview.searchState
+	}
+	return preview, done, false
 }
 
 func (s *Server) reviewModel() string {

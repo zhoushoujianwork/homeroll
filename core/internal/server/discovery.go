@@ -88,6 +88,10 @@ func (s *Server) discoveryRoutes() {
 				discoveryError(w, 403, "仅允许本机访问")
 				return
 			}
+			if name == "build" && r.URL.Query().Get("background") == "1" {
+				d.buildBackground(w, r, &s.photoIndexTask)
+				return
+			}
 			if name != "status" {
 				mu := &d.write
 				if name == "search" {
