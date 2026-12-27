@@ -88,7 +88,11 @@ import {
 
 type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "ai_search" | "settings";
 const QuickPhotoSearch = React.lazy(() => import("./QuickPhotoSearch").then(m => ({ default: m.QuickPhotoSearch })));
-const showsSearchBeta = (info: AppInfo) => info.channel === "dev" || info.channel === "beta";
+const showsAIBeta = (info: AppInfo) => info.channel === "dev" || info.channel === "beta";
+
+function isAIBetaTab(tab: string | undefined) {
+  return tab === "ai_search" || tab === "dedupe";
+}
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
 interface PermissionReport {
@@ -990,7 +994,7 @@ export function App() {
     };
   });
   const appInfoRef = useRef<AppInfo>(appInfo);
-  const searchBeta = showsSearchBeta(appInfo);
+  const aiBeta = showsAIBeta(appInfo);
   const [aiExpanded, setAIExpanded] = useState(true);
   const [indexedSearch, setIndexedSearch] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -1688,8 +1692,9 @@ export function App() {
 
   function navigateTab(next: Tab, recordHistory = true) {
     // SSE listeners are long-lived. Use the native build channel, never the updater preview.
-    if (next === "ai_search" && !showsSearchBeta(appInfoRef.current)) return;
-    if (next === "ai_search" || next === "ai") setAIExpanded(true);
+    const betaTab = isAIBetaTab(next);
+    if (betaTab && !showsAIBeta(appInfoRef.current)) return;
+    if (betaTab || next === "ai") setAIExpanded(true);
     setTraceSelection(null);
     if (next === "settings") {
       openSettings(settingsRef.current ?? "appearance");
@@ -1896,6 +1901,41 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function renderCleanupHistory() {
+    if (!cleanupLogs.length) return null;
+    return (
+      <div className="group-section">
+        <div className="group-header">
+          {tr("最近移入废纸篓 (")}{cleanupLogs.length}{tr(") · 随时可一键恢复原处")}
+        </div>
+        <div className="inset-list">
+          {cleanupLogs.slice(0, 12).map((log) => (
+            <div className="list-row" key={log.id}>
+              <div className="row-main">
+                <div className="row-title">
+                  {log.original_name} · {formatBytes(log.size_bytes)}
+                </div>
+                <div className="row-sub mono">
+                  {tr("原路径：")}{log.original_uri}
+                </div>
+              </div>
+              <div className="row-meta">
+                <span className="pill subtle">{tr("废纸篓")}</span>
+                <button
+                  className="mini-btn"
+                  onClick={() => void handleRestoreCleanup(log.id, log.original_name)}
+                  disabled={busy}
+                >
+                  {tr("撤销恢复")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
   async function previewExact(group?: DedupeCluster) {
@@ -2148,9 +2188,11 @@ export function App() {
     if (job.location === "bursts") {
       setTimelineFilter("bursts");
       navigateTab("timeline");
-    } else {
+    } else if (aiBeta) {
       if (job.location === "exact" || job.location === "similar") setDedupeMode(job.location);
       navigateTab("dedupe");
+    } else {
+      navigateTab("ai");
     }
     if (job.status === "running") {
       requestAnimationFrame(() => scrollMainRef.current?.querySelector(".advisor-activity")?.scrollIntoView({ block: "start" }));
@@ -2563,6 +2605,7 @@ export function App() {
             };
             const action = ev.payload?.action;
             const nextTab = ev.payload?.active_tab;
+            if (isAIBetaTab(nextTab) && !showsAIBeta(appInfoRef.current)) return;
             const actionAssetId =
               typeof ev.payload?.asset_id === "string" && ev.payload.asset_id.trim()
                 ? ev.payload.asset_id.trim()
@@ -2643,6 +2686,10 @@ export function App() {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              if (isAIBetaTab(nextTab) && !showsAIBeta(appInfoRef.current)) {
+                await api.submitCaptureResult({ request_id: reqId, error: "This view is available only in Dev and Beta builds" });
+                return;
+              }
               if (nextTab === "explore" || nextTab === "explore_places") {
                 explorer.reset(nextTab === "explore_places" ? "place" : "year");
                 navigateTab("explore", true);
@@ -3401,6 +3448,7 @@ export function App() {
   }
 
   function handleRunSuggestedAction(actionId: SuggestedShortcutActionId) {
+    if (actionId === "goto_dedupe" && !aiBeta) return;
     if (actionId === "cycle_theme") {
       handleCycleTheme();
       return;
@@ -3507,7 +3555,7 @@ export function App() {
         pendingChord: activeChord,
         singleKeyEnabled: singleKeyShortcuts,
       });
-      if (!cmd) return;
+      if (!cmd || (cmd.type === "switch_tab" && isAIBetaTab(cmd.tab) && !showsAIBeta(appInfoRef.current))) return;
       if (settingsRef.current && cmd.type !== "minimize") {
         e.preventDefault();
         if (cmd.type === "escape" || cmd.type === "close_or_dismiss") closeSettings();
@@ -4664,15 +4712,6 @@ export function App() {
             <span className="nav-icon"><ExploreIcon /></span>
             <span className="nav-label">{tr("探索")}</span>
           </button>
-          <button
-            className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
-            onClick={() => navigateTab("dedupe")}
-            title={tr("重复项目 (⌘2)")}
-          >
-            <span className="nav-icon"><IconCopy /></span>
-            <span className="nav-label">{tr("重复项目")}</span>
-            {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
-          </button>
         </div>
 
         <div className="sidebar-section">
@@ -4720,7 +4759,7 @@ export function App() {
           <div className="sidebar-heading">{tr("AI 与系统")}</div>
           <div className="ai-nav-group">
             <button type="button"
-              className={`nav-item ${tab === "ai" || (!aiExpanded && tab === "ai_search") ? "active" : ""}`}
+              className={`nav-item ${tab === "ai" || (!aiExpanded && isAIBetaTab(tab)) ? "active" : ""}`}
               aria-current={tab === "ai" ? "page" : undefined}
               onClick={() => navigateTab("ai")}
               title={tr("AI 助手 (⌘6)")}
@@ -4729,15 +4768,15 @@ export function App() {
               <span className="nav-label">{tr("AI 助手")}</span>
               {aiAdvice && <span className="pill info nav-pill">{tr("已审")}</span>}
             </button>
-            {searchBeta && <button type="button" className="ai-disclosure" aria-expanded={aiExpanded}
+            {aiBeta && <button type="button" className="ai-disclosure" aria-expanded={aiExpanded}
               aria-controls="ai-submenu" aria-label={tr("AI 助手子菜单")} onClick={() => setAIExpanded(open => !open)}>
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
                 <path d="M4.25 2.5 7.75 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>}
           </div>
-          {searchBeta && <div id="ai-submenu" hidden={!aiExpanded}>
-            <button type="button" className={`nav-item ai-search-link ${tab === "ai_search" ? "active" : ""}`}
+          {aiBeta && <div id="ai-submenu" hidden={!aiExpanded}>
+            <button type="button" className={`nav-item ai-feature-link ${tab === "ai_search" ? "active" : ""}`}
               aria-current={tab === "ai_search" ? "page" : undefined} onClick={() => navigateTab("ai_search")}>
               <span className="nav-icon" aria-hidden>
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -4745,6 +4784,14 @@ export function App() {
                 </svg>
               </span>
               <span className="nav-label">{tr("AI 搜图")}</span>
+              <span className="ai-beta-badge">Beta</span>
+            </button>
+            <button type="button" className={`nav-item ai-feature-link ${tab === "dedupe" ? "active" : ""}`}
+              aria-current={tab === "dedupe" ? "page" : undefined} onClick={() => navigateTab("dedupe")}
+              title={tr("重复项目 (⌘2)")}>
+              <span className="nav-icon" aria-hidden><IconCopy /></span>
+              <span className="nav-label">{tr("重复项目")}</span>
+              {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
               <span className="ai-beta-badge">Beta</span>
             </button>
           </div>}
@@ -4767,7 +4814,7 @@ export function App() {
               <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
             )}
             {runningCleanupJobs.length > 0 && (
-              <button className="footer-job-pill" type="button" onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
+              <button className="footer-job-pill" type="button" onClick={() => navigateTab(!aiBeta || tab === "plan" ? "plan" : "dedupe")}
                 title={tr("点击查看后台清理进度")}>
                 <span className="status-dot scanning" />
                 <span>{tr("后台清理 (")}{runningCleanupJobs.length})</span>
@@ -4826,7 +4873,7 @@ export function App() {
         >
           <div className="toolbar-left">
             <h1 className="page-title">{pageTitle[tab]}</h1>
-            {tab === "ai_search" && searchBeta && <span className="ai-beta-badge">Beta</span>}
+            {aiBeta && isAIBetaTab(tab) && <span className="ai-beta-badge">Beta</span>}
 
             {tab === "timeline" && (
               <div className="segmented no-drag" {...windowNoDragProps}>
@@ -4884,7 +4931,7 @@ export function App() {
               </button>
             )}
 
-            {tab === "dedupe" && (
+            {aiBeta && tab === "dedupe" && (
               <div className="segmented no-drag" {...windowNoDragProps}>
                 <button
                   className={dedupeMode === "exact" ? "active" : ""}
@@ -5817,7 +5864,7 @@ export function App() {
           )}
 
           {/* 精确重复可预览清理，视觉相似仅供对比 */}
-          {tab === "dedupe" && (
+          {aiBeta && tab === "dedupe" && (
             <div className="page-stack">
               {((dedupeMode === "exact" && clusters.length > 0) ||
                 (dedupeMode === "similar" && similarClusters.length > 0)) && (
@@ -6044,38 +6091,7 @@ export function App() {
                 </ClusterGrid>
               )}
 
-              {/* 安全废纸篓撤销恢复区 */}
-              {dedupeMode === "exact" && cleanupLogs.length > 0 && (
-                <div className="group-section">
-                  <div className="group-header">
-                    {tr("最近移入废纸篓 (")}{cleanupLogs.length}{tr(") · 随时可一键恢复原处")}
-                  </div>
-                  <div className="inset-list">
-                    {cleanupLogs.slice(0, 12).map((log) => (
-                      <div className="list-row" key={log.id}>
-                        <div className="row-main">
-                          <div className="row-title">
-                            {log.original_name} · {formatBytes(log.size_bytes)}
-                          </div>
-                          <div className="row-sub mono">
-                            {tr("原路径：")}{log.original_uri}
-                          </div>
-                        </div>
-                        <div className="row-meta">
-                          <span className="pill subtle">{tr("废纸篓")}</span>
-                          <button
-                            className="mini-btn"
-                            onClick={() => void handleRestoreCleanup(log.id, log.original_name)}
-                            disabled={busy}
-                          >
-                            {tr("撤销恢复")}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {dedupeMode === "exact" && renderCleanupHistory()}
             </div>
           )}
 
@@ -6234,6 +6250,7 @@ export function App() {
                 </div>
               )}
 
+              {!aiBeta && renderCleanupHistory()}
             </div>
           )}
 
@@ -6336,7 +6353,7 @@ export function App() {
             </div>
           )}
 
-          {tab === "ai_search" && searchBeta && (
+          {tab === "ai_search" && aiBeta && (
             <div className="page-stack ai-search-page">
               <div role="group" aria-label={tr("搜图范围")} className="segmented">
                 <button type="button" className={!indexedSearch ? "active" : ""}
@@ -6353,7 +6370,8 @@ export function App() {
           {tab === "ai" && (
             <div className="page-stack">
               <AdvisorActivity jobs={advisorJobsFor("all")} online={coreOnline}
-                stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} showResult={openAdvisorResult} />
+                stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor}
+                showResult={openAdvisorResult} showDuplicateResult={aiBeta} />
 
               <DiscoveryPanel task={indexBuild} online={coreOnline} />
 
@@ -6386,16 +6404,20 @@ export function App() {
                     </button>
                   </>
                 )}
-                <div className="metric-divider" />
-                <button
-                  type="button"
-                  className="metric-cell clickable"
-                  onClick={() => navigateTab("dedupe", true)}
-                  title={tr("前往重复项目查看与清理")}
-                >
-                  <div className="metric-num">{totalDupCount}</div>
-                  <div className="metric-label">{tr("待审重复与相似")}</div>
-                </button>
+                {aiBeta && (
+                  <>
+                    <div className="metric-divider" />
+                    <button
+                      type="button"
+                      className="metric-cell clickable"
+                      onClick={() => navigateTab("dedupe", true)}
+                      title={tr("前往重复项目查看与清理")}
+                    >
+                      <div className="metric-num">{totalDupCount}</div>
+                      <div className="metric-label">{tr("待审重复与相似")}</div>
+                    </button>
+                  </>
+                )}
               </div>
 
               <PhotoReviewPanel state={photoReview} online={coreOnline} configure={openAIModels}
@@ -6652,6 +6674,7 @@ export function App() {
                   <OllamaPanel
                     state={ollama}
                     advising={aiBusy || runningAIAdviseJobs.length > 0}
+                    showDuplicateAdvisor={aiBeta}
                     openDownload={() => void handleOpenAIProviderConsole(activeAIProvider)}
                     advise={scope => void handleRunBYOKAdvisor(scope)}
                   />
@@ -6837,14 +6860,16 @@ export function App() {
                     >
                       {aiBusy ? tr("测试中...") : tr("一键测试并保存")}
                     </button>
-                    <button
-                      className="apple-btn primary"
-                      type="button"
-                      onClick={() => void handleRunBYOKAdvisor("all")}
-                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
-                    >
-                      {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
-                    </button>
+                    {aiBeta && (
+                      <button
+                        className="apple-btn primary"
+                        type="button"
+                        onClick={() => void handleRunBYOKAdvisor("all")}
+                        disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
+                      >
+                        {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
+                      </button>
+                    )}
                     <button
                       className="apple-btn secondary"
                       type="button"
@@ -6875,6 +6900,7 @@ export function App() {
           onClose={closeSettings}
           singleKeyEnabled={singleKeyShortcuts}
           onToggleSingleKey={handleToggleSingleKeyShortcuts}
+          showBetaShortcuts={aiBeta}
           onRunSuggestedAction={handleRunSuggestedAction}
           toast={toast && <div className="apple-toast" role="status" onClick={() => setToast("")}>{toast}</div>}
         >
@@ -7974,7 +8000,9 @@ export function App() {
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
                   <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
-                <div>{tr("清空废纸篓前，可在「精确重复」底部恢复。")}</div>
+                <div>{aiBeta
+                  ? tr("清空废纸篓前，可在「精确重复」底部恢复。")
+                  : tr("清空废纸篓前，可在「归档同步」底部恢复。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>
@@ -8130,6 +8158,7 @@ export function App() {
         onClose={() => setShowShortcuts(false)}
         singleKeyEnabled={singleKeyShortcuts}
         onToggleSingleKey={handleToggleSingleKeyShortcuts}
+        showBetaShortcuts={aiBeta}
         onRunSuggestedAction={handleRunSuggestedAction}
         onOpenShortcutSettings={() => {
           setShowShortcuts(false);

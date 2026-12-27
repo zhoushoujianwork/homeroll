@@ -52,6 +52,7 @@ export interface ShortcutDocItem {
   groupEn: string;
   singleKey?: boolean;
   recommended?: boolean;
+  beta?: boolean;
   keywords?: string[];
 }
 
@@ -74,6 +75,7 @@ export interface SuggestedShortcutAction {
   chord?: boolean;
   singleKey?: boolean;
   actionId: SuggestedShortcutActionId;
+  beta?: boolean;
 }
 
 export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = "homeroll_single_key_shortcuts_v1";
@@ -128,10 +130,10 @@ export function formatShortcutForPlatform(keys: string, isMac = isMacPlatform())
 export const CHROME_SHORTCUT_DOCS: ShortcutDocItem[] = [
   {
     id: "tab-digits",
-    keys: "⌘ 1 – 8",
-    keycaps: ["⌘", "1–8"],
-    label: "切换页面（照片 / 重复 / 输入源 / 归档 / 家庭 / AI / 设置 / 探索）",
-    labelEn: "Switch views (Photos / Duplicates / Sources / Archive / Family / AI / Settings / Explore)",
+    keys: "⌘ 1、3–8",
+    keycaps: ["⌘", "1 / 3–8"],
+    label: "切换页面（照片 / 输入源 / 归档 / 家庭 / AI / 设置 / 探索）",
+    labelEn: "Switch views (Photos / Sources / Archive / Family / AI / Settings / Explore)",
     group: "导航（Google / Chrome 风格）",
     groupEn: "Navigation (Google / Chrome)",
     keywords: ["tab", "switch", "nav", "切换", "页面", "导航"],
@@ -169,8 +171,20 @@ export const CHROME_SHORTCUT_DOCS: ShortcutDocItem[] = [
     chord: true,
     singleKey: true,
     recommended: true,
-    label: "前往「重复项目」清理重复与相似图",
-    labelEn: "Go to Duplicates & similar photos",
+    beta: true,
+    label: "前往「重复项目」Beta",
+    labelEn: "Go to Duplicates (Beta)",
+    group: "导航（Google / Chrome 风格）",
+    groupEn: "Navigation (Google / Chrome)",
+    keywords: ["dedupe", "duplicates", "similar", "重复", "相似", "清理"],
+  },
+  {
+    id: "tab-dedupe",
+    keys: "⌘ 2",
+    keycaps: ["⌘", "2"],
+    beta: true,
+    label: "前往「重复项目」Beta",
+    labelEn: "Go to Duplicates (Beta)",
     group: "导航（Google / Chrome 风格）",
     groupEn: "Navigation (Google / Chrome)",
     keywords: ["dedupe", "duplicates", "similar", "重复", "相似", "清理"],
@@ -401,14 +415,15 @@ export const SUGGESTED_SHORTCUT_ACTIONS: SuggestedShortcutAction[] = [
   },
   {
     id: "suggested-dedupe",
-    title: "巡检重复与相似照片",
-    titleEn: "Inspect Duplicates & Similar",
-    subtitle: "查看精确重复、视觉相似与连拍最佳建议",
-    subtitleEn: "Review exact duplicates, lookalikes, and burst picks",
+    title: "巡检重复与相似照片 Beta",
+    titleEn: "Inspect Duplicates & Similar (Beta)",
+    subtitle: "查看精确重复与视觉相似的照片",
+    subtitleEn: "Review exact duplicates and lookalikes",
     keys: ["G", "D"],
     chord: true,
     singleKey: true,
     actionId: "goto_dedupe",
+    beta: true,
   },
   {
     id: "suggested-plan",

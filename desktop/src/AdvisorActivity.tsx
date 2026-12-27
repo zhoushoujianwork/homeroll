@@ -1,13 +1,14 @@
 import type { ScanJob } from "./api";
 import { statusText, tr } from "./i18n";
 
-export function AdvisorActivity({ jobs, online, stopping, cancel, dismiss, showResult }: {
+export function AdvisorActivity({ jobs, online, stopping, cancel, dismiss, showResult, showDuplicateResult = true }: {
   jobs: ScanJob[];
   online: boolean;
   stopping: ReadonlySet<string>;
   cancel: (id: string) => Promise<boolean>;
   dismiss: (id: string) => void;
   showResult?: (job: ScanJob) => void;
+  showDuplicateResult?: boolean;
 }) {
   if (!jobs.length) return null;
   return (
@@ -36,7 +37,7 @@ export function AdvisorActivity({ jobs, online, stopping, cancel, dismiss, showR
                     onClick={() => void cancel(job.id)}>{tr("停止审图")}</button>
                 ) : (
                   <>
-                    {showResult && job.advice_result && (
+                    {showResult && job.advice_result && (job.location === "bursts" || showDuplicateResult) && (
                       <button className="mini-btn primary-lite" type="button" onClick={() => showResult(job)}>
                         {job.location === "bursts" ? tr("前往照片连拍查看精选") : tr("前往重复项目查看与清理")}
                       </button>

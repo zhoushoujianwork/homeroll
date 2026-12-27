@@ -18,6 +18,7 @@ export interface ShortcutsDialogProps {
   open: boolean;
   onClose: () => void;
   singleKeyEnabled?: boolean;
+  showBetaShortcuts?: boolean;
   onToggleSingleKey?: (next: boolean) => void;
   onRunSuggestedAction?: (actionId: SuggestedShortcutActionId) => void;
   onOpenShortcutSettings?: () => void;
@@ -82,6 +83,7 @@ export function ShortcutsDialog({
   open,
   onClose,
   singleKeyEnabled,
+  showBetaShortcuts = false,
   onToggleSingleKey,
   onRunSuggestedAction,
   onOpenShortcutSettings,
@@ -162,8 +164,9 @@ export function ShortcutsDialog({
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredSuggested = useMemo(() => {
-    if (!normalizedQuery) return SUGGESTED_SHORTCUT_ACTIONS;
     return SUGGESTED_SHORTCUT_ACTIONS.filter((item) => {
+      if (item.beta && !showBetaShortcuts) return false;
+      if (!normalizedQuery) return true;
       const hay = [
         item.title,
         item.titleEn,
@@ -176,10 +179,11 @@ export function ShortcutsDialog({
         .toLowerCase();
       return hay.includes(normalizedQuery);
     });
-  }, [normalizedQuery, isMac]);
+  }, [normalizedQuery, isMac, showBetaShortcuts]);
 
   const groupedDocs = useMemo(() => {
     const matches = CHROME_SHORTCUT_DOCS.filter((item) => {
+      if (item.beta && !showBetaShortcuts) return false;
       if (!normalizedQuery) return true;
       const hay = [
         item.label,
@@ -203,7 +207,7 @@ export function ShortcutsDialog({
       }
     }
     return result;
-  }, [normalizedQuery, isMac]);
+  }, [normalizedQuery, isMac, showBetaShortcuts]);
 
   if (!open) return null;
 
