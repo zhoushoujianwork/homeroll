@@ -1,0 +1,377 @@
+/* S3 / OSS Archive Alignment & Google Photos Unified UI */
+
+@keyframes s3-align-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.s3-spin {
+  display: inline-flex;
+  animation: s3-align-spin 0.9s linear infinite;
+}
+
+.s3-align-panel {
+  border-top: 1px solid var(--sep);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.s3-align-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.s3-align-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.s3-align-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.s3-storage-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.s3-cold-banner {
+  background: var(--orange-bg);
+  color: var(--orange);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.s3-align-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.s3-metric {
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.s3-metric-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.s3-metric-value {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.s3-metric-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.s3-align-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.s3-align-samples summary {
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.s3-sample-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 8px 12px 4px;
+}
+
+.s3-sample-row {
+  padding: 7px 12px;
+  gap: 8px;
+}
+
+.s3-sample-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.s3-align-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.s3-align-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Google Photos Unified Sheet */
+.apple-sheet.gp-sheet {
+  width: min(540px, 92vw);
+  max-height: 86vh;
+  overflow: hidden;
+}
+
+.gp-sheet-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gp-sheet-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.gp-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.gp-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gp-guide {
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+}
+
+.gp-guide summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.gp-guide-steps {
+  margin: 8px 0 2px;
+  padding-left: 16px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  line-height: 1.45;
+}
+
+.gp-saved-hint {
+  font-style: normal;
+  color: var(--green);
+}
+
+.gp-btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.gp-waiting-card {
+  background: var(--accent-soft);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gp-waiting-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.gp-waiting-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.gp-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+
+.gp-account-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gp-account-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.gp-scope-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.gp-picker-ready {
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.gp-sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.gp-sample-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--sep);
+}
+
+.gp-sample-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Google Photos Archive Upload Card inside ArchivePanel */
+.gp-archive-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gp-archive-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.gp-archive-status-row {
+  gap: 12px;
+  align-items: center;
+}
+
+.gp-uploaded-counter {
+  flex: none;
+  white-space: nowrap;
+}
+
+.gp-archive-inner {
+  border-top: 1px solid var(--sep);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gp-archive-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 9px 12px;
+}
+
+.gp-archive-fields label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.gp-archive-fields input,
+.gp-archive-fields select {
+  margin-top: 3px;
+  width: 100%;
+}
+
+.gp-archive-preview {
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+@media (max-width: 940px) {
+  .s3-align-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gp-archive-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .s3-align-panel,
+  .gp-archive-inner {
+    padding: 10px 12px;
+  }
+}

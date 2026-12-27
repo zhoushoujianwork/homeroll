@@ -73,6 +73,7 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
   const percent = queued ? null : archivePercent(job.processed_items ?? 0, job.total_items ?? 0, job.status);
   const targets = job.archive_targets?.length ? job.archive_targets : [job];
   const scope = job.archive_auto ? tr("自动归档") : job.archive_trial ? tr("本地试归档") : targets.length > 1 ? tr("双备份")
+    : job.kind === "google_photos_archive" || job.archive_targets?.[0]?.target_kind === "google-photos" ? tr("Google Photos 归档")
     : job.archive_targets?.[0]?.target_kind === "s3-oss" ? tr("云端归档") : tr("本地归档");
   const state = !connected ? tr("等待连接") : !active ? statusLabel(job.status)
     : stopping ? tr("正在停止") : queued ? tr("排队中") : percent === null ? tr("准备中") : tr("正在写入");
@@ -109,7 +110,7 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
       </div>
       {targets.map((target, i) => {
         const kind = "target_kind" in target ? target.target_kind : undefined;
-        const label = kind === "local" ? tr("本地") : kind === "s3-oss" ? tr("云端") : job.source_name;
+        const label = kind === "local" ? tr("本地") : kind === "s3-oss" ? tr("云端") : kind === "google-photos" ? "Google Photos" : job.source_name;
         const total = target.total_items ?? 0;
         const done = target.processed_items ?? 0;
         const pct = archivePercent(done, total, target.status);

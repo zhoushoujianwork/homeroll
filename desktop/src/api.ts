@@ -265,7 +265,7 @@ export interface ArchiveAuto {
 }
 
 export interface ArchiveTarget {
-  target_kind: Exclude<ArchiveMode, "both">;
+  target_kind: Exclude<ArchiveMode, "both"> | "google-photos";
   target_location: string;
   status: ScanJob["status"] | "pending";
   total_items: number;
@@ -733,6 +733,139 @@ export interface MobilePairingSession {
   ttl_seconds: number;
 }
 
+export interface S3AlignSample {
+  key: string;
+  size_bytes: number;
+  etag: string;
+  storage_class: string;
+  restore_info?: string;
+  match_method: "exact_md5" | "homeroll_sha16" | "multipart_name_size" | "cloud_only";
+  asset_id?: string;
+  replica_id?: string;
+  primary_sha256?: string;
+  local_path?: string;
+  original_name: string;
+  last_modified?: string;
+}
+
+export interface S3AlignReport {
+  preview_id?: string;
+  applied: boolean;
+  bucket: string;
+  prefix: string;
+  endpoint: string;
+  region: string;
+  target_location: string;
+  total_objects: number;
+  media_objects: number;
+  skipped_non_media: number;
+  storage_classes: Record<string, number>;
+  cold_archive_objects: number;
+  matched_exact_md5: number;
+  matched_homeroll_key: number;
+  matched_multipart_name_size: number;
+  total_matched: number;
+  cloud_only_count: number;
+  local_not_in_cloud_count: number;
+  total_matched_bytes: number;
+  cloud_only_bytes: number;
+  archived_records_added: number;
+  replicas_indexed: number;
+  samples_matched?: S3AlignSample[];
+  samples_cloud_only?: S3AlignSample[];
+}
+
+export interface S3ScanPayload {
+  source_name: string;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  access_key_id: string;
+  secret_access_key: string;
+  path_style?: boolean;
+}
+
+export interface S3AlignPreviewRequest {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  access_key_id: string;
+  secret_access_key: string;
+  path_style: boolean;
+  max_keys?: number;
+  source_name?: string;
+}
+
+export interface S3AlignApplyRequest {
+  preview_id: string;
+  confirm: true;
+  include_multipart_name_size: boolean;
+  index_cloud_only: boolean;
+}
+
+export interface GooglePhotosStatus {
+  configured: boolean;
+  connected: boolean;
+  write_enabled: boolean;
+  client_id_hint: string;
+  account_email: string;
+  account_name: string;
+  scopes: string[];
+  expires_at?: string;
+  default_download_dir: string;
+  indexed_count: number;
+  uploaded_count: number;
+  last_error?: string;
+}
+
+export interface GoogleOAuthStartResult {
+  session_id: string;
+  auth_url: string;
+  redirect_uri: string;
+}
+
+export interface GoogleOAuthStatusResult {
+  state: "pending" | "connected" | "error";
+  error?: string;
+  status?: GooglePhotosStatus;
+}
+
+export interface GooglePickerSessionCreateResult {
+  id: string;
+  picker_uri: string;
+  media_items_set: boolean;
+  expire_time?: string;
+}
+
+export interface GooglePickerSampleItem {
+  id: string;
+  filename: string;
+  mime_type: string;
+  type: string;
+  create_time?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface GooglePickerSessionStatus {
+  id: string;
+  picker_uri: string;
+  media_items_set: boolean;
+  expire_time?: string;
+  items_count?: number;
+  photo_count?: number;
+  video_count?: number;
+  sample_items?: GooglePickerSampleItem[];
+}
+
+export interface GooglePhotosArchivePreviewResult {
+  preview_id: string;
+  album_title: string;
+  plan: SyncPlan;
+}
+
 export const CORE_BASE =
   (import.meta.env.VITE_HOMEROLL_CORE_URL as string | undefined) ??
   "http://127.0.0.1:47891";
@@ -1057,22 +1190,76 @@ export const api = {
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/apple-photos/ingest", { method: "POST", body: JSON.stringify(payload) }),
-  scanS3: (payload: {
-    source_name: string;
-    endpoint: string;
-    region: string;
-    bucket: string;
-    prefix: string;
-    access_key_id: string;
-    secret_access_key: string;
-    path_style?: boolean;
-  }) =>
+  scanS3: (payload: S3ScanPayload) =>
     request<{
       source_id: string;
       media_indexed: number;
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
+  startS3ScanJob: (payload: S3ScanPayload) =>
+    request<ScanJob>("/api/jobs/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
+  previewS3Align: (payload: S3AlignPreviewRequest) =>
+    request<S3AlignReport>("/api/s3/align/preview", { method: "POST", body: JSON.stringify(payload) }),
+  applyS3Align: (payload: S3AlignApplyRequest) =>
+    request<S3AlignReport>("/api/s3/align/apply", { method: "POST", body: JSON.stringify(payload) }),
+  getGooglePhotosStatus: () =>
+    request<GooglePhotosStatus>("/api/google-photos/status", { cache: "no-store" }),
+  saveGooglePhotosConfig: (payload: { client_id: string; client_secret: string }) =>
+    request<GooglePhotosStatus>("/api/google-photos/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startGooglePhotosOAuth: (payload: { open_browser?: boolean; allow_write?: boolean } = { open_browser: true, allow_write: false }) =>
+    request<GoogleOAuthStartResult>("/api/google-photos/oauth/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getGooglePhotosOAuthStatus: (sessionId: string) =>
+    request<GoogleOAuthStatusResult>(
+      `/api/google-photos/oauth/status?session_id=${encodeURIComponent(sessionId)}`,
+      { cache: "no-store" }
+    ),
+  disconnectGooglePhotos: () =>
+    request<GooglePhotosStatus>("/api/google-photos/oauth/disconnect", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  createGooglePickerSession: (payload: { open_browser?: boolean } = { open_browser: true }) =>
+    request<GooglePickerSessionCreateResult>("/api/google-photos/picker/sessions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getGooglePickerSession: (id: string) =>
+    request<GooglePickerSessionStatus>(
+      `/api/google-photos/picker/sessions/${encodeURIComponent(id)}`,
+      { cache: "no-store" }
+    ),
+  startGooglePickerImportJob: (payload: {
+    session_id: string;
+    download_dir?: string;
+    source_name?: string;
+    confirm: true;
+  }) =>
+    request<ScanJob>("/api/jobs/google-photos/picker-import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  previewGooglePhotosArchive: (payload: {
+    album_title?: string;
+    screenshot_mode?: string;
+    burst_mode?: string;
+    limit?: number;
+  }) =>
+    request<GooglePhotosArchivePreviewResult>("/api/google-photos/archive/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startGooglePhotosArchiveJob: (payload: { preview_id: string; confirm: true }) =>
+    request<ScanJob>("/api/jobs/google-photos/archive", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   storageVolumes: () => request<{ count: number; volumes: StorageVolume[] }>("/api/storage/volumes"),
   getArchiveConfig: () => request<ArchiveConfig>("/api/archive/config"),
   getArchiveAuto: () => request<ArchiveAuto>("/api/archive/auto", { cache: "no-store" }),
