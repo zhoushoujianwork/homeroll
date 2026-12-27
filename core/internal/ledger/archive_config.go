@@ -53,23 +53,26 @@ func (db *DB) GetArchiveConfig() (domain.ArchiveConfig, error) {
 		ScreenshotQuality: 78,
 		ScreenshotMaxEdge: 1920,
 		BurstMode:         "best_only",
+		KeepOneSource:     true,
 	}
 
 	var targetKind string
+	var keepOneInt int
 	var lastAligned sql.NullString
 	var updatedStr string
 	err := db.sql.QueryRow(`
 		SELECT target_kind, target_location, volume_name,
 		       screenshot_mode, screenshot_quality, screenshot_max_edge, burst_mode,
-		       last_aligned_at, last_plan_id, updated_at
+		       keep_one_source, last_aligned_at, last_plan_id, updated_at
 		FROM archive_configs WHERE id = ?
 	`, defaultArchiveConfigID).Scan(
 		&targetKind, &cfg.TargetLocation, &cfg.VolumeName,
 		&cfg.ScreenshotMode, &cfg.ScreenshotQuality, &cfg.ScreenshotMaxEdge, &cfg.BurstMode,
-		&lastAligned, &cfg.LastPlanID, &updatedStr,
+		&keepOneInt, &lastAligned, &cfg.LastPlanID, &updatedStr,
 	)
 	if err == nil {
 		cfg.TargetKind = domain.SourceKind(targetKind)
+		cfg.KeepOneSource = keepOneInt != 0
 		cfg = normalizeArchiveConfig(cfg)
 		cfg.Configured = cfg.TargetLocation != ""
 		if lastAligned.Valid && lastAligned.String != "" {
@@ -107,13 +110,17 @@ func (db *DB) GetArchiveConfig() (domain.ArchiveConfig, error) {
 func (db *DB) SaveArchiveConfig(cfg domain.ArchiveConfig) (domain.ArchiveConfig, error) {
 	cfg = normalizeArchiveConfig(cfg)
 	now := time.Now().UTC().Format(time.RFC3339)
+	keepOneInt := 0
+	if cfg.KeepOneSource {
+		keepOneInt = 1
+	}
 
 	_, err := db.sql.Exec(`
 		INSERT INTO archive_configs(
 			id, target_kind, target_location, volume_name,
 			screenshot_mode, screenshot_quality, screenshot_max_edge, burst_mode,
-			last_plan_id, updated_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+			keep_one_source, last_plan_id, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
 		ON CONFLICT(id) DO UPDATE SET
 			target_kind = excluded.target_kind,
 			target_location = excluded.target_location,
@@ -122,9 +129,10 @@ func (db *DB) SaveArchiveConfig(cfg domain.ArchiveConfig) (domain.ArchiveConfig,
 			screenshot_quality = excluded.screenshot_quality,
 			screenshot_max_edge = excluded.screenshot_max_edge,
 			burst_mode = excluded.burst_mode,
+			keep_one_source = excluded.keep_one_source,
 			updated_at = excluded.updated_at
 	`, defaultArchiveConfigID, string(cfg.TargetKind), cfg.TargetLocation, cfg.VolumeName,
-		cfg.ScreenshotMode, cfg.ScreenshotQuality, cfg.ScreenshotMaxEdge, cfg.BurstMode, now)
+		cfg.ScreenshotMode, cfg.ScreenshotQuality, cfg.ScreenshotMaxEdge, cfg.BurstMode, keepOneInt, now)
 	if err != nil {
 		return domain.ArchiveConfig{}, err
 	}

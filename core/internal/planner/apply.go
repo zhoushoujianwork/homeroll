@@ -116,6 +116,7 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		})
 	}
 
+	writtenOps := 0
 	for idx, item := range plan.Items {
 		if ctx != nil && ctx.Err() != nil {
 			res.Status = "cancelled"
@@ -189,6 +190,12 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			}
 			recordArchived(item, "", item.TargetRelPath, destPath, true, n, saved)
 			emitProgress(idx+1, currentName, false)
+			writtenOps++
+			if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
+				res.Status = "cancelled"
+				_ = db.UpdatePlanStatus(plan.ID, res.Status)
+				return res, ctx.Err()
+			}
 			continue
 		}
 
@@ -244,6 +251,12 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		}
 		recordArchived(item, srcHash, actualRel, destPath, false, n, 0)
 		emitProgress(idx+1, currentName, false)
+		writtenOps++
+		if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
+			res.Status = "cancelled"
+			_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			return res, ctx.Err()
+		}
 	}
 
 	emitProgress(total, "", true)

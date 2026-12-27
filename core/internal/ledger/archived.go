@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -254,4 +255,136 @@ func (db *DB) ListArchivedRecords(targetLocation string, limit int) ([]domain.Ar
 		records = append(records, rec)
 	}
 	return records, rows.Err()
+}
+
+// GetArchivedRecordForAssetAndPath verifies that assetID has an archived_records row matching destAbsPath.
+func (db *DB) GetArchivedRecordForAssetAndPath(assetID, destAbsPath string) (domain.ArchivedRecord, error) {
+	assetID = strings.TrimSpace(assetID)
+	destAbsPath = strings.TrimSpace(destAbsPath)
+	if assetID == "" || destAbsPath == "" {
+		return domain.ArchivedRecord{}, sql.ErrNoRows
+	}
+	cleanTarget := filepath.Clean(destAbsPath)
+
+	rows, err := db.sql.Query(`
+		SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
+		       dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+		       saved_bytes, plan_id, archived_at
+		FROM archived_records
+		WHERE asset_id = ?
+		ORDER BY archived_at DESC, rowid DESC
+	`, assetID)
+	if err != nil {
+		return domain.ArchivedRecord{}, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		rec, err := scanArchivedRecord(rows)
+		if err != nil {
+			return domain.ArchivedRecord{}, err
+		}
+		if rec.DestAbsPath == destAbsPath || filepath.Clean(rec.DestAbsPath) == cleanTarget {
+			return rec, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return domain.ArchivedRecord{}, err
+	}
+	return domain.ArchivedRecord{}, sql.ErrNoRows
+}
+
+// ListActiveReplicasForAssets loads active replicas (ordered by quality/priority/size/discovered_at)
+// and canonical_replica_id for the given asset IDs using batched IN (...) queries (chunk size 500, zero N+1).
+func (db *DB) ListActiveReplicasForAssets(assetIDs []string) (map[string][]domain.Replica, map[string]string, error) {
+	replicasByAsset := make(map[string][]domain.Replica, len(assetIDs))
+	canonicalByAsset := make(map[string]string, len(assetIDs))
+	if len(assetIDs) == 0 {
+		return replicasByAsset, canonicalByAsset, nil
+	}
+
+	unique := make([]string, 0, len(assetIDs))
+	seen := make(map[string]struct{}, len(assetIDs))
+	for _, id := range assetIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return replicasByAsset, canonicalByAsset, nil
+	}
+
+	const chunkSize = 500
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+
+		aRows, err := db.sql.Query(
+			`SELECT id, canonical_replica_id FROM assets WHERE id IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		for aRows.Next() {
+			var aid, canonID string
+			if err := aRows.Scan(&aid, &canonID); err != nil {
+				_ = aRows.Close()
+				return nil, nil, err
+			}
+			canonicalByAsset[aid] = canonID
+		}
+		if err := aRows.Err(); err != nil {
+			_ = aRows.Close()
+			return nil, nil, err
+		}
+		_ = aRows.Close()
+
+		rRows, err := db.sql.Query(
+			`SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes,
+			        r.sha256, r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
+			 FROM replicas r
+			 JOIN sources s ON s.id = r.source_id
+			 WHERE r.asset_id IN (`+placeholders+`) AND r.status = 'active'
+			 ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC`,
+			args...,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rRows.Next() {
+			var rep domain.Replica
+			var discStr string
+			if err := rRows.Scan(
+				&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes,
+				&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+			); err != nil {
+				_ = rRows.Close()
+				return nil, nil, err
+			}
+			rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+			replicasByAsset[rep.AssetID] = append(replicasByAsset[rep.AssetID], rep)
+		}
+		if err := rRows.Err(); err != nil {
+			_ = rRows.Close()
+			return nil, nil, err
+		}
+		_ = rRows.Close()
+	}
+
+	return replicasByAsset, canonicalByAsset, nil
 }

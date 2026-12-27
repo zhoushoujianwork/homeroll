@@ -41,6 +41,11 @@ type ScanJob struct {
 	BytesWritten     int64      `json:"bytes_written,omitempty"`
 	BytesSaved       int64      `json:"bytes_saved,omitempty"`
 	TaggedCount      int        `json:"tagged_count,omitempty"`
+	TrashedCount     int        `json:"trashed_count,omitempty"`
+	SkippedCount     int        `json:"skipped_count,omitempty"`
+	ReclaimedBytes   int64      `json:"reclaimed_bytes,omitempty"`
+	Queued           bool       `json:"queued,omitempty"`
+	AdviceResult     any        `json:"advice_result,omitempty"`
 	CurrentFile      string     `json:"current_file,omitempty"`
 	Error            string     `json:"error,omitempty"`
 	StartedAt        time.Time  `json:"started_at"`
@@ -128,6 +133,7 @@ func (h *Hub) FinishJob(jobID string, status JobStatus, errMsg string, mutate fu
 	now := time.Now().UTC()
 	mj.job.Status = status
 	mj.job.Error = errMsg
+	mj.job.Queued = false
 	mj.job.CurrentFile = ""
 	mj.job.UpdatedAt = now
 	mj.job.FinishedAt = &now
