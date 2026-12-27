@@ -23,6 +23,9 @@ type PhotoMetadata struct {
 	LocationSource string   `json:"location_source,omitempty"`
 	Place          string   `json:"place,omitempty"` // approximate, from offline data
 	Favorite       *bool    `json:"favorite,omitempty"`
+	HandledBy      string   `json:"handled_by,omitempty"`
+	HandledAction  string   `json:"handled_action,omitempty"`
+	HandledAt      string   `json:"handled_at,omitempty"`
 }
 
 const (

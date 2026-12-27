@@ -370,5 +370,6 @@ export const general: Record<string, string> = {
   "当前暂无可移入废纸篓的本地「待清理」文件": "No local files marked for cleanup can be moved to Trash right now.",
   "将 {0} 份「待清理」本地照片移入废纸篓": "Move {0} local photos marked for cleanup to Trash",
   "另有 {0} 份位于只读苹果相册/云端已安全跳过；移入废纸篓的文件随时可在「去重与清理」一键恢复。": "{0} read-only Apple Photos/cloud copies were safely skipped; trashed files can be restored anytime in Dedupe & Cleanup.",
-  "文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。": "Files will be moved to the recoverable OS Trash and can be restored anytime in Dedupe & Cleanup."
+  "文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。": "Files will be moved to the recoverable OS Trash and can be restored anytime in Dedupe & Cleanup.",
+  "处理设备": "Handled by"
 };

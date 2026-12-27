@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
@@ -20,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
@@ -623,11 +625,15 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 			t.Fatalf("triage %s failed: err=%v resp=%v", action, err, tResp)
 		}
 		var out struct {
-			Favorite  bool `json:"favorite"`
-			Discarded bool `json:"discarded"`
+			Favorite  bool   `json:"favorite"`
+			Discarded bool   `json:"discarded"`
+			HandledBy string `json:"handled_by"`
 		}
 		_ = json.NewDecoder(tResp.Body).Decode(&out)
 		tResp.Body.Close()
+		if !strings.Contains(out.HandledBy, "mikas 的手机") {
+			t.Fatalf("expected handled_by device label, got %q", out.HandledBy)
+		}
 		return out.Favorite, out.Discarded
 	}
 
@@ -733,5 +739,48 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 	vidResp.Body.Close()
 	if vidResp.StatusCode != http.StatusOK || !bytes.Equal(vidBytes, fakeMP4) {
 		t.Fatalf("expected 200 matching mp4 bytes, got status=%d len=%d", vidResp.StatusCode, len(vidBytes))
+	}
+
+	// 7. Test /api/v1/mobile/events SSE auth (401 unauth, 200 stream + receives live Desktop tag mutation)
+	unauthEvResp, err := http.Get(mobileBase + "/api/v1/mobile/events")
+	if err != nil {
+		t.Fatalf("unauth events: %v", err)
+	}
+	unauthEvResp.Body.Close()
+	if unauthEvResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth events, got %d", unauthEvResp.StatusCode)
+	}
+
+	evCtx, evCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer evCancel()
+	evReq, _ := http.NewRequestWithContext(evCtx, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	evReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	evResp, err := http.DefaultClient.Do(evReq)
+	if err != nil || evResp.StatusCode != http.StatusOK {
+		t.Fatalf("events stream failed: err=%v resp=%v", err, evResp)
+	}
+	defer evResp.Body.Close()
+
+	// Trigger a Desktop tag mutation and ensure it streams to mobile SSE
+	tagBody, _ := json.Marshal(map[string]any{"asset_id": p.ID, "add": []string{"收藏"}, "source": "user"})
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		if resp, err := http.Post(desktopTS.URL+"/api/assets/tags", "application/json", bytes.NewReader(tagBody)); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	buf := make([]byte, 4096)
+	var collected string
+	for !strings.Contains(collected, "event: asset_tagged") {
+		n, rErr := evResp.Body.Read(buf)
+		if n > 0 {
+			collected += string(buf[:n])
+		}
+		if rErr != nil {
+			break
+		}
+	}
+	if !strings.Contains(collected, "event: ready") || !strings.Contains(collected, "event: asset_tagged") {
+		t.Fatalf("expected ready + asset_tagged SSE events, got %q", collected)
 	}
 }
