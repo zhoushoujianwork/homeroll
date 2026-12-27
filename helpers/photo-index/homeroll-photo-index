@@ -1,0 +1,199 @@
+#!/bin/sh
+""":"
+# The executable is copied by itself. Never use a Python from the caller's PATH.
+root="$HOME/.homeroll/models/photo-index-v1"
+if [ ! -x "$root/venv/bin/python" ]; then
+    while IFS= read -r line; do printf '%s\n' '{"ready":false,"error":"model"}'; done
+    exit 0
+fi
+exec "$root/venv/bin/python" -I -B "$0" 2>/dev/null
+":"""
+"""Offline, one request/response per line. Never log paths, photos or queries."""
+
+from functools import cache
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import warnings
+
+ROOT = Path.home() / ".homeroll" / "models" / "photo-index-v1"
+VISION = "vision_model_int8.onnx"
+TEXT = "text_model_int8.onnx"
+TOKENIZER = "tokenizer.model"
+YUNET = "face_detection_yunet_2023mar.onnx"
+SFACE = "face_recognition_sface_2021dec.onnx"
+SIZES = {VISION: 94553333, TEXT: 283438275, TOKENIZER: 4241003,
+         YUNET: 232589, SFACE: 38696353}
+MAX_PIXELS = 64_000_000
+MAX_BYTES = 128 << 20
+MAX_FACES = 32
+os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
+
+
+def ready():
+    # Full SHA-256 checks happen at setup. No heavy imports for a status probe.
+    try:
+        return all((ROOT / f).stat().st_size == size for f, size in SIZES.items()) and all(
+            importlib.util.find_spec(m) for m in
+            ("cv2", "numpy", "onnxruntime", "PIL", "pillow_heif", "sentencepiece"))
+    except OSError:
+        return False
+
+
+@cache
+def encoder(filename):
+    import onnxruntime as ort
+    ort.disable_telemetry_events()
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    options.log_severity_level = 3
+    return ort.InferenceSession(str(ROOT / filename), sess_options=options,
+                                providers=["CPUExecutionProvider"])
+
+
+def normalized(output, size):
+    import numpy as np
+    v = output.reshape(size)
+    norm = np.linalg.norm(v)
+    if not np.isfinite(norm) or norm < 1e-8:
+        raise ValueError("invalid embedding")
+    return (v / norm).tolist()
+
+
+@cache
+def tokenizer():
+    import sentencepiece
+    return sentencepiece.SentencePieceProcessor(model_file=str(ROOT / TOKENIZER))
+
+
+def encode_text(text):
+    import numpy as np
+    # SigLIP 2 fixed-resolution model: lowercase, no BOS, right pad to
+    # exactly 64 tokens including EOS. The text head pools the final position.
+    sp = tokenizer()
+    ids = sp.encode(text.strip().lower())[:63] + [sp.eos_id()]
+    ids.extend([sp.pad_id()] * (64 - len(ids)))
+    out = encoder(TEXT).run(["pooler_output"], {"input_ids": np.array([ids], dtype=np.int64)})
+    return normalized(out[0], 768)
+
+
+def encode_image(rgb):
+    import numpy as np
+    from PIL import Image
+    pixels = rgb.resize((224, 224), Image.Resampling.BILINEAR)
+    values = np.asarray(pixels, dtype=np.float32) / 127.5 - 1
+    out = encoder(VISION).run(["pooler_output"], {"pixel_values": values.transpose(2, 0, 1)[None]})
+    return normalized(out[0], 768)
+
+
+@cache
+def face_models():
+    import cv2
+    cv2.setNumThreads(2)
+    detector = cv2.FaceDetectorYN.create(str(ROOT / YUNET), "", (320, 320), 0.88, 0.3, 500)
+    recognizer = cv2.FaceRecognizerSF.create(str(ROOT / SFACE), "")
+    return detector, recognizer
+
+
+def faces(rgb):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    detector, recognizer = face_models()
+    # A second, smaller scale helps with frame-filling portraits. Use only
+    # one scale's detections so a face cannot appear twice across scales.
+    for edge in (896, 320):
+        im = rgb.copy()
+        im.thumbnail((edge, edge), Image.Resampling.BILINEAR)
+        w, h = im.size
+        if min(w, h) < 32:
+            break
+        bgr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
+        detector.setInputSize((w, h))
+        _, detections = detector.detect(bgr)
+        if detections is not None:
+            for face in detections[:MAX_FACES]:
+                x, y, fw, fh = map(float, face[:4])
+                left, top = max(0, x), max(0, y)
+                right, bottom = min(w, x + fw), min(h, y + fh)
+                if min(right - left, bottom - top) < 24:
+                    continue
+                crop = recognizer.alignCrop(bgr, face)
+                feature = normalized(recognizer.feature(crop), 128)
+                box = [left / w, top / h, right / w - left / w, bottom / h - top / h]
+                yield {"box": box, "vector": feature}
+            return
+        if max(w, h) <= 320:
+            break
+
+
+@cache
+def image_plugins():
+    import pillow_heif
+    from PIL import Image
+    pillow_heif.register_heif_opener(thumbnails=False, depth_images=False)
+    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    warnings.simplefilter("error", Image.DecompressionBombWarning)
+
+
+def decode(path):
+    from PIL import Image, ImageOps
+    # Go already restricts requests to verified local replicas. Recheck at open
+    # and keep one descriptor to avoid resolving the path again in a decoder.
+    if not os.path.isabs(path) or ".photoslibrary/" in os.path.realpath(path).lower():
+        raise ValueError("invalid path")
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or getattr(st, "st_flags", 0) & 0x40000000:
+        raise ValueError("not local")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        current = os.fstat(file.fileno())
+        if not os.path.samestat(st, current) or not 0 < current.st_size <= MAX_BYTES:
+            raise ValueError("invalid file")
+        with Image.open(file, formats=["JPEG", "PNG", "HEIF", "AVIF", "WEBP", "GIF", "TIFF", "BMP"]) as im:
+            if im.width * im.height > MAX_PIXELS:
+                raise ValueError("too large")
+            im.draft("RGB", (1536, 1536))
+            im.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+            return ImageOps.exif_transpose(im).convert("RGB")
+
+
+def handle(req):
+    if not isinstance(req, dict):
+        return {"error": "request"}
+    op = req.get("op")
+    if op == "status":
+        return {"ready": ready()}
+    if op == "text":
+        text = req.get("text")
+        if isinstance(text, str) and 0 < len(text.strip()) <= 2048:
+            return {"vector": encode_text(text)}
+    if op == "image" and isinstance(req.get("path"), str):
+        image_plugins()
+        try:
+            rgb = decode(req["path"])
+        except Exception:
+            return {"error": "decode"}
+        return {"vector": encode_image(rgb), "faces": list(faces(rgb))}
+    return {"error": "request"}
+
+
+def main():
+    for line in sys.stdin.buffer:
+        try:
+            request = json.loads(line)
+        except (ValueError, RecursionError):
+            print('{"error":"request"}', flush=True)
+            continue
+        try:
+            response = json.dumps(handle(request), allow_nan=False, separators=(",", ":"))
+        except Exception:
+            response = '{"error":"model"}'
+        print(response, flush=True)
+
+
+if __name__ == "__main__":
+    main()

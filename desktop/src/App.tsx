@@ -56,6 +56,7 @@ import {
 } from "./icons";
 import { OllamaPanel, useOllama } from "./OllamaPanel";
 import { PhotoReviewPanel, usePhotoReview } from "./PhotoReviewPanel";
+import { DiscoveryPanel, useIndexBuild } from "./DiscoveryPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
 import { photoDate } from "./explore";
@@ -1260,6 +1261,7 @@ export function App() {
   }
 
   const photoReview = usePhotoReview();
+  const indexBuild = useIndexBuild();
   const ollama = useOllama(
     selectedProviderId === "ollama" && (tab === "ai" || tab === "dedupe"),
     coreOnline,
@@ -6995,6 +6997,8 @@ export function App() {
           {/* AI 助手：状态概览 + 审图结果 + 模式 A (本机 AI Harness 插件中心) + 模式 B (内置 BYOK) */}
           {tab === "ai" && (
             <div className="page-stack">
+              <DiscoveryPanel task={indexBuild} online={coreOnline} />
+
               <div className="metrics-strip">
                 <button
                   type="button"

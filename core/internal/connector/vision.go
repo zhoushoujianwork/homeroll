@@ -121,6 +121,16 @@ func RunVisionTaggerBatch(ctx context.Context, helperPath string, items []Vision
 // Check the source boundary again at review time. Never hydrate cloud
 // placeholders or open a library package via a local directory alias.
 func ReviewFileCurrent(c ledger.PhotoCandidate) bool {
+	if !ReviewFileAvailable(c) {
+		return false
+	}
+	sum, err := media.HashFileSHA256(c.Path)
+	return err == nil && sum == c.SHA256
+}
+
+// ReviewFileAvailable uses metadata only. Listing candidates must neither
+// hydrate placeholders nor read the whole library to compute digests.
+func ReviewFileAvailable(c ledger.PhotoCandidate) bool {
 	if !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Path) {
 		return false
 	}
@@ -133,13 +143,12 @@ func ReviewFileCurrent(c ledger.PhotoCandidate) bool {
 		return false
 	}
 	rel, err := filepath.Rel(root, real)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil || !filepath.IsLocal(rel) || filepath.Join(c.Root, rel) != filepath.Clean(c.Path) {
 		return false
 	}
 	info, err := os.Lstat(c.Path)
 	if err != nil || !info.Mode().IsRegular() || dataless(info) || info.Size() != c.Size {
 		return false
 	}
-	sum, err := media.HashFileSHA256(c.Path)
-	return err == nil && sum == c.SHA256
+	return true
 }

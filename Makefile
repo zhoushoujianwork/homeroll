@@ -6,6 +6,10 @@ VERSION_PKG := github.com/zhoushoujianwork/homeroll/core/internal/version
 check-version:
 	python3 scripts/sync_version.py --check
 
+.PHONY: setup-photo-index
+setup-photo-index:
+	./helpers/photo-index/setup.sh
+
 sync-version:
 	python3 scripts/sync_version.py --write
 
@@ -78,6 +82,7 @@ install-dev-app: install-plugin build-dev-app
 	mkdir -p "$$HOME/.local/bin"
 	# Replace the executable atomically so macOS doesn't reuse a stale code signature.
 	/usr/bin/install -S -m 755 "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
+	/usr/bin/install -S -m 755 "helpers/photo-index/homeroll-photo-index" "$$HOME/.local/bin/homeroll-photo-index"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
 	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
