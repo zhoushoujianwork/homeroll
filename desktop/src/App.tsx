@@ -2578,6 +2578,7 @@ export function App() {
         for (const name of [
           "mobile_listener_changed",
           "mobile_device_revoked",
+          "mobile_device_removed",
           "mobile_ingest_completed",
           "mobile_inbox_released",
           "archive_applied",

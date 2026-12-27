@@ -1209,6 +1209,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ device_id: deviceId }),
     }),
+  removeMobileDevice: (deviceID: string) =>
+    request<{ ok: boolean; device_id?: string; removed: number }>(
+      "/api/mobile/devices/remove",
+      {
+        method: "POST",
+        body: JSON.stringify({ device_id: deviceID }),
+      }
+    ),
+  clearRevokedMobileDevices: () =>
+    request<{ ok: boolean; removed: number }>("/api/mobile/devices/remove", {
+      method: "POST",
+      body: JSON.stringify({ clear_revoked: true }),
+    }),
   approveMobileDiscovery: (requestId: string) =>
     request<{ ok: boolean; request_id?: string; device_id?: string }>(
       "/api/mobile/discovery/approve",

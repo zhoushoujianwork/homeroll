@@ -6,6 +6,7 @@ import {
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
+  partitionMobileDevices,
 } from "./mobileReceiver.ts";
 
 const running = {
@@ -194,4 +195,39 @@ assert.deepEqual(
   }
 );
 
-console.log("Mobile receiver status, tone, notice, pipeline, and retry checks passed");
+// Active vs revoked device partitioning
+assert.deepEqual(partitionMobileDevices(null), {
+  activeDevices: [],
+  revokedDevices: [],
+});
+assert.deepEqual(partitionMobileDevices([]), {
+  activeDevices: [],
+  revokedDevices: [],
+});
+assert.deepEqual(
+  partitionMobileDevices([
+    { id: "mob_old", revoked: true },
+    { id: "mob_active_1", revoked: false },
+    { id: "mob_old_2", revoked: true },
+    { id: "mob_active_2", revoked: false },
+  ]),
+  {
+    activeDevices: [
+      { id: "mob_active_1", revoked: false },
+      { id: "mob_active_2", revoked: false },
+    ],
+    revokedDevices: [
+      { id: "mob_old", revoked: true },
+      { id: "mob_old_2", revoked: true },
+    ],
+  }
+);
+assert.deepEqual(
+  partitionMobileDevices([{ id: "mob_only_revoked", revoked: true }]),
+  {
+    activeDevices: [],
+    revokedDevices: [{ id: "mob_only_revoked", revoked: true }],
+  }
+);
+
+console.log("Mobile receiver status, tone, notice, pipeline, partitioning, and retry checks passed");

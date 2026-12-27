@@ -187,10 +187,12 @@ export {
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
+  partitionMobileDevices,
   type MobileArchiveStagePill,
   type MobileInboxSummary,
   type MobilePipelineStatus,
   type MobileReceiverNotice,
   type MobileReceiverStatus,
   type MobileReceiverTone,
+  type PartitionedMobileDevices,
 } from "./mobileReceiver.ts";

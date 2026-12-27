@@ -131,3 +131,24 @@ export function mobileInboxSummary(
     hasStagingOrReleasable: stagingCount > 0 || releasableCount > 0,
   };
 }
+
+export interface PartitionedMobileDevices<T extends { revoked: boolean }> {
+  activeDevices: T[];
+  revokedDevices: T[];
+}
+
+export function partitionMobileDevices<T extends { revoked: boolean }>(
+  devices: readonly T[] | null | undefined
+): PartitionedMobileDevices<T> {
+  const activeDevices: T[] = [];
+  const revokedDevices: T[] = [];
+  if (!devices) return { activeDevices, revokedDevices };
+  for (const device of devices) {
+    if (device.revoked) {
+      revokedDevices.push(device);
+    } else {
+      activeDevices.push(device);
+    }
+  }
+  return { activeDevices, revokedDevices };
+}
