@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -53,6 +54,21 @@ func callOpenAICompatible(ctx context.Context, cfg BYOKConfig, messages []map[st
 	if strings.TrimSpace(cfg.Model) == "" {
 		return "", fmt.Errorf("model is required")
 	}
+	client := &http.Client{Timeout: 45 * time.Second}
+	if u, err := url.Parse(normalizeOllamaRoot(cfg.BaseURL)); err == nil && u.Port() == "11434" &&
+		(u.Hostname() == "127.0.0.1" || u.Hostname() == "::1" || strings.EqualFold(u.Hostname(), "localhost")) {
+		// A saved local model can be replaced by a cloud alias in Ollama.
+		// Verify the current model before passing any messages or thumbnails.
+		if _, err := checkLocalModel(ctx, normalizeOllamaRoot(cfg.BaseURL), cfg.Model); err != nil {
+			return "", err
+		}
+		client.CheckRedirect = ollamaClient.CheckRedirect
+		client.Timeout = 3 * time.Minute
+	}
+	return postChat(ctx, client, cfg, messages)
+}
+
+func postChat(ctx context.Context, client *http.Client, cfg BYOKConfig, messages []map[string]any) (string, error) {
 	payload := map[string]any{
 		"model":       cfg.Model,
 		"temperature": 0.2,
@@ -71,7 +87,6 @@ func callOpenAICompatible(ctx context.Context, cfg BYOKConfig, messages []map[st
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
 	}
 
-	client := &http.Client{Timeout: 45 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("model request failed: %w", err)
@@ -101,14 +116,14 @@ func callOpenAICompatible(ctx context.Context, cfg BYOKConfig, messages []map[st
 
 // TestBYOKConnection verifies connectivity and credentials against any OpenAI-compatible endpoint (Ollama/OpenAI/Gemini/DeepSeek).
 func TestBYOKConnection(ctx context.Context, cfg BYOKConfig) (string, error) {
-	reply, err := callOpenAICompatible(ctx, cfg, []map[string]any{
+	return callOpenAICompatible(ctx, cfg, connectionTestMessages())
+}
+
+func connectionTestMessages() []map[string]any {
+	return []map[string]any{
 		{"role": "system", "content": "Reply with one concise line confirming readiness."},
 		{"role": "user", "content": "HomeRoll BYOK connection test. Reply OK."},
-	})
-	if err != nil {
-		return "", err
 	}
-	return reply, nil
 }
 
 func extractJSONObject(raw string) string {

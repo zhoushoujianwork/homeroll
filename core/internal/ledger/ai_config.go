@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"time"
@@ -47,6 +48,14 @@ func normalizeAIConfig(cfg domain.SavedAIConfig) domain.SavedAIConfig {
 
 // GetAIConfig returns the persisted BYOK AI provider configuration (or defaults if none saved yet).
 func (db *DB) GetAIConfig() (domain.SavedAIConfig, error) {
+	return readAIConfig(db.sql.QueryRow(`
+		SELECT provider_id, base_url, api_key, model, send_thumbnails,
+		       verified_at, last_test_reply, updated_at
+		FROM ai_configs WHERE id = ?
+	`, defaultAIConfigID))
+}
+
+func readAIConfig(row *sql.Row) (domain.SavedAIConfig, error) {
 	cfg := domain.SavedAIConfig{
 		Configured:     false,
 		ProviderID:     "ollama",
@@ -60,11 +69,7 @@ func (db *DB) GetAIConfig() (domain.SavedAIConfig, error) {
 	var sendThumbs int
 	var verifiedAt sql.NullString
 	var updatedStr string
-	err := db.sql.QueryRow(`
-		SELECT provider_id, base_url, api_key, model, send_thumbnails,
-		       verified_at, last_test_reply, updated_at
-		FROM ai_configs WHERE id = ?
-	`, defaultAIConfigID).Scan(
+	err := row.Scan(
 		&cfg.ProviderID, &cfg.BaseURL, &cfg.APIKey, &cfg.Model, &sendThumbs,
 		&verifiedAt, &cfg.LastTestReply, &updatedStr,
 	)
@@ -94,38 +99,51 @@ func (db *DB) GetAIConfig() (domain.SavedAIConfig, error) {
 
 // SaveAIConfig persists the BYOK AI provider configuration in SQLite.
 func (db *DB) SaveAIConfig(cfg domain.SavedAIConfig) (domain.SavedAIConfig, error) {
+	return db.saveAIConfig(context.Background(), cfg, "")
+}
+
+// SaveVerifiedAIConfig stores a successful test and the exact configuration it
+// verified in one write. RETURNING cannot pick up a concurrent provider's key.
+func (db *DB) SaveVerifiedAIConfig(ctx context.Context, cfg domain.SavedAIConfig) (domain.SavedAIConfig, error) {
+	return db.saveAIConfig(ctx, cfg, truncateReply(cfg.LastTestReply))
+}
+
+func (db *DB) saveAIConfig(ctx context.Context, cfg domain.SavedAIConfig, reply string) (domain.SavedAIConfig, error) {
 	cfg = normalizeAIConfig(cfg)
 	now := time.Now().UTC().Format(time.RFC3339)
-	sendThumbs := 0
-	if cfg.SendThumbnails {
-		sendThumbs = 1
+	var verifiedAt *string
+	if reply != "" {
+		verifiedAt = &now
 	}
-
-	_, err := db.sql.Exec(`
+	return readAIConfig(db.sql.QueryRowContext(ctx, `
 		INSERT INTO ai_configs(
 			id, provider_id, base_url, api_key, model, send_thumbnails,
-			last_test_reply, updated_at
-		) VALUES(?, ?, ?, ?, ?, ?, '', ?)
+			verified_at, last_test_reply, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			provider_id = excluded.provider_id,
 			base_url = excluded.base_url,
 			api_key = excluded.api_key,
 			model = excluded.model,
 			send_thumbnails = excluded.send_thumbnails,
+			verified_at = COALESCE(excluded.verified_at, verified_at),
+			last_test_reply = COALESCE(NULLIF(excluded.last_test_reply, ''), last_test_reply),
 			updated_at = excluded.updated_at
-	`, defaultAIConfigID, cfg.ProviderID, cfg.BaseURL, cfg.APIKey, cfg.Model, sendThumbs, now)
-	if err != nil {
-		return domain.SavedAIConfig{}, err
+		RETURNING provider_id, base_url, api_key, model, send_thumbnails, verified_at, last_test_reply, updated_at
+	`, defaultAIConfigID, cfg.ProviderID, cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.SendThumbnails, verifiedAt, reply, now))
+}
+
+func truncateReply(reply string) string {
+	cleanReply := strings.TrimSpace(reply)
+	if r := []rune(cleanReply); len(r) > 500 {
+		return string(r[:500])
 	}
-	return db.GetAIConfig()
+	return cleanReply
 }
 
 // MarkAIConfigVerified records the timestamp and reply of the latest successful BYOK connection test.
 func (db *DB) MarkAIConfigVerified(reply string) error {
-	cleanReply := strings.TrimSpace(reply)
-	if r := []rune(cleanReply); len(r) > 500 {
-		cleanReply = string(r[:500])
-	}
+	cleanReply := truncateReply(reply)
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := db.sql.Exec(`
 		INSERT INTO ai_configs(

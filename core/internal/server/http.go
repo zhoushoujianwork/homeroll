@@ -59,14 +59,16 @@ func New(db *ledger.DB, hub *hruntime.Hub) *Server {
 	return s
 }
 
+func allowedOrigin(origin string) bool {
+	return origin == "" || origin == "http://localhost:1420" ||
+		origin == "http://127.0.0.1:1420" || origin == "tauri://localhost" ||
+		origin == "http://tauri.localhost"
+}
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == "" ||
-			origin == "http://localhost:1420" ||
-			origin == "http://127.0.0.1:1420" ||
-			origin == "tauri://localhost" ||
-			origin == "http://tauri.localhost" {
+		if allowedOrigin(origin) {
 			if origin != "" {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 			}
@@ -1254,6 +1256,7 @@ func (s *Server) routes() {
 	})
 
 	// Mode B Extension: Built-in BYOK AI Providers, Persistent Config, Model Discovery & Photo Advisor
+	s.ollamaRoutes()
 	s.mux.HandleFunc("GET /api/ai/providers", func(w http.ResponseWriter, r *http.Request) {
 		presets := ai.ListProviderPresets(r.Context(), s.ollamaHostOverride)
 		writeJSON(w, http.StatusOK, map[string]any{
