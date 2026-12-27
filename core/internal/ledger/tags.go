@@ -374,6 +374,17 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 const assetFrom = ` FROM assets a LEFT JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id=a.id AND r.status='active' WHERE `
 const assetOrder = `COALESCE(a.capture_time, a.created_at) DESC, a.id DESC`
 
+// CountAssets returns the total number of active assets matching opts (ignoring Limit and Offset).
+func (db *DB) CountAssets(opts AssetQuery) (int, error) {
+	where, args, err := assetFilter(opts)
+	if err != nil {
+		return 0, err
+	}
+	var total int
+	err = db.sql.QueryRow(`SELECT COUNT(*)`+assetFrom+where, args...).Scan(&total)
+	return total, err
+}
+
 // SearchAssets filters active assets before pagination and fetches tags and archive status in batches.
 func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 	where, args, err := assetFilter(opts)

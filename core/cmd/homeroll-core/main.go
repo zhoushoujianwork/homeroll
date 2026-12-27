@@ -495,6 +495,13 @@ func main() {
 
 		srv := server.NewWithUpdater(db, hub, upd)
 		defer srv.Close()
+		if strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN")) != "1" {
+			if mHost, mPort, mErr := srv.EnsureMobileListener(); mErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: mobile LAN listener disabled (%v)\n", mErr)
+			} else {
+				fmt.Fprintf(os.Stderr, "homeroll-core mobile LAN listening on http://%s:%d (Bonjour _homeroll._tcp)\n", mHost, mPort)
+			}
+		}
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
 		if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)

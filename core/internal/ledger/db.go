@@ -236,6 +236,9 @@ CREATE TABLE IF NOT EXISTS mobile_devices (
 	id TEXT PRIMARY KEY,
 	family_id TEXT NOT NULL,
 	name TEXT NOT NULL,
+	device_model TEXT NOT NULL DEFAULT '',
+	device_model_id TEXT NOT NULL DEFAULT '',
+	os_version TEXT NOT NULL DEFAULT '',
 	platform TEXT NOT NULL,
 	app_version TEXT NOT NULL DEFAULT '',
 	token_hash TEXT NOT NULL UNIQUE,
@@ -269,6 +272,15 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 		return err
 	}
 	if err := db.ensureColumn("archive_configs", "keep_one_source", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("mobile_devices", "device_model", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("mobile_devices", "device_model_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("mobile_devices", "os_version", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := db.migrateArchiveTargets(); err != nil {

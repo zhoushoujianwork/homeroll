@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -422,10 +423,11 @@ func TestMobileListenerAutoStartsWhenActiveDeviceExists(t *testing.T) {
 	}
 	defer db.Close()
 
-	if _, err := db.CreateMobileDevice("Existing Phone", "ios", "0.1.0", "hr_mob_existing_token"); err != nil {
+	if _, err := db.CreateMobileDevice("Existing Phone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "hr_mob_existing_token"); err != nil {
 		t.Fatalf("CreateMobileDevice: %v", err)
 	}
 
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
 	t.Setenv("HOMEROLL_MOBILE_ADDR", "127.0.0.1:0")
 	srv := New(db, hruntime.NewHub())
 	defer srv.Close()
@@ -441,5 +443,149 @@ func TestMobileListenerAutoStartsWhenActiveDeviceExists(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 from auto-started mobile listener, got %d", resp.StatusCode)
+	}
+}
+
+func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	srv := New(db, hruntime.NewHub())
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(t.TempDir())
+	defer srv.Close()
+
+	host, port, err := srv.EnsureMobileListener()
+	if err != nil {
+		t.Fatalf("EnsureMobileListener: %v", err)
+	}
+	mobileBase := fmt.Sprintf("http://%s:%d", host, port)
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	// 1. Mobile requests QR-free discovery pairing
+	mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen key: %v", err)
+	}
+	reqBody, _ := json.Marshal(mobile.DiscoveryPairingRequest{
+		MobilePubKey:  base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+		DeviceName:    "爸爸的 iPhone",
+		DeviceModel:   "iPhone 17",
+		DeviceModelID: "iPhone18,3",
+		OSVersion:     "iOS 26.3",
+		Platform:      "ios",
+		AppVersion:    "0.1.0",
+	})
+	resp, err := http.Post(mobileBase+"/api/v1/mobile/discovery/request", "application/json", bytes.NewReader(reqBody))
+	if err != nil {
+		t.Fatalf("discovery request: %v", err)
+	}
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", resp.StatusCode)
+	}
+	var reqRes mobile.DiscoveryRequestResult
+	_ = json.NewDecoder(resp.Body).Decode(&reqRes)
+	resp.Body.Close()
+
+	// 2. Desktop sees pending request with 6-digit SAS code and approves it
+	statusResp, err := http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	var statusPayload struct {
+		PendingRequests []mobile.PendingDiscoveryView `json:"pending_requests"`
+	}
+	_ = json.NewDecoder(statusResp.Body).Decode(&statusPayload)
+	statusResp.Body.Close()
+	if len(statusPayload.PendingRequests) != 1 || statusPayload.PendingRequests[0].DeviceModel != "iPhone 17" || len(statusPayload.PendingRequests[0].SASCode) != 7 {
+		t.Fatalf("unexpected pending requests: %+v", statusPayload.PendingRequests)
+	}
+
+	approveBody, _ := json.Marshal(map[string]string{"request_id": reqRes.RequestID})
+	appResp, err := http.Post(desktopTS.URL+"/api/mobile/discovery/approve", "application/json", bytes.NewReader(approveBody))
+	if err != nil || appResp.StatusCode != http.StatusOK {
+		t.Fatalf("approve failed: err=%v status=%v", err, appResp)
+	}
+	appResp.Body.Close()
+
+	// 3. Mobile polls status and decrypts grant
+	pollResp, err := http.Get(mobileBase + "/api/v1/mobile/discovery/status?request_id=" + url.QueryEscape(reqRes.RequestID))
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	var pollRes mobile.DiscoveryStatusResponse
+	_ = json.NewDecoder(pollResp.Body).Decode(&pollRes)
+	pollResp.Body.Close()
+	grant, err := mobile.DecryptDiscoveryGrant(mobilePriv, reqRes, pollRes)
+	if err != nil || grant.BearerToken == "" {
+		t.Fatalf("decrypt discovery grant failed: %v", err)
+	}
+
+	// 4. Ingest a real tiny JPEG with updated device name header and verify /photos + /thumb + /photo
+	pngBytes := makeTestJPEG(t, 180)
+	sum := sha256.Sum256(pngBytes)
+	shaHex := hex.EncodeToString(sum[:])
+
+	ingReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(pngBytes))
+	ingReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	ingReq.Header.Set("X-HomeRoll-Filename", "IMG_TEST.jpg")
+	ingReq.Header.Set("X-HomeRoll-SHA256", shaHex)
+	ingReq.Header.Set("X-HomeRoll-Device-Name", url.QueryEscape("mikas 的手机"))
+	ingReq.Header.Set("X-HomeRoll-Device-Model", "iPhone 17")
+	ingResp, err := http.DefaultClient.Do(ingReq)
+	if err != nil || ingResp.StatusCode != http.StatusCreated {
+		t.Fatalf("ingest failed: err=%v resp=%v", err, ingResp)
+	}
+	ingResp.Body.Close()
+
+	// Unauthorized /photos must return 401
+	unauthResp, err := http.Get(mobileBase + "/api/v1/mobile/photos")
+	if err != nil {
+		t.Fatalf("unauth photos: %v", err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauthResp.StatusCode)
+	}
+
+	// Authorized /photos must return the ingested photo with device provenance source_name
+	photosReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/photos?limit=20", nil)
+	photosReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	photosResp, err := http.DefaultClient.Do(photosReq)
+	if err != nil || photosResp.StatusCode != http.StatusOK {
+		t.Fatalf("photos failed: err=%v resp=%v", err, photosResp)
+	}
+	var photosBody struct {
+		Total  int                `json:"total"`
+		Photos []mobilePhotoEntry `json:"photos"`
+	}
+	_ = json.NewDecoder(photosResp.Body).Decode(&photosBody)
+	photosResp.Body.Close()
+	if photosBody.Total != 1 || len(photosBody.Photos) != 1 {
+		t.Fatalf("expected 1 photo, got %+v", photosBody)
+	}
+	p := photosBody.Photos[0]
+	if !strings.Contains(p.SourceName, "mikas 的手机") || !strings.Contains(p.SourceName, "iPhone 17") {
+		t.Fatalf("expected provenance source_name with device name & model, got %q", p.SourceName)
+	}
+
+	// Fetch /thumb and /photo
+	for _, rel := range []string{p.ThumbURL, p.FileURL} {
+		mReq, _ := http.NewRequest(http.MethodGet, mobileBase+rel, nil)
+		mReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+		mResp, err := http.DefaultClient.Do(mReq)
+		if err != nil {
+			t.Fatalf("fetch %s: %v", rel, err)
+		}
+		data, _ := io.ReadAll(mResp.Body)
+		mResp.Body.Close()
+		if mResp.StatusCode != http.StatusOK || len(data) == 0 {
+			t.Fatalf("expected 200 non-empty for %s, got status=%d len=%d", rel, mResp.StatusCode, len(data))
+		}
 	}
 }
