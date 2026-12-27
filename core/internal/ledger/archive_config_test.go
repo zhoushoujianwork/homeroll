@@ -24,7 +24,7 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 	}
 	if defCfg.Configured || defCfg.TargetKind != domain.SourceLocal ||
 		defCfg.ScreenshotMode != "compress" || defCfg.ScreenshotQuality != 78 ||
-		defCfg.ScreenshotMaxEdge != 1920 || defCfg.BurstMode != "best_only" {
+		defCfg.ScreenshotMaxEdge != 1920 || defCfg.BurstMode != "best_only" || !defCfg.KeepOneSource {
 		t.Fatalf("unexpected default archive config: %+v", defCfg)
 	}
 
@@ -48,7 +48,7 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Save config with out-of-range quality to verify clamping
+	// 2. Save config with out-of-range quality to verify clamping & persisting keep_one_source=false
 	saved, err := db.SaveArchiveConfig(domain.ArchiveConfig{
 		TargetKind:        domain.SourceLocal,
 		TargetLocation:    "/Volumes/Backup/HomeRoll-Archive",
@@ -57,11 +57,12 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 		ScreenshotQuality: 30, // should clamp to 55
 		ScreenshotMaxEdge: 2560,
 		BurstMode:         "best_only",
+		KeepOneSource:     false,
 	})
 	if err != nil {
 		t.Fatalf("SaveArchiveConfig: %v", err)
 	}
-	if !saved.Configured || saved.ScreenshotQuality != 55 || saved.ScreenshotMaxEdge != 2560 || saved.VolumeName != "Backup" {
+	if !saved.Configured || saved.ScreenshotQuality != 55 || saved.ScreenshotMaxEdge != 2560 || saved.VolumeName != "Backup" || saved.KeepOneSource {
 		t.Fatalf("unexpected saved config: %+v", saved)
 	}
 	if saved.ScreenshotCount != 1 || saved.ScreenshotBytes != 1_000_000 || saved.EstimatedScreenshotSavings != 720_000 {
@@ -80,7 +81,7 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 		t.Fatalf("expected last_plan_id & last_aligned_at set, got %+v", afterAlign)
 	}
 
-	// 4. Switching screenshot_mode to "original" zeroes estimated savings while preserving last_plan_id
+	// 4. Switching screenshot_mode to "original" zeroes estimated savings while preserving last_plan_id & persisting keep_one_source=true
 	updated, err := db.SaveArchiveConfig(domain.ArchiveConfig{
 		TargetKind:        domain.SourceLocal,
 		TargetLocation:    afterAlign.TargetLocation,
@@ -89,12 +90,13 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 		ScreenshotQuality: 120, // should clamp to 95
 		ScreenshotMaxEdge: 0,
 		BurstMode:         "all",
+		KeepOneSource:     true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if updated.ScreenshotQuality != 95 || updated.ScreenshotMaxEdge != 0 || updated.BurstMode != "all" ||
-		updated.EstimatedScreenshotSavings != 0 || updated.LastPlanID != "pln_abc123" {
+		updated.EstimatedScreenshotSavings != 0 || updated.LastPlanID != "pln_abc123" || !updated.KeepOneSource {
 		t.Fatalf("unexpected updated config: %+v", updated)
 	}
 }

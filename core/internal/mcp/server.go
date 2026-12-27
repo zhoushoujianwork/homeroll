@@ -721,11 +721,13 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_preview_cleanup",
-		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256, visually similar (dHash), and/or burst photo groups, listing the recommended master and redundant local copies that can be safely moved to Trash.",
+		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256, visually similar (dHash), burst photo groups, or post-alignment archived sources (scope=post_align), listing the recommended master/archive target and redundant local copies that can be safely moved to Trash.",
 		Properties: map[string]any{
-			"scope":        map[string]any{"type": "string", "enum": []string{"all", "exact", "similar", "bursts", "everything"}},
-			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
-			"window":       map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
+			"scope":           map[string]any{"type": "string", "enum": []string{"all", "exact", "similar", "bursts", "everything", "post_align"}},
+			"max_distance":    map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+			"window":          map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
+			"target_location": map[string]any{"type": "string"},
+			"keep_one_source": map[string]any{"type": "boolean"},
 		},
 		ReadOnly: true,
 		Handler: func(args map[string]any) (any, error) {
@@ -741,13 +743,23 @@ func (r *Router) registerBuiltins() {
 			if v, ok := args["window"].(float64); ok && v > 0 {
 				win = int(v)
 			}
-			return planner.BuildCleanupPlanWithWindow(r.db, scope, maxDist, win, nil)
+			var keepOnePtr *bool
+			if v, ok := args["keep_one_source"].(bool); ok {
+				keepOnePtr = &v
+			}
+			return planner.BuildCleanupPlanWithOptions(r.db, planner.CleanupPreviewOptions{
+				Scope:          scope,
+				MaxDistance:    maxDist,
+				Window:         win,
+				TargetLocation: strArg(args, "target_location"),
+				KeepOneSource:  keepOnePtr,
+			})
 		},
 	})
 
 	r.register(Tool{
 		Name:        "homeroll_trash_duplicates",
-		Description: "Safely move approved redundant local duplicate files to macOS Trash / reversible .HomeRoll-Trash (NEVER permanently deletes; verifies kept master exists first; requires confirm=true and explicit replica_id/keep_replica_id pairs).",
+		Description: "Safely move approved redundant local duplicate files to macOS Trash / reversible .HomeRoll-Trash (NEVER permanently deletes; verifies kept master replica or verified archive copy exists first; requires confirm=true and explicit replica_id with keep_replica_id or keep_archive_path).",
 		Properties: map[string]any{
 			"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
 			"items": map[string]any{
@@ -755,11 +767,12 @@ func (r *Router) registerBuiltins() {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"replica_id":      map[string]any{"type": "string"},
-						"keep_replica_id": map[string]any{"type": "string"},
-						"reason":          map[string]any{"type": "string"},
+						"replica_id":        map[string]any{"type": "string"},
+						"keep_replica_id":   map[string]any{"type": "string"},
+						"keep_archive_path": map[string]any{"type": "string"},
+						"reason":            map[string]any{"type": "string"},
 					},
-					"required": []string{"replica_id", "keep_replica_id"},
+					"required": []string{"replica_id"},
 				},
 			},
 		},
@@ -778,9 +791,10 @@ func (r *Router) registerBuiltins() {
 					continue
 				}
 				items = append(items, planner.CleanupActionItem{
-					ReplicaID:     strArg(m, "replica_id"),
-					KeepReplicaID: strArg(m, "keep_replica_id"),
-					Reason:        strArg(m, "reason"),
+					ReplicaID:       strArg(m, "replica_id"),
+					KeepReplicaID:   strArg(m, "keep_replica_id"),
+					KeepArchivePath: strArg(m, "keep_archive_path"),
+					Reason:          strArg(m, "reason"),
 				})
 			}
 			res, err := planner.ExecuteTrashCleanup(r.db, items, confirm)
@@ -833,7 +847,7 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_configure_archive_storage",
-		Description: "Read or persist the aligned archive storage target (e.g. external drive path), screenshot compression policy (compress/original/skip, quality, max_edge), and burst archive mode (best_only/all). Call with no arguments to read the current enriched configuration.",
+		Description: "Read or persist the aligned archive storage target (e.g. external drive path), screenshot compression policy (compress/original/skip, quality, max_edge), burst archive mode (best_only/all), and post-archive keep_one_source policy. Call with no arguments to read the current enriched configuration.",
 		Properties: map[string]any{
 			"target_kind":         map[string]any{"type": "string", "enum": []string{"local", "google-photos", "s3-oss"}},
 			"target_location":     map[string]any{"type": "string"},
@@ -842,6 +856,7 @@ func (r *Router) registerBuiltins() {
 			"screenshot_quality":  map[string]any{"type": "integer", "minimum": 55, "maximum": 95},
 			"screenshot_max_edge": map[string]any{"type": "integer", "minimum": 0, "maximum": 8192},
 			"burst_mode":          map[string]any{"type": "string", "enum": []string{"best_only", "all"}},
+			"keep_one_source":     map[string]any{"type": "boolean"},
 		},
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
@@ -878,6 +893,10 @@ func (r *Router) registerBuiltins() {
 				cur.BurstMode = v
 				hasWrite = true
 			}
+			if v, ok := args["keep_one_source"].(bool); ok {
+				cur.KeepOneSource = v
+				hasWrite = true
+			}
 
 			out := cur
 			if hasWrite {
@@ -896,6 +915,7 @@ func (r *Router) registerBuiltins() {
 					"volume_name":     out.VolumeName,
 					"screenshot_mode": out.ScreenshotMode,
 					"burst_mode":      out.BurstMode,
+					"keep_one_source": out.KeepOneSource,
 				})
 			}
 			return out, nil

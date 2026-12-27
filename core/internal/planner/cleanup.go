@@ -1,10 +1,12 @@
 package planner
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,24 +15,26 @@ import (
 )
 
 type CleanupCandidate struct {
-	ClusterID     string `json:"cluster_id"`
-	ClusterKind   string `json:"cluster_kind"` // exact | similar | burst
-	ReplicaID     string `json:"replica_id"`
-	KeepReplicaID string `json:"keep_replica_id"`
-	OriginalName  string `json:"original_name"`
-	URI           string `json:"uri"`
-	Width         int    `json:"width,omitempty"`
-	Height        int    `json:"height,omitempty"`
-	SizeBytes     int64  `json:"size_bytes"`
-	Distance      int    `json:"hamming_distance,omitempty"`
-	Action        string `json:"action"` // move_to_trash | skip_non_local
-	Reason        string `json:"reason"`
+	ClusterID       string `json:"cluster_id"`
+	ClusterKind     string `json:"cluster_kind"` // exact | similar | burst | post_align
+	ReplicaID       string `json:"replica_id"`
+	KeepReplicaID   string `json:"keep_replica_id,omitempty"`
+	KeepArchivePath string `json:"keep_archive_path,omitempty"`
+	OriginalName    string `json:"original_name"`
+	URI             string `json:"uri"`
+	Width           int    `json:"width,omitempty"`
+	Height          int    `json:"height,omitempty"`
+	SizeBytes       int64  `json:"size_bytes"`
+	Distance        int    `json:"hamming_distance,omitempty"`
+	Action          string `json:"action"` // move_to_trash | skip_non_local | skip_archive_unverified
+	Reason          string `json:"reason"`
 }
 
 type CleanupGroup struct {
 	ClusterID        string             `json:"cluster_id"`
 	ClusterKind      string             `json:"cluster_kind"`
-	KeepReplicaID    string             `json:"keep_replica_id"`
+	KeepReplicaID    string             `json:"keep_replica_id,omitempty"`
+	KeepArchivePath  string             `json:"keep_archive_path,omitempty"`
 	KeepOriginalName string             `json:"keep_original_name"`
 	KeepURI          string             `json:"keep_uri"`
 	KeepWidth        int                `json:"keep_width,omitempty"`
@@ -41,19 +45,34 @@ type CleanupGroup struct {
 }
 
 type CleanupPlan struct {
-	Scope              string         `json:"scope"`
-	MaxDistance        int            `json:"max_distance"`
-	GroupCount         int            `json:"group_count"`
-	TrashableCount     int            `json:"trashable_count"`
-	SkippedRemoteCount int            `json:"skipped_remote_count"`
-	ReclaimableBytes   int64          `json:"reclaimable_bytes"`
-	Groups             []CleanupGroup `json:"groups"`
+	Scope               string         `json:"scope"`
+	MaxDistance         int            `json:"max_distance"`
+	GroupCount          int            `json:"group_count"`
+	TrashableCount      int            `json:"trashable_count"`
+	SkippedRemoteCount  int            `json:"skipped_remote_count"`
+	SkippedOfflineCount int            `json:"skipped_offline_count,omitempty"`
+	ReclaimableBytes    int64          `json:"reclaimable_bytes"`
+	TargetLocation      string         `json:"target_location,omitempty"`
+	KeepOneSource       *bool          `json:"keep_one_source,omitempty"`
+	KeptSourceCount     int            `json:"kept_source_count,omitempty"`
+	ArchiveOnline       *bool          `json:"archive_online,omitempty"`
+	Groups              []CleanupGroup `json:"groups"`
+}
+
+type CleanupPreviewOptions struct {
+	Scope          string            `json:"scope"`
+	MaxDistance    int               `json:"max_distance"`
+	Window         int               `json:"window"`
+	KeepOverrides  map[string]string `json:"keep_overrides"`
+	TargetLocation string            `json:"target_location"`
+	KeepOneSource  *bool             `json:"keep_one_source"`
 }
 
 type CleanupActionItem struct {
-	ReplicaID     string `json:"replica_id"`
-	KeepReplicaID string `json:"keep_replica_id"`
-	Reason        string `json:"reason,omitempty"`
+	ReplicaID       string `json:"replica_id"`
+	KeepReplicaID   string `json:"keep_replica_id,omitempty"`
+	KeepArchivePath string `json:"keep_archive_path,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 type CleanupResult struct {
@@ -64,8 +83,285 @@ type CleanupResult struct {
 	Errors        []string            `json:"errors,omitempty"`
 }
 
+type CleanupProgress struct {
+	TotalItems     int    `json:"total_items"`
+	ProcessedItems int    `json:"processed_items"`
+	TrashedCount   int    `json:"trashed_count"`
+	SkippedCount   int    `json:"skipped_count"`
+	ReclaimedBytes int64  `json:"reclaimed_bytes"`
+	CurrentFile    string `json:"current_file,omitempty"`
+}
+
 func isLocalTrashableURI(uri string) bool {
 	return uri != "" && !strings.Contains(uri, "://")
+}
+
+func isPathInsideTarget(uri, normTarget string) bool {
+	if !isLocalTrashableURI(uri) || !isLocalTrashableURI(normTarget) {
+		return false
+	}
+	cleanTarget := filepath.Clean(strings.TrimSpace(normTarget))
+	cleanURI := filepath.Clean(strings.TrimSpace(uri))
+	if absTarget, err := filepath.Abs(cleanTarget); err == nil {
+		cleanTarget = absTarget
+	}
+	if absURI, err := filepath.Abs(cleanURI); err == nil {
+		cleanURI = absURI
+	}
+	rel, err := filepath.Rel(cleanTarget, cleanURI)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
+}
+
+func verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
+	if !isLocalTrashableURI(rec.DestAbsPath) {
+		return false
+	}
+	st, err := os.Stat(rec.DestAbsPath)
+	if err != nil || st.IsDir() || st.Size() <= 0 {
+		return false
+	}
+	if rec.WrittenBytes > 0 && st.Size() != rec.WrittenBytes {
+		return false
+	}
+	return true
+}
+
+// BuildCleanupPlanWithOptions dispatches to either post-alignment cleanup preview or dedupe/burst cleanup preview.
+func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
+	if opts.Scope == "post_align" {
+		return BuildPostAlignCleanupPlan(db, opts.TargetLocation, opts.KeepOneSource)
+	}
+	return BuildCleanupPlanWithWindow(db, opts.Scope, opts.MaxDistance, opts.Window, opts.KeepOverrides)
+}
+
+// BuildPostAlignCleanupPlan computes a strictly read-only Dry-Run cleanup preview for assets already archived
+// to targetLocation, honoring keep_one_source (keep 1 canonical source vs. archive-only cleanup).
+func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSourceOverride *bool) (CleanupPlan, error) {
+	cfg, err := db.GetArchiveConfig()
+	if err != nil {
+		return CleanupPlan{}, err
+	}
+
+	target := strings.TrimSpace(targetLocation)
+	if target == "" {
+		target = strings.TrimSpace(cfg.TargetLocation)
+	}
+	keepOne := cfg.KeepOneSource
+	if keepOneSourceOverride != nil {
+		keepOne = *keepOneSourceOverride
+	}
+
+	normTarget := target
+	if normTarget != "" && !strings.Contains(normTarget, "://") {
+		normTarget = filepath.Clean(normTarget)
+	}
+
+	archiveOnline := false
+	if isLocalTrashableURI(normTarget) {
+		if st, statErr := os.Stat(normTarget); statErr == nil && st.IsDir() {
+			archiveOnline = true
+		}
+	}
+
+	keepOneVal := keepOne
+	archiveOnlineVal := archiveOnline
+	plan := CleanupPlan{
+		Scope:          "post_align",
+		TargetLocation: normTarget,
+		KeepOneSource:  &keepOneVal,
+		ArchiveOnline:  &archiveOnlineVal,
+		Groups:         []CleanupGroup{},
+	}
+	if normTarget == "" {
+		return plan, nil
+	}
+
+	archivedByAsset, _, err := db.ListArchivedAssetIDsForTarget(normTarget)
+	if err != nil {
+		return plan, err
+	}
+	if len(archivedByAsset) == 0 {
+		return plan, nil
+	}
+
+	assetIDs := make([]string, 0, len(archivedByAsset))
+	for aid := range archivedByAsset {
+		assetIDs = append(assetIDs, aid)
+	}
+	sort.Strings(assetIDs)
+
+	replicasByAsset, canonicalByAsset, err := db.ListActiveReplicasForAssets(assetIDs)
+	if err != nil {
+		return plan, err
+	}
+
+	for _, assetID := range assetIDs {
+		rec := archivedByAsset[assetID]
+		allReps := replicasByAsset[assetID]
+		if len(allReps) == 0 {
+			continue
+		}
+
+		sourceReplicas := make([]domain.Replica, 0, len(allReps))
+		for _, r := range allReps {
+			if isPathInsideTarget(r.URI, normTarget) {
+				continue
+			}
+			if isLocalTrashableURI(r.URI) && isLocalTrashableURI(rec.DestAbsPath) &&
+				filepath.Clean(r.URI) == filepath.Clean(rec.DestAbsPath) {
+				continue
+			}
+			sourceReplicas = append(sourceReplicas, r)
+		}
+		if len(sourceReplicas) == 0 {
+			continue
+		}
+
+		archiveFileOK := verifyArchivedFileOnDisk(rec)
+
+		if keepOne {
+			var keepRep domain.Replica
+			hasKeep := false
+			canonID := canonicalByAsset[assetID]
+			if canonID != "" {
+				for _, r := range sourceReplicas {
+					if r.ID == canonID {
+						if !isLocalTrashableURI(r.URI) {
+							keepRep = r
+							hasKeep = true
+						} else if _, statErr := os.Stat(r.URI); statErr == nil {
+							keepRep = r
+							hasKeep = true
+						}
+						break
+					}
+				}
+			}
+			if !hasKeep {
+				for _, r := range sourceReplicas {
+					if !isLocalTrashableURI(r.URI) {
+						keepRep = r
+						hasKeep = true
+						break
+					}
+					if _, statErr := os.Stat(r.URI); statErr == nil {
+						keepRep = r
+						hasKeep = true
+						break
+					}
+				}
+			}
+			if !hasKeep {
+				keepRep = sourceReplicas[0]
+			}
+
+			plan.KeptSourceCount++
+
+			grp := CleanupGroup{
+				ClusterID:        assetID,
+				ClusterKind:      "post_align",
+				KeepReplicaID:    keepRep.ID,
+				KeepArchivePath:  rec.DestAbsPath,
+				KeepOriginalName: keepRep.OriginalName,
+				KeepURI:          keepRep.URI,
+				KeepWidth:        keepRep.Width,
+				KeepHeight:       keepRep.Height,
+				KeepSizeBytes:    keepRep.SizeBytes,
+				Redundant:        []CleanupCandidate{},
+			}
+
+			for _, r := range sourceReplicas {
+				if r.ID == keepRep.ID {
+					continue
+				}
+				cand := CleanupCandidate{
+					ClusterID:       assetID,
+					ClusterKind:     "post_align",
+					ReplicaID:       r.ID,
+					KeepReplicaID:   keepRep.ID,
+					KeepArchivePath: rec.DestAbsPath,
+					OriginalName:    r.OriginalName,
+					URI:             r.URI,
+					Width:           r.Width,
+					Height:          r.Height,
+					SizeBytes:       r.SizeBytes,
+				}
+				if isLocalTrashableURI(r.URI) {
+					cand.Action = "move_to_trash"
+					cand.Reason = "已归档并自动保留 1 份主原件源，其余本地冗余副本可安全移入废纸篓"
+					grp.ReclaimableBytes += r.SizeBytes
+					plan.TrashableCount++
+					plan.ReclaimableBytes += r.SizeBytes
+				} else {
+					cand.Action = "skip_non_local"
+					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
+					plan.SkippedRemoteCount++
+				}
+				grp.Redundant = append(grp.Redundant, cand)
+			}
+			if len(grp.Redundant) > 0 {
+				plan.Groups = append(plan.Groups, grp)
+			}
+		} else {
+			keepSize := rec.WrittenBytes
+			if keepSize <= 0 {
+				keepSize = rec.SourceBytes
+			}
+			grp := CleanupGroup{
+				ClusterID:        assetID,
+				ClusterKind:      "post_align",
+				KeepArchivePath:  rec.DestAbsPath,
+				KeepOriginalName: filepath.Base(rec.DestAbsPath),
+				KeepURI:          rec.DestAbsPath,
+				KeepSizeBytes:    keepSize,
+				Redundant:        []CleanupCandidate{},
+			}
+			for _, r := range sourceReplicas {
+				cand := CleanupCandidate{
+					ClusterID:       assetID,
+					ClusterKind:     "post_align",
+					ReplicaID:       r.ID,
+					KeepArchivePath: rec.DestAbsPath,
+					OriginalName:    r.OriginalName,
+					URI:             r.URI,
+					Width:           r.Width,
+					Height:          r.Height,
+					SizeBytes:       r.SizeBytes,
+				}
+				if !isLocalTrashableURI(r.URI) {
+					cand.Action = "skip_non_local"
+					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
+					plan.SkippedRemoteCount++
+				} else if !archiveFileOK {
+					cand.Action = "skip_archive_unverified"
+					cand.Reason = "归档盘未连接或归档副本校验未通过，安全跳过，暂不清理本地源"
+					plan.SkippedOfflineCount++
+				} else {
+					cand.Action = "move_to_trash"
+					cand.Reason = "归档盘副本已落盘校验，可安全将本地源移入废纸篓"
+					grp.ReclaimableBytes += r.SizeBytes
+					plan.TrashableCount++
+					plan.ReclaimableBytes += r.SizeBytes
+				}
+				grp.Redundant = append(grp.Redundant, cand)
+			}
+			if len(grp.Redundant) > 0 {
+				plan.Groups = append(plan.Groups, grp)
+			}
+		}
+	}
+
+	plan.GroupCount = len(plan.Groups)
+	return plan, nil
 }
 
 // BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact, visually similar, and/or burst stacks.
@@ -418,8 +714,39 @@ func moveToSafeTrash(srcPath string) (string, error) {
 }
 
 // ExecuteTrashCleanup safely moves approved redundant local replicas into macOS Trash / .HomeRoll-Trash.
-// It NEVER permanently deletes files, requires confirm=true, and verifies the kept master replica exists first.
+// It NEVER permanently deletes files, requires confirm=true, and verifies the kept master replica or archive copy exists first.
 func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool) (CleanupResult, error) {
+	return ExecuteTrashCleanupWithProgress(context.Background(), db, items, confirm, 0, nil)
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	if ctx == nil {
+		time.Sleep(d)
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// ExecuteTrashCleanupWithProgress safely moves approved redundant local replicas into macOS Trash / .HomeRoll-Trash
+// with cancellable context, throttled progress callbacks, and optional low-impact I/O pacing.
+func ExecuteTrashCleanupWithProgress(
+	ctx context.Context,
+	db *ledger.DB,
+	items []CleanupActionItem,
+	confirm bool,
+	paceDelay time.Duration,
+	onProgress func(CleanupProgress),
+) (CleanupResult, error) {
 	if !confirm {
 		return CleanupResult{}, fmt.Errorf("refusing cleanup without explicit confirm=true")
 	}
@@ -429,15 +756,60 @@ func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool)
 
 	res := CleanupResult{Logs: []ledger.CleanupLog{}}
 	seen := map[string]bool{}
+	total := len(items)
+	processed := 0
+	lastEmit := time.Time{}
+
+	emitProgress := func(currentFile string, force bool) {
+		if onProgress == nil {
+			return
+		}
+		now := time.Now()
+		if !force && total > 30 && now.Sub(lastEmit) < 120*time.Millisecond {
+			return
+		}
+		lastEmit = now
+		onProgress(CleanupProgress{
+			TotalItems:     total,
+			ProcessedItems: processed,
+			TrashedCount:   res.TrashedCount,
+			SkippedCount:   res.SkippedCount,
+			ReclaimedBytes: res.ReclaimedByte,
+			CurrentFile:    currentFile,
+		})
+	}
+
 	for _, it := range items {
+		if ctx != nil && ctx.Err() != nil {
+			emitProgress("", true)
+			return res, ctx.Err()
+		}
+
+		processed++
+		currentFile := it.ReplicaID
+
 		if it.ReplicaID == "" || seen[it.ReplicaID] {
+			emitProgress(currentFile, false)
+			if paceDelay > 0 && processed%8 == 0 && processed < total {
+				if !waitWithContext(ctx, paceDelay) {
+					emitProgress("", true)
+					return res, ctx.Err()
+				}
+			}
 			continue
 		}
 		seen[it.ReplicaID] = true
 
-		if it.KeepReplicaID == "" || it.KeepReplicaID == it.ReplicaID {
+		if it.KeepReplicaID == "" && it.KeepArchivePath == "" {
 			res.SkippedCount++
-			res.Errors = append(res.Errors, fmt.Sprintf("safety check: keep_replica_id required and must differ from %s", it.ReplicaID))
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: keep_replica_id or keep_archive_path required for %s", it.ReplicaID))
+			emitProgress(currentFile, false)
+			continue
+		}
+		if it.KeepReplicaID != "" && it.KeepReplicaID == it.ReplicaID {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: keep_replica_id must differ from %s", it.ReplicaID))
+			emitProgress(currentFile, false)
 			continue
 		}
 
@@ -445,35 +817,74 @@ func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool)
 		if err != nil {
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("replica not found: %s", it.ReplicaID))
+			emitProgress(currentFile, false)
 			continue
+		}
+		if rep.OriginalName != "" {
+			currentFile = rep.OriginalName
 		}
 		if rep.Status != "active" {
 			res.SkippedCount++
+			emitProgress(currentFile, false)
 			continue
 		}
 		if !isLocalTrashableURI(rep.URI) {
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("non-local replica skipped: %s", rep.OriginalName))
+			emitProgress(currentFile, false)
 			continue
 		}
 
-		keepRep, err := db.GetReplicaByID(it.KeepReplicaID)
-		if err != nil || keepRep.Status != "active" {
-			res.SkippedCount++
-			res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master replica %s is missing or inactive", it.KeepReplicaID))
-			continue
-		}
-		if isLocalTrashableURI(keepRep.URI) {
-			if _, statErr := os.Stat(keepRep.URI); statErr != nil {
+		var defaultReason string
+		if it.KeepReplicaID != "" {
+			keepRep, err := db.GetReplicaByID(it.KeepReplicaID)
+			if err != nil || keepRep.Status != "active" {
 				res.SkippedCount++
-				res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master file not accessible on disk: %s", keepRep.OriginalName))
+				res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master replica %s is missing or inactive", it.KeepReplicaID))
+				emitProgress(currentFile, false)
 				continue
 			}
+			if isLocalTrashableURI(keepRep.URI) {
+				if _, statErr := os.Stat(keepRep.URI); statErr != nil {
+					res.SkippedCount++
+					res.Errors = append(res.Errors, fmt.Sprintf("safety check: kept master file not accessible on disk: %s", keepRep.OriginalName))
+					emitProgress(currentFile, false)
+					continue
+				}
+			}
+			defaultReason = "保留主原件 " + keepRep.OriginalName
+		} else if it.KeepArchivePath != "" {
+			rec, err := db.GetArchivedRecordForAssetAndPath(rep.AssetID, it.KeepArchivePath)
+			if err != nil {
+				res.SkippedCount++
+				res.Errors = append(res.Errors, fmt.Sprintf("safety check: archived record not found for asset %s at %s", rep.AssetID, it.KeepArchivePath))
+				emitProgress(currentFile, false)
+				continue
+			}
+			if filepath.Clean(rep.URI) == filepath.Clean(rec.DestAbsPath) || isPathInsideTarget(rep.URI, rec.TargetLocation) {
+				res.SkippedCount++
+				res.Errors = append(res.Errors, fmt.Sprintf("safety check: refusing to trash file inside archive target: %s", rep.OriginalName))
+				emitProgress(currentFile, false)
+				continue
+			}
+			if !verifyArchivedFileOnDisk(rec) {
+				res.SkippedCount++
+				res.Errors = append(res.Errors, fmt.Sprintf("safety check: archived file unverified or offline on disk: %s", rec.DestAbsPath))
+				emitProgress(currentFile, false)
+				continue
+			}
+			defaultReason = "归档盘已校验落盘 " + filepath.Base(rec.DestAbsPath)
+		} else {
+			res.SkippedCount++
+			res.Errors = append(res.Errors, fmt.Sprintf("safety check: missing keep target for %s", it.ReplicaID))
+			emitProgress(currentFile, false)
+			continue
 		}
 
 		if _, statErr := os.Stat(rep.URI); statErr != nil {
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("file already missing on disk: %s", rep.OriginalName))
+			emitProgress(currentFile, false)
 			continue
 		}
 
@@ -481,11 +892,12 @@ func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool)
 		if err != nil {
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", rep.OriginalName, err))
+			emitProgress(currentFile, false)
 			continue
 		}
 		reason := it.Reason
 		if reason == "" {
-			reason = "保留主原件 " + keepRep.OriginalName
+			reason = defaultReason
 		}
 		logEntry, err := db.MarkReplicaTrashed(rep, trashedPath, reason)
 		if err != nil {
@@ -493,12 +905,22 @@ func ExecuteTrashCleanup(db *ledger.DB, items []CleanupActionItem, confirm bool)
 			_ = os.Rename(trashedPath, rep.URI)
 			res.SkippedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("ledger update failed for %s: %v", rep.OriginalName, err))
+			emitProgress(currentFile, false)
 			continue
 		}
 		res.TrashedCount++
 		res.ReclaimedByte += rep.SizeBytes
 		res.Logs = append(res.Logs, logEntry)
+		emitProgress(currentFile, false)
+
+		if paceDelay > 0 && processed%8 == 0 && processed < total {
+			if !waitWithContext(ctx, paceDelay) {
+				emitProgress("", true)
+				return res, ctx.Err()
+			}
+		}
 	}
+	emitProgress("", true)
 	return res, nil
 }
 

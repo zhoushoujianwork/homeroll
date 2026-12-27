@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
@@ -64,6 +65,8 @@ type Server struct {
 	ollamaHostOverride string
 	appleVideoMu       sync.RWMutex
 	appleVideoPaths    map[string]string
+	ioSem              chan struct{}
+	aiSem              chan struct{}
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
@@ -111,9 +114,46 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		updater:         upd,
 		mux:             http.NewServeMux(),
 		appleVideoPaths: make(map[string]string),
+		ioSem:           make(chan struct{}, 1),
+		aiSem:           make(chan struct{}, 1),
 	}
 	s.routes()
 	return s
+}
+
+func (s *Server) acquireBackgroundSlot(ctx context.Context, sem chan struct{}, jobID, waitMsg string) bool {
+	select {
+	case sem <- struct{}{}:
+		return true
+	default:
+	}
+	s.hub.UpdateJob(jobID, func(j *hruntime.ScanJob) {
+		j.Queued = true
+		j.CurrentFile = waitMsg
+	})
+	select {
+	case sem <- struct{}{}:
+		s.hub.UpdateJob(jobID, func(j *hruntime.ScanJob) {
+			j.Queued = false
+		})
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func waitBackgroundCooldown(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // Updater returns the shared updater.Manager attached to this server.
@@ -316,6 +356,7 @@ func (s *Server) routes() {
 			ScreenshotQuality *int               `json:"screenshot_quality"`
 			ScreenshotMaxEdge *int               `json:"screenshot_max_edge"`
 			BurstMode         *string            `json:"burst_mode"`
+			KeepOneSource     *bool              `json:"keep_one_source"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
@@ -347,6 +388,9 @@ func (s *Server) routes() {
 		if req.BurstMode != nil && *req.BurstMode != "" {
 			cur.BurstMode = *req.BurstMode
 		}
+		if req.KeepOneSource != nil {
+			cur.KeepOneSource = *req.KeepOneSource
+		}
 		saved, err := s.db.SaveArchiveConfig(cur)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -360,6 +404,7 @@ func (s *Server) routes() {
 			"volume_name":     saved.VolumeName,
 			"screenshot_mode": saved.ScreenshotMode,
 			"burst_mode":      saved.BurstMode,
+			"keep_one_source": saved.KeepOneSource,
 		})
 		writeJSON(w, http.StatusOK, saved)
 	})
@@ -396,6 +441,12 @@ func (s *Server) routes() {
 		job.TotalItems = len(plan.Items)
 
 		go func() {
+			if !s.acquireBackgroundSlot(ctx, s.ioSem, job.ID, "排队中，等待其他归档或清理任务完成...") {
+				s.hub.FinishJob(job.ID, hruntime.JobCancelled, "", nil)
+				return
+			}
+			defer func() { <-s.ioSem }()
+
 			res, applyErr := planner.ApplyLocalPlanWithProgress(ctx, s.db, plan.ID, true, func(p planner.ApplyProgress) {
 				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
 					j.TotalItems = p.TotalItems
@@ -880,6 +931,12 @@ func (s *Server) routes() {
 		}
 
 		go func() {
+			if !s.acquireBackgroundSlot(ctx, s.aiSem, job.ID, "排队中，等待其他 AI 识别任务完成...") {
+				s.hub.FinishJob(job.ID, hruntime.JobCancelled, "", nil)
+				return
+			}
+			defer func() { <-s.aiSem }()
+
 			scanned, ruleTagged, jobErr := s.db.IndexRuleTags()
 			totalItems := 0
 			processed := 0
@@ -904,7 +961,7 @@ func (s *Server) routes() {
 							j.TaggedCount = taggedCount
 						})
 
-						const chunkSize = 16
+						const chunkSize = 8
 						for start := 0; start < len(items); start += chunkSize {
 							if ctx.Err() != nil {
 								jobErr = ctx.Err()
@@ -972,6 +1029,11 @@ func (s *Server) routes() {
 								j.TaggedCount = taggedCount
 								j.CurrentFile = lastFile
 							})
+
+							if end < len(items) && !waitBackgroundCooldown(ctx, 250*time.Millisecond) {
+								jobErr = ctx.Err()
+								break
+							}
 						}
 					}
 				}
@@ -1476,13 +1538,22 @@ func (s *Server) routes() {
 	// Safe reversible Trash cleanup + 1-click Undo endpoints
 	s.mux.HandleFunc("POST /api/cleanup/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Scope         string            `json:"scope"`
-			MaxDistance   int               `json:"max_distance"`
-			Window        int               `json:"window"`
-			KeepOverrides map[string]string `json:"keep_overrides"`
+			Scope          string            `json:"scope"`
+			MaxDistance    int               `json:"max_distance"`
+			Window         int               `json:"window"`
+			KeepOverrides  map[string]string `json:"keep_overrides"`
+			TargetLocation string            `json:"target_location"`
+			KeepOneSource  *bool             `json:"keep_one_source"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		plan, err := planner.BuildCleanupPlanWithWindow(s.db, req.Scope, req.MaxDistance, req.Window, req.KeepOverrides)
+		plan, err := planner.BuildCleanupPlanWithOptions(s.db, planner.CleanupPreviewOptions{
+			Scope:          req.Scope,
+			MaxDistance:    req.MaxDistance,
+			Window:         req.Window,
+			KeepOverrides:  req.KeepOverrides,
+			TargetLocation: req.TargetLocation,
+			KeepOneSource:  req.KeepOneSource,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -1509,6 +1580,89 @@ func (s *Server) routes() {
 			"reclaimed_bytes": res.ReclaimedByte,
 		})
 		writeJSON(w, http.StatusOK, res)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/cleanup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Items   []planner.CleanupActionItem `json:"items"`
+			Confirm bool                        `json:"confirm"`
+			Label   string                      `json:"label"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		if !req.Confirm {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "explicit confirm=true is required to execute cleanup"})
+			return
+		}
+		if len(req.Items) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "items list is empty"})
+			return
+		}
+		label := strings.TrimSpace(req.Label)
+		if label == "" {
+			label = "移入废纸篓清理"
+		}
+		job, ctx, already := s.hub.StartJob("cleanup_trash", label, "cleanup-trash")
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+		itemsCopy := append([]planner.CleanupActionItem(nil), req.Items...)
+		s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+			j.TotalItems = len(itemsCopy)
+		})
+		job.TotalItems = len(itemsCopy)
+
+		go func() {
+			if !s.acquireBackgroundSlot(ctx, s.ioSem, job.ID, "排队中，等待归档或清理任务完成...") {
+				s.hub.FinishJob(job.ID, hruntime.JobCancelled, "", nil)
+				return
+			}
+			defer func() { <-s.ioSem }()
+
+			lastProcessed := 0
+			res, execErr := planner.ExecuteTrashCleanupWithProgress(ctx, s.db, itemsCopy, true, 30*time.Millisecond, func(p planner.CleanupProgress) {
+				lastProcessed = p.ProcessedItems
+				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+					j.TotalItems = p.TotalItems
+					j.ProcessedItems = p.ProcessedItems
+					j.TrashedCount = p.TrashedCount
+					j.SkippedCount = p.SkippedCount
+					j.ReclaimedBytes = p.ReclaimedBytes
+					j.CurrentFile = p.CurrentFile
+				})
+			})
+			finalStatus := hruntime.JobCompleted
+			errMsg := ""
+			if errors.Is(execErr, context.Canceled) || ctx.Err() != nil {
+				finalStatus = hruntime.JobCancelled
+			} else if execErr != nil {
+				finalStatus = hruntime.JobFailed
+				errMsg = execErr.Error()
+			}
+			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
+				j.TotalItems = len(itemsCopy)
+				if finalStatus == hruntime.JobCompleted {
+					j.ProcessedItems = len(itemsCopy)
+				} else {
+					j.ProcessedItems = lastProcessed
+				}
+				j.TrashedCount = res.TrashedCount
+				j.SkippedCount = res.SkippedCount
+				j.ReclaimedBytes = res.ReclaimedByte
+			})
+			if res.TrashedCount > 0 {
+				s.hub.RecordLedgerMutation("cleanup_executed", "ui", map[string]any{
+					"job_id":          job.ID,
+					"trashed_count":   res.TrashedCount,
+					"reclaimed_bytes": res.ReclaimedByte,
+				})
+			}
+		}()
+
+		writeJSON(w, http.StatusAccepted, job)
 	})
 
 	s.mux.HandleFunc("GET /api/cleanup/logs", func(w http.ResponseWriter, r *http.Request) {
@@ -1722,6 +1876,56 @@ func (s *Server) routes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/ai-advise", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ai.BYOKConfig
+			Scope       string `json:"scope"`
+			MaxDistance int    `json:"max_distance"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		scope := strings.TrimSpace(req.Scope)
+		if scope == "" {
+			scope = "all"
+		}
+		job, ctx, already := s.hub.StartJob("ai_advise", "AI 参谋审图", scope)
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+
+		go func() {
+			if !s.acquireBackgroundSlot(ctx, s.aiSem, job.ID, "排队中，等待智能标签识别完成后开始 AI 审图...") {
+				s.hub.FinishJob(job.ID, hruntime.JobCancelled, "", nil)
+				return
+			}
+			defer func() { <-s.aiSem }()
+
+			s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+				j.CurrentFile = "AI 模型正在低占用后台分析照片组..."
+			})
+			res, advErr := ai.AdviseCleanup(ctx, s.db, req.BYOKConfig, scope, req.MaxDistance)
+			finalStatus := hruntime.JobCompleted
+			errMsg := ""
+			if errors.Is(advErr, context.Canceled) || ctx.Err() != nil {
+				finalStatus = hruntime.JobCancelled
+			} else if advErr != nil {
+				finalStatus = hruntime.JobFailed
+				errMsg = advErr.Error()
+			}
+			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
+				if finalStatus == hruntime.JobCompleted {
+					cp := res
+					j.AdviceResult = &cp
+				}
+			})
+		}()
+
+		writeJSON(w, http.StatusAccepted, job)
 	})
 
 	// AI Harness auto-discovery, 1-click plugin & MCP installer, live verifier, and Terminal launcher

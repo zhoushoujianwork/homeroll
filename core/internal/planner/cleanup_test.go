@@ -1,9 +1,13 @@
 package planner_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -244,5 +248,318 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 	}
 	if _, err := os.Stat(f1); !os.IsNotExist(err) {
 		t.Fatalf("non-best burst frame 1 should be moved to trash")
+	}
+}
+
+func TestPostAlignCleanupKeepOneSourceAndArchiveOnly(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	srcA := filepath.Join(tmp, "srcA")
+	srcB := filepath.Join(tmp, "srcB")
+	archiveDir := filepath.Join(tmp, "ArchiveDrive")
+	_ = os.MkdirAll(srcA, 0o755)
+	_ = os.MkdirAll(srcB, 0o755)
+	_ = os.MkdirAll(archiveDir, 0o755)
+
+	p1A := filepath.Join(srcA, "IMG_20260501_100000.jpg")
+	p1B := filepath.Join(srcB, "IMG_20260501_dup.jpg")
+	p2A := filepath.Join(srcA, "IMG_20260502_110000.jpg")
+	_ = os.WriteFile(p1A, []byte("photo-one-payload-bytes-0001"), 0o644)
+	_ = os.WriteFile(p1B, []byte("photo-one-payload-bytes-0001"), 0o644)
+	_ = os.WriteFile(p2A, []byte("photo-two-payload-bytes-0002"), 0o644)
+
+	if _, err := connector.ScanLocalDirectory(db, "主库", domain.SourceLocal, srcA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "备份盘", domain.SourceYiKeImport, srcB); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.SaveArchiveConfig(domain.ArchiveConfig{
+		TargetKind:        domain.SourceLocal,
+		TargetLocation:    archiveDir,
+		VolumeName:        "ArchiveDrive",
+		ScreenshotMode:    "original",
+		ScreenshotQuality: 78,
+		ScreenshotMaxEdge: 1920,
+		BurstMode:         "all",
+		KeepOneSource:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	syncPlan, err := planner.BuildArchivePlanWithOptions(db, domain.SourceLocal, archiveDir, true, planner.PlanOptions{
+		ScreenshotMode: "original",
+		BurstMode:      "all",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyRes, err := planner.ApplyLocalPlan(db, syncPlan.ID, true)
+	if err != nil || applyRes.CopiedCount != 2 {
+		t.Fatalf("ApplyLocalPlan: err=%v res=%+v", err, applyRes)
+	}
+
+	// Also scan archiveDir as a local source to prove replicas inside target_location are NEVER proposed or trashed.
+	if _, err := connector.ScanLocalDirectory(db, "ArchiveSource", domain.SourceLocal, archiveDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. post_align with keep_one_source=true (default from config):
+	// Keeps 1 canonical source copy for each of the 2 archived assets, and proposes trashing ONLY the extra duplicate p1B.
+	planKeepOne, err := planner.BuildCleanupPlanWithOptions(db, planner.CleanupPreviewOptions{
+		Scope: "post_align",
+	})
+	if err != nil {
+		t.Fatalf("BuildCleanupPlanWithOptions(keep_one=true): %v", err)
+	}
+	if planKeepOne.KeepOneSource == nil || !*planKeepOne.KeepOneSource {
+		t.Fatalf("expected keep_one_source=true, got %+v", planKeepOne.KeepOneSource)
+	}
+	if planKeepOne.ArchiveOnline == nil || !*planKeepOne.ArchiveOnline {
+		t.Fatalf("expected archive_online=true, got %+v", planKeepOne.ArchiveOnline)
+	}
+	if planKeepOne.KeptSourceCount != 2 || planKeepOne.GroupCount != 1 || planKeepOne.TrashableCount != 1 {
+		t.Fatalf("unexpected keep_one_source=true plan: %+v", planKeepOne)
+	}
+	candKeepOne := planKeepOne.Groups[0].Redundant[0]
+	if candKeepOne.URI != p1B || candKeepOne.KeepReplicaID == "" || candKeepOne.KeepArchivePath == "" {
+		t.Fatalf("unexpected candidate in keep_one_source=true: %+v", candKeepOne)
+	}
+
+	// Execute & undo restore in keep_one_source=true mode
+	execKeepOne, err := planner.ExecuteTrashCleanup(db, []planner.CleanupActionItem{{
+		ReplicaID:       candKeepOne.ReplicaID,
+		KeepReplicaID:   candKeepOne.KeepReplicaID,
+		KeepArchivePath: candKeepOne.KeepArchivePath,
+	}}, true)
+	if err != nil || execKeepOne.TrashedCount != 1 {
+		t.Fatalf("ExecuteTrashCleanup(keep_one=true): err=%v res=%+v", err, execKeepOne)
+	}
+	if _, err := os.Stat(p1A); err != nil {
+		t.Fatalf("kept source p1A must remain on disk: %v", err)
+	}
+	if _, err := os.Stat(p1B); !os.IsNotExist(err) {
+		t.Fatalf("redundant duplicate p1B should have moved to trash")
+	}
+	if _, err := planner.RestoreTrashedItem(db, execKeepOne.Logs[0].ID); err != nil {
+		t.Fatalf("RestoreTrashedItem(keep_one=true): %v", err)
+	}
+	if _, err := os.Stat(p1B); err != nil {
+		t.Fatalf("restored p1B must exist on disk: %v", err)
+	}
+
+	// 2. post_align with keep_one_source=false:
+	// Proposes trashing all 3 local source copies outside archiveDir while keeping ONLY archive copies.
+	keepFalse := false
+	planArchiveOnly, err := planner.BuildCleanupPlanWithOptions(db, planner.CleanupPreviewOptions{
+		Scope:         "post_align",
+		KeepOneSource: &keepFalse,
+	})
+	if err != nil {
+		t.Fatalf("BuildCleanupPlanWithOptions(keep_one=false): %v", err)
+	}
+	if planArchiveOnly.KeepOneSource == nil || *planArchiveOnly.KeepOneSource {
+		t.Fatalf("expected keep_one_source=false, got %+v", planArchiveOnly.KeepOneSource)
+	}
+	if planArchiveOnly.KeptSourceCount != 0 || planArchiveOnly.GroupCount != 2 || planArchiveOnly.TrashableCount != 3 {
+		t.Fatalf("unexpected keep_one_source=false plan: %+v", planArchiveOnly)
+	}
+
+	var archiveOnlyActions []planner.CleanupActionItem
+	var oneArchivePath string
+	var oneSourceRepID string
+	for _, g := range planArchiveOnly.Groups {
+		if g.KeepReplicaID != "" || g.KeepArchivePath == "" {
+			t.Fatalf("expected archive-only group without keep_replica_id, got %+v", g)
+		}
+		for _, c := range g.Redundant {
+			if strings.HasPrefix(c.URI, archiveDir) {
+				t.Fatalf("archive copy must NEVER be proposed for trash: %s", c.URI)
+			}
+			if c.Action != "move_to_trash" || c.KeepReplicaID != "" || c.KeepArchivePath == "" {
+				t.Fatalf("unexpected archive-only candidate: %+v", c)
+			}
+			oneArchivePath = c.KeepArchivePath
+			oneSourceRepID = c.ReplicaID
+			archiveOnlyActions = append(archiveOnlyActions, planner.CleanupActionItem{
+				ReplicaID:       c.ReplicaID,
+				KeepArchivePath: c.KeepArchivePath,
+			})
+		}
+	}
+
+	// 3. Safety checks BEFORE trashing:
+	// 3a. Spoofed keep_archive_path pointing to an unrelated existing file must be refused
+	spoofPath := filepath.Join(tmp, "unrelated.jpg")
+	_ = os.WriteFile(spoofPath, []byte("unrelated-bytes"), 0o644)
+	spoofRes, err := planner.ExecuteTrashCleanup(db, []planner.CleanupActionItem{{
+		ReplicaID:       oneSourceRepID,
+		KeepArchivePath: spoofPath,
+	}}, true)
+	if err != nil || spoofRes.TrashedCount != 0 || spoofRes.SkippedCount != 1 {
+		t.Fatalf("spoofed keep_archive_path must be refused: err=%v res=%+v", err, spoofRes)
+	}
+
+	// 3b. Attempting to trash a replica located inside archiveDir must be refused
+	var archiveReplicaID string
+	dups, _ := db.ListDuplicateClusters()
+	for _, d := range dups {
+		for _, r := range d.Replicas {
+			if strings.HasPrefix(r.URI, archiveDir) {
+				archiveReplicaID = r.ID
+				break
+			}
+		}
+	}
+	if archiveReplicaID == "" {
+		t.Fatalf("expected to find scanned archive replica in ledger")
+	}
+	selfArchiveRes, err := planner.ExecuteTrashCleanup(db, []planner.CleanupActionItem{{
+		ReplicaID:       archiveReplicaID,
+		KeepArchivePath: oneArchivePath,
+	}}, true)
+	if err != nil || selfArchiveRes.TrashedCount != 0 || selfArchiveRes.SkippedCount != 1 {
+		t.Fatalf("trashing replica inside archive target must be refused: err=%v res=%+v", err, selfArchiveRes)
+	}
+
+	// 3c. Execute archive-only cleanup & verify all 3 local sources move to Trash while archive copies remain intact
+	execArchOnly, err := planner.ExecuteTrashCleanup(db, archiveOnlyActions, true)
+	if err != nil || execArchOnly.TrashedCount != 3 || len(execArchOnly.Logs) != 3 {
+		t.Fatalf("ExecuteTrashCleanup(keep_one=false): err=%v res=%+v", err, execArchOnly)
+	}
+	for _, srcFile := range []string{p1A, p1B, p2A} {
+		if _, err := os.Stat(srcFile); !os.IsNotExist(err) {
+			t.Fatalf("expected source %s to be moved to trash", srcFile)
+		}
+	}
+	if _, err := os.Stat(oneArchivePath); err != nil {
+		t.Fatalf("archived file must remain intact: %v", err)
+	}
+
+	// Restore all 3 via 1-click Undo
+	for _, logEntry := range execArchOnly.Logs {
+		if _, err := planner.RestoreTrashedItem(db, logEntry.ID); err != nil {
+			t.Fatalf("RestoreTrashedItem(%s): %v", logEntry.ID, err)
+		}
+	}
+	for _, srcFile := range []string{p1A, p1B, p2A} {
+		if _, err := os.Stat(srcFile); err != nil {
+			t.Fatalf("expected restored source %s to exist: %v", srcFile, err)
+		}
+	}
+
+	// 4. Corrupted (size mismatch) archive file must be skipped & refused
+	origArchiveBytes, err := os.ReadFile(oneArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oneArchivePath, []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corruptPlan, err := planner.BuildPostAlignCleanupPlan(db, archiveDir, &keepFalse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if corruptPlan.SkippedOfflineCount == 0 {
+		t.Fatalf("expected corrupted archive file to increment skipped_offline_count: %+v", corruptPlan)
+	}
+	corruptExec, err := planner.ExecuteTrashCleanup(db, []planner.CleanupActionItem{{
+		ReplicaID:       oneSourceRepID,
+		KeepArchivePath: oneArchivePath,
+	}}, true)
+	if err != nil || corruptExec.TrashedCount != 0 || corruptExec.SkippedCount != 1 {
+		t.Fatalf("corrupted archive file must refuse cleanup: err=%v res=%+v", err, corruptExec)
+	}
+	// Restore archive bytes, then simulate offline archive drive (remove archiveDir)
+	_ = os.WriteFile(oneArchivePath, origArchiveBytes, 0o644)
+	if err := os.RemoveAll(archiveDir); err != nil {
+		t.Fatal(err)
+	}
+	offlinePlan, err := planner.BuildPostAlignCleanupPlan(db, archiveDir, &keepFalse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offlinePlan.ArchiveOnline == nil || *offlinePlan.ArchiveOnline {
+		t.Fatalf("expected archive_online=false when archive dir missing")
+	}
+	if offlinePlan.TrashableCount != 0 || offlinePlan.SkippedOfflineCount != 3 {
+		t.Fatalf("expected 0 trashable & 3 skipped_offline when drive offline, got %+v", offlinePlan)
+	}
+	offlineExec, err := planner.ExecuteTrashCleanup(db, archiveOnlyActions, true)
+	if err != nil || offlineExec.TrashedCount != 0 || offlineExec.SkippedCount != 3 {
+		t.Fatalf("offline archive drive must refuse cleanup: err=%v res=%+v", err, offlineExec)
+	}
+}
+
+func TestExecuteTrashCleanupWithProgressAndCancel(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	dirA := filepath.Join(tmp, "dirA")
+	dirB := filepath.Join(tmp, "dirB")
+	_ = os.MkdirAll(dirA, 0o755)
+	_ = os.MkdirAll(dirB, 0o755)
+
+	for i := 0; i < 4; i++ {
+		body := []byte(fmt.Sprintf("duplicate-content-item-%02d", i))
+		_ = os.WriteFile(filepath.Join(dirA, fmt.Sprintf("IMG_%02d.jpg", i)), body, 0o644)
+		_ = os.WriteFile(filepath.Join(dirB, fmt.Sprintf("DUP_%02d.jpg", i)), body, 0o644)
+	}
+
+	if _, err := connector.ScanLocalDirectory(db, "DirA", domain.SourceLocal, dirA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "DirB", domain.SourceYiKeImport, dirB); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := planner.BuildCleanupPlan(db, "exact", 8, nil)
+	if err != nil || plan.TrashableCount != 4 {
+		t.Fatalf("expected 4 trashable exact duplicates, err=%v plan=%+v", err, plan)
+	}
+
+	var items []planner.CleanupActionItem
+	for _, g := range plan.Groups {
+		for _, c := range g.Redundant {
+			items = append(items, planner.CleanupActionItem{
+				ReplicaID:     c.ReplicaID,
+				KeepReplicaID: c.KeepReplicaID,
+			})
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	progressCalls := 0
+	res, err := planner.ExecuteTrashCleanupWithProgress(ctx, db, items, true, 5*time.Millisecond, func(p planner.CleanupProgress) {
+		progressCalls++
+		if p.TrashedCount >= 1 {
+			cancel()
+		}
+	})
+	if err != context.Canceled {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if res.TrashedCount < 1 || res.TrashedCount >= 4 || len(res.Logs) != res.TrashedCount || progressCalls == 0 {
+		t.Fatalf("unexpected cancelled cleanup result: res=%+v progressCalls=%d", res, progressCalls)
+	}
+	// Already trashed item must be restorable via Undo
+	if _, err := planner.RestoreTrashedItem(db, res.Logs[0].ID); err != nil {
+		t.Fatalf("RestoreTrashedItem after cancel: %v", err)
 	}
 }

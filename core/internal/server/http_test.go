@@ -21,6 +21,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/server"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
@@ -67,7 +68,7 @@ func TestAlignedStorageHTTPWorkflow(t *testing.T) {
 	var cfg domain.ArchiveConfig
 	_ = json.NewDecoder(resp.Body).Decode(&cfg)
 	_ = resp.Body.Close()
-	if cfg.Configured || cfg.ScreenshotMode != "compress" || cfg.BurstMode != "best_only" {
+	if cfg.Configured || cfg.ScreenshotMode != "compress" || cfg.BurstMode != "best_only" || !cfg.KeepOneSource {
 		t.Fatalf("unexpected default archive config: %+v", cfg)
 	}
 
@@ -90,6 +91,7 @@ func TestAlignedStorageHTTPWorkflow(t *testing.T) {
 		"screenshot_quality":  78,
 		"screenshot_max_edge": 1920,
 		"burst_mode":          "best_only",
+		"keep_one_source":     false,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /api/archive/config status=%d", resp.StatusCode)
@@ -97,7 +99,7 @@ func TestAlignedStorageHTTPWorkflow(t *testing.T) {
 	var savedCfg domain.ArchiveConfig
 	_ = json.NewDecoder(resp.Body).Decode(&savedCfg)
 	_ = resp.Body.Close()
-	if !savedCfg.Configured || !savedCfg.VolumeOnline || savedCfg.TargetLocation != archiveDir {
+	if !savedCfg.Configured || !savedCfg.VolumeOnline || savedCfg.TargetLocation != archiveDir || savedCfg.KeepOneSource {
 		t.Fatalf("unexpected saved archive config: %+v", savedCfg)
 	}
 
@@ -1355,5 +1357,256 @@ func TestVideoStreamingAppleSessionAndOpenExternalHTTP(t *testing.T) {
 		openedPaths[1] != filepath.Clean(exportedMOVPath) ||
 		openedPaths[2] != filepath.Clean(exportedMOVPath) {
 		t.Fatalf("unexpected stub openExternalFileFn invocations: %+v", openedPaths)
+	}
+}
+
+func TestBackgroundCleanupAndAIAdviseJobsHTTP(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Create local duplicates + archive target
+	dirA := filepath.Join(tmp, "srcA")
+	dirB := filepath.Join(tmp, "srcB")
+	archiveDir := filepath.Join(tmp, "ArchiveDrive")
+	_ = os.MkdirAll(dirA, 0o755)
+	_ = os.MkdirAll(dirB, 0o755)
+	_ = os.MkdirAll(archiveDir, 0o755)
+
+	pA := filepath.Join(dirA, "IMG_20260601_090000.jpg")
+	pB := filepath.Join(dirB, "IMG_20260601_copy.jpg")
+	_ = os.WriteFile(pA, []byte("family-photo-payload-bytes-999"), 0o644)
+	_ = os.WriteFile(pB, []byte("family-photo-payload-bytes-999"), 0o644)
+
+	if _, err := connector.ScanLocalDirectory(db, "主库", domain.SourceLocal, dirA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "副本", domain.SourceYiKeImport, dirB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock OpenAI server for POST /api/jobs/ai-advise
+	mockOpenAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		replyJSON := `{"summary":"已建议保留主库原图","advices":[{"cluster_id":"ast_1","recommended_keep_replica_id":"rep_1","confidence":"high","reason":"主库原图优先","suggest_trash_redundant":true}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": replyJSON}},
+			},
+		})
+	}))
+	defer mockOpenAI.Close()
+
+	hub := hruntime.NewHub()
+	srv := server.New(db, hub)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postJSON := func(path string, body any) *http.Response {
+		raw, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// 1. Test POST /api/jobs/ai-advise -> 202 Accepted and completes with advice_result populated
+	resp := postJSON("/api/jobs/ai-advise", map[string]any{
+		"base_url":        mockOpenAI.URL + "/v1",
+		"api_key":         "sk-test",
+		"model":           "qwen-vl-max",
+		"send_thumbnails": false,
+		"scope":           "exact",
+		"max_distance":    8,
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/jobs/ai-advise status=%d, want 202", resp.StatusCode)
+	}
+	var aiJob hruntime.ScanJob
+	_ = json.NewDecoder(resp.Body).Decode(&aiJob)
+	_ = resp.Body.Close()
+	if aiJob.Kind != "ai_advise" {
+		t.Fatalf("expected kind=ai_advise, got %+v", aiJob)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	aiDone := false
+	for time.Now().Before(deadline) {
+		for _, j := range hub.ListJobs() {
+			if j.ID == aiJob.ID && j.Status == hruntime.JobCompleted {
+				if j.AdviceResult == nil {
+					t.Fatalf("expected populated advice_result, got nil")
+				}
+				rawAdvice, _ := json.Marshal(j.AdviceResult)
+				if !strings.Contains(string(rawAdvice), "已建议保留主库原图") {
+					t.Fatalf("unexpected advice_result payload: %s", string(rawAdvice))
+				}
+				aiDone = true
+				break
+			}
+		}
+		if aiDone {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !aiDone {
+		t.Fatalf("background ai_advise job did not complete in time; jobs=%+v", hub.ListJobs())
+	}
+
+	// 2. Archive to archiveDir & preview post_align with keep_one_source=false via HTTP
+	plan, err := planner.BuildArchivePlanWithOptions(db, domain.SourceLocal, archiveDir, true, planner.PlanOptions{
+		ScreenshotMode: "original",
+		BurstMode:      "all",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planner.ApplyLocalPlan(db, plan.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	resp = postJSON("/api/cleanup/preview", map[string]any{
+		"scope":           "post_align",
+		"target_location": archiveDir,
+		"keep_one_source": false,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/cleanup/preview(post_align) status=%d", resp.StatusCode)
+	}
+	var preview planner.CleanupPlan
+	_ = json.NewDecoder(resp.Body).Decode(&preview)
+	_ = resp.Body.Close()
+	if preview.TrashableCount != 2 || preview.KeepOneSource == nil || *preview.KeepOneSource {
+		t.Fatalf("unexpected post_align preview: %+v", preview)
+	}
+
+	var items []planner.CleanupActionItem
+	for _, g := range preview.Groups {
+		for _, c := range g.Redundant {
+			items = append(items, planner.CleanupActionItem{
+				ReplicaID:       c.ReplicaID,
+				KeepArchivePath: c.KeepArchivePath,
+			})
+		}
+	}
+
+	// 3. POST /api/jobs/cleanup without confirm -> 400
+	resp = postJSON("/api/jobs/cleanup", map[string]any{
+		"items":   items,
+		"confirm": false,
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirm=true, got %d", resp.StatusCode)
+	}
+
+	// 4. POST /api/jobs/cleanup with confirm=true -> 202 Accepted and completes with trashed_count=2
+	resp = postJSON("/api/jobs/cleanup", map[string]any{
+		"items":   items,
+		"confirm": true,
+		"label":   "归档后清理测试",
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/jobs/cleanup status=%d, want 202", resp.StatusCode)
+	}
+	var cleanJob hruntime.ScanJob
+	_ = json.NewDecoder(resp.Body).Decode(&cleanJob)
+	_ = resp.Body.Close()
+	if cleanJob.Kind != "cleanup_trash" || cleanJob.TotalItems != 2 {
+		t.Fatalf("unexpected cleanup_trash job: %+v", cleanJob)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	cleanDone := false
+	for time.Now().Before(deadline) {
+		for _, j := range hub.ListJobs() {
+			if j.ID == cleanJob.ID && j.Status == hruntime.JobCompleted {
+				if j.TrashedCount != 2 || j.ReclaimedBytes <= 0 || j.ProcessedItems != 2 {
+					t.Fatalf("unexpected completed cleanup_trash metrics: %+v", j)
+				}
+				cleanDone = true
+				break
+			}
+		}
+		if cleanDone {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !cleanDone {
+		t.Fatalf("background cleanup_trash job did not complete in time; jobs=%+v", hub.ListJobs())
+	}
+	if _, err := os.Stat(pA); !os.IsNotExist(err) {
+		t.Fatalf("expected pA moved to trash")
+	}
+	if _, err := os.Stat(pB); !os.IsNotExist(err) {
+		t.Fatalf("expected pB moved to trash")
+	}
+
+	// 5. Verify CancelJob works cleanly for a larger background cleanup job
+	cancelDirA := filepath.Join(tmp, "cancelA")
+	cancelDirB := filepath.Join(tmp, "cancelB")
+	_ = os.MkdirAll(cancelDirA, 0o755)
+	_ = os.MkdirAll(cancelDirB, 0o755)
+	for i := 0; i < 16; i++ {
+		data := []byte("cancel-payload-" + string(rune('a'+i)))
+		_ = os.WriteFile(filepath.Join(cancelDirA, "C_"+string(rune('a'+i))+".jpg"), data, 0o644)
+		_ = os.WriteFile(filepath.Join(cancelDirB, "D_"+string(rune('a'+i))+".jpg"), data, 0o644)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "CancelA", domain.SourceLocal, cancelDirA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "CancelB", domain.SourceYiKeImport, cancelDirB); err != nil {
+		t.Fatal(err)
+	}
+	exactPlan, err := planner.BuildCleanupPlan(db, "exact", 8, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cancelItems []planner.CleanupActionItem
+	for _, g := range exactPlan.Groups {
+		for _, c := range g.Redundant {
+			cancelItems = append(cancelItems, planner.CleanupActionItem{
+				ReplicaID:     c.ReplicaID,
+				KeepReplicaID: c.KeepReplicaID,
+			})
+		}
+	}
+	resp = postJSON("/api/jobs/cleanup", map[string]any{
+		"items":   cancelItems,
+		"confirm": true,
+	})
+	var cancelJob hruntime.ScanJob
+	_ = json.NewDecoder(resp.Body).Decode(&cancelJob)
+	_ = resp.Body.Close()
+
+	// Cancel immediately; job must terminate cleanly in either cancelled or completed state (never stuck running)
+	_, _ = hub.CancelJob(cancelJob.ID)
+	deadline = time.Now().Add(5 * time.Second)
+	terminated := false
+	for time.Now().Before(deadline) {
+		for _, j := range hub.ListJobs() {
+			if j.ID == cancelJob.ID && (j.Status == hruntime.JobCancelled || j.Status == hruntime.JobCompleted) {
+				terminated = true
+				break
+			}
+		}
+		if terminated {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !terminated {
+		t.Fatalf("cancelled cleanup_trash job did not terminate in time")
 	}
 }

@@ -184,6 +184,7 @@ type ArchiveConfig struct {
 	ScreenshotQuality          int        `json:"screenshot_quality"`  // 55..95
 	ScreenshotMaxEdge          int        `json:"screenshot_max_edge"` // 0 | 1920 | 2560
 	BurstMode                  string     `json:"burst_mode"`          // "best_only" | "all"
+	KeepOneSource              bool       `json:"keep_one_source"`
 	LastAlignedAt              *time.Time `json:"last_aligned_at,omitempty"`
 	LastPlanID                 string     `json:"last_plan_id,omitempty"`
 	UpdatedAt                  time.Time  `json:"updated_at"`

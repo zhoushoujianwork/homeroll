@@ -102,11 +102,17 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 				"screenshot_quality":  80,
 				"screenshot_max_edge": 1920,
 				"burst_mode":          "best_only",
+				"keep_one_source":     false,
 			},
 		},
 	})
 	if cfgRes["error"] != nil {
 		t.Fatalf("homeroll_configure_archive_storage error: %v", cfgRes["error"])
+	}
+	cfgText := cfgRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var cfgOut map[string]any
+	if err := json.Unmarshal([]byte(cfgText), &cfgOut); err != nil || cfgOut["keep_one_source"] != false {
+		t.Fatalf("expected keep_one_source=false in homeroll_configure_archive_storage output, got %s", cfgText)
 	}
 
 	burstCleanRes := callRPC(t, router, map[string]any{
@@ -263,6 +269,110 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	})
 	if searchOnlyArchRes["error"] != nil {
 		t.Fatalf("homeroll_search_assets(only_archived) error: %v", searchOnlyArchRes["error"])
+	}
+
+	// 4c. Test post_align preview & keep_archive_path trash cleanup via MCP tools
+	t.Setenv("HOME", tmp)
+	archiveTarget := filepath.Join(tmp, "MyArchive")
+	previewPlanRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      36,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_preview_plan",
+			"arguments": map[string]any{
+				"target_kind":     "local",
+				"target_location": archiveTarget,
+				"persist":         true,
+				"screenshot_mode": "original",
+				"burst_mode":      "all",
+			},
+		},
+	})
+	if previewPlanRes["error"] != nil {
+		t.Fatalf("homeroll_preview_plan error: %v", previewPlanRes["error"])
+	}
+	var previewPlanOut struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(previewPlanRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)), &previewPlanOut)
+
+	applyPlanRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      37,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_apply_plan",
+			"arguments": map[string]any{
+				"plan_id": previewPlanOut.ID,
+				"confirm": true,
+			},
+		},
+	})
+	if applyPlanRes["error"] != nil {
+		t.Fatalf("homeroll_apply_plan error: %v", applyPlanRes["error"])
+	}
+
+	postAlignRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      38,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_preview_cleanup",
+			"arguments": map[string]any{
+				"scope":           "post_align",
+				"target_location": archiveTarget,
+				"keep_one_source": false,
+			},
+		},
+	})
+	if postAlignRes["error"] != nil {
+		t.Fatalf("homeroll_preview_cleanup(post_align) error: %v", postAlignRes["error"])
+	}
+	postAlignText := postAlignRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var postAlignPlan struct {
+		TrashableCount int `json:"trashable_count"`
+		Groups         []struct {
+			Redundant []struct {
+				ReplicaID       string `json:"replica_id"`
+				KeepArchivePath string `json:"keep_archive_path"`
+			} `json:"redundant"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(postAlignText), &postAlignPlan); err != nil || postAlignPlan.TrashableCount != 2 {
+		t.Fatalf("unexpected post_align MCP preview: err=%v body=%s", err, postAlignText)
+	}
+
+	trashItems := make([]map[string]any, 0)
+	for _, g := range postAlignPlan.Groups {
+		for _, c := range g.Redundant {
+			trashItems = append(trashItems, map[string]any{
+				"replica_id":        c.ReplicaID,
+				"keep_archive_path": c.KeepArchivePath,
+			})
+		}
+	}
+	trashArchRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      39,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_trash_duplicates",
+			"arguments": map[string]any{
+				"confirm": true,
+				"items":   trashItems,
+			},
+		},
+	})
+	if trashArchRes["error"] != nil {
+		t.Fatalf("homeroll_trash_duplicates(keep_archive_path) error: %v", trashArchRes["error"])
+	}
+	trashText := trashArchRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var trashOut struct {
+		TrashedCount int `json:"trashed_count"`
+	}
+	if err := json.Unmarshal([]byte(trashText), &trashOut); err != nil || trashOut.TrashedCount != 2 {
+		t.Fatalf("expected trashed_count=2 via keep_archive_path, got err=%v body=%s", err, trashText)
 	}
 
 	// 5. Trigger DeskLoop allowlisted App Action
