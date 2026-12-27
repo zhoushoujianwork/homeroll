@@ -64,6 +64,9 @@ class OfflineHelper(unittest.TestCase):
         for result in (r, g, qr, qg):
             self.check_unit_vector(result["vector"], 768)
         self.assertEqual((r["faces"], g["faces"]), ([], []))
+        visual, = run({"op": "visual", "path": str(red)})
+        self.assertEqual(set(visual), {"vector"})
+        np.testing.assert_allclose(visual["vector"], r["vector"], atol=1e-6)
         for query, expected, other in ((qr, r, g), (qg, g, r)):
             self.assertGreater(np.dot(query["vector"], expected["vector"]),
                                np.dot(query["vector"], other["vector"]))

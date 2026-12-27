@@ -20,6 +20,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
 )
 
 // Explicit wire types keep the model inputs, source paths, and embeddings
@@ -200,7 +201,7 @@ func (d *discovery) status(w http.ResponseWriter, r *http.Request) {
 			people = append(people, discoveryPerson{p.ID, p.Name, p.Count, p.AssetID, cover.ReplicaID, p.Box})
 		}
 	}
-	writeJSON(w, 200, map[string]any{"ready": discoveryReady(ctx), "stored": len(cat.stored), "indexed": len(cat.valid), "people": people})
+	writeJSON(w, 200, map[string]any{"ready": photomodel.Ready(ctx), "stored": len(cat.stored), "indexed": len(cat.valid), "people": people})
 }
 
 func (d *discovery) preview(w http.ResponseWriter, r *http.Request) {
@@ -215,8 +216,8 @@ func (d *discovery) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if !discoveryReady(ctx) {
-		discoveryError(w, 503, errModel.Error())
+	if !photomodel.Ready(ctx) {
+		discoveryError(w, 503, photomodel.ErrModel.Error())
 		return
 	}
 	store, err := d.open(ctx, false)
@@ -309,9 +310,9 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 	var query []float32
 	var maxHits int
 	if req.Query != "" {
-		query, err = discoveryText(ctx, req.Query)
+		query, err = photomodel.Text(ctx, req.Query)
 		if err != nil {
-			discoveryError(w, 503, errModel.Error())
+			discoveryError(w, 503, photomodel.ErrModel.Error())
 			return
 		}
 		maxHits = 100
