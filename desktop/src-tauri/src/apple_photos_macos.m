@@ -83,7 +83,8 @@ static void fetch_and_return_assets(int limit, void *ctx, HomeRollStringCallback
                     @"pixelWidth": @(asset.pixelWidth),
                     @"pixelHeight": @(asset.pixelHeight),
                     @"isFavorite": @(asset.isFavorite),
-                    @"originalFilename": origName
+                    @"originalFilename": origName,
+                    @"burstIdentifier": asset.burstIdentifier ?: @""
                 }];
             }
 

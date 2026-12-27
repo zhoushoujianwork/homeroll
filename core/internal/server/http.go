@@ -521,6 +521,32 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{"max_distance": maxDist, "clusters": clusters})
 	})
 
+	s.mux.HandleFunc("GET /api/bursts", func(w http.ResponseWriter, r *http.Request) {
+		windowSec := 8
+		if q := r.URL.Query().Get("window"); q != "" {
+			if n, err := strconv.Atoi(q); err == nil && n > 0 {
+				windowSec = n
+			}
+		}
+		maxDist := 14
+		if q := r.URL.Query().Get("max_distance"); q != "" {
+			if n, err := strconv.Atoi(q); err == nil && n > 0 {
+				maxDist = n
+			}
+		}
+		stacks, err := s.db.ListBurstStacks(windowSec, maxDist)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":        len(stacks),
+			"window":       windowSec,
+			"max_distance": maxDist,
+			"stacks":       stacks,
+		})
+	})
+
 	s.mux.HandleFunc("POST /api/scan/s3", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SourceName      string `json:"source_name"`

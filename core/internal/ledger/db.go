@@ -176,7 +176,12 @@ CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
 `
 	_, err := db.sql.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// Idempotent column migration for existing SQLite ledgers
+	_, _ = db.sql.Exec(`ALTER TABLE assets ADD COLUMN burst_id TEXT NOT NULL DEFAULT ''`)
+	return nil
 }
 
 func (db *DB) EnsureDefaultFamily() (familyID string, memberID string, err error) {
@@ -365,6 +370,7 @@ type IngestItem struct {
 	DateReliable   bool
 	PairGroup      string
 	PairRole       string
+	BurstID        string
 	Category       domain.AssetCategory
 	QualityScore   int
 }
@@ -392,11 +398,11 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		_, err = db.sql.Exec(`
 			INSERT INTO assets(
 				id, family_id, owner_member_id, media_type, capture_time,
-				date_source, date_reliable, pair_group, pair_role, category,
+				date_source, date_reliable, pair_group, pair_role, burst_id, category,
 				canonical_replica_id, primary_sha256, created_at
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
 		`, assetID, familyID, memberID, string(item.MediaType), captureStr,
-			string(item.DateSource), relInt, item.PairGroup, item.PairRole, string(item.Category),
+			string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
 			item.SHA256, now)
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert asset: %w", err)
@@ -453,6 +459,9 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 			UPDATE assets SET capture_time = ?, date_source = ?, date_reliable = 1
 			WHERE id = ? AND date_reliable = 0
 		`, captureStr, string(item.DateSource), assetID)
+	}
+	if item.BurstID != "" {
+		_, _ = db.sql.Exec(`UPDATE assets SET burst_id = ? WHERE id = ? AND burst_id = ''`, item.BurstID, assetID)
 	}
 
 	return assetID, replicaID, isDuplicate, nil
@@ -553,7 +562,7 @@ func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) (
 	}
 	query := `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
-		       a.pair_group, a.pair_role, a.category, a.canonical_replica_id, a.primary_sha256,
+		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
 		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
 		       COALESCE(r.width, 0), COALESCE(r.height, 0), a.created_at
 		FROM assets a
@@ -578,7 +587,7 @@ func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) (
 		var createdStr string
 		if err := rows.Scan(
 			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
-			&a.PairGroup, &a.PairRole, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
+			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
 			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &createdStr,
 		); err != nil {
 			return nil, err

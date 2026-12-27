@@ -227,7 +227,7 @@ def main() -> int:
 
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 24, f"expected 24 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 25, f"expected 25 MCP tools, got {tools_cnt}"
 
             r_cln = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

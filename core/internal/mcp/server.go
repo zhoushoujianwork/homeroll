@@ -717,6 +717,31 @@ func (r *Router) registerBuiltins() {
 			return res, nil
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_bursts",
+		Description: "List auto-grouped burst photo stacks (iPhone burstIdentifier, rapid camera sequences, and same-scene multi-takes) with the recommended sharpest cover shot.",
+		Properties: map[string]any{
+			"window_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
+			"max_distance":   map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			win := 8
+			if v, ok := args["window_seconds"].(float64); ok && v > 0 {
+				win = int(v)
+			}
+			dist := 14
+			if v, ok := args["max_distance"].(float64); ok && v > 0 {
+				dist = int(v)
+			}
+			stacks, err := r.db.ListBurstStacks(win, dist)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"count": len(stacks), "stacks": stacks}, nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {

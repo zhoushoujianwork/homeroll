@@ -24,6 +24,7 @@ type ApplePhotoRecord struct {
 	PixelHeight      int    `json:"pixelHeight"`
 	IsFavorite       bool   `json:"isFavorite"`
 	OriginalFilename string `json:"originalFilename"`
+	BurstIdentifier  string `json:"burstIdentifier,omitempty"`
 }
 
 type ApplePhotosStatus struct {
@@ -161,6 +162,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 				CaptureTime:  capTime,
 				DateSource:   dateSource,
 				DateReliable: reliable,
+				BurstID:      rec.BurstIdentifier,
 				Category:     category,
 				QualityScore: score,
 			})

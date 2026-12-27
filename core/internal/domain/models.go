@@ -78,6 +78,7 @@ type Asset struct {
 	DateReliable       bool          `json:"date_reliable"`
 	PairGroup          string        `json:"pair_group,omitempty"`
 	PairRole           string        `json:"pair_role,omitempty"`
+	BurstID            string        `json:"burst_id,omitempty"`
 	Category           AssetCategory `json:"category"`
 	CanonicalReplicaID string        `json:"canonical_replica_id,omitempty"`
 	PrimarySHA256      string        `json:"primary_sha256"`
@@ -128,6 +129,19 @@ type SimilarCluster struct {
 	MaxDistance        int             `json:"max_distance"`
 	ReclaimableSize    int64           `json:"reclaimable_bytes"`
 	Members            []SimilarMember `json:"members"`
+}
+
+type BurstStack struct {
+	StackID         string     `json:"stack_id"`
+	CoverAssetID    string     `json:"cover_asset_id"`
+	CoverReplicaID  string     `json:"cover_replica_id"`
+	Count           int        `json:"count"`
+	StartTime       *time.Time `json:"start_time,omitempty"`
+	EndTime         *time.Time `json:"end_time,omitempty"`
+	SpanSeconds     int        `json:"span_seconds"`
+	Reason          string     `json:"reason"`
+	ReclaimableSize int64      `json:"reclaimable_bytes"`
+	Assets          []Asset    `json:"assets"`
 }
 
 type ApplyResult struct {

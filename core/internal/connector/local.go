@@ -173,6 +173,7 @@ func ScanLocalDirectoryWithProgress(
 			DateReliable:   reliable,
 			PairGroup:      pairGroup,
 			PairRole:       pairRole,
+			BurstID:        media.ExtractBurstID(name),
 			Category:       category,
 			QualityScore:   score,
 		})

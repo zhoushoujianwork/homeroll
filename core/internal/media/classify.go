@@ -32,7 +32,16 @@ var (
 	}
 
 	reDateFull = regexp.MustCompile(`(?i)(?:^|[^0-9])(19\d{2}|20\d{2})[-_]?([01]\d)[-_]?([0-3]\d)(?:[^0-9]|$)`)
+	reBurstTag = regexp.MustCompile(`(?i)(burst[-_]?\d{6,14})`)
 )
+
+// ExtractBurstID extracts camera/Android burst sequence tags (e.g. 00100sPORTRAIT_BURST20260501102030).
+func ExtractBurstID(filename string) string {
+	if m := reBurstTag.FindStringSubmatch(filename); len(m) == 2 {
+		return strings.ToUpper(m[1])
+	}
+	return ""
+}
 
 // ClassifyMedia returns the MediaType and whether the extension is a supported media asset.
 func ClassifyMedia(path string) (domain.MediaType, bool) {

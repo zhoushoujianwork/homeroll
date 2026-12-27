@@ -5,6 +5,7 @@ import {
   api,
   ApplyResult,
   Asset,
+  BurstStack,
   CleanupActionItem,
   CleanupAdviceResponse,
   CleanupLog,
@@ -384,6 +385,7 @@ export function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [clusters, setClusters] = useState<DedupeCluster[]>([]);
   const [similarClusters, setSimilarClusters] = useState<SimilarCluster[]>([]);
+  const [burstStacks, setBurstStacks] = useState<BurstStack[]>([]);
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
   const [toast, setToast] = useState<string>("");
@@ -402,7 +404,10 @@ export function App() {
   const lastLiveRefreshRef = useRef<number>(0);
 
   // Filters, search, zoom & overlays
-  const [timelineFilter, setTimelineFilter] = useState<"all" | "family" | "clutter">("all");
+  const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "family" | "clutter">("all");
+  const [collapseBursts, setCollapseBursts] = useState(true);
+  const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
+  const [activeBurstIndex, setActiveBurstIndex] = useState(0);
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
   const [searchQuery, setSearchQuery] = useState("");
   const [tileSize, setTileSize] = useState(DEFAULT_TILE_SIZE);
@@ -474,11 +479,12 @@ export function App() {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, assetRes, dupRes, simRes, jobRes, clnRes] = await Promise.all([
+      const [sum, assetRes, dupRes, simRes, burstRes, jobRes, clnRes] = await Promise.all([
         api.summary(),
         api.assets(300),
         api.duplicates(),
         api.similar(8),
+        api.bursts(8, 14).catch(() => ({ count: 0, stacks: [] })),
         api.listJobs().catch(() => ({ jobs: [] })),
         api.cleanupLogs().catch(() => ({ logs: [] })),
       ]);
@@ -486,6 +492,7 @@ export function App() {
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
+      setBurstStacks(burstRes.stacks ?? []);
       setJobs(jobRes.jobs ?? []);
       setCleanupLogs(clnRes.logs ?? []);
       if (announce) showToast("已刷新照片台账");
@@ -1254,6 +1261,101 @@ export function App() {
     return list.filter((s) => `${s.name} ${s.location} ${s.kind}`.toLowerCase().includes(q));
   }, [summary, searchQuery]);
 
+  const burstByAssetId = useMemo(() => {
+    const map = new Map<string, BurstStack>();
+    for (const st of burstStacks) {
+      for (const a of st.assets) {
+        map.set(a.id, st);
+      }
+    }
+    return map;
+  }, [burstStacks]);
+
+  const activeBurst = useMemo(
+    () => (activeBurstId ? burstStacks.find((s) => s.stack_id === activeBurstId) ?? null : null),
+    [burstStacks, activeBurstId]
+  );
+
+  const filteredBurstStacks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return burstStacks;
+    return burstStacks.filter((st) =>
+      st.assets.some((a) =>
+        `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${st.reason}`
+          .toLowerCase()
+          .includes(q)
+      )
+    );
+  }, [burstStacks, searchQuery]);
+
+  const displayTimelineEntries = useMemo(() => {
+    if (timelineFilter === "bursts") {
+      return filteredBurstStacks.map((st) => {
+        const cover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
+        return { asset: cover, burst: st };
+      });
+    }
+    if (!collapseBursts || timelineFilter === "clutter") {
+      return filteredAssets.map((a) => ({ asset: a, burst: undefined as BurstStack | undefined }));
+    }
+    const emittedStackIds = new Set<string>();
+    const out: Array<{ asset: Asset; burst?: BurstStack }> = [];
+    for (const a of filteredAssets) {
+      const st = burstByAssetId.get(a.id);
+      if (st) {
+        if (emittedStackIds.has(st.stack_id)) {
+          continue;
+        }
+        emittedStackIds.add(st.stack_id);
+        const cover = st.assets.find((m) => m.id === st.cover_asset_id) ?? a;
+        out.push({ asset: cover, burst: st });
+      } else {
+        out.push({ asset: a });
+      }
+    }
+    return out;
+  }, [filteredAssets, filteredBurstStacks, timelineFilter, collapseBursts, burstByAssetId]);
+
+  const totalBurstCollapsedSaved = useMemo(
+    () => burstStacks.reduce((acc, st) => acc + Math.max(0, st.count - 1), 0),
+    [burstStacks]
+  );
+
+  function openBurstPicker(stack: BurstStack) {
+    const coverIdx = Math.max(
+      0,
+      stack.assets.findIndex((a) => a.id === stack.cover_asset_id)
+    );
+    setActiveBurstId(stack.stack_id);
+    setActiveBurstIndex(coverIdx);
+  }
+
+  function queueBurstKeepSelectedCleanup(stack: BurstStack, keepAsset: Asset) {
+    const keepRepId = keepAsset.canonical_replica_id;
+    if (!keepRepId) return;
+    const localOthers = stack.assets.filter(
+      (a) =>
+        a.id !== keepAsset.id &&
+        a.canonical_replica_id &&
+        a.canonical_uri &&
+        !a.canonical_uri.includes("://")
+    );
+    if (localOthers.length === 0) {
+      showToast("该组连拍为 Mac 苹果相册原片或远程文件，HomeRoll 保持只读不删原图（归档时可仅导出封面）");
+      return;
+    }
+    setActiveBurstId(null);
+    setPendingCleanup({
+      title: `保留精选「${keepAsset.original_name || "当前照片"}」，清理其余 ${localOthers.length} 张连拍`,
+      items: localOthers.map((a) => ({
+        replica_id: a.canonical_replica_id!,
+        keep_replica_id: keepRepId,
+        reason: `连拍精选保留 ${keepAsset.original_name || keepAsset.id}`,
+      })),
+      totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
+    });
+  }
+
   const lightboxIndex = useMemo(
     () => (lightboxAssetId ? filteredAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
     [filteredAssets, lightboxAssetId]
@@ -1279,7 +1381,7 @@ export function App() {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         isTypingTarget,
-        lightboxOpen: lightboxAssetId !== null,
+        lightboxOpen: lightboxAssetId !== null || activeBurst !== null,
       });
       if (!cmd) return;
 
@@ -1325,7 +1427,11 @@ export function App() {
           setShowShortcuts((v) => !v);
           break;
         case "escape":
-          if (showOnboarding) {
+          if (pendingCleanup) {
+            setPendingCleanup(null);
+          } else if (activeBurstId) {
+            setActiveBurstId(null);
+          } else if (showOnboarding) {
             finishOnboarding();
           } else if (showShortcuts) {
             setShowShortcuts(false);
@@ -1338,7 +1444,11 @@ export function App() {
           }
           break;
         case "close_or_dismiss":
-          if (showOnboarding) {
+          if (pendingCleanup) {
+            setPendingCleanup(null);
+          } else if (activeBurstId) {
+            setActiveBurstId(null);
+          } else if (showOnboarding) {
             finishOnboarding();
           } else if (showShortcuts) {
             setShowShortcuts(false);
@@ -1356,12 +1466,16 @@ export function App() {
           }
           break;
         case "lightbox_prev":
-          if (lightboxIndex > 0) {
+          if (activeBurst && activeBurstIndex > 0) {
+            setActiveBurstIndex((i) => Math.max(0, i - 1));
+          } else if (lightboxIndex > 0) {
             setLightboxAssetId(filteredAssets[lightboxIndex - 1].id);
           }
           break;
         case "lightbox_next":
-          if (lightboxIndex >= 0 && lightboxIndex < filteredAssets.length - 1) {
+          if (activeBurst && activeBurstIndex < activeBurst.assets.length - 1) {
+            setActiveBurstIndex((i) => Math.min(activeBurst.assets.length - 1, i + 1));
+          } else if (lightboxIndex >= 0 && lightboxIndex < filteredAssets.length - 1) {
             setLightboxAssetId(filteredAssets[lightboxIndex + 1].id);
           }
           break;
@@ -1370,7 +1484,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, searchQuery, showShortcuts, showOnboarding, coreOnline]);
+  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
 
@@ -1738,6 +1852,12 @@ export function App() {
                   全部
                 </button>
                 <button
+                  className={timelineFilter === "bursts" ? "active" : ""}
+                  onClick={() => setTimelineFilter("bursts")}
+                >
+                  连拍{burstStacks.length > 0 ? ` (${burstStacks.length})` : ""}
+                </button>
+                <button
                   className={timelineFilter === "family" ? "active" : ""}
                   onClick={() => setTimelineFilter("family")}
                 >
@@ -1747,7 +1867,7 @@ export function App() {
                   className={timelineFilter === "clutter" ? "active" : ""}
                   onClick={() => setTimelineFilter("clutter")}
                 >
-                  截图杂图
+                  杂图
                 </button>
               </div>
             )}
@@ -1861,21 +1981,56 @@ export function App() {
         )}
 
         <main className="mac-scroll">
-          {/* 主页：聚合照片浏览 */}
+          {/* 主页：聚合照片浏览（含连拍组图自动折叠与组图精选） */}
           {tab === "timeline" && (
             <div className="page-stack">
-              {filteredAssets.length === 0 ? (
+              {burstStacks.length > 0 && timelineFilter !== "clutter" && (
+                <div className="burst-strip-bar">
+                  <div className="burst-strip-left">
+                    <span className="pill info">连拍聚合</span>
+                    <span>
+                      已自动聚合 <strong>{burstStacks.length}</strong> 组连拍（{collapseBursts ? `已折叠 ${totalBurstCollapsedSaved} 张重复瞬间` : "当前展开平铺"}），点击带「连拍」角标的卡片即可挑精选。
+                    </span>
+                  </div>
+                  <div className="header-actions">
+                    {timelineFilter !== "bursts" && (
+                      <button
+                        className={`mini-btn ${collapseBursts ? "active-toggle" : ""}`}
+                        onClick={() => setCollapseBursts((v) => !v)}
+                      >
+                        {collapseBursts ? "连拍折叠：开" : "连拍折叠：关"}
+                      </button>
+                    )}
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        setTimelineFilter(timelineFilter === "bursts" ? "all" : "bursts")
+                      }
+                    >
+                      {timelineFilter === "bursts" ? "返回全部照片" : `只看连拍 (${burstStacks.length})`}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {displayTimelineEntries.length === 0 ? (
                 <div className="empty-card hero-empty">
                   <div className="empty-icon"><IconPhotos /></div>
                   <div className="empty-title">
-                    {searchQuery ? "没有匹配搜索条件的照片" : "所有分散的照片，聚合在这里"}
+                    {timelineFilter === "bursts"
+                      ? "暂未检测到连拍组图"
+                      : searchQuery
+                      ? "没有匹配搜索条件的照片"
+                      : "所有分散的照片，聚合在这里"}
                   </div>
                   <p className="empty-desc">
-                    {searchQuery
+                    {timelineFilter === "bursts"
+                      ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
+                      : searchQuery
                       ? "按 Esc 清空搜索词，或尝试按年份（如 2025）、文件名关键词搜索。"
                       : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
                   </p>
-                  {!searchQuery && (
+                  {!searchQuery && timelineFilter !== "bursts" && (
                     <button
                       className="apple-btn primary"
                       onClick={() => navigateTab("overview")}
@@ -1893,13 +2048,19 @@ export function App() {
                     gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`,
                   }}
                 >
-                  {filteredAssets.map((a) => {
+                  {displayTimelineEntries.map(({ asset: a, burst }) => {
                     const isClutter = a.category === "screenshot" || a.category === "non_photo";
                     return (
-                      <div className="photo-tile" key={a.id}>
+                      <div className="photo-tile" key={burst ? burst.stack_id : a.id}>
                         <div
-                          className="photo-frame clickable"
-                          onClick={() => setLightboxAssetId(a.id)}
+                          className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
+                          onClick={() => {
+                            if (burst) {
+                              openBurstPicker(burst);
+                            } else {
+                              setLightboxAssetId(a.id);
+                            }
+                          }}
                         >
                           <MediaThumb
                             replicaId={a.canonical_replica_id}
@@ -1908,23 +2069,33 @@ export function App() {
                             mediaType={a.media_type}
                             appleAuthorized={isAppleAuthorized}
                           />
-                          <button
-                            className="tile-action"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleToggleCategory(a);
-                            }}
-                          >
-                            {isClutter ? "移回家庭" : "标为杂图"}
-                          </button>
+                          {burst ? (
+                            <span className="burst-pill">连拍 · {burst.count} 张</span>
+                          ) : (
+                            <button
+                              className="tile-action"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleCategory(a);
+                              }}
+                            >
+                              {isClutter ? "移回家庭" : "标为杂图"}
+                            </button>
+                          )}
                           <span className="tile-date">
                             {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
                           </span>
                         </div>
                         <div className="tile-caption">
-                          <span className="tile-name">{a.original_name || a.primary_sha256.slice(0, 10)}</span>
+                          <span className="tile-name">
+                            {burst ? `${burst.reason} · ${a.original_name || ""}` : a.original_name || a.primary_sha256.slice(0, 10)}
+                          </span>
                           <span className="tile-size">
-                            {a.size_bytes ? formatBytes(a.size_bytes) : a.media_type}
+                            {burst
+                              ? `${burst.count} 张`
+                              : a.size_bytes
+                              ? formatBytes(a.size_bytes)
+                              : a.media_type}
                           </span>
                         </div>
                       </div>
@@ -3345,6 +3516,87 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* 连拍组图精选弹窗（支持 ← / → 快速挑最佳瞬间 + 保留此张其余移入废纸篓） */}
+      {activeBurst && (() => {
+        const cur = activeBurst.assets[Math.min(activeBurstIndex, activeBurst.assets.length - 1)] ?? activeBurst.assets[0];
+        if (!cur) return null;
+        const isRecommended = cur.id === activeBurst.cover_asset_id;
+        return (
+          <div className="lightbox-backdrop" onClick={() => setActiveBurstId(null)}>
+            <div className="lightbox-card burst-picker-card" onClick={(e) => e.stopPropagation()}>
+              <div className="burst-picker-head">
+                <div className="dedupe-head-left">
+                  <span className="pill info">{activeBurst.reason}</span>
+                  <strong>
+                    第 {activeBurstIndex + 1} / {activeBurst.count} 张
+                  </strong>
+                  {isRecommended && <span className="pill ok">推荐最佳封面</span>}
+                  {activeBurst.span_seconds > 0 && (
+                    <span className="muted">跨度 {activeBurst.span_seconds} 秒</span>
+                  )}
+                </div>
+                <button className="sheet-close" onClick={() => setActiveBurstId(null)}>
+                  ✕
+                </button>
+              </div>
+
+              <div className="lightbox-stage burst-stage">
+                <MediaThumb
+                  replicaId={cur.canonical_replica_id}
+                  name={cur.original_name}
+                  uri={cur.canonical_uri}
+                  mediaType={cur.media_type}
+                  highRes
+                  appleAuthorized={isAppleAuthorized}
+                />
+              </div>
+
+              <div className="burst-filmstrip">
+                {activeBurst.assets.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`burst-frame-btn ${idx === activeBurstIndex ? "selected" : ""}`}
+                    onClick={() => setActiveBurstIndex(idx)}
+                  >
+                    <MediaThumb
+                      replicaId={item.canonical_replica_id}
+                      name={item.original_name}
+                      uri={item.canonical_uri}
+                      mediaType={item.media_type}
+                      appleAuthorized={isAppleAuthorized}
+                    />
+                    {item.id === activeBurst.cover_asset_id && <span className="burst-best-dot" title="推荐最佳" />}
+                  </button>
+                ))}
+              </div>
+
+              <div className="lightbox-bar">
+                <div className="row-main">
+                  <div className="row-title">{cur.original_name || cur.id}</div>
+                  <div className="row-sub mono">
+                    {cur.capture_time ? cur.capture_time.replace("T", " ").slice(0, 19) : "未知时间"}
+                    {cur.width && cur.height ? ` · ${cur.width}×${cur.height}` : ""}
+                    {cur.size_bytes ? ` · ${formatBytes(cur.size_bytes)}` : ""}
+                  </div>
+                </div>
+                <div className="row-meta">
+                  <button
+                    className="apple-btn primary"
+                    onClick={() => queueBurstKeepSelectedCleanup(activeBurst, cur)}
+                  >
+                    保留此张，其余 {activeBurst.count - 1} 张移入废纸篓
+                  </button>
+                  <button className="apple-btn secondary" onClick={() => setActiveBurstId(null)}>
+                    关闭 (Esc)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 照片放大灯箱（支持 ← / → 切图，Esc / ⌘W 关闭） */}
       {lightboxAsset && (

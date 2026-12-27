@@ -99,6 +99,19 @@ export interface SimilarCluster {
   members: SimilarMember[];
 }
 
+export interface BurstStack {
+  stack_id: string;
+  cover_asset_id: string;
+  cover_replica_id: string;
+  count: number;
+  start_time?: string;
+  end_time?: string;
+  span_seconds: number;
+  reason: string;
+  reclaimable_bytes: number;
+  assets: Asset[];
+}
+
 export interface ApplyResult {
   plan_id: string;
   target_location: string;
@@ -316,6 +329,10 @@ export const api = {
   duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),
   similar: (maxDistance = 8) =>
     request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`),
+  bursts: (windowSec = 8, maxDistance = 14) =>
+    request<{ count: number; stacks: BurstStack[] }>(
+      `/api/bursts?window=${windowSec}&max_distance=${maxDistance}`
+    ),
   scanLocal: (payload: { source_name: string; kind: string; path: string }) =>
     request<{
       source_id: string;

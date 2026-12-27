@@ -9,7 +9,7 @@ metadata:
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (24)
+## Available MCP Tools (25)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_list_assets` | Read-only | Query deduplicated logical assets filtered by `media_type` or `category` |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
 | `homeroll_list_similar` | Read-only | Find visually similar photos across qualities (original vs compressed copy) via 64-bit dHash |
+| `homeroll_list_bursts` | Read-only | Auto-group burst photo sequences (iPhone burstIdentifier, rapid shots, same-scene takes) into collapsible stacks with best-shot cover picks |
 | `homeroll_scan_local` | Read-only scan | Index a local folder, external drive, or YiKe export directory into the SQLite ledger (with fast incremental skip on rescan) |
 | `homeroll_discover_local` | Read-only discovery | Safely probe standard local photo folders (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) |
 | `homeroll_rescan_sources` | Incremental scan | Fast incremental read-only rescan of one or all connected local/Takeout/YiKe sources, skipping unchanged files |
