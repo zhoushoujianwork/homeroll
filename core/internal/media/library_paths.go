@@ -1,6 +1,17 @@
 package media
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+var sequenceFrame = regexp.MustCompile(`(?i)^frame[-_]?[0-9]{3,}`)
+
+// IsSequenceFrame identifies filenames used by numbered video frame sequences.
+// The directory and extension do not affect the match.
+func IsSequenceFrame(path string) bool {
+	return sequenceFrame.MatchString(path[strings.LastIndexAny(path, `/\`)+1:])
+}
 
 // IsPhotoLibraryPath checks path components without touching disk. Callers
 // performing file I/O must also check the resolved path for directory aliases.

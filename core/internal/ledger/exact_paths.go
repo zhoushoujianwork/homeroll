@@ -19,7 +19,14 @@ const indexedPathFilter = `r.status='active' AND r.sha256=a.primary_sha256
 		replace(r.uri, char(92), '/') NOT LIKE '%.migratedphotolibrary/%'
 	))`
 
-const exactPathFilter = indexedPathFilter + ` AND instr(r.uri, '://') = 0`
+// A repeated still in a numbered image sequence may be required to hold
+// a shot. Keep this index filter aligned with media.IsSequenceFrame. The
+// executor checks both the stored name and the actual path independently.
+const exactPathFilter = indexedPathFilter + ` AND instr(r.uri, '://') = 0
+	AND (r.original_name NOT LIKE 'frame%' OR (
+		lower(r.original_name) NOT GLOB 'frame[-_][0-9][0-9][0-9]*' AND
+		lower(r.original_name) NOT GLOB 'frame[0-9][0-9][0-9]*'
+	))`
 
 func exactGroupSQL(filter string) string {
 	return `SELECT r.asset_id, COUNT(DISTINCT r.uri) AS cnt,

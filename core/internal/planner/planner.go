@@ -153,7 +153,7 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 				if rep.SHA256 != a.PrimarySHA256 || !filepath.IsAbs(rep.URI) {
 					continue
 				}
-				if _, err := dirs.indexedLocalFile(rep); err != nil {
+				if _, err := dirs.archiveSource(rep); err != nil {
 					continue
 				}
 				a.CanonicalReplicaID, a.CanonicalURI = rep.ID, rep.URI
@@ -229,7 +229,7 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 			existingRec, alreadyArchived = archivedBySHA[a.PrimarySHA256]
 		}
 		if alreadyArchived && in.localFiles && targetKind == domain.SourceLocal {
-			alreadyArchived = existingRec.TargetKind == targetKind && dirs.verifyArchivedFileOnDisk(existingRec)
+			alreadyArchived = dirs.localArchivePresent(existingRec)
 		}
 		if alreadyArchived {
 			plan.AlreadyArchivedCount++

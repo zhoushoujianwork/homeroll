@@ -243,7 +243,7 @@ type localOutput struct {
 func writeLocalArchive(ctx context.Context, root, dest string, item domain.SyncPlanItem, rep domain.Replica) (localOutput, error) {
 	var out localOutput
 	var dirs cleanupDirs
-	before, err := dirs.indexedLocalFile(rep)
+	before, err := dirs.archiveSource(rep)
 	if err != nil || rep.SizeBytes != item.SizeBytes {
 		return out, media.ErrCopyChanged
 	}
