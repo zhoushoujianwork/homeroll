@@ -1252,7 +1252,7 @@ func buildUnixLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) stri
 
 	var lines []string
 	lines = append(lines, fmt.Sprintf("export PATH=%s:\"$PATH\"", shellSingleQuote(localBinDir)))
-	lines = append(lines, `printf '\n\033[1;36mHomeRoll AI 助手 · 34 个 MCP 工具已就绪\033[0m\n'`)
+	lines = append(lines, `printf '\n\033[1;36mHomeRoll AI 助手 · 35 个 MCP 工具已就绪\033[0m\n'`)
 	lines = append(lines, `printf '示例指令: 帮我汇总 HomeRoll 照片账本并找出可释放空间的重复原图\n\n'`)
 
 	if harnessID == "shell" {
@@ -1292,7 +1292,7 @@ func quoteWindowsCmdArg(s string) string {
 }
 
 func buildWindowsLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) string {
-	banner := `echo HomeRoll AI 助手 · 34 个 MCP 工具已就绪 & echo 示例: 帮我检查 HomeRoll 重复照片并生成归档预览`
+	banner := `echo HomeRoll AI 助手 · 35 个 MCP 工具已就绪 & echo 示例: 帮我检查 HomeRoll 重复照片并生成归档预览`
 	if harnessID == "shell" {
 		return banner
 	}
@@ -1421,7 +1421,7 @@ When operating HomeRoll through its MCP server (` + "`homeroll_*`" + ` tools):
 
 const embeddedSkillMD = `---
 name: homeroll
-description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
+description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
   version: "0.9.0"
 ---
@@ -1437,7 +1437,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 - **Always Plan before Apply**: Generate a Dry-Run archive plan via ` + "`homeroll_preview_plan`" + ` or cleanup preview via ` + "`homeroll_preview_cleanup`" + ` and wait for explicit user approval (` + "`confirm: true`" + `) before copying, uploading, or moving redundant files to Trash.
 - **Drive the live UI via typed App Actions**: Use ` + "`homeroll_trigger_app_action`" + ` (` + "`navigate_overview`" + `, ` + "`navigate_timeline`" + `, ` + "`navigate_dedupe`" + `, ` + "`navigate_plan`" + `, ` + "`navigate_settings`" + `, ` + "`navigate_ai`" + `, ` + "`refresh_ledger`" + `).
 
-## Available MCP Tools (34)
+## Available MCP Tools (35)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -1449,6 +1449,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 | ` + "`homeroll_cloud_sync`" + ` | BYOS cloud sync | Push, pull, or bidirectionally sync family ledger snapshots with any S3-compatible bucket |
 | ` + "`homeroll_list_assets`" + ` | Read-only | Query deduplicated logical assets filtered by ` + "`media_type`" + ` or ` + "`category`" + ` |
 | ` + "`homeroll_search_assets`" + ` | Read-only | Full-library SQLite search across filenames, paths, App-Level tags, and OCR text |
+| ` + "`homeroll_review_photos`" + ` | Read-only | Review up to 48 local photos in memory for tag conflicts, face counts and quality warnings. Rank by an optional scene description with Apple Vision and SigLIP 2. |
 | ` + "`homeroll_list_tags`" + ` | Read-only | List aggregated App-Level photo tags with counts and cover assets |
 | ` + "`homeroll_set_asset_tags`" + ` | Tag update | Add or remove custom or AI-detected tags on an asset |
 | ` + "`homeroll_list_duplicates`" + ` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
@@ -1475,4 +1476,10 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 | ` + "`homeroll_check_updates`" + ` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
 | ` + "`homeroll_configure_updater`" + ` | Updater config | Persist updater preferences (` + "`auto_check`" + `, ` + "`auto_download`" + `, ` + "`feed_url`" + `) and test metadata |
 | ` + "`homeroll_download_update`" + ` | Verified staging | Download and verify (SHA-256 + Ed25519) an available update (` + "`confirm: true`" + `) |
+
+## Local photo review
+
+Use ` + "`homeroll_review_photos`" + ` with ` + "`{\"limit\":12,\"query\":\"海边的家庭合影\"}`" + ` for a quick search of recent local photos without creating an index. To check an old tag, select up to 48 unique IDs from ` + "`homeroll_search_assets`" + ` and pass them as ` + "`asset_ids`" + ` with no query. Stop if the selection is empty. A missing selection defaults to the latest 12 local candidates.
+
+Compare the combined order against ` + "`semantic_rank`" + ` for the original SigLIP 2 ranking. Treat quality warnings and tag conflicts as suggestions for human review. No photo, path, OCR text, identity or embedding is returned. Keep originals and saved tags unchanged unless the user approves a separate edit.
 `

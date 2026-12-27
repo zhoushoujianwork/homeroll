@@ -540,7 +540,7 @@ func TestAIHarnessHTTPEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if !report.BridgeLive || report.MCPToolCount != 34 || report.DetectedCount != 1 {
+	if !report.BridgeLive || report.MCPToolCount != 35 || report.DetectedCount != 1 {
 		t.Fatalf("unexpected GET /api/ai/harnesses report: %+v", report)
 	}
 
@@ -589,7 +589,7 @@ func TestAIHarnessHTTPEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if verifyReport.HealthyCount != 1 || verifyReport.MCPToolCount != 34 {
+	if verifyReport.HealthyCount != 1 || verifyReport.MCPToolCount != 35 {
 		t.Fatalf("unexpected verify report: %+v", verifyReport)
 	}
 

@@ -10,7 +10,7 @@ Spins up an isolated homeroll-core HTTP + DeskLoop MCP Unix socket daemon in /tm
   5. Asset category toggle (screenshot <-> family)
   6. Dry-Run Plan preview + confirmed idempotent Apply to disk + double-apply zero rewrite
   7. Family member creation + BYOS cross-device snapshot export & re-import
-  8. Live DeskLoop MCP Unix socket bridge (34+ tools incl. updater + navigate App Action + UI state readback)
+  8. Live DeskLoop MCP Unix socket bridge (35+ tools incl. updater + navigate App Action + UI state readback)
 """
 
 from __future__ import annotations
@@ -311,8 +311,8 @@ def main() -> int:
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tool_names = {t["name"] for t in r_list["result"]["tools"]}
             tools_cnt = len(tool_names)
-            assert tools_cnt >= 34, f"expected >= 34 MCP tools, got {tools_cnt}"
-            for req_tool in ("homeroll_get_update_state", "homeroll_check_updates", "homeroll_get_ui_state"):
+            assert tools_cnt >= 35, f"expected >= 35 MCP tools, got {tools_cnt}"
+            for req_tool in ("homeroll_get_update_state", "homeroll_check_updates", "homeroll_get_ui_state", "homeroll_review_photos"):
                 assert req_tool in tool_names, f"missing required MCP tool {req_tool} in {sorted(tool_names)}"
 
             r_tags = mcp_unix_call(sock_path, {
@@ -330,6 +330,18 @@ def main() -> int:
                 "params": {"name": "homeroll_search_assets", "arguments": {"query": "证件"}},
             })
             assert "error" not in r_search, r_search
+
+            # Missing explicit IDs must never fall back to recent photos. This
+            # checks the live bridge without requiring models on CI runners.
+            r_review = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {"name": "homeroll_review_photos", "arguments": {"asset_ids": ["ast_missing"]}},
+            })
+            review = json.loads(r_review["result"]["content"][0]["text"])
+            assert review["requested"] == review["skipped"] == 1 and review["reviewed"] == 0, review
+            assert review["items"] == [], review
 
             r_cln = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

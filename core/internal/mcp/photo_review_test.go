@@ -1,0 +1,77 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+)
+
+func TestReviewSelectionDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		args  map[string]any
+		limit int
+		query string
+	}{
+		{nil, 12, ""},
+		{map[string]any{"asset_ids": []any{"ast_1", "ast_2"}, "query": " 海边合影 "}, 2, "海边合影"},
+		{map[string]any{"limit": float64(48), "query": strings.Repeat("海", 160)}, 48, strings.Repeat("海", 160)},
+	} {
+		got, err := parseReviewArgs(tc.args)
+		if err != nil || got.limit != tc.limit || got.query != tc.query {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestReviewToolPolicy(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	r := NewRouter(db, nil)
+	tool, ok := r.toolByName[reviewToolName]
+	if !ok || !tool.ReadOnly || len(tool.Properties) != 3 {
+		t.Fatalf("missing read-only photo review tool")
+	}
+	ids := tool.Properties["asset_ids"].(map[string]any)
+	if ids["uniqueItems"] != true || ids["maxItems"] != 48 || ids["minItems"] != 1 {
+		t.Fatalf("unexpected ID contract: %v", ids)
+	}
+	request := func(args string) []byte {
+		return []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"homeroll_review_photos","arguments":%s}}`, args))
+	}
+	if bridgeTimeout(request("{}")) != 90*time.Second || bridgeTimeout([]byte(`{"method":"tools/call","params":{"name":"homeroll_search_assets","arguments":{"query":"homeroll_review_photos"}}}`)) != 20*time.Second {
+		t.Fatal("unexpected bridge deadline")
+	}
+	tooMany := make([]string, 49)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("ast_%d", i)
+	}
+	large, _ := json.Marshal(map[string]any{"asset_ids": tooMany})
+	for _, args := range []string{
+		`null`, `[]`, `{"path":"/private/photo"}`, `{"/private/photo":true}`, `{"confirm":true}`,
+		`{"asset_ids":null}`, `{"asset_ids":[]}`, `{"asset_ids":"ast_1"}`, `{"asset_ids":[""]}`, `{"asset_ids":[false]}`,
+		`{"asset_ids":["ast_1",5]}`, `{"asset_ids":["ast_1","ast_1"]}`, `{"asset_ids":["a","b"],"limit":1}`,
+		`{"asset_ids":["/private/photo"]}`, string(large),
+		`{"limit":null}`, `{"limit":0}`, `{"limit":49}`, `{"limit":2.5}`, `{"limit":"2"}`,
+		`{"query":null}`, `{"query":true}`, `{"query":"a\nb"}`, fmt.Sprintf(`{"query":%q}`, strings.Repeat("海", 161)),
+	} {
+		raw := r.HandleLine(request(args))
+		var reply struct {
+			Error  *struct{ Code int }
+			Result struct{ IsError bool }
+		}
+		if err := json.Unmarshal(raw, &reply); err != nil {
+			t.Fatal(err)
+		}
+		invalidParams := reply.Error != nil && reply.Error.Code == -32602
+		if (!reply.Result.IsError && !invalidParams) || strings.Contains(string(raw), "/private/photo") {
+			t.Fatalf("invalid or unredacted response for %s: %s", args, raw)
+		}
+	}
+}
