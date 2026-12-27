@@ -91,7 +91,7 @@ func TestMobileListenerControlPersistsAndKeepsDeviceGrants(t *testing.T) {
 		t.Fatalf("explicit enable must auto-start without devices: %+v", status)
 	}
 
-	dev, err := db.CreateMobileDevice("Paired Phone", "ios", "0.1.0", "paired-token")
+	dev, err := db.CreateMobileDevice("Paired Phone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "paired-token")
 	if err != nil {
 		t.Fatal(err)
 	}
