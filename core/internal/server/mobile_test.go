@@ -1538,3 +1538,268 @@ func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
 	}
 	<-doneB
 }
+
+func TestMobileDeviceRemoveHistoryAndIsolation(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	eventsCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	inboxDir := t.TempDir()
+	srv := New(db, hub)
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(inboxDir)
+	defer srv.Close()
+
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	pairDevice := func(name string) mobile.PairingGrant {
+		t.Helper()
+		resp, err := http.Post(desktopTS.URL+"/api/mobile/pairing/start", "application/json", nil)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("pairing/start: err=%v resp=%v", err, resp)
+		}
+		var started mobile.StartPairingResult
+		_ = json.NewDecoder(resp.Body).Decode(&started)
+		resp.Body.Close()
+
+		payload, err := mobile.ParsePairingURI(started.URI)
+		if err != nil {
+			t.Fatalf("ParsePairingURI: %v", err)
+		}
+		mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("gen key: %v", err)
+		}
+		completeBody, _ := json.Marshal(map[string]string{
+			"session_id":    payload.SessionID,
+			"mobile_pubkey": base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+			"device_name":   name,
+			"device_model":  "iPhone 17",
+			"platform":      "ios",
+			"app_version":   "0.2.0",
+		})
+		mobileBase := fmt.Sprintf("http://%s:%d", payload.Host, payload.Port)
+		cResp, err := http.Post(mobileBase+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+		if err != nil || cResp.StatusCode != http.StatusOK {
+			t.Fatalf("pairing/complete: err=%v resp=%v", err, cResp)
+		}
+		var encResp mobile.EncryptedPairingResponse
+		_ = json.NewDecoder(cResp.Body).Decode(&encResp)
+		cResp.Body.Close()
+
+		grant, err := mobile.DecryptPairingGrant(mobilePriv, payload, encResp)
+		if err != nil {
+			t.Fatalf("DecryptPairingGrant: %v", err)
+		}
+		return grant
+	}
+
+	grant1 := pairDevice("Device One")
+	grant2 := pairDevice("Device Two")
+	grant3 := pairDevice("Device Three")
+	mobileBase := fmt.Sprintf("http://%s:%d", grant1.Host, grant1.Port)
+
+	// Ingest a photo from Device One so we can verify assets/replicas/sources stay intact after history removal.
+	photoBytes := makeTestJPEG(t, 155)
+	photoSHA := sha256Hex(photoBytes)
+	ingReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	ingReq.Header.Set("Authorization", "Bearer "+grant1.BearerToken)
+	ingReq.Header.Set("X-HomeRoll-Filename", "IMG_HISTORY.jpg")
+	ingReq.Header.Set("X-HomeRoll-SHA256", photoSHA)
+	ingResp, err := http.DefaultClient.Do(ingReq)
+	if err != nil || ingResp.StatusCode != http.StatusCreated {
+		t.Fatalf("ingest failed: err=%v resp=%v", err, ingResp)
+	}
+	var ingOut struct {
+		AssetID    string `json:"asset_id"`
+		StoredPath string `json:"stored_path"`
+	}
+	_ = json.NewDecoder(ingResp.Body).Decode(&ingOut)
+	ingResp.Body.Close()
+	if ingOut.AssetID == "" {
+		t.Fatalf("expected non-empty asset_id from ingest")
+	}
+
+	// Drain prior events before testing remove events.
+	for len(eventsCh) > 0 {
+		<-eventsCh
+	}
+
+	// a) Removing an active device returns HTTP 409 and keeps the device intact.
+	removeActiveBody, _ := json.Marshal(map[string]string{"device_id": grant1.DeviceID})
+	resp, err := http.Post(desktopTS.URL+"/api/mobile/devices/remove", "application/json", bytes.NewReader(removeActiveBody))
+	if err != nil {
+		t.Fatalf("POST remove active: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 removing active device, got %d", resp.StatusCode)
+	}
+	if _, err := db.GetMobileDeviceByID(grant1.DeviceID); err != nil {
+		t.Fatalf("active device should still exist after 409: %v", err)
+	}
+
+	// b) Removing a non-existent device returns HTTP 404.
+	removeMissingBody, _ := json.Marshal(map[string]string{"device_id": "mob_does_not_exist"})
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/remove", "application/json", bytes.NewReader(removeMissingBody))
+	if err != nil {
+		t.Fatalf("POST remove nonexistent: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 removing nonexistent device, got %d", resp.StatusCode)
+	}
+
+	// Remote non-loopback caller must be rejected with HTTP 403.
+	remoteReq := httptest.NewRequest(http.MethodPost, "/api/mobile/devices/remove", bytes.NewReader(removeMissingBody))
+	remoteReq.RemoteAddr = "192.0.2.55:44321"
+	remoteRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(remoteRec, remoteReq)
+	if remoteRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback caller, got %d", remoteRec.Code)
+	}
+
+	// c) Revoke Device One, then remove its history record -> 200, removed from /api/mobile/status,
+	// emits mobile_device_removed event, and preserves the ingested asset & file in the ledger.
+	revoke1Body, _ := json.Marshal(map[string]string{"device_id": grant1.DeviceID})
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/revoke", "application/json", bytes.NewReader(revoke1Body))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke device 1 failed: err=%v resp=%v", err, resp)
+	}
+	resp.Body.Close()
+
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/remove", "application/json", bytes.NewReader(removeActiveBody))
+	if err != nil {
+		t.Fatalf("remove revoked device 1: %v", err)
+	}
+	var removeOneOut struct {
+		OK       bool   `json:"ok"`
+		DeviceID string `json:"device_id"`
+		Removed  int64  `json:"removed"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&removeOneOut)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !removeOneOut.OK || removeOneOut.DeviceID != grant1.DeviceID || removeOneOut.Removed != 1 {
+		t.Fatalf("unexpected remove response: status=%d body=%+v", resp.StatusCode, removeOneOut)
+	}
+
+	// Check mobile_device_removed event was emitted.
+	sawRemovedOne := false
+	for len(eventsCh) > 0 {
+		ev := <-eventsCh
+		if ev.Type == "mobile_device_removed" && ev.Payload["device_id"] == grant1.DeviceID {
+			sawRemovedOne = true
+		}
+	}
+	if !sawRemovedOne {
+		t.Fatalf("expected mobile_device_removed event with device_id=%s", grant1.DeviceID)
+	}
+
+	// Verify Device One is gone from GET /api/mobile/status.
+	statusResp, err := http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil {
+		t.Fatalf("GET /api/mobile/status: %v", err)
+	}
+	var statusAfterOne struct {
+		Devices []ledger.MobileDevice `json:"devices"`
+	}
+	_ = json.NewDecoder(statusResp.Body).Decode(&statusAfterOne)
+	statusResp.Body.Close()
+	for _, d := range statusAfterOne.Devices {
+		if d.ID == grant1.DeviceID {
+			t.Fatalf("expected removed device %s to be absent from /api/mobile/status", grant1.DeviceID)
+		}
+	}
+	if len(statusAfterOne.Devices) != 2 {
+		t.Fatalf("expected 2 remaining devices, got %d", len(statusAfterOne.Devices))
+	}
+
+	// Verify ingested asset, replica, source, and file on disk are all preserved.
+	foundAssetID, found, err := db.FindAssetBySHA256(photoSHA)
+	if err != nil || !found || foundAssetID != ingOut.AssetID {
+		t.Fatalf("expected ingested asset preserved after device history removal: id=%q found=%v err=%v", foundAssetID, found, err)
+	}
+	if rep, err := db.ResolveLocalReplicaForAsset(ingOut.AssetID); err != nil || rep.URI != ingOut.StoredPath {
+		t.Fatalf("expected local replica preserved: rep=%+v err=%v", rep, err)
+	}
+	if _, err := os.Stat(ingOut.StoredPath); err != nil {
+		t.Fatalf("expected ingested file preserved on disk: %v", err)
+	}
+
+	// d) Revoke Device Two (keep Device Three active) + create a second revoked record,
+	// then call clear_revoked=true -> deletes all revoked rows while keeping active Device Three intact.
+	revokedExtra, err := db.CreateMobileDevice("Extra Old Phone", "iPhone 13", "iPhone14,5", "iOS 17.0", "ios", "0.1.0", "token-extra-old")
+	if err != nil {
+		t.Fatalf("CreateMobileDevice extra: %v", err)
+	}
+	if err := db.RevokeMobileDevice(revokedExtra.ID); err != nil {
+		t.Fatalf("RevokeMobileDevice extra: %v", err)
+	}
+	revoke2Body, _ := json.Marshal(map[string]string{"device_id": grant2.DeviceID})
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/revoke", "application/json", bytes.NewReader(revoke2Body))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke device 2 failed: err=%v resp=%v", err, resp)
+	}
+	resp.Body.Close()
+
+	for len(eventsCh) > 0 {
+		<-eventsCh
+	}
+
+	clearBody, _ := json.Marshal(map[string]bool{"clear_revoked": true})
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/remove", "application/json", bytes.NewReader(clearBody))
+	if err != nil {
+		t.Fatalf("POST clear_revoked: %v", err)
+	}
+	var clearOut struct {
+		OK      bool  `json:"ok"`
+		Removed int64 `json:"removed"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&clearOut)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !clearOut.OK || clearOut.Removed != 2 {
+		t.Fatalf("unexpected clear_revoked response: status=%d body=%+v", resp.StatusCode, clearOut)
+	}
+
+	sawClearedEvent := false
+	for len(eventsCh) > 0 {
+		ev := <-eventsCh
+		if ev.Type == "mobile_device_removed" && ev.Payload["cleared_all"] == true && ev.Payload["removed"] == int64(2) {
+			sawClearedEvent = true
+		}
+	}
+	if !sawClearedEvent {
+		t.Fatalf("expected mobile_device_removed event with cleared_all=true and removed=2")
+	}
+
+	statusResp, err = http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil {
+		t.Fatalf("GET /api/mobile/status after clear: %v", err)
+	}
+	var statusAfterClear struct {
+		Devices []ledger.MobileDevice `json:"devices"`
+	}
+	_ = json.NewDecoder(statusResp.Body).Decode(&statusAfterClear)
+	statusResp.Body.Close()
+	if len(statusAfterClear.Devices) != 1 || statusAfterClear.Devices[0].ID != grant3.DeviceID || statusAfterClear.Devices[0].Revoked {
+		t.Fatalf("expected only active Device Three remaining, got %+v", statusAfterClear.Devices)
+	}
+
+	// e) LAN listener (MobileHandler) does NOT expose /api/mobile/devices/remove (returns 404).
+	lanResp, err := http.Post(mobileBase+"/api/mobile/devices/remove", "application/json", bytes.NewReader(clearBody))
+	if err != nil {
+		t.Fatalf("POST LAN /api/mobile/devices/remove: %v", err)
+	}
+	lanResp.Body.Close()
+	if lanResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 on isolated LAN mobile listener for /api/mobile/devices/remove, got %d", lanResp.StatusCode)
+	}
+}

@@ -646,6 +646,65 @@ func (s *Server) mobileRoutes() {
 			"device_id": devID,
 		})
 	})
+
+	s.mux.HandleFunc("POST /api/mobile/devices/remove", func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		if ip := net.ParseIP(strings.Trim(host, "[]")); ip == nil || !ip.IsLoopback() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile device management requires a local connection"})
+			return
+		}
+		var req struct {
+			DeviceID     string `json:"device_id"`
+			ClearRevoked bool   `json:"clear_revoked"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		if req.ClearRevoked {
+			removed, err := s.db.DeleteAllRevokedMobileDevices()
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			s.hub.RecordLedgerMutation("mobile_device_removed", "ui", map[string]any{
+				"cleared_all": true,
+				"removed":     removed,
+			})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":      true,
+				"removed": removed,
+			})
+			return
+		}
+		devID := strings.TrimSpace(req.DeviceID)
+		if devID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
+			return
+		}
+		if err := s.db.DeleteRevokedMobileDevice(devID); err != nil {
+			switch {
+			case errors.Is(err, ledger.ErrMobileDeviceNotFound):
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			case errors.Is(err, ledger.ErrMobileDeviceActive):
+				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			default:
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			}
+			return
+		}
+		s.hub.RecordLedgerMutation("mobile_device_removed", "ui", map[string]any{
+			"device_id": devID,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"device_id": devID,
+			"removed":   1,
+		})
+	})
 }
 
 // MobileHandler returns the isolated HTTP handler mounted ONLY on the LAN mobile listener.

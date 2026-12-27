@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -270,5 +271,62 @@ func TestMobileArchivedContinuityAndInboxReplicaListing(t *testing.T) {
 	}
 	if _, err := db.ResolveLocalReplicaForAsset(asset1); err == nil {
 		t.Fatalf("expected error when archived fallback file is missing on disk")
+	}
+}
+
+func TestDeleteRevokedMobileDevices(t *testing.T) {
+	db, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	activeDev, err := db.CreateMobileDevice("Active Phone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.2.0", "token-active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked1, err := db.CreateMobileDevice("Old Phone 1", "iPhone 15", "iPhone15,4", "iOS 18.0", "ios", "0.1.0", "token-old-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked2, err := db.CreateMobileDevice("Old Phone 2", "iPhone 14", "iPhone14,7", "iOS 17.5", "ios", "0.1.0", "token-old-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RevokeMobileDevice(revoked1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RevokeMobileDevice(revoked2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.DeleteRevokedMobileDevice("   "); err == nil {
+		t.Fatalf("expected error for empty device_id")
+	}
+	if err := db.DeleteRevokedMobileDevice("mob_nonexistent"); !errors.Is(err, ErrMobileDeviceNotFound) {
+		t.Fatalf("expected ErrMobileDeviceNotFound, got %v", err)
+	}
+	if err := db.DeleteRevokedMobileDevice(activeDev.ID); !errors.Is(err, ErrMobileDeviceActive) {
+		t.Fatalf("expected ErrMobileDeviceActive, got %v", err)
+	}
+
+	if err := db.DeleteRevokedMobileDevice(revoked1.ID); err != nil {
+		t.Fatalf("DeleteRevokedMobileDevice(revoked1): %v", err)
+	}
+	if err := db.DeleteRevokedMobileDevice(revoked1.ID); !errors.Is(err, ErrMobileDeviceNotFound) {
+		t.Fatalf("expected ErrMobileDeviceNotFound on second delete, got %v", err)
+	}
+
+	removed, err := db.DeleteAllRevokedMobileDevices()
+	if err != nil || removed != 1 {
+		t.Fatalf("DeleteAllRevokedMobileDevices: removed=%d err=%v", removed, err)
+	}
+
+	devices, err := db.ListMobileDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 || devices[0].ID != activeDev.ID {
+		t.Fatalf("expected only activeDev remaining, got %+v", devices)
 	}
 }
