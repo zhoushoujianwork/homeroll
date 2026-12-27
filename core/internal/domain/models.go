@@ -134,11 +134,17 @@ type DedupeCluster struct {
 	Replicas        []Replica `json:"replicas"`
 }
 
+// SimilarMember is a visual comparison, never proof of a duplicate or backup.
 type SimilarMember struct {
-	AssetID      string  `json:"asset_id"`
-	Replica      Replica `json:"replica"`
-	Distance     int     `json:"hamming_distance"`
-	IsRecommended bool   `json:"is_recommended_master"`
+	AssetID       string     `json:"asset_id"`
+	Replica       Replica    `json:"replica"`
+	Distance      int        `json:"hamming_distance"`      // relative to the first member
+	IsRecommended bool       `json:"is_recommended_master"` // always false, kept for API compatibility
+	Relation      string     `json:"relation"`              // reference | possible_compressed | visual
+	CopyCount     int        `json:"copy_count"`            // distinct active URIs with matching SHA-256, including this one
+	ArchiveCount  int        `json:"archive_count"`         // records, not verified backups
+	CaptureTime   *time.Time `json:"capture_time,omitempty"`
+	DateReliable  bool       `json:"date_reliable"` // requires recorded capture time, never an inferred file date
 }
 
 type SimilarCluster struct {
