@@ -49,6 +49,88 @@ export interface GroupResponse {
   apple_pending: number;
 }
 
+export interface ExploreCacheEntry {
+  summary: GroupResponse;
+  assets: Asset[];
+  offset: number;
+  refreshTick: number;
+  revision: number;
+}
+
+export const EXPLORE_CACHE_MAX_ENTRIES = 48;
+
+export class ExploreCache {
+  private readonly maxEntries: number;
+  private readonly entries = new Map<string, ExploreCacheEntry>();
+
+  constructor(maxEntries = EXPLORE_CACHE_MAX_ENTRIES) {
+    this.maxEntries = Math.max(1, maxEntries);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: string): ExploreCacheEntry | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    // Promote to most-recently-used position.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  peek(key: string): ExploreCacheEntry | undefined {
+    return this.entries.get(key);
+  }
+
+  set(key: string, entry: ExploreCacheEntry): void {
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    }
+    this.entries.set(key, entry);
+    while (this.entries.size > this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.entries.delete(oldestKey);
+    }
+  }
+
+  updateAssets(
+    key: string,
+    updater: Asset[] | ((prev: Asset[]) => Asset[])
+  ): ExploreCacheEntry | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    const nextAssets = typeof updater === "function" ? updater(entry.assets) : updater;
+    const nextEntry: ExploreCacheEntry = {
+      ...entry,
+      assets: nextAssets,
+      offset: nextAssets.length,
+    };
+    this.set(key, nextEntry);
+    return nextEntry;
+  }
+
+  delete(key: string): boolean {
+    return this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+export function shouldSkipExploreFetch(
+  entry: ExploreCacheEntry | undefined,
+  refreshTick: number,
+  revision: number,
+  running: boolean
+): boolean {
+  if (!entry || running) return false;
+  return entry.refreshTick === refreshTick && entry.revision === revision;
+}
+
 const sourceNames: Record<string, string> = {
   exif: "EXIF", quicktime: "QuickTime", photokit: "Apple 照片", takeout: "Google 相册",
   filename: "文件名推断", mtime: "文件修改时间", unknown: "来源未知",

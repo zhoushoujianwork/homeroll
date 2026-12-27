@@ -1322,6 +1322,9 @@ export function App() {
   const jobsRead = useRef(0);
   const summaryRead = useRef(0);
   const refreshTimer = useRef<number | undefined>(undefined);
+  const refreshTimerDue = useRef<number>(0);
+  const mobileRefreshTimer = useRef<number | undefined>(undefined);
+  const mobileRefreshDue = useRef<number>(0);
   const [initialPhotos, setInitialPhotos] = useState(true);
   const [initialClutter, setInitialClutter] = useState(true);
   const [photoError, setPhotoError] = useState("");
@@ -1362,6 +1365,7 @@ export function App() {
     if (mode === "full") {
       window.clearTimeout(refreshTimer.current);
       refreshTimer.current = undefined;
+      refreshTimerDue.current = 0;
     }
     libraryRead.current?.abort();
     const controller = new AbortController();
@@ -1417,9 +1421,33 @@ export function App() {
   }
 
   // job_completed and scan_completed commonly describe the same mutation.
-  function scheduleRefresh() {
-    if (refreshTimer.current !== undefined) return;
-    refreshTimer.current = window.setTimeout(() => void refreshAll(), 90);
+  // Coalesce high-frequency bursts while allowing snappier user-initiated events to preempt.
+  function scheduleRefresh(delayMs = 90) {
+    const due = Date.now() + delayMs;
+    if (refreshTimer.current !== undefined) {
+      if (due >= refreshTimerDue.current) return;
+      window.clearTimeout(refreshTimer.current);
+    }
+    refreshTimerDue.current = due;
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = undefined;
+      refreshTimerDue.current = 0;
+      void refreshAll();
+    }, delayMs);
+  }
+
+  function scheduleMobileRefresh(delayMs = 600) {
+    const due = Date.now() + delayMs;
+    if (mobileRefreshTimer.current !== undefined) {
+      if (due >= mobileRefreshDue.current) return;
+      window.clearTimeout(mobileRefreshTimer.current);
+    }
+    mobileRefreshDue.current = due;
+    mobileRefreshTimer.current = window.setTimeout(() => {
+      mobileRefreshTimer.current = undefined;
+      mobileRefreshDue.current = 0;
+      void mobileReceiver.refresh();
+    }, delayMs);
   }
 
   function syncAppUIState(overrides?: { active_tab?: Tab; update_popover_open?: boolean }) {
@@ -2584,13 +2612,17 @@ export function App() {
           "archive_applied",
         ]) {
           es.addEventListener(name, () => {
-            void mobileReceiver.refresh();
-            if (
-              name === "mobile_ingest_completed" ||
-              name === "mobile_inbox_released" ||
-              name === "archive_applied"
-            ) {
-              scheduleRefresh();
+            if (name === "mobile_ingest_completed" || name === "archive_applied") {
+              scheduleMobileRefresh(600);
+              scheduleRefresh(1200);
+            } else {
+              window.clearTimeout(mobileRefreshTimer.current);
+              mobileRefreshTimer.current = undefined;
+              mobileRefreshDue.current = 0;
+              void mobileReceiver.refresh();
+              if (name === "mobile_inbox_released") {
+                scheduleRefresh();
+              }
             }
           });
         }
@@ -2982,6 +3014,10 @@ export function App() {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       window.clearTimeout(refreshTimer.current);
       refreshTimer.current = undefined;
+      refreshTimerDue.current = 0;
+      window.clearTimeout(mobileRefreshTimer.current);
+      mobileRefreshTimer.current = undefined;
+      mobileRefreshDue.current = 0;
       libraryRead.current?.abort();
       ++extrasRead.current;
       ++jobsRead.current;
