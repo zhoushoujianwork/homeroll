@@ -1061,6 +1061,7 @@ export function App() {
   const [showUndetectedHarnesses, setShowUndetectedHarnesses] = useState(false);
   const [mcpClientTab, setMcpClientTab] = useState<"codex" | "claude">("codex");
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
+  const providerSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
 
   // Filters, search, tags, zoom & overlays
@@ -2036,19 +2037,27 @@ export function App() {
     }
   }
 
+  function openAIModels() {
+    navigateTab("ai", true);
+    // The provider controls are below the MCP section, outside the initial viewport.
+    requestAnimationFrame(() => {
+      providerSectionRef.current?.scrollIntoView({ block: "end" });
+    });
+  }
+
   async function handleRunBYOKAdvisor(
     scopeOverride?: "all" | "bursts" | "exact" | "similar"
   ) {
     const local = selectedProviderId === "ollama";
     if (local && !ollama.ready) {
-      navigateTab("ai", true);
+      openAIModels();
       showToast("请先在「AI 助手」中选择并运行本机模型");
       return;
     }
     const model = local ? ollama.id : globalSettings.aiModel.trim();
     const baseUrl = local ? LOCAL_OLLAMA_URL : globalSettings.aiBaseUrl.trim();
     if (!baseUrl || !model) {
-      navigateTab("ai", true);
+      openAIModels();
       showToast("请先在「AI 助手」一键配置 AI 模型供应商（通义千问 / Gemini / OpenAI / Ollama 等）");
       return;
     }
@@ -2512,7 +2521,7 @@ export function App() {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "timeline_bursts" | "timeline_tags";
+                  tab?: Tab | "timeline_bursts" | "timeline_tags" | "ai_models";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -2527,6 +2536,8 @@ export function App() {
               } else if (nextTab === "timeline_tags") {
                 navigateTab("timeline", true);
                 setTimelineFilter("tags");
+              } else if (nextTab === "ai_models") {
+                openAIModels();
               } else if (
                 nextTab === "overview" ||
                 nextTab === "timeline" ||
@@ -6464,7 +6475,7 @@ export function App() {
               </div>
 
               {/* 模式 B：一键配置 AI 模型供应商 (BYOK) */}
-              <div className="group-section">
+              <div className="group-section" ref={providerSectionRef}>
                 <div className="group-header-row">
                   <div className="group-header-left">
                     <span className="group-header">模式 B · 一键配置 AI 模型供应商 (BYOK)</span>
