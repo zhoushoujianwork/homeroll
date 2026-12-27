@@ -1,9 +1,10 @@
 use super::executable;
 use std::ffi::CString;
 use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::{ffi::OsStrExt, fs::DirBuilderExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 pub(super) const CLI: &str = "Contents/Resources/ollama";
 const RELEASE: &str = "https://ollama.com/download/Ollama-darwin.zip";
@@ -27,33 +28,106 @@ pub(super) fn destination(home: Option<PathBuf>) -> Option<PathBuf> {
     (major >= 14).then_some(app)
 }
 
-// GUI apps do not inherit shell aliases. Both curl and Ollama honor HTTPS_PROXY.
-pub(super) fn use_system_proxy(cmd: &mut Command) {
-    if ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+// GUI apps do not inherit shell aliases. Ollama's Go client ignores ALL_PROXY.
+pub(super) fn use_system_proxy(cmd: &mut Command) -> bool {
+    if ["HTTPS_PROXY", "https_proxy"]
         .iter()
-        .any(|k| std::env::var_os(k).is_some())
+        .any(|k| std::env::var_os(k).is_some_and(|s| !s.is_empty()))
     {
-        return;
+        return true;
     }
     let Ok(output) = Command::new("/usr/sbin/scutil").arg("--proxy").output() else {
+        return false;
+    };
+    if let Some(url) = https_proxy(&String::from_utf8_lossy(&output.stdout)) {
+        cmd.env("HTTPS_PROXY", url);
+        return true;
+    }
+    false
+}
+
+fn https_proxy(proxy: &str) -> Option<String> {
+    let value = |key: &str| proxy.lines().find_map(|line| line.trim().strip_prefix(key));
+    let host = value("HTTPSProxy : ")?;
+    let port = value("HTTPSPort : ")?.parse::<u16>().ok()?;
+    if value("HTTPSEnable : ") != Some("1")
+        || port == 0
+        || host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+    {
+        return None;
+    }
+    Some(format!("http://{host}:{port}"))
+}
+
+// No Tauri window or model argument. Only the core owns the confirmed pull.
+pub(crate) fn pull_helper() {
+    let Some(cli) = super::find_cli() else {
         return;
     };
-    let proxy = String::from_utf8_lossy(&output.stdout);
-    let value = |key: &str| proxy.lines().find_map(|line| line.trim().strip_prefix(key));
-    if value("HTTPSEnable : ") == Some("1") {
-        if let (Some(host), Some(port)) = (
-            value("HTTPSProxy : "),
-            value("HTTPSPort : ").and_then(|s| s.parse::<u16>().ok()),
-        ) {
-            if !host.is_empty()
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-            {
-                cmd.env("HTTPS_PROXY", format!("http://{host}:{port}"));
-            }
+    let mut cmd = Command::new(cli);
+    if !use_system_proxy(&mut cmd) {
+        return;
+    }
+    if let Ok(child) = cmd
+        .arg("serve")
+        .env_remove("HOMEROLL_OLLAMA_HELPER")
+        .env("OLLAMA_HOST", "127.0.0.1:0")
+        .env("OLLAMA_NOPRUNE", "1")
+        .env("OLLAMA_NO_CLOUD", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        supervise(child, io::stdin(), io::stdout());
+    }
+}
+
+// Ollama binds port zero itself. Never forward logs (they may contain signed URLs).
+fn report_port(stderr: impl Read, mut out: impl Write) -> io::Result<()> {
+    let mut logs = BufReader::new(stderr);
+    for line in logs.by_ref().take(256 * 1024).lines() {
+        let line = line?;
+        let Some((_, address)) = line.split_once("Listening on 127.0.0.1:") else {
+            continue;
+        };
+        let Some((port, _)) = address.split_once(" (version ") else {
+            continue;
+        };
+        if let Ok(port @ 1..=u16::MAX) = port.parse::<u16>() {
+            writeln!(out, "{port}")?;
+            out.flush()?;
+            io::copy(&mut logs, &mut io::sink())?;
+            break;
         }
     }
+    Ok(())
+}
+
+// The core holds stdin open for the pull. Reap our child even if the core
+// exits while the server is still starting or the server closes stderr first.
+fn supervise(
+    mut child: Child,
+    mut control: impl Read + Send + 'static,
+    out: impl Write + Send + 'static,
+) {
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let eof = stop.clone();
+    std::thread::spawn(move || {
+        let _ = control.read(&mut [0]);
+        let _ = eof.send(());
+    });
+    let logs = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        let _ = report_port(logs, out);
+        let _ = stop.send(());
+    });
+    let _ = stopped.recv();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 struct Staging(PathBuf);
@@ -180,6 +254,61 @@ pub(super) fn install(home: Option<PathBuf>) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requires_enabled_https_proxy() {
+        let valid = "  HTTPSEnable : 1\n  HTTPSProxy : 127.0.0.1\n  HTTPSPort : 7890\n";
+        assert_eq!(https_proxy(valid).as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(https_proxy(&valid.replace("Enable : 1", "Enable : 0")), None);
+        assert_eq!(https_proxy(&valid.replace("7890", "0")), None);
+        assert_eq!(https_proxy(&valid.replace("127.0.0.1", "host/path")), None);
+    }
+
+    #[test]
+    fn only_reports_first_loopback_port() {
+        let logs = b"private log\nListening on 0.0.0.0:2345 (version x)\n\
+                     Listening on 127.0.0.1:0 (version x)\nListening on 127.0.0.1:65536 (version x)\n\
+                     msg=\"Listening on 127.0.0.1:60123 (version 0.40.26)\"\n\
+                     Listening on 127.0.0.1:60124 (version x)\nmore private logs\n";
+        let mut out = vec![];
+        report_port(&logs[..], &mut out).unwrap();
+        assert_eq!(out, b"60123\n");
+    }
+
+    #[test]
+    fn closed_pipe_reaps_child_before_and_after_startup() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        for announce in [false, true] {
+            let mut cmd = Command::new("/bin/sh");
+            if announce {
+                cmd.args([
+                    "-c",
+                    "echo 'Listening on 127.0.0.1:61234 (version mock)' >&2; exec /bin/sleep 5",
+                ]);
+            } else {
+                cmd.args(["-c", "exec /bin/sleep 5"]);
+            }
+            let child = cmd.stderr(Stdio::piped()).spawn().unwrap();
+            let pid = child.id() as i32;
+            let (owner, control) = UnixStream::pair().unwrap();
+            let (mut port, output) = UnixStream::pair().unwrap();
+            let worker = std::thread::spawn(move || supervise(child, control, output));
+            if announce {
+                port.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut line = [0; 6];
+                port.read_exact(&mut line).unwrap();
+                assert_eq!(&line, b"61234\n");
+            }
+            drop(owner);
+            worker.join().unwrap();
+            // SAFETY: waitpid accepts a null status pointer and this PID belongs to the mock.
+            let waited = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            assert_eq!(waited, -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+        }
+    }
 
     #[test]
     #[ignore = "downloads the official Ollama release (~242 MB) into a temporary home"]
