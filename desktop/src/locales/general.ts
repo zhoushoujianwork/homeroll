@@ -357,5 +357,11 @@ export const general: Record<string, string> = {
   "未校验落盘跳过 {0} 份": "{0} unverified skipped",
   "查看清单并清理 → 废纸篓": "Review & Move to Trash",
   "+ 另有 {0} 份": "+ {0} more",
-  "正在加入后台队列...": "Queueing…"
+  "正在加入后台队列...": "Queueing…",
+  "已开启 Google 风格单键快捷操作（/、G+键、J/K、I）": "Google-style single-key shortcuts enabled (/, G+key, J/K, I).",
+  "已关闭单键快捷操作（⌘ / Ctrl 组合键与 Esc / ⌘W 仍保持有效）": "Single-key shortcuts disabled (⌘/Ctrl bindings and Esc/⌘W stay active).",
+  "已切换主题：{0}": "Theme switched to {0}.",
+  "对齐归档后自动保留一份源": "Automatically keep 1 source copy after alignment",
+  "默认开启：归档盘保留 1 份，原地再保留 1 份主原件源，其余地方本地重复副本可安全移入废纸篓。": "On by default: keep 1 copy on the archive drive and 1 primary source in place; move other local copies to Trash.",
+  "已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。": "Off: once verified on the archive drive, all local source copies can be moved to reversible Trash."
 };

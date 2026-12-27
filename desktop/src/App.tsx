@@ -1,6 +1,7 @@
 import { tr, statusText, candidateLabel } from "./i18n";
-import { getAppearance, subscribeAppearance } from "./appearance";
+import { getAppearance, setAppearance, subscribeAppearance, type Theme } from "./appearance";
 import { SettingsDialog, type SettingsSection } from "./SettingsDialog";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -58,7 +59,12 @@ import { PhotoReviewPanel, usePhotoReview } from "./PhotoReviewPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
 import { photoDate } from "./explore";
-import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
+import {
+  loadSingleKeyShortcutsEnabled,
+  resolveShortcut,
+  saveSingleKeyShortcutsEnabled,
+  type SuggestedShortcutActionId,
+} from "./shortcuts";
 import {
   applyUpdatePreview,
   formatChannelLabel,
@@ -1102,6 +1108,11 @@ export function App() {
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [singleKeyShortcuts, setSingleKeyShortcuts] = useState<boolean>(() =>
+    loadSingleKeyShortcutsEnabled()
+  );
+  const [showLightboxInfo, setShowLightboxInfo] = useState(true);
+  const pendingChordRef = useRef<{ key: string; timer: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Add Source Sheet Modal
@@ -3321,9 +3332,72 @@ export function App() {
   );
   const lightboxAsset = lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
 
-  // Global Chrome-style keyboard shortcuts
+  function handleToggleSingleKeyShortcuts(next: boolean) {
+    setSingleKeyShortcuts(next);
+    saveSingleKeyShortcutsEnabled(next);
+    showToast(
+      next
+        ? tr("已开启 Google 风格单键快捷操作（/、G+键、J/K、I）")
+        : tr("已关闭单键快捷操作（⌘ / Ctrl 组合键与 Esc / ⌘W 仍保持有效）")
+    );
+  }
+
+  function handleCycleTheme() {
+    const order: Theme[] = ["light", "dark", "system"];
+    const cur = getAppearance().theme;
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setAppearance({ theme: next });
+    const label = next === "dark" ? tr("深色") : next === "light" ? tr("浅色") : tr("跟随系统");
+    showToast(tr("已切换主题：{0}", label));
+  }
+
+  function handleRunSuggestedAction(actionId: SuggestedShortcutActionId) {
+    if (actionId === "cycle_theme") {
+      handleCycleTheme();
+      return;
+    }
+    setShowShortcuts(false);
+    if (settingsRef.current) closeSettings();
+    switch (actionId) {
+      case "focus_search":
+        if (tab !== "timeline" && tab !== "explore") {
+          navigateTab("timeline", true);
+        }
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 40);
+        break;
+      case "goto_dedupe":
+        navigateTab("dedupe", true);
+        break;
+      case "goto_plan":
+        navigateTab("plan", true);
+        break;
+      case "goto_explore":
+        navigateTab("explore", true);
+        break;
+      case "new_source":
+        navigateTab("overview", true);
+        showToast(tr("选择下方内置数据源卡片即可接入"));
+        break;
+      case "open_settings":
+        openSettings("appearance");
+        break;
+    }
+  }
+
+  // Global Chrome + Google Photos style keyboard shortcuts
   useEffect(() => {
+    const clearPendingChord = () => {
+      if (pendingChordRef.current) {
+        window.clearTimeout(pendingChordRef.current.timer);
+        pendingChordRef.current = null;
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const isTypingTarget = Boolean(
         target &&
@@ -3333,6 +3407,39 @@ export function App() {
             target.isContentEditable)
       );
 
+      const mod = e.metaKey || e.ctrlKey;
+      const lightboxOpen = lightboxAssetId !== null || activeBurst !== null;
+      const hasFrontModal = Boolean(
+        settingsRef.current ||
+          showShortcuts ||
+          pendingCleanup ||
+          activeSheet ||
+          showOnboarding ||
+          lightboxOpen ||
+          updatePopoverOpen
+      );
+
+      const activeChord = pendingChordRef.current?.key ?? null;
+      if (activeChord) {
+        clearPendingChord();
+      } else if (
+        singleKeyShortcuts &&
+        !mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !isTypingTarget &&
+        !hasFrontModal &&
+        e.key.toLowerCase() === "g"
+      ) {
+        pendingChordRef.current = {
+          key: "g",
+          timer: window.setTimeout(() => {
+            pendingChordRef.current = null;
+          }, 900),
+        };
+        return;
+      }
+
       const cmd = resolveShortcut({
         key: e.key,
         metaKey: e.metaKey,
@@ -3340,12 +3447,24 @@ export function App() {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         isTypingTarget,
-        lightboxOpen: lightboxAssetId !== null || activeBurst !== null,
+        lightboxOpen,
+        pendingChord: activeChord,
+        singleKeyEnabled: singleKeyShortcuts,
       });
       if (!cmd) return;
       if (settingsRef.current && cmd.type !== "minimize") {
         e.preventDefault();
         if (cmd.type === "escape" || cmd.type === "close_or_dismiss") closeSettings();
+        else if (cmd.type === "cycle_theme") handleCycleTheme();
+        return;
+      }
+      if (showShortcuts && cmd.type !== "minimize") {
+        e.preventDefault();
+        if (cmd.type === "escape" || cmd.type === "close_or_dismiss" || cmd.type === "toggle_help") {
+          setShowShortcuts(false);
+        } else if (cmd.type === "cycle_theme") {
+          handleCycleTheme();
+        }
         return;
       }
 
@@ -3353,6 +3472,15 @@ export function App() {
       switch (cmd.type) {
         case "switch_tab":
           navigateTab(cmd.tab, true);
+          break;
+        case "open_settings":
+          openSettings(cmd.section ?? "appearance");
+          break;
+        case "cycle_theme":
+          handleCycleTheme();
+          break;
+        case "toggle_lightbox_info":
+          setShowLightboxInfo((v) => !v);
           break;
         case "history_back":
           if (historyIdxRef.current > 0) {
@@ -3453,8 +3581,11 @@ export function App() {
     };
 
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline]);
+    return () => {
+      clearPendingChord();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
@@ -7415,6 +7546,9 @@ export function App() {
           section={settingsSection}
           onSection={openSettings}
           onClose={closeSettings}
+          singleKeyEnabled={singleKeyShortcuts}
+          onToggleSingleKey={handleToggleSingleKeyShortcuts}
+          onRunSuggestedAction={handleRunSuggestedAction}
           toast={toast && <div className="apple-toast" role="status" onClick={() => setToast("")}>{toast}</div>}
         >
           {settingsSection === "updates" && (
@@ -7926,6 +8060,27 @@ export function App() {
 
                 <div className="list-row">
                   <div className="row-main">
+                    <div className="row-title">{tr("对齐归档后自动保留一份源")}</div>
+                    <div className="row-sub">
+                      {keepOneSource
+                        ? tr("默认开启：归档盘保留 1 份，原地再保留 1 份主原件源，其余地方本地重复副本可安全移入废纸篓。")
+                        : tr("已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      type="button"
+                      className={`mini-btn ${keepOneSource ? "active-toggle" : ""}`}
+                      disabled={!coreOnline || savingArchiveConfig}
+                      onClick={() => void handleToggleKeepOneSource(!keepOneSource)}
+                    >
+                      {keepOneSource ? tr("保留 1 份源") : tr("仅留归档盘")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
                     <div className="row-title">{tr("默认本地冷备归档目录")}</div>
                     <div className="row-sub mono">{globalSettings.defaultArchiveDir}</div>
                   </div>
@@ -8329,7 +8484,7 @@ export function App() {
                 )}
               </div>
 
-              <CaptureInfo asset={lightboxAsset} />
+              {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}
               <div className="lightbox-tags-bar">
                 <div className="lightbox-tags-row">
                   <span className="lightbox-tags-label">{tr("标签")}</span>
@@ -8628,27 +8783,18 @@ export function App() {
         </div>
       )}
 
-      {/* Chrome 风格快捷键速查表 (⌘/ 或 ?) */}
-      {showShortcuts && (
-        <div className="sheet-backdrop" onClick={() => setShowShortcuts(false)}>
-          <div className="apple-sheet shortcuts-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-head">
-              <h2>{tr("快捷键一览（Chrome 风格 · Windows 自动对应 Ctrl）")}</h2>
-              <button className="sheet-close" onClick={() => setShowShortcuts(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="inset-list">
-              {CHROME_SHORTCUT_DOCS.map((item) => (
-                <div className="list-row" key={item.keys}>
-                  <span className="row-title">{tr(item.label)}</span>
-                  <kbd className="kbd-pill">{tr(item.keys)}</kbd>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Google / Chrome 风格分组快捷键速查表 (⌘/ 或 ?) */}
+      <ShortcutsDialog
+        open={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
+        singleKeyEnabled={singleKeyShortcuts}
+        onToggleSingleKey={handleToggleSingleKeyShortcuts}
+        onRunSuggestedAction={handleRunSuggestedAction}
+        onOpenShortcutSettings={() => {
+          setShowShortcuts(false);
+          openSettings("shortcuts");
+        }}
+      />
     </div>
   );
 }
