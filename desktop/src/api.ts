@@ -358,6 +358,47 @@ export interface CleanupAdviceResponse {
   advices: ClusterAdvice[];
 }
 
+export interface HarnessStatus {
+  id: string; // "codex" | "claude" | "agy" | "opencode" | "gemini" | "cursor"
+  name: string;
+  kind: "cli" | "ide" | string;
+  detected: boolean;
+  binary_path?: string;
+  config_path?: string;
+  skill_path?: string;
+  mcp_configured: boolean;
+  skill_installed: boolean;
+  plugin_installed: boolean;
+  recognized: boolean;
+  health_status: "healthy" | "configured_only" | "not_installed" | "not_detected" | "error" | string;
+  health_detail: string;
+  mcp_tool_count: number;
+  bridge_live: boolean;
+  can_install: boolean;
+  can_launch_terminal: boolean;
+  launch_command?: string;
+  last_checked_at?: string;
+}
+
+export interface HarnessReport {
+  core_binary: string;
+  core_binary_exists: boolean;
+  bridge_socket: string;
+  bridge_live: boolean;
+  mcp_tool_count: number;
+  detected_count: number;
+  installed_count: number;
+  healthy_count: number;
+  harnesses: HarnessStatus[];
+}
+
+export interface LaunchTerminalResult {
+  ok: boolean;
+  harness_id: string;
+  terminal: string;
+  command: string;
+}
+
 export interface UIState {
   active_tab: string;
   selected_asset_id?: string;
@@ -441,6 +482,23 @@ export const api = {
     }),
   adviseCleanup: (payload: BYOKConfig & { scope?: string; max_distance?: number }) =>
     request<CleanupAdviceResponse>("/api/ai/advise-cleanup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  harnesses: (verify = false) =>
+    request<HarnessReport>(`/api/ai/harnesses?verify=${verify ? "1" : "0"}`),
+  installHarness: (harnessId: string) =>
+    request<{ ok: boolean; installed: string[]; report: HarnessReport }>("/api/ai/harnesses/install", {
+      method: "POST",
+      body: JSON.stringify({ harness_id: harnessId }),
+    }),
+  verifyHarnesses: (harnessId = "all") =>
+    request<HarnessReport>("/api/ai/harnesses/verify", {
+      method: "POST",
+      body: JSON.stringify({ harness_id: harnessId }),
+    }),
+  launchHarnessTerminal: (payload: { harness_id: string; prompt?: string }) =>
+    request<LaunchTerminalResult>("/api/ai/harnesses/launch-terminal", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

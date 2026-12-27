@@ -509,6 +509,13 @@ body,
   gap: 10px;
 }
 
+.group-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .group-header {
   font-size: 12px;
   font-weight: 600;
@@ -2209,6 +2216,121 @@ body,
   text-overflow: ellipsis;
 }
 
+/* AI Harness Plugin Center (Mode A) */
+.harness-row {
+  gap: 12px;
+}
+
+.harness-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.harness-name {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.harness-kind-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 5.5px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mini-btn.terminal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.harness-undetected-toggle {
+  width: 100%;
+  border: 0;
+  border-top: 0.5px solid var(--sep);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.harness-undetected-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.harness-undetected-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.harness-undetected-preview {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.harness-undetected-row {
+  opacity: 0.78;
+}
+
+.harness-utility-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.harness-utility-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.harness-manual-panel {
+  margin-top: 2px;
+}
+
+.harness-manual-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.harness-manual-header .panel-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Narrow Window Guardrails (880x620) — zero toolbar/header line-wrapping */
 @media (max-width: 940px) {
   .mac-toolbar {
@@ -2245,5 +2367,22 @@ body,
 
   .tag-header-sub {
     display: none;
+  }
+
+  .mac-scroll {
+    padding: 20px 20px 32px;
+  }
+
+  .harness-row {
+    padding: 11px 13px;
+    gap: 10px;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .mini-btn {
+    padding: 0 8.5px;
   }
 }
