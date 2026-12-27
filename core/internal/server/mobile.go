@@ -955,6 +955,7 @@ type mobilePhotoEntry struct {
 	PairGroup       string   `json:"pair_group,omitempty"`
 	PairRole        string   `json:"pair_role,omitempty"`
 	SourceName      string   `json:"source_name,omitempty"`
+	OriginDir       string   `json:"origin_dir,omitempty"`
 	CameraModel     string   `json:"camera_model,omitempty"`
 	PlaceName       string   `json:"place_name,omitempty"`
 	Tags            []string `json:"tags,omitempty"`
@@ -1060,6 +1061,10 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		if a.MediaType == domain.MediaVideo {
 			videoURL = "/api/v1/mobile/video/" + escapedID
 		}
+		sourceName := a.SourceName
+		if sourceName == "" {
+			sourceName = sourceNames[a.ID]
+		}
 		items = append(items, mobilePhotoEntry{
 			ID:            a.ID,
 			OriginalName:  a.OriginalName,
@@ -1071,7 +1076,8 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:     a.SizeBytes,
 			PairGroup:     a.PairGroup,
 			PairRole:      a.PairRole,
-			SourceName:    sourceNames[a.ID],
+			SourceName:    sourceName,
+			OriginDir:     a.OriginDir,
 			CameraModel:   cam,
 			PlaceName:     place,
 			Tags:          a.Tags,
@@ -1156,6 +1162,7 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sourceNames, _ := s.db.GetSourceNamesForAssets(assetIDs)
+	provMap, _ := s.db.GetProvenanceForAssets(assetIDs)
 	tagsMap, _ := s.db.GetTagsForAssets(assetIDs)
 	triageMetaMap, _ := s.db.GetAssetTriageMeta(assetIDs)
 
@@ -1174,6 +1181,10 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 			if cat == "" {
 				cat = domain.CategoryFamily
 			}
+			originDir := ""
+			if origins := provMap[m.AssetID]; len(origins) > 0 {
+				originDir = origins[0].OriginDir
+			}
 			escapedID := url.PathEscape(m.AssetID)
 			members = append(members, mobilePhotoEntry{
 				ID:              m.AssetID,
@@ -1185,6 +1196,7 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 				Height:          m.Replica.Height,
 				SizeBytes:       m.Replica.SizeBytes,
 				SourceName:      sourceNames[m.AssetID],
+				OriginDir:       originDir,
 				Tags:            tags,
 				Favorite:        isFavoriteTagged(tags),
 				Discarded:       isDiscardedTagged(tags) || cat == domain.CategoryNonPhoto || cat == domain.CategoryScreenshot,
@@ -1521,6 +1533,19 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	headerPairGroup := strings.TrimSpace(r.Header.Get("X-HomeRoll-Pair-Group"))
 	headerPairRole := strings.TrimSpace(r.Header.Get("X-HomeRoll-Pair-Role"))
 
+	rawOriginDir := strings.TrimSpace(r.Header.Get("X-HomeRoll-Origin-Dir"))
+	if rawOriginDir == "" {
+		rawOriginDir = strings.TrimSpace(r.Header.Get("X-HomeRoll-Origin-Album"))
+	}
+	if rawOriginDir != "" {
+		if unescaped, err := url.PathUnescape(rawOriginDir); err == nil {
+			rawOriginDir = unescaped
+		} else if unescaped, err := url.QueryUnescape(rawOriginDir); err == nil {
+			rawOriginDir = unescaped
+		}
+	}
+	originDir := ledger.NormalizeOriginDir(rawOriginDir)
+
 	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
 	tmpDir := filepath.Join(inboxDir, ".tmp")
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
@@ -1578,14 +1603,22 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	} else if found {
-		writeJSON(w, http.StatusOK, map[string]any{
+		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+		if src, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); srcErr == nil {
+			_ = s.db.RecordAssetOrigin(existingAssetID, src.ID, originDir, sanitizedName)
+		}
+		resp := map[string]any{
 			"status":      "duplicate_skipped",
 			"sha256":      actualSHA,
 			"size_bytes":  written,
 			"asset_id":    existingAssetID,
 			"stored_name": "",
 			"pair_group":  headerPairGroup,
-		})
+		}
+		if originDir != "" {
+			resp["origin_dir"] = originDir
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -1663,6 +1696,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		Metadata:       meta,
 		SourceID:       src.ID,
 		URI:            destPath,
+		OriginDir:      originDir,
 		OriginalName:   filepath.Base(destPath),
 		SizeBytes:      written,
 		SHA256:         actualSHA,
@@ -1699,7 +1733,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	})
 	s.wakeAutoArchive()
 
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"status":      "ingested",
 		"sha256":      actualSHA,
 		"size_bytes":  written,
@@ -1708,7 +1742,11 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		"stored_name": storedName,
 		"stored_path": destPath,
 		"pair_group":  pairGroup,
-	})
+	}
+	if originDir != "" {
+		resp["origin_dir"] = originDir
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func localizeMobileMetadata(m *domain.PhotoMetadata, taken time.Time, inferZone bool) {

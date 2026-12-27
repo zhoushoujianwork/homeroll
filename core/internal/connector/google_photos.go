@@ -91,9 +91,15 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 		fp.Width, fp.Height = meta.DisplaySize(fp.Width, fp.Height)
 		score := media.ComputeQualityScoreWithDims(domain.SourceGooglePhotos, mediaType, fInfo.Size(), reliable, fp.Width, fp.Height)
 
+		relDir := ""
+		if rel, relErr := filepath.Rel(absRoot, filepath.Dir(path)); relErr == nil {
+			relDir = ledger.NormalizeOriginDir(rel)
+		}
+
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 			SourceID:       src.ID,
 			URI:            path,
+			OriginDir:      relDir,
 			OriginalName:   name,
 			SizeBytes:      fInfo.Size(),
 			SHA256:         hash,
@@ -239,6 +245,7 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 			_, _, _, _ = db.UpsertAssetReplica(ledger.IngestItem{
 				SourceID:     gpSrc.ID,
 				URI:          "google-photos://" + remoteID,
+				OriginDir:    ledger.NormalizeOriginDir(cfg.AlbumTitle),
 				OriginalName: p.fileName,
 				SizeBytes:    p.size,
 				SHA256:       p.sha256,

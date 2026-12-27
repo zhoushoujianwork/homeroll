@@ -27,6 +27,7 @@ type ApplePhotoRecord struct {
 	IsFavorite       bool     `json:"isFavorite"`
 	OriginalFilename string   `json:"originalFilename"`
 	BurstIdentifier  string   `json:"burstIdentifier,omitempty"`
+	AlbumName        string   `json:"albumName,omitempty"`
 }
 
 type ApplePhotosStatus struct {
@@ -143,6 +144,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 			_, _, isDup, err := ingest(ledger.IngestItem{
 				SourceID:     src.ID,
 				URI:          "apple-photos://" + rec.LocalIdentifier,
+				OriginDir:    ledger.NormalizeOriginDir(rec.AlbumName),
 				OriginalName: name,
 				SizeBytes:    estSize,
 				SHA256:       metaHash,

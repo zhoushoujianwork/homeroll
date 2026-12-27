@@ -15,6 +15,7 @@ type AssetQuery struct {
 	MediaType       string
 	Category        string
 	Tag             string
+	SourceID        string
 	Query           string
 	ExcludeClutter  bool
 	OnlyClutter     bool
@@ -348,6 +349,10 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)
 		args = append(args, tag)
 	}
+	if sid := strings.TrimSpace(opts.SourceID); sid != "" {
+		conds = append(conds, `(EXISTS (SELECT 1 FROM replicas rs WHERE rs.asset_id = a.id AND rs.status = 'active' AND rs.source_id = ?) OR EXISTS (SELECT 1 FROM asset_origins ao WHERE ao.asset_id = a.id AND ao.source_id = ?))`)
+		args = append(args, sid, sid)
+	}
 	if q := strings.TrimSpace(opts.Query); q != "" {
 		pat := "%" + strings.ToLower(q) + "%"
 		conds = append(conds, `(
@@ -360,8 +365,10 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 			OR LOWER(json_extract(a.photo_metadata, '$.camera')) LIKE ?
 			OR LOWER(json_extract(a.photo_metadata, '$.lens')) LIKE ?
 			OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND LOWER(t.tag) LIKE ?)
+			OR EXISTS (SELECT 1 FROM replicas rs JOIN sources ss ON ss.id = rs.source_id WHERE rs.asset_id = a.id AND rs.status = 'active' AND (LOWER(ss.name) LIKE ? OR LOWER(COALESCE(rs.origin_dir, '')) LIKE ?))
+			OR EXISTS (SELECT 1 FROM asset_origins ao JOIN sources ss ON ss.id = ao.source_id WHERE ao.asset_id = a.id AND (LOWER(ss.name) LIKE ? OR LOWER(COALESCE(ao.origin_dir, '')) LIKE ?))
 		)`)
-		args = append(args, pat, pat, pat, pat, pat, pat, pat, pat, pat)
+		args = append(args, pat, pat, pat, pat, pat, pat, pat, pat, pat, pat, pat, pat, pat)
 	}
 
 	for name, value := range opts.Facets {
@@ -458,6 +465,10 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		if err != nil {
 			return nil, err
 		}
+		provMap, err := db.GetProvenanceForAssets(assetIDs)
+		if err != nil {
+			return nil, err
+		}
 		for i := range assets {
 			if tags := tagsMap[assets[i].ID]; len(tags) > 0 {
 				assets[i].Tags = tags
@@ -471,6 +482,13 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 				} else {
 					assets[i].ArchivedPath = rec.DestRelPath
 				}
+			}
+			if origins := provMap[assets[i].ID]; len(origins) > 0 {
+				assets[i].Origins = origins
+				assets[i].SourceID = origins[0].SourceID
+				assets[i].SourceName = origins[0].SourceName
+				assets[i].SourceKind = origins[0].SourceKind
+				assets[i].OriginDir = origins[0].OriginDir
 			}
 		}
 	}

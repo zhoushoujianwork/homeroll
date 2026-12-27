@@ -68,6 +68,17 @@ type Source struct {
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
+type AssetOrigin struct {
+	SourceID    string     `json:"source_id"`
+	SourceName  string     `json:"source_name"`
+	SourceKind  SourceKind `json:"source_kind"`
+	DeviceName  string     `json:"device_name,omitempty"`
+	DeviceModel string     `json:"device_model,omitempty"`
+	OriginDir   string     `json:"origin_dir,omitempty"`
+	OriginName  string     `json:"origin_name,omitempty"`
+	IsMobile    bool       `json:"is_mobile,omitempty"`
+}
+
 type Asset struct {
 	ID                 string        `json:"id"`
 	FamilyID           string        `json:"family_id"`
@@ -84,6 +95,11 @@ type Asset struct {
 	PrimarySHA256      string        `json:"primary_sha256"`
 	OriginalName       string        `json:"original_name,omitempty"`
 	CanonicalURI       string        `json:"canonical_uri,omitempty"`
+	SourceID           string        `json:"source_id,omitempty"`
+	SourceName         string        `json:"source_name,omitempty"`
+	SourceKind         SourceKind    `json:"source_kind,omitempty"`
+	OriginDir          string        `json:"origin_dir,omitempty"`
+	Origins            []AssetOrigin `json:"origins,omitempty"`
 	SizeBytes          int64         `json:"size_bytes,omitempty"`
 	Width              int           `json:"width,omitempty"`
 	Height             int           `json:"height,omitempty"`
@@ -114,6 +130,7 @@ type Replica struct {
 	AssetID        string    `json:"asset_id"`
 	SourceID       string    `json:"source_id"`
 	URI            string    `json:"uri"`
+	OriginDir      string    `json:"origin_dir,omitempty"`
 	OriginalName   string    `json:"original_name"`
 	SizeBytes      int64     `json:"size_bytes"`
 	SHA256         string    `json:"sha256"`

@@ -104,10 +104,21 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 			etag := strings.Trim(obj.ETag, `"`)
 			pseudoHash := sha256Hex(fmt.Sprintf("s3-etag:%s:%d", etag, obj.Size))
 
+			relKey := strings.TrimPrefix(obj.Key, "/")
+			normPrefix := strings.Trim(strings.TrimSpace(cfg.Prefix), "/")
+			if normPrefix != "" && strings.HasPrefix(relKey, normPrefix+"/") {
+				relKey = strings.TrimPrefix(relKey, normPrefix+"/")
+			}
+			relDir := ""
+			if dir := path.Dir(relKey); dir != "." && dir != "/" {
+				relDir = ledger.NormalizeOriginDir(dir)
+			}
+
 			uri := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(obj.Key, "/"))
 			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 				SourceID:     src.ID,
 				URI:          uri,
+				OriginDir:    relDir,
 				OriginalName: baseName,
 				SizeBytes:    obj.Size,
 				SHA256:       pseudoHash,
