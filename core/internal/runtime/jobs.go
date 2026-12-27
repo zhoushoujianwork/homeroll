@@ -30,6 +30,15 @@ type ScanJob struct {
 	DuplicateHits    int        `json:"duplicate_hits"`
 	SkippedUnchanged int        `json:"skipped_unchanged"`
 	BytesHashed      int64      `json:"bytes_hashed"`
+	PlanID           string     `json:"plan_id,omitempty"`
+	TotalItems       int        `json:"total_items,omitempty"`
+	ProcessedItems   int        `json:"processed_items,omitempty"`
+	CopiedCount      int        `json:"copied_count,omitempty"`
+	CompressedCount  int        `json:"compressed_count,omitempty"`
+	SkippedExisting  int        `json:"skipped_existing,omitempty"`
+	SkippedNonLocal  int        `json:"skipped_non_local,omitempty"`
+	BytesWritten     int64      `json:"bytes_written,omitempty"`
+	BytesSaved       int64      `json:"bytes_saved,omitempty"`
 	CurrentFile      string     `json:"current_file,omitempty"`
 	Error            string     `json:"error,omitempty"`
 	StartedAt        time.Time  `json:"started_at"`

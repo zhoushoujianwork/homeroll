@@ -171,6 +171,20 @@ CREATE TABLE IF NOT EXISTS cleanup_logs (
 	created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS archive_configs (
+	id TEXT PRIMARY KEY,
+	target_kind TEXT NOT NULL DEFAULT 'local',
+	target_location TEXT NOT NULL DEFAULT '',
+	volume_name TEXT NOT NULL DEFAULT '',
+	screenshot_mode TEXT NOT NULL DEFAULT 'compress',
+	screenshot_quality INTEGER NOT NULL DEFAULT 78,
+	screenshot_max_edge INTEGER NOT NULL DEFAULT 1920,
+	burst_mode TEXT NOT NULL DEFAULT 'best_only',
+	last_aligned_at TEXT,
+	last_plan_id TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);

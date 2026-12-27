@@ -144,49 +144,98 @@ type BurstStack struct {
 	Assets          []Asset    `json:"assets"`
 }
 
+type StorageVolume struct {
+	Name              string `json:"name"`
+	MountPath         string `json:"mount_path"`
+	SuggestedPath     string `json:"suggested_path"`
+	TotalBytes        int64  `json:"total_bytes"`
+	FreeBytes         int64  `json:"free_bytes"`
+	UsedBytes         int64  `json:"used_bytes"`
+	Writable          bool   `json:"writable"`
+	IsExternal        bool   `json:"is_external"`
+	AlreadyConfigured bool   `json:"already_configured"`
+}
+
+type ArchiveConfig struct {
+	Configured                 bool       `json:"configured"`
+	TargetKind                 SourceKind `json:"target_kind"`
+	TargetLocation             string     `json:"target_location"`
+	VolumeName                 string     `json:"volume_name"`
+	ScreenshotMode             string     `json:"screenshot_mode"`     // "compress" | "original" | "skip"
+	ScreenshotQuality          int        `json:"screenshot_quality"`  // 55..95
+	ScreenshotMaxEdge          int        `json:"screenshot_max_edge"` // 0 | 1920 | 2560
+	BurstMode                  string     `json:"burst_mode"`          // "best_only" | "all"
+	LastAlignedAt              *time.Time `json:"last_aligned_at,omitempty"`
+	LastPlanID                 string     `json:"last_plan_id,omitempty"`
+	UpdatedAt                  time.Time  `json:"updated_at"`
+	VolumeOnline               bool       `json:"volume_online"`
+	FreeBytes                  int64      `json:"free_bytes"`
+	TotalBytes                 int64      `json:"total_bytes"`
+	ScreenshotCount            int        `json:"screenshot_count"`
+	ScreenshotBytes            int64      `json:"screenshot_bytes"`
+	EstimatedScreenshotSavings int64      `json:"estimated_screenshot_savings"`
+}
+
 type ApplyResult struct {
 	PlanID            string   `json:"plan_id"`
 	TargetLocation    string   `json:"target_location"`
 	Status            string   `json:"status"`
 	CopiedCount       int      `json:"copied_count"`
+	CompressedCount   int      `json:"compressed_count,omitempty"`
 	QuarantinedCount  int      `json:"quarantined_count"`
 	SkippedExisting   int      `json:"skipped_existing"`
 	SkippedDuplicates int      `json:"skipped_duplicates"`
+	SkippedBurst      int      `json:"skipped_burst,omitempty"`
+	SkippedNonLocal   int      `json:"skipped_non_local,omitempty"`
 	BytesWritten      int64    `json:"bytes_written"`
+	BytesSaved        int64    `json:"bytes_saved,omitempty"`
 	Errors            []string `json:"errors,omitempty"`
 }
 
 type PlanActionKind string
 
 const (
-	ActionArchiveCopy   PlanActionKind = "archive_copy"
-	ActionSkipDuplicate PlanActionKind = "skip_duplicate"
-	ActionQuarantine    PlanActionKind = "quarantine_nonphoto"
+	ActionArchiveCopy     PlanActionKind = "archive_copy"
+	ActionArchiveCompress PlanActionKind = "archive_compress"
+	ActionSkipDuplicate   PlanActionKind = "skip_duplicate"
+	ActionSkipBurst       PlanActionKind = "skip_burst"
+	ActionSkipScreenshot  PlanActionKind = "skip_screenshot"
+	ActionQuarantine      PlanActionKind = "quarantine_nonphoto"
 )
 
 type SyncPlanItem struct {
-	AssetID         string         `json:"asset_id"`
-	ReplicaID       string         `json:"replica_id"`
-	Action          PlanActionKind `json:"action"`
-	SourceURI       string         `json:"source_uri"`
-	TargetRelPath   string         `json:"target_rel_path"`
-	SizeBytes       int64          `json:"size_bytes"`
-	Reason          string         `json:"reason"`
+	AssetID        string         `json:"asset_id"`
+	ReplicaID      string         `json:"replica_id"`
+	Action         PlanActionKind `json:"action"`
+	SourceURI      string         `json:"source_uri"`
+	TargetRelPath  string         `json:"target_rel_path"`
+	SizeBytes      int64          `json:"size_bytes"`
+	Reason         string         `json:"reason"`
+	Compress       bool           `json:"compress,omitempty"`
+	Quality        int            `json:"quality,omitempty"`
+	MaxEdge        int            `json:"max_edge,omitempty"`
+	EstimatedBytes int64          `json:"estimated_bytes,omitempty"`
 }
 
 type SyncPlan struct {
-	ID              string         `json:"id"`
-	FamilyID        string         `json:"family_id"`
-	TargetKind      SourceKind     `json:"target_kind"`
-	TargetLocation  string         `json:"target_location"`
-	Status          string         `json:"status"`
-	TotalItems      int            `json:"total_items"`
-	CopyCount       int            `json:"copy_count"`
-	SkipCount       int            `json:"skip_count"`
-	QuarantineCount int            `json:"quarantine_count"`
-	TotalCopyBytes  int64          `json:"total_copy_bytes"`
-	CreatedAt       time.Time      `json:"created_at"`
-	Items           []SyncPlanItem `json:"items"`
+	ID                  string         `json:"id"`
+	FamilyID            string         `json:"family_id"`
+	TargetKind          SourceKind     `json:"target_kind"`
+	TargetLocation      string         `json:"target_location"`
+	Status              string         `json:"status"`
+	TotalItems          int            `json:"total_items"`
+	CopyCount           int            `json:"copy_count"`
+	CompressCount       int            `json:"compress_count,omitempty"`
+	SkipCount           int            `json:"skip_count"`
+	BurstSkippedCount   int            `json:"burst_skipped_count,omitempty"`
+	QuarantineCount     int            `json:"quarantine_count"`
+	TotalCopyBytes      int64          `json:"total_copy_bytes"`
+	EstimatedSavedBytes int64          `json:"estimated_saved_bytes,omitempty"`
+	EstimatedWriteBytes int64          `json:"estimated_write_bytes,omitempty"`
+	ScreenshotMode      string         `json:"screenshot_mode,omitempty"`
+	BurstMode           string         `json:"burst_mode,omitempty"`
+	CreatedAt           time.Time      `json:"created_at"`
+	Items               []SyncPlanItem `json:"items"`
 }
 
 type LedgerSummary struct {
