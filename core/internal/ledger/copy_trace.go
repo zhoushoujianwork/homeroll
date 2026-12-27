@@ -3,15 +3,19 @@ package ledger
 import (
 	"context"
 	"database/sql"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 )
 
 type CopyLocation struct {
-	ReplicaID    string `json:"replica_id"`
-	SourceName   string `json:"source_name"`
-	URI          string `json:"uri"`
-	OriginalName string `json:"original_name"`
-	SizeBytes    int64  `json:"size_bytes"`
-	Status       string `json:"status"`
+	ReplicaID    string            `json:"replica_id"`
+	SourceName   string            `json:"source_name"`
+	SourceKind   domain.SourceKind `json:"source_kind,omitempty"`
+	OriginDir    string            `json:"origin_dir,omitempty"`
+	URI          string            `json:"uri"`
+	OriginalName string            `json:"original_name"`
+	SizeBytes    int64             `json:"size_bytes"`
+	Status       string            `json:"status"`
 }
 
 type ArchiveLocation struct {
@@ -22,10 +26,11 @@ type ArchiveLocation struct {
 }
 
 type CopyTrace struct {
-	AssetID  string            `json:"asset_id"`
-	SHA256   string            `json:"-"`
-	Copies   []CopyLocation    `json:"copies"`
-	Archives []ArchiveLocation `json:"archives"`
+	AssetID  string               `json:"asset_id"`
+	SHA256   string               `json:"-"`
+	Copies   []CopyLocation       `json:"copies"`
+	Archives []ArchiveLocation    `json:"archives"`
+	Origins  []domain.AssetOrigin `json:"origins,omitempty"`
 }
 
 // CopyLocations returns only locations for this exact asset, never neighbors
@@ -42,7 +47,7 @@ func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, err
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.id,s.name,r.uri,r.original_name,r.size_bytes
+		SELECT r.id, s.name, s.kind, s.location, s.config_json, COALESCE(r.origin_dir, ''), r.uri, r.original_name, r.size_bytes
 		FROM replicas r JOIN sources s ON s.id=r.source_id
 		WHERE r.asset_id=? AND r.status='active' AND r.sha256=?
 		ORDER BY (r.id=?) DESC, r.quality_score DESC, r.size_bytes DESC, r.rowid`, assetID, out.SHA256, canonical)
@@ -53,9 +58,17 @@ func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, err
 	seen := map[string]bool{}
 	for rows.Next() {
 		var loc CopyLocation
-		if err := rows.Scan(&loc.ReplicaID, &loc.SourceName, &loc.URI, &loc.OriginalName, &loc.SizeBytes); err != nil {
+		var skind, sloc, cfgJSON, originDir string
+		if err := rows.Scan(&loc.ReplicaID, &loc.SourceName, &skind, &sloc, &cfgJSON, &originDir, &loc.URI, &loc.OriginalName, &loc.SizeBytes); err != nil {
 			return out, err
 		}
+		loc.SourceKind = domain.SourceKind(skind)
+		isMobile, _, _ := parseSourceMobileMeta(cfgJSON)
+		normDir := NormalizeOriginDir(originDir)
+		if normDir == "" && !isMobile {
+			normDir = deriveFallbackOriginDir(loc.SourceKind, sloc, loc.URI, isMobile)
+		}
+		loc.OriginDir = normDir
 		if !seen[loc.URI] {
 			seen[loc.URI] = true
 			out.Copies = append(out.Copies, loc)
@@ -82,5 +95,15 @@ func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, err
 	if err := archives.Err(); err != nil {
 		return out, err
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return out, err
+	}
+	provMap, err := db.GetProvenanceForAssets([]string{assetID})
+	if err != nil {
+		return out, err
+	}
+	if origins := provMap[assetID]; len(origins) > 0 {
+		out.Origins = origins
+	}
+	return out, nil
 }

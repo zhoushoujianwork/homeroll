@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS replicas (
 	asset_id TEXT NOT NULL REFERENCES assets(id),
 	source_id TEXT NOT NULL REFERENCES sources(id),
 	uri TEXT NOT NULL,
+	origin_dir TEXT NOT NULL DEFAULT '',
 	original_name TEXT NOT NULL,
 	size_bytes INTEGER NOT NULL,
 	sha256 TEXT NOT NULL,
@@ -144,6 +145,16 @@ CREATE TABLE IF NOT EXISTS replicas (
 	status TEXT NOT NULL DEFAULT 'active',
 	discovered_at TEXT NOT NULL,
 	UNIQUE(source_id, uri)
+);
+
+CREATE TABLE IF NOT EXISTS asset_origins (
+	id TEXT PRIMARY KEY,
+	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+	source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+	origin_dir TEXT NOT NULL DEFAULT '',
+	origin_name TEXT NOT NULL DEFAULT '',
+	discovered_at TEXT NOT NULL,
+	UNIQUE(asset_id, source_id, origin_dir)
 );
 
 CREATE TABLE IF NOT EXISTS sync_plans (
@@ -252,6 +263,8 @@ CREATE TABLE IF NOT EXISTS mobile_devices (
 
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
+CREATE INDEX IF NOT EXISTS idx_asset_origins_asset ON asset_origins(asset_id);
+CREATE INDEX IF NOT EXISTS idx_asset_origins_source ON asset_origins(source_id);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
 CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_archived_records_asset ON archived_records(asset_id);
@@ -283,6 +296,9 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 		return err
 	}
 	if err := db.ensureColumn("mobile_devices", "os_version", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("replicas", "origin_dir", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := db.migrateArchiveTargets(); err != nil {
@@ -493,6 +509,7 @@ type IngestItem struct {
 	Metadata       *domain.PhotoMetadata
 	SourceID       string
 	URI            string
+	OriginDir      string
 	OriginalName   string
 	SizeBytes      int64
 	SHA256         string
@@ -516,28 +533,173 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 	if err != nil {
 		return "", "", false, err
 	}
-	return db.upsertAssetReplica(item, familyID, memberID, false)
+	return db.upsertAssetReplica(item, familyID, memberID, nil)
 }
 
 type IngestFunc func(IngestItem) (string, string, bool, error)
 
-// WithIngestBatch resolves the family once for a single transaction. A new
-// asset with its first new replica need not run a ranking query in that batch.
+type pendingOrigin struct {
+	id         string
+	assetID    string
+	sourceID   string
+	originDir  string
+	originName string
+	now        string
+}
+
+type ingestStmts struct {
+	findExisting   *sql.Stmt
+	insertAsset    *sql.Stmt
+	insertReplica  *sql.Stmt
+	upsertOrigin   *sql.Stmt
+	insertRuleTag  *sql.Stmt
+	now            string
+	randBuf        [1024]byte
+	randPos        int
+	fastEmpty      bool
+	seenReplicas   map[string]string
+	seenAssets     map[string]string
+	pendingOrigins []pendingOrigin
+}
+
+func (s *ingestStmts) nextID(prefix string) string {
+	if s == nil {
+		return newID(prefix)
+	}
+	if s.randPos+8 > len(s.randBuf) {
+		_, _ = rand.Read(s.randBuf[:])
+		s.randPos = 0
+	}
+	var dst [16]byte
+	hex.Encode(dst[:], s.randBuf[s.randPos:s.randPos+8])
+	s.randPos += 8
+	return prefix + "_" + string(dst[:])
+}
+
+func (s *ingestStmts) flushOrigins(db *DB) error {
+	if s == nil || len(s.pendingOrigins) == 0 {
+		return nil
+	}
+	const chunkSize = 100
+	for start := 0; start < len(s.pendingOrigins); start += chunkSize {
+		end := start + chunkSize
+		if end > len(s.pendingOrigins) {
+			end = len(s.pendingOrigins)
+		}
+		chunk := s.pendingOrigins[start:end]
+		if len(chunk) == 1 && s.upsertOrigin != nil {
+			o := chunk[0]
+			if _, err := s.upsertOrigin.Exec(o.id, o.assetID, o.sourceID, o.originDir, o.originName, o.now); err != nil {
+				return err
+			}
+			continue
+		}
+		var sb strings.Builder
+		sb.WriteString(`INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at) VALUES `)
+		args := make([]any, 0, len(chunk)*6)
+		for i, o := range chunk {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(`(?,?,?,?,?,?)`)
+			args = append(args, o.id, o.assetID, o.sourceID, o.originDir, o.originName, o.now)
+		}
+		sb.WriteString(` ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END`)
+		if _, err := db.sql.Exec(sb.String(), args...); err != nil {
+			return err
+		}
+	}
+	s.pendingOrigins = s.pendingOrigins[:0]
+	return nil
+}
+
+func (s *ingestStmts) Close() {
+	if s == nil {
+		return
+	}
+	for _, st := range []*sql.Stmt{s.findExisting, s.insertAsset, s.insertReplica, s.upsertOrigin, s.insertRuleTag} {
+		if st != nil {
+			_ = st.Close()
+		}
+	}
+}
+
+const (
+	sqlFindExisting  = `SELECT COALESCE((SELECT id FROM replicas WHERE source_id = ? AND uri = ?), ''), COALESCE((SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?), '')`
+	sqlInsertAsset   = `INSERT INTO assets(id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable, pair_group, pair_role, burst_id, category, canonical_replica_id, primary_sha256, created_at, photo_metadata) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	sqlInsertReplica = `INSERT INTO replicas(id, asset_id, source_id, uri, origin_dir, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at, metadata_indexed) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+	sqlUpsertOrigin  = `INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END`
+	sqlInsertRuleTag = `INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at) VALUES(?, ?, 'rule', 0.9, ?)`
+)
+
+func (db *DB) prepareIngestStmts(familyID string) (*ingestStmts, error) {
+	s := &ingestStmts{
+		now:     time.Now().UTC().Format(time.RFC3339),
+		randPos: 1024, // force initial fill on first nextID
+	}
+	var existingCount int
+	if err := db.sql.QueryRow(`SELECT (SELECT COUNT(*) FROM assets WHERE family_id = ?) + (SELECT COUNT(*) FROM replicas)`, familyID).Scan(&existingCount); err == nil && existingCount == 0 {
+		s.fastEmpty = true
+		s.seenReplicas = make(map[string]string, 256)
+		s.seenAssets = make(map[string]string, 256)
+	}
+	var err error
+	if !s.fastEmpty {
+		if s.findExisting, err = db.sql.Prepare(sqlFindExisting); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
+	if s.insertAsset, err = db.sql.Prepare(sqlInsertAsset); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.insertReplica, err = db.sql.Prepare(sqlInsertReplica); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.upsertOrigin, err = db.sql.Prepare(sqlUpsertOrigin); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if s.insertRuleTag, err = db.sql.Prepare(sqlInsertRuleTag); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// WithIngestBatch resolves the family once and prepares hot statements for a
+// single transaction. A new asset with its first new replica need not run a
+// ranking query in that batch.
 func (db *DB) WithIngestBatch(fn func(IngestFunc) error) error {
 	return db.WithBatchTx(func() error {
 		familyID, memberID, err := db.EnsureDefaultFamily()
 		if err != nil {
 			return err
 		}
-		return fn(func(item IngestItem) (string, string, bool, error) {
-			return db.upsertAssetReplica(item, familyID, memberID, true)
-		})
+		stmts, err := db.prepareIngestStmts(familyID)
+		if err != nil {
+			return err
+		}
+		defer stmts.Close()
+		if err := fn(func(item IngestItem) (string, string, bool, error) {
+			return db.upsertAssetReplica(item, familyID, memberID, stmts)
+		}); err != nil {
+			return err
+		}
+		return stmts.flushOrigins(db)
 	})
 }
 
-func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, batch bool) (assetID string, replicaID string, isDuplicate bool, err error) {
-
-	now := time.Now().UTC().Format(time.RFC3339)
+func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stmts *ingestStmts) (assetID string, replicaID string, isDuplicate bool, err error) {
+	batch := stmts != nil
+	now := ""
+	if stmts != nil {
+		now = stmts.now
+	} else {
+		now = time.Now().UTC().Format(time.RFC3339)
+	}
 	var captureStr sql.NullString
 	if !item.CaptureTime.IsZero() {
 		captureStr = sql.NullString{String: item.CaptureTime.UTC().Format(time.RFC3339), Valid: true}
@@ -552,16 +714,28 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, bat
 		}
 		metadata = string(raw)
 	}
-	err = db.sql.QueryRow(`SELECT id FROM replicas WHERE source_id = ? AND uri = ?`, item.SourceID, item.URI).Scan(&replicaID)
-	newReplica := err == sql.ErrNoRows
-	if newReplica {
-		replicaID = newID("rep")
-	} else if err != nil {
-		return "", "", false, err
+	repKey := ""
+	if stmts != nil && stmts.fastEmpty {
+		repKey = item.SourceID + "\x00" + item.URI
+		replicaID = stmts.seenReplicas[repKey]
+		assetID = stmts.seenAssets[item.SHA256]
+	} else if stmts != nil {
+		err = stmts.findExisting.QueryRow(item.SourceID, item.URI, familyID, item.SHA256).Scan(&replicaID, &assetID)
+		if err != nil {
+			return "", "", false, err
+		}
+	} else {
+		err = db.sql.QueryRow(sqlFindExisting, item.SourceID, item.URI, familyID, item.SHA256).Scan(&replicaID, &assetID)
+		if err != nil {
+			return "", "", false, err
+		}
 	}
-	err = db.sql.QueryRow(`SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?`, familyID, item.SHA256).Scan(&assetID)
-	if err == sql.ErrNoRows {
-		assetID = newID("ast")
+	newReplica := replicaID == ""
+	if newReplica {
+		replicaID = stmts.nextID("rep")
+	}
+	if assetID == "" {
+		assetID = stmts.nextID("ast")
 		if batch && newReplica {
 			firstReplica = replicaID
 		}
@@ -569,20 +743,21 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, bat
 		if item.DateReliable {
 			relInt = 1
 		}
-		_, err = db.sql.Exec(`
-			INSERT INTO assets(
-				id, family_id, owner_member_id, media_type, capture_time,
-				date_source, date_reliable, pair_group, pair_role, burst_id, category,
-				canonical_replica_id, primary_sha256, created_at, photo_metadata
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, assetID, familyID, memberID, string(item.MediaType), captureStr,
-			string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
-			firstReplica, item.SHA256, now, metadata)
+		if stmts != nil {
+			_, err = stmts.insertAsset.Exec(assetID, familyID, memberID, string(item.MediaType), captureStr,
+				string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
+				firstReplica, item.SHA256, now, metadata)
+		} else {
+			_, err = db.sql.Exec(sqlInsertAsset, assetID, familyID, memberID, string(item.MediaType), captureStr,
+				string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
+				firstReplica, item.SHA256, now, metadata)
+		}
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert asset: %w", err)
 		}
-	} else if err != nil {
-		return "", "", false, err
+		if stmts != nil && stmts.fastEmpty {
+			stmts.seenAssets[item.SHA256] = assetID
+		}
 	} else {
 		isDuplicate = true
 		if item.Metadata != nil || captureStr.Valid {
@@ -592,26 +767,51 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, bat
 		}
 	}
 
+	originDir := NormalizeOriginDir(item.OriginDir)
 	if newReplica {
-		_, err = db.sql.Exec(`
-			INSERT INTO replicas(
-				id, asset_id, source_id, uri, original_name, size_bytes,
-				sha256, perceptual_hash, width, height, quality_score, status, discovered_at, metadata_indexed
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
-		`, replicaID, assetID, item.SourceID, item.URI, item.OriginalName, item.SizeBytes,
-			item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
+		if stmts != nil {
+			_, err = stmts.insertReplica.Exec(replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
+				item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
+		} else {
+			_, err = db.sql.Exec(sqlInsertReplica, replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
+				item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, item.Metadata != nil)
+		}
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
+		}
+		if stmts != nil && stmts.fastEmpty {
+			stmts.seenReplicas[repKey] = replicaID
 		}
 	} else {
 		_, err = db.sql.Exec(`
 			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?,
-				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END
+				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END,
+				origin_dir = CASE WHEN ? <> '' THEN ? ELSE origin_dir END
 			WHERE id = ?
 		`, assetID, item.SizeBytes, item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now,
-			item.Metadata != nil, assetID, item.SizeBytes, item.SHA256, replicaID)
+			item.Metadata != nil, assetID, item.SizeBytes, item.SHA256, originDir, originDir, replicaID)
 		if err != nil {
 			return "", "", false, fmt.Errorf("update replica: %w", err)
+		}
+	}
+
+	if stmts != nil {
+		stmts.pendingOrigins = append(stmts.pendingOrigins, pendingOrigin{
+			id:         stmts.nextID("org"),
+			assetID:    assetID,
+			sourceID:   item.SourceID,
+			originDir:  originDir,
+			originName: item.OriginalName,
+			now:        now,
+		})
+		if len(stmts.pendingOrigins) >= 100 {
+			if err = stmts.flushOrigins(db); err != nil {
+				return "", "", false, fmt.Errorf("upsert asset origin: %w", err)
+			}
+		}
+	} else {
+		if _, err = db.sql.Exec(sqlUpsertOrigin, newID("org"), assetID, item.SourceID, originDir, item.OriginalName, now); err != nil {
+			return "", "", false, fmt.Errorf("upsert asset origin: %w", err)
 		}
 	}
 
@@ -638,10 +838,11 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, bat
 	// Instant cross-platform rule tagging (INSERT OR IGNORE preserves user/vision tags).
 	if ruleTags := media.InferRuleTags(item.OriginalName, item.URI, item.MediaType, item.Category); len(ruleTags) > 0 {
 		for _, tag := range ruleTags {
-			_, _ = db.sql.Exec(`
-				INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at)
-				VALUES(?, ?, 'rule', 0.9, ?)
-			`, assetID, tag, now)
+			if stmts != nil {
+				_, _ = stmts.insertRuleTag.Exec(assetID, tag, now)
+			} else {
+				_, _ = db.sql.Exec(sqlInsertRuleTag, assetID, tag, now)
+			}
 		}
 	}
 
@@ -792,10 +993,10 @@ func (db *DB) GetReplicaByIDContext(ctx context.Context, replicaID string) (doma
 	var rep domain.Replica
 	var discStr string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, asset_id, source_id, uri, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
+		SELECT id, asset_id, source_id, uri, COALESCE(origin_dir, ''), original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
 		FROM replicas WHERE id = ?
 	`, replicaID).Scan(
-		&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes,
+		&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginDir, &rep.OriginalName, &rep.SizeBytes,
 		&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
 	)
 	if err == nil {

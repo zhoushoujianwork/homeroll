@@ -159,9 +159,15 @@ func ScanLocalDirectoryWithProgress(
 		fp.Width, fp.Height = meta.DisplaySize(fp.Width, fp.Height)
 		score := media.ComputeQualityScoreWithDims(kind, mediaType, fInfo.Size(), reliable, fp.Width, fp.Height)
 
+		relDir := ""
+		if rel, relErr := filepath.Rel(absRoot, filepath.Dir(path)); relErr == nil {
+			relDir = ledger.NormalizeOriginDir(rel)
+		}
+
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 			SourceID:       src.ID,
 			URI:            path,
+			OriginDir:      relDir,
 			OriginalName:   name,
 			SizeBytes:      fInfo.Size(),
 			SHA256:         hash,
