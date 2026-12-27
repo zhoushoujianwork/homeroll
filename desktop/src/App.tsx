@@ -2202,7 +2202,9 @@ export function App() {
     try {
       const target = jobs.find((j) => j.id === jobId);
       await api.cancelJob(jobId);
-      if (target?.kind === "archive_align") {
+      if (target?.archive_auto) {
+        void archive.refreshAuto();
+      } else if (target?.kind === "archive_align") {
         showToast(tr("正在停止归档，已写入的文件会保留。"));
       } else if (target?.kind === "cleanup_trash") {
         showToast(tr("正在停止后台清理任务（已移入废纸篓的项目随时可恢复）"));
@@ -2631,7 +2633,7 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
-            if (job.kind === "photo_metadata" || job.kind === "cleanup_trash") return;
+            if (job.archive_auto || job.kind === "photo_metadata" || job.kind === "cleanup_trash") return;
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2647,6 +2649,20 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
+            // Automatic batches are frequent. Refresh counts, but don't start
+            // source discovery, a cleanup preview or a notification per batch.
+            if (job.archive_auto) {
+              void archive.reload(true);
+              if (hideArchivedRef.current) {
+                void refreshAll(false, "progress");
+              } else {
+                const id = ++summaryRead.current;
+                void api.summary().then(sum => {
+                  if (summaryRead.current === id) setSummary(sum);
+                }).catch(() => {});
+              }
+              return;
+            }
             if (job.kind === "archive_align") {
               if (job.status === "completed") {
                 showToast(
@@ -4113,7 +4129,7 @@ export function App() {
       postAlignAutoLoadedKeyRef.current = "";
       return;
     }
-    if (!coreOnline || !archive.localCleanup || archivedAssetsCount <= 0 || runningAlignJobs.length) {
+    if (!coreOnline || archive.auto?.enabled || !archive.localCleanup || archivedAssetsCount <= 0 || runningAlignJobs.length) {
       return;
     }
     if (postAlignCleanup || postAlignPreviewBusy) {
@@ -4129,6 +4145,7 @@ export function App() {
   }, [
     tab,
     coreOnline,
+    archive.auto?.enabled,
     archive.localCleanup,
     runningAlignJobs.length,
     archivedAssetsCount,

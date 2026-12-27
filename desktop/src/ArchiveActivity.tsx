@@ -43,7 +43,7 @@ export function ArchivePill({ job, online, open }: { job: ScanJob; online: boole
     <button type="button" className="footer-job-pill archive-pill" onClick={open} title={tr("点击查看后台对齐进度")}>
       {online && <ActivityRing percent={percent} status={job.status} small />}
       {!online ? tr("等待连接") : job.queued ? tr("排队中") : percent === null ? tr("准备中")
-        : job.archive_trial ? tr("试归档 {0}%", percent) : tr("归档 {0}%", percent)}
+        : job.archive_auto ? tr("自动归档 {0}%", percent) : job.archive_trial ? tr("试归档 {0}%", percent) : tr("归档 {0}%", percent)}
     </button>
   );
 }
@@ -72,7 +72,7 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
   const queued = active && job.queued;
   const percent = queued ? null : archivePercent(job.processed_items ?? 0, job.total_items ?? 0, job.status);
   const targets = job.archive_targets?.length ? job.archive_targets : [job];
-  const scope = job.archive_trial ? tr("本地试归档") : targets.length > 1 ? tr("双备份")
+  const scope = job.archive_auto ? tr("自动归档") : job.archive_trial ? tr("本地试归档") : targets.length > 1 ? tr("双备份")
     : job.archive_targets?.[0]?.target_kind === "s3-oss" ? tr("云端归档") : tr("本地归档");
   const state = !connected ? tr("等待连接") : !active ? statusLabel(job.status)
     : stopping ? tr("正在停止") : queued ? tr("排队中") : percent === null ? tr("准备中") : tr("正在写入");
@@ -98,10 +98,11 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
           {job.archive_trial ? tr("重新预览试归档") : tr("重新预览补传")}
         </button>}
         {active && <button type="button" className="mini-btn danger" disabled={stopping || !online}
+          title={job.archive_auto ? tr("暂停后需重新预览并确认才能继续。") : undefined}
           onClick={async () => {
             setStopping(true);
             if (!await cancel(job.id)) setStopping(false);
-          }}>{stopping ? tr("正在停止") : tr("停止归档")}</button>}
+          }}>{stopping ? tr("正在停止") : job.archive_auto ? tr("暂停自动归档") : tr("停止归档")}</button>}
       </div>
       {targets.map((target, i) => {
         const kind = "target_kind" in target ? target.target_kind : undefined;

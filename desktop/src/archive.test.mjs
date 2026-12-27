@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  archiveAutoLabel, archiveAutoRequest,
   archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
@@ -39,7 +40,21 @@ for (const changed of [{ bucket: "other" }, { path_style: true }, { endpoint: "h
 }
 assert.deepEqual(settings({ ...family, ...keys, cloud: { ...cloud, ...keys } }), settings(family));
 assert.deepEqual(archiveRequest("preview", "local", keys), { preview_id: "preview", confirm: true });
+const emptyPreview = { preview_id: "manual", auto_preview_id: "auto", plans: [] };
+for (const reserve of [10_000_000_000, 50_000_000_000]) {
+  assert.deepEqual(archiveAutoRequest({ ...emptyPreview, ...keys }, "local", reserve),
+    { enabled: true, preview_id: "auto", confirm: true, reserve_bytes: reserve });
+}
+for (const invalid of [null, { ...emptyPreview, trial: true }, { ...emptyPreview, auto_preview_id: " " },
+  { preview_id: "manual", plans: [] }, { ...emptyPreview, plans: [{ target_kind: "s3-oss" }] }]) {
+  assert.equal(archiveAutoRequest(invalid, "local", 10_000_000_000), null);
+}
+assert.match(archiveAutoLabel("changed"), /重新确认/);
+assert.match(archiveAutoLabel("paused"), /重新确认/);
+assert.match(archiveAutoLabel("low_space"), /空间/);
+assert.match(archiveMessage("automatic archive preview expired or settings changed; preview again"), /重新预览/);
 for (const mode of ["both", "s3-oss"]) {
+  assert.equal(archiveAutoRequest(emptyPreview, mode, 10_000_000_000), null);
   assert.equal(archiveRequest("preview", mode, emptyKeys), null);
   assert.deepEqual(archiveRequest("preview", mode, keys), { preview_id: "preview", confirm: true, ...keys });
 }
