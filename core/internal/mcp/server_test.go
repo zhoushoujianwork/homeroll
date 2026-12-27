@@ -44,7 +44,7 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	defer db.Close()
 
 	hub := hruntime.NewHub()
-	router := mcp.NewRouter(db, hub)
+	router := mcp.NewRouterWithUpdater(db, hub, updater.NewManager(db, updater.Options{Channel: "dev"}))
 
 	// 1. Initialize
 	initRes := callRPC(t, router, map[string]any{

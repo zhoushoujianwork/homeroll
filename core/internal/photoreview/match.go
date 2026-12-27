@@ -9,12 +9,6 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
 )
 
-// SearchEnabled is evaluated once from the launch channel, before serving
-// requests. Runtime UI metadata and update preferences are both editable.
-func SearchEnabled(channel string) bool {
-	return channel == "dev" || channel == "beta"
-}
-
 const SearchBetaOnly = "按描述搜图仅在 Beta 版提供"
 
 // The same text projection works for an in-memory batch and an existing

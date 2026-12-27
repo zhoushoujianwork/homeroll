@@ -99,7 +99,7 @@ func NewRouterWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager
 		toolByName: map[string]Tool{},
 	}
 	r.SetUpdater(upd)
-	r.registerBuiltins(photoreview.SearchEnabled(upd.State().Channel))
+	r.registerBuiltins(version.PhotoBetaEnabled(upd.State().Channel))
 	return r
 }
 
@@ -124,7 +124,7 @@ func (r *Router) register(t Tool) {
 	r.toolByName[t.Name] = t
 }
 
-func (r *Router) registerBuiltins(searchBeta bool) {
+func (r *Router) registerBuiltins(photoBeta bool) {
 	r.register(Tool{
 		Name:        "homeroll_get_summary",
 		Description: "Return the family photo ledger summary: connected sources, unique assets, physical replicas, duplicate clusters, and reclaimable space.",
@@ -295,18 +295,22 @@ func (r *Router) registerBuiltins(searchBeta bool) {
 		},
 	})
 
+	appActions := []string{
+		"navigate_overview", "navigate_timeline", "navigate_plan",
+		"navigate_family", "navigate_settings", "navigate_ai", "refresh_ledger",
+		"check_updates", "open_update_popover", "close_update_popover", "set_update_preview",
+		"restart_and_install", "install_on_quit",
+	}
+	if photoBeta {
+		appActions = append(appActions, "navigate_dedupe")
+	}
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
-		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_family, navigate_settings, navigate_ai, refresh_ledger, check_updates, open_update_popover, close_update_popover, set_update_preview, restart_and_install, install_on_quit).",
+		Description: "Drive the live HomeRoll desktop window via the listed DeskLoop App Actions.",
 		Properties: map[string]any{
 			"action": map[string]any{
 				"type": "string",
-				"enum": []string{
-					"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan",
-					"navigate_family", "navigate_settings", "navigate_ai", "refresh_ledger",
-					"check_updates", "open_update_popover", "close_update_popover", "set_update_preview",
-					"restart_and_install", "install_on_quit",
-				},
+				"enum": appActions,
 			},
 			"asset_id":     map[string]any{"type": "string"},
 			"preview":      map[string]any{"type": "object", "description": "Optional deterministic preview payload for set_update_preview (Dev QA only)."},
@@ -316,6 +320,9 @@ func (r *Router) registerBuiltins(searchBeta bool) {
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
 			action, _ := args["action"].(string)
+			if action == "navigate_dedupe" && !photoBeta {
+				return nil, errors.New(hruntime.DedupeBetaOnly)
+			}
 			params := map[string]any{}
 			if aid, ok := args["asset_id"].(string); ok && aid != "" {
 				params["asset_id"] = aid
@@ -579,9 +586,9 @@ func (r *Router) registerBuiltins(searchBeta bool) {
 			}
 		},
 	})
-	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "dedupe", "overview", "plan", "family", "mobile", "settings", "ai", "ai_models"}
-	if searchBeta {
-		captureTabs = append(captureTabs, "ai_search")
+	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "plan", "family", "mobile", "settings", "ai", "ai_models"}
+	if photoBeta {
+		captureTabs = append(captureTabs, "ai_search", "dedupe")
 	}
 	r.register(Tool{
 		Name:        "homeroll_capture_window",
@@ -599,8 +606,13 @@ func (r *Router) registerBuiltins(searchBeta bool) {
 				includeImage = v
 			}
 			tab := strArg(args, "tab")
-			if tab == "ai_search" && !searchBeta {
-				return nil, errors.New(photoreview.SearchBetaOnly)
+			if !photoBeta {
+				switch tab {
+				case "ai_search":
+					return nil, errors.New(photoreview.SearchBetaOnly)
+				case "dedupe":
+					return nil, errors.New(hruntime.DedupeBetaOnly)
+				}
 			}
 			w, h := 0, 0
 			if v, ok := args["width"].(float64); ok && v > 0 {
@@ -1007,7 +1019,7 @@ func (r *Router) registerBuiltins(searchBeta bool) {
 		},
 	})
 
-	r.register(photoReviewTool(r.db, searchBeta))
+	r.register(photoReviewTool(r.db, photoBeta))
 
 	r.register(Tool{
 		Name:        "homeroll_search_assets",

@@ -75,7 +75,7 @@ type discoveryConfirmation struct {
 }
 
 func (s *Server) discoveryRoutes() {
-	d := &discovery{db: s.db, searchBeta: s.searchBeta}
+	d := &discovery{db: s.db, searchBeta: s.photoBeta}
 	for name, fn := range map[string]http.HandlerFunc{
 		"status": d.status, "search": d.find, "preview": d.preview,
 		"build": d.build, "edit": d.edit, "apply": d.apply,

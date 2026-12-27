@@ -22,6 +22,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
@@ -56,7 +57,7 @@ func TestSpecialistDecisions(t *testing.T) {
 	}
 }
 
-func TestDescriptionSearchRequiresBetaLaunch(t *testing.T) {
+func TestPhotoBetaFeaturesRequireBetaLaunch(t *testing.T) {
 	t.Setenv("HOMEROLL_MOBILE_ADDR", "off")
 	db, err := ledger.Open(":memory:")
 	if err != nil {
@@ -65,31 +66,41 @@ func TestDescriptionSearchRequiresBetaLaunch(t *testing.T) {
 	defer db.Close()
 	for _, channel := range []string{"", "release", "nightly", "beta", "dev"} {
 		s := NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: channel}))
-		post := func(path, body string, status int) {
+		post := func(path, body string, status int) string {
 			t.Helper()
 			r := httptest.NewRequest("POST", "/api/"+path, strings.NewReader(body))
 			r.RemoteAddr = "127.0.0.1:12345"
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, r)
-			if w.Code != status || (status == 403 && !strings.Contains(w.Body.String(), photoreview.SearchBetaOnly)) {
+			if w.Code != status {
 				t.Fatalf("channel %q %s: %d %s", channel, path, w.Code, w.Body.String())
 			}
+			return w.Body.String()
 		}
 		post("ui/state", `{"app_channel":"dev","bundle_id":"com.homeroll.app.dev"}`, 200)
 		post("updater/config", `{"channel":"beta","prerelease":true}`, 200)
 		post("ai/photo-review", `{"query":" ", "limit":61}`, 400)
 		post("ai/discovery/search", `{"person_id":"person", "limit":101}`, 400)
-		expected := 403
+		searchStatus, dedupeStatus := 403, 403
 		if channel == "dev" || channel == "beta" {
 			// Validation runs before a platform-specific helper is required.
-			expected = 400
+			searchStatus, dedupeStatus = 400, 200
 		}
-		post("ai/photo-review", `{"query":"海边","limit":61}`, expected)
-		post("ai/discovery/search", `{"query":"海边","limit":101}`, expected)
-		if expected == 403 {
-			post("ai/photo-review", `{"query":"海边"}`, 403)
-			post("ai/discovery/search", `{"query":"海边"}`, 403)
+		post("ai/photo-review", `{"query":"海边","limit":61}`, searchStatus)
+		post("ai/discovery/search", `{"query":"海边","limit":101}`, searchStatus)
+		navigation := post("app-actions", `{"action":"navigate_dedupe"}`, dedupeStatus)
+		if searchStatus == 403 {
+			for _, path := range []string{"ai/photo-review", "ai/discovery/search"} {
+				if body := post(path, `{"query":"海边"}`, 403); !strings.Contains(body, photoreview.SearchBetaOnly) {
+					t.Fatalf("channel %q %s: wrong reason: %s", channel, path, body)
+				}
+			}
+			if !strings.Contains(navigation, hruntime.DedupeBetaOnly) || s.hub.State().ActiveTab != "timeline" {
+				t.Fatalf("channel %q did not block duplicate review: %s", channel, navigation)
+			}
+		} else if s.hub.State().ActiveTab != "dedupe" {
+			t.Fatalf("channel %q did not navigate to duplicate review: %s", channel, navigation)
 		}
 		s.Close()
 	}

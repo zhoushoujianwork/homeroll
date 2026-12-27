@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
@@ -78,7 +79,7 @@ func TestReviewToolPolicy(t *testing.T) {
 	}
 }
 
-func TestReviewSearchBetaTools(t *testing.T) {
+func TestPhotoBetaToolsFollowLaunchChannel(t *testing.T) {
 	db, err := ledger.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -97,9 +98,31 @@ func TestReviewSearchBetaTools(t *testing.T) {
 		}
 		review := r.toolByName[reviewToolName]
 		capture := r.toolByName["homeroll_capture_window"]
+		action := r.toolByName["homeroll_trigger_app_action"]
 		tabs := capture.Properties["tab"].(map[string]any)["enum"].([]string)
+		actions := action.Properties["action"].(map[string]any)["enum"].([]string)
 		if _, ok := review.Properties["query"]; ok != enabled || strings.Contains(review.Description, "SigLIP") != enabled || slices.Contains(tabs, "ai_search") != enabled {
 			t.Fatalf("channel %q has wrong search capabilities", channel)
+		}
+		if slices.Contains(tabs, "dedupe") != enabled || slices.Contains(actions, "navigate_dedupe") != enabled {
+			t.Fatalf("channel %q has wrong duplicate review capabilities", channel)
+		}
+		_, actionErr := action.Handler(map[string]any{"action": "navigate_dedupe"})
+		_, captureErr := capture.Handler(map[string]any{"tab": "dedupe"})
+		if enabled {
+			if actionErr != nil || r.hub.State().ActiveTab != "dedupe" {
+				t.Fatalf("channel %q did not navigate to duplicate review: %v", channel, actionErr)
+			}
+			if captureErr == nil || !strings.Contains(captureErr.Error(), "no HomeRoll desktop window") {
+				t.Fatalf("channel %q did not attempt to capture duplicate review: %v", channel, captureErr)
+			}
+		} else {
+			if actionErr == nil || actionErr.Error() != hruntime.DedupeBetaOnly || r.hub.State().ActiveTab != "timeline" {
+				t.Fatalf("channel %q did not block navigation to duplicate review: %v", channel, actionErr)
+			}
+			if captureErr == nil || captureErr.Error() != hruntime.DedupeBetaOnly {
+				t.Fatalf("channel %q did not block capture of duplicate review: %v", channel, captureErr)
+			}
 		}
 		var reply struct {
 			Error  *struct{ Code int }
