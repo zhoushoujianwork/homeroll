@@ -106,6 +106,9 @@ def main() -> int:
     missing = required_perms - set(cap.get("permissions", []))
     assert not missing, f"Missing Tauri window permissions: {missing}"
 
+    plist_text = (repo / "desktop/src-tauri/Info.plist").read_text()
+    assert "NSPhotoLibraryUsageDescription" in plist_text, "Missing NSPhotoLibraryUsageDescription in Info.plist"
+
     with tempfile.TemporaryDirectory(prefix="homeroll-e2e-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
         db_path = tmp / "ledger.db"

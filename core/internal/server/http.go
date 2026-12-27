@@ -326,6 +326,28 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, stats)
 	})
 
+	s.mux.HandleFunc("POST /api/scan/apple-photos/ingest", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName string                       `json:"source_name"`
+			Records    []connector.ApplePhotoRecord `json:"records"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		stats, err := connector.IngestApplePhotosRecords(s.db, req.SourceName, req.Records)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"source_id":     stats.SourceID,
+			"source_name":   stats.SourceName,
+			"media_indexed": stats.MediaIndexed,
+		})
+		writeJSON(w, http.StatusOK, stats)
+	})
+
 	s.mux.HandleFunc("POST /api/plans/sync-google-photos", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			PlanID      string `json:"plan_id"`

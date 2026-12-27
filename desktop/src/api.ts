@@ -193,6 +193,13 @@ export const api = {
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/apple-photos", { method: "POST", body: JSON.stringify(payload) }),
+  ingestApplePhotos: (payload: { source_name: string; records: unknown[] }) =>
+    request<{
+      source_id: string;
+      media_indexed: number;
+      new_assets: number;
+      duplicate_hits: number;
+    }>("/api/scan/apple-photos/ingest", { method: "POST", body: JSON.stringify(payload) }),
   scanS3: (payload: {
     source_name: string;
     endpoint: string;

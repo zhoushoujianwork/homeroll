@@ -74,6 +74,67 @@ mod macos_capture {
         rx.recv_timeout(std::time::Duration::from_secs(8))
             .map_err(|_| "window capture timed out".to_string())?
     }
+
+    extern "C" {
+        fn homeroll_photos_status_cstr() -> *const c_char;
+        fn homeroll_open_photos_privacy_settings();
+        fn homeroll_photos_authorize_and_list(
+            limit: c_int,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
+        fn homeroll_photos_thumbnail_b64(
+            local_id: *const c_char,
+            max_px: c_int,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
+    }
+
+    extern "C" fn string_trampoline(ctx: *mut c_void, ok: c_int, payload: *const c_char) {
+        let tx = unsafe { Box::from_raw(ctx as *mut mpsc::Sender<Result<String, String>>) };
+        let text = if payload.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(payload) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        if ok != 0 {
+            let _ = tx.send(Ok(text));
+        } else {
+            let _ = tx.send(Err(text));
+        }
+    }
+
+    pub fn photos_status() -> String {
+        let ptr = unsafe { homeroll_photos_status_cstr() };
+        if ptr.is_null() {
+            return "unknown".to_string();
+        }
+        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+    }
+
+    pub fn open_photos_settings() {
+        unsafe { homeroll_open_photos_privacy_settings() };
+    }
+
+    pub fn authorize_and_list(limit: i32) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_photos_authorize_and_list(limit as c_int, ctx, string_trampoline) };
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+            .map_err(|_| "Apple Photos authorization/scan timed out".to_string())?
+    }
+
+    pub fn thumbnail_b64(local_id: &str, max_px: i32) -> Result<String, String> {
+        let c_id = CString::new(local_id).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_photos_thumbnail_b64(c_id.as_ptr(), max_px as c_int, ctx, string_trampoline) };
+        rx.recv_timeout(std::time::Duration::from_secs(6))
+            .map_err(|_| "thumbnail fetch timed out".to_string())?
+    }
 }
 
 fn resolve_core_binary() -> Option<PathBuf> {
@@ -173,6 +234,74 @@ async fn capture_window(window: WebviewWindow) -> Result<CapturePayload, String>
     }
 }
 
+#[tauri::command]
+fn apple_photos_status() -> serde_json::Value {
+    #[cfg(target_os = "macos")]
+    {
+        serde_json::json!({
+            "platform": "macos",
+            "authorizationStatus": macos_capture::photos_status()
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        serde_json::json!({
+            "platform": std::env::consts::OS,
+            "authorizationStatus": "unsupported_platform"
+        })
+    }
+}
+
+#[tauri::command]
+fn open_photos_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_capture::open_photos_settings();
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("only available on macOS".to_string())
+    }
+}
+
+#[tauri::command]
+async fn apple_photos_authorize_and_list(limit: Option<i32>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let lim = limit.unwrap_or(2000);
+        let raw_json = tauri::async_runtime::spawn_blocking(move || macos_capture::authorize_and_list(lim))
+            .await
+            .map_err(|e| format!("task join error: {e}"))??;
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw_json).map_err(|e| format!("parse PhotoKit json: {e}"))?;
+        Ok(parsed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = limit;
+        Err("Apple Photos is only available on macOS".to_string())
+    }
+}
+
+#[tauri::command]
+async fn apple_photos_thumbnail(local_identifier: String) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let b64 = tauri::async_runtime::spawn_blocking(move || {
+            macos_capture::thumbnail_b64(&local_identifier, 360)
+        })
+        .await
+        .map_err(|e| format!("task join error: {e}"))??;
+        Ok(format!("data:image/jpeg;base64,{b64}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = local_identifier;
+        Err("only available on macOS".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -185,7 +314,15 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info, resize_window, capture_window])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            resize_window,
+            capture_window,
+            apple_photos_status,
+            open_photos_privacy_settings,
+            apple_photos_authorize_and_list,
+            apple_photos_thumbnail
+        ])
         .build(tauri::generate_context!())
         .expect("error while building HomeRoll desktop shell");
 

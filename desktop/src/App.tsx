@@ -120,6 +120,8 @@ function canRenderImage(name?: string, uri?: string): boolean {
   return [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].some((ext) => lower.endsWith(ext));
 }
 
+const appleThumbCache = new Map<string, string>();
+
 function MediaThumb({
   replicaId,
   name,
@@ -132,6 +134,43 @@ function MediaThumb({
   mediaType?: string;
 }) {
   const [failed, setFailed] = useState(false);
+  const [appleDataUrl, setAppleDataUrl] = useState<string>("");
+  const isAppleURI = Boolean(uri && uri.startsWith("apple-photos://"));
+
+  useEffect(() => {
+    if (!isAppleURI || !uri || !isTauriRuntime()) return;
+    const localId = uri.slice("apple-photos://".length);
+    const cached = appleThumbCache.get(localId);
+    if (cached) {
+      setAppleDataUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    void invoke<string>("apple_photos_thumbnail", { localIdentifier: localId })
+      .then((dataUrl) => {
+        if (!cancelled && dataUrl) {
+          appleThumbCache.set(localId, dataUrl);
+          setAppleDataUrl(dataUrl);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAppleURI, uri]);
+
+  if (appleDataUrl && !failed) {
+    return (
+      <img
+        className="thumb-img"
+        src={appleDataUrl}
+        alt={name || "apple photo"}
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+
   const showImg = !failed && replicaId && canRenderImage(name, uri);
   if (showImg) {
     return (
@@ -186,6 +225,8 @@ export function App() {
 
   // Add Source Sheet Modal
   const [activeSheet, setActiveSheet] = useState<BuiltinSourceKind | null>(null);
+  const [sheetError, setSheetError] = useState<string>("");
+  const [appleAuthStatus, setAppleAuthStatus] = useState<string>("");
   const [scanName, setScanName] = useState("");
   const [scanPath, setScanPath] = useState("");
   const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
@@ -264,7 +305,17 @@ export function App() {
   function openSourceConfig(kind: BuiltinSourceKind) {
     setScanName("");
     setScanPath("");
+    setSheetError("");
     setActiveSheet(kind);
+    if (kind === "apple") {
+      if (isTauriRuntime()) {
+        void invoke<{ authorizationStatus: string }>("apple_photos_status")
+          .then((st) => setAppleAuthStatus(st.authorizationStatus))
+          .catch(() => setAppleAuthStatus("unknown"));
+      } else {
+        setAppleAuthStatus("desktop_required");
+      }
+    }
   }
 
   useEffect(() => {
@@ -563,18 +614,47 @@ export function App() {
         showToast(`对象存储扫描完成：${res.media_indexed} 项`);
         setActiveSheet(null);
       } else if (activeSheet === "apple") {
-        const st = await api.applePhotosStatus();
-        if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
-          showToast(`请在「系统设置 → 隐私与安全性 → 照片」授权（当前：${st.authorizationStatus}）`);
-          return;
+        setSheetError("");
+        if (isTauriRuntime()) {
+          try {
+            const records = await invoke<unknown[]>("apple_photos_authorize_and_list", { limit: 2000 });
+            const st = await invoke<{ authorizationStatus: string }>("apple_photos_status").catch(() => ({
+              authorizationStatus: "authorized",
+            }));
+            setAppleAuthStatus(st.authorizationStatus);
+            const res = await api.ingestApplePhotos({
+              source_name: "Mac 苹果相册",
+              records,
+            });
+            showToast(`Mac 苹果相册索引完成：${res.media_indexed} 项（新增 ${res.new_assets}）`);
+            setActiveSheet(null);
+            navigateTab("timeline", true);
+          } catch (appleErr) {
+            const msg = appleErr instanceof Error ? appleErr.message : String(appleErr);
+            if (msg.includes("status:denied") || msg.includes("status:restricted")) {
+              setAppleAuthStatus("denied");
+              setSheetError("你之前拒绝了照片权限，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。");
+            } else {
+              setSheetError(`苹果相册授权未完成：${msg}`);
+            }
+            return;
+          }
+        } else {
+          const st = await api.applePhotosStatus();
+          if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
+            setSheetError(`请在 HomeRoll 桌面端中发起系统照片授权（当前：${st.authorizationStatus}）`);
+            return;
+          }
+          const res = await api.scanApplePhotos({ source_name: "Mac 苹果相册", limit: 2000 });
+          showToast(`苹果相册索引完成：${res.media_indexed} 项`);
+          setActiveSheet(null);
         }
-        const res = await api.scanApplePhotos({ source_name: "Mac 苹果相册", limit: 2000 });
-        showToast(`苹果相册索引完成：${res.media_indexed} 项`);
-        setActiveSheet(null);
       }
       await refreshAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setSheetError(msg);
+      showToast(msg);
     } finally {
       setBusy(false);
     }
@@ -1294,11 +1374,48 @@ export function App() {
               )}
 
               {activeSheet === "apple" && (
-                <div className="sheet-note">
-                  通过 macOS 原生 <code>PhotoKit</code> 只读读取系统图库元数据，绝不触碰私有数据库文件。
-                  点击下方按钮即可检查授权并索引。
-                </div>
+                <>
+                  <div className="sheet-note">
+                    通过 HomeRoll 内置 macOS 原生 <code>PhotoKit</code> 只读索引你的系统图库，绝不触碰私有数据库文件。
+                    {appleAuthStatus && (
+                      <div style={{ marginTop: 8 }}>
+                        当前权限状态：
+                        <span
+                          className={`pill ${
+                            appleAuthStatus === "authorized" || appleAuthStatus === "limited"
+                              ? "ok"
+                              : appleAuthStatus === "denied" || appleAuthStatus === "restricted"
+                              ? "warn"
+                              : "info"
+                          }`}
+                          style={{ marginLeft: 6 }}
+                        >
+                          {appleAuthStatus === "authorized"
+                            ? "已允许完全访问"
+                            : appleAuthStatus === "limited"
+                            ? "已允许访问所选照片"
+                            : appleAuthStatus === "not_determined"
+                            ? "待首次授权（点击下方按钮弹出系统授权窗）"
+                            : appleAuthStatus === "denied"
+                            ? "已拒绝（需在系统设置中开启）"
+                            : appleAuthStatus}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {(appleAuthStatus === "denied" || appleAuthStatus === "restricted") && isTauriRuntime() && (
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void invoke("open_photos_privacy_settings").catch(() => {})}
+                    >
+                      打开「系统设置 → 隐私与安全性 → 照片」
+                    </button>
+                  )}
+                </>
               )}
+
+              {sheetError && <div className="sheet-error">{sheetError}</div>}
 
               {activeSheet === "s3" && (
                 <>
@@ -1389,7 +1506,11 @@ export function App() {
                   取消
                 </button>
                 <button className="apple-btn primary" type="submit" disabled={busy}>
-                  {busy ? "正在只读扫描..." : "开始只读扫描"}
+                  {busy
+                    ? "正在只读扫描..."
+                    : activeSheet === "apple" && appleAuthStatus === "not_determined"
+                    ? "请求系统授权并扫描"
+                    : "开始只读扫描"}
                 </button>
               </div>
             </form>
