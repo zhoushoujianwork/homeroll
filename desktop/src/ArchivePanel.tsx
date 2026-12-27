@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArchiveConfig, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
-import { archiveAutoLabel, archiveMessage, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
+import { archiveAutoLabel, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
@@ -264,7 +264,7 @@ function AutoArchiveStatus({ state, online, waiting }: { state: ArchiveState; on
     : tr("预览并确认一次，今后新入库的照片也会自动归档。");
   const pending = auto.enabled && auto.pending > 0 ? tr("待归档 {0} 项", auto.pending) : "";
   const concurrency = auto.enabled && auto.state === "running"
-    ? tr("限并发 {0} 路持续归档", auto.max_concurrency || 1) : "";
+    ? archivePacingLabel(auto.concurrency || 1, auto.max_concurrency || 1, auto.pacing_reason) : "";
   const schedule = auto.enabled && auto.state !== "running" && Number.isFinite(next)
     ? tr("下次检查 {0}", new Date(next).toLocaleTimeString()) : "";
   const reserve = auto.enabled && auto.reserve_bytes > 0 ? tr("预留 {0} GB", auto.reserve_bytes / 1e9) : "";
@@ -275,7 +275,7 @@ function AutoArchiveStatus({ state, online, waiting }: { state: ArchiveState; on
       <div className="row-main">
         <strong role="status">{tr("自动归档")} · {label}</strong>
         {stale ? <div className="row-sub">{tr("连接恢复后更新任务状态")}</div> : <>
-          <div className="row-sub">{auto.enabled ? details || tr("在后台限并发持续校验并归档，保留源文件。") : status}</div>
+          <div className="row-sub">{auto.enabled ? details || tr("在后台按负载动态调整并发持续校验并归档，保留源文件。") : status}</div>
           {auto.last_error && auto.last_error !== "automatic archive settings changed; preview again" &&
             <div className="archive-warning">{archiveMessage(auto.last_error)}</div>}
         </>}
@@ -297,7 +297,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   return (
     <section className="archive-consent inset-list">
       <strong>{tr("自动归档")}</strong>
-      <div className="row-sub">{tr("包含当前来源中已入库和今后新入库的可读本地文件。HomeRoll 运行时按上述规则限并发持续校验并归档，保留源文件。")}</div>
+      <div className="row-sub">{tr("包含当前来源中已入库和今后新入库的可读本地文件。HomeRoll 运行时按系统负载与磁盘状态动态调整并发持续校验并归档，保留源文件。")}</div>
       <div className="row-sub">{tr("磁盘离线或可用空间低于预留值时自动等待。更改目录、来源或归档规则后需重新确认。")}</div>
       {state.autoStale ? <div className="archive-warning">{tr("连接恢复后更新任务状态")}</div>
         : lowSpace && <div className="archive-warning">{tr("当前可用空间不超过 {0} GB，开启后将等待空间释放。", state.reserve / 1e9)}</div>}

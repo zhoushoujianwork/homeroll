@@ -236,7 +236,9 @@ export interface ArchiveAuto {
   state: "off" | "waiting" | "checking" | "running" | "idle" | "offline" | "low_space" | "retry" | "changed" | "paused";
   reserve_bytes: number;
   pending: number;
+  concurrency?: number;
   max_concurrency?: number;
+  pacing_reason?: string;
   next_check_at?: string;
   last_error?: string;
   job_id?: string;
@@ -436,6 +438,9 @@ export interface ScanJob {
   skipped_count?: number;
   reclaimed_bytes?: number;
   queued?: boolean;
+  concurrency?: number;
+  max_concurrency?: number;
+  pacing_reason?: string;
   advice_result?: CleanupAdviceResponse;
 }
 

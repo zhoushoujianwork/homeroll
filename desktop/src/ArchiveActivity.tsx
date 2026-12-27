@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ArchiveTarget, ScanJob } from "./api";
-import { archiveElapsed, archiveMessage, archivePercent, displayDestination, formatBytes } from "./archive";
+import { archiveElapsed, archiveMessage, archivePacingLabel, archivePercent, displayDestination, formatBytes } from "./archive";
 import { tr } from "./i18n";
 import "./archiveActivity.css";
 
@@ -78,6 +78,8 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
     : stopping ? tr("正在停止") : queued ? tr("排队中") : percent === null ? tr("准备中") : tr("正在写入");
   const canRetry = retry && (job.status === "failed" || job.status === "cancelled");
   const summary = active ? scope : tr("上次任务 · {0}", scope);
+  const pacing = active && connected && !queued && job.concurrency && job.concurrency > 0
+    ? archivePacingLabel(job.concurrency, job.max_concurrency, job.pacing_reason) : "";
   const caption = !connected ? tr("连接恢复后更新任务状态") : queued ? tr("正在等待其他任务结束")
     : active && job.current_file ? job.current_file
     : active && stopping ? tr("已写入的文件会保留") : active ? tr("可切换页面，归档会在后台继续")
@@ -91,6 +93,7 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
           <div className="archive-activity-title">
             <strong role="status">{summary} · {state}</strong>
             {connected && <Elapsed job={job} />}
+            {pacing && <span className="archive-pacing">{pacing}</span>}
           </div>
           <div className="archive-filename" title={caption}>{caption}</div>
         </div>

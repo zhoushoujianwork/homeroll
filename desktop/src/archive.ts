@@ -124,6 +124,33 @@ export function archiveAutoLabel(state: ArchiveAuto["state"]) {
   }
 }
 
+export function archivePacingReasonLabel(reason?: string): string {
+  switch (reason) {
+    case "probing": return tr("探测磁盘中");
+    case "scaling_up": return tr("自动提速中");
+    case "optimal": return "";
+    case "high_load": return tr("高负载降速");
+    case "battery_saver": return tr("电池节能");
+    case "io_contention": return tr("磁盘拥塞降速");
+    case "io_error": return tr("遇错降速");
+    case "co_running": return tr("多任务错峰");
+    default: return "";
+  }
+}
+
+export function archivePacingLabel(concurrency?: number, maxConcurrency?: number, reason?: string): string {
+  const cur = concurrency && concurrency > 0 ? concurrency : 0;
+  const max = maxConcurrency && maxConcurrency > 0 ? Math.max(cur, maxConcurrency) : cur;
+  if (cur <= 0 && max <= 0) return "";
+  const base = cur > 0 && max > 1
+    ? tr("动态并发 {0}/{1} 路", cur, max)
+    : cur > 0
+      ? tr("动态并发 {0} 路", cur)
+      : tr("动态并发上限 {0} 路", max);
+  const reasonLabel = archivePacingReasonLabel(reason);
+  return reasonLabel ? `${base} · ${reasonLabel}` : base;
+}
+
 export function cloudPath(cloud: ArchiveCloud, ledger = false) {
   return [cloud.bucket, cloud.prefix, ledger ? "homeroll-sync/devices" : "homeroll-archive"].filter(Boolean).join("/") + "/";
 }
