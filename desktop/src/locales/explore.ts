@@ -57,5 +57,7 @@ export const explore: Record<string, string> = {
   "正在载入…": "Loading…",
   "载入更多 · 还有 {0} 项": "Load more · {0} items left",
   "载入更多 · 还有 {0} 组": "Load more · {0} groups left",
-  "拍摄信息": "Photo details"
+  "拍摄信息": "Photo details",
+  "来源设备": "Source device",
+  "原始目录": "Original folder"
 };

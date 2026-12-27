@@ -1,4 +1,5 @@
 import { useId } from "react";
+import type { SourceIconKind } from "./provenance";
 
 const SQUIRCLE_128 =
   "M 64 6 C 118 6 122 10 122 64 C 122 118 118 122 64 122 C 10 122 6 118 6 64 C 6 10 10 6 64 6 Z";
@@ -236,4 +237,92 @@ export function IconPlay({ size = 12 }: { size?: number }) {
       <path d="M4.2 2.9a.9.9 0 0 1 1.36-.77l8.2 4.88a.9.9 0 0 1 0 1.54l-8.2 4.88a.9.9 0 0 1-1.36-.77V2.9Z" />
     </svg>
   );
+}
+
+export function IconPhone({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="6" y="2.5" width="12" height="19" rx="2.6" />
+      <line x1="10.5" y1="18" x2="13.5" y2="18" />
+    </svg>
+  );
+}
+
+export function IconFolder({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.2H18.5A2.5 2.5 0 0 1 21 8.7v8.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V6.5Z" />
+    </svg>
+  );
+}
+
+export function IconCloud({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6.5 19h10.8a4.2 4.2 0 0 0 .5-8.37A5.8 5.8 0 0 0 6.7 8.4 4.3 4.3 0 0 0 6.5 19Z" />
+    </svg>
+  );
+}
+
+export function IconApplePhotos({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <circle cx="8.5" cy="9.5" r="1.4" />
+      <path d="M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19" />
+    </svg>
+  );
+}
+
+export function SourceKindIcon({ kind, size = 11 }: { kind: SourceIconKind; size?: number }) {
+  switch (kind) {
+    case "mobile":
+      return <IconPhone size={size} />;
+    case "apple":
+      return <IconApplePhotos size={size} />;
+    case "cloud":
+      return <IconCloud size={size} />;
+    default:
+      return <IconFolder size={size} />;
+  }
 }

@@ -51,6 +51,17 @@ export interface ConnectorSpec {
   description: string;
 }
 
+export interface AssetOrigin {
+  source_id: string;
+  source_name: string;
+  source_kind: string;
+  device_name?: string;
+  device_model?: string;
+  origin_dir?: string;
+  origin_name?: string;
+  is_mobile?: boolean;
+}
+
 export interface Asset {
   id: string;
   media_type: string;
@@ -73,6 +84,11 @@ export interface Asset {
   archived?: boolean;
   archived_at?: string;
   archived_path?: string;
+  source_id?: string;
+  source_name?: string;
+  source_kind?: string;
+  origin_dir?: string;
+  origins?: AssetOrigin[];
 }
 
 export interface TagSummary {
@@ -99,6 +115,7 @@ export interface Replica {
   source_id: string;
   uri: string;
   original_name: string;
+  origin_dir?: string;
   size_bytes: number;
   sha256: string;
   perceptual_hash?: string;
@@ -124,12 +141,15 @@ export interface CopyTrace {
   copies: Array<{
     replica_id: string;
     source_name: string;
+    source_kind?: string;
     uri: string;
     original_name: string;
+    origin_dir?: string;
     size_bytes: number;
     status: CopyStatus;
   }>;
   archives: Array<{ uri: string; compressed: boolean; status: CopyStatus }>;
+  origins?: AssetOrigin[];
 }
 
 export interface SimilarMember {
@@ -939,6 +959,7 @@ export const api = {
           category?: string;
           tag?: string;
           q?: string;
+          source_id?: string;
           exclude_clutter?: boolean;
           exclude_archived?: boolean;
           only_archived?: boolean;
@@ -954,6 +975,7 @@ export const api = {
       if (limitOrOpts.category) params.set("category", limitOrOpts.category);
       if (limitOrOpts.tag) params.set("tag", limitOrOpts.tag);
       if (limitOrOpts.q) params.set("q", limitOrOpts.q);
+      if (limitOrOpts.source_id) params.set("source_id", limitOrOpts.source_id);
       if (limitOrOpts.exclude_clutter) params.set("exclude_clutter", "1");
       if (limitOrOpts.exclude_archived) params.set("exclude_archived", "1");
       if (limitOrOpts.only_archived) params.set("only_archived", "1");

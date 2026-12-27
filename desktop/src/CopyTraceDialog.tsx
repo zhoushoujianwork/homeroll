@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CopyStatus, type CopyTrace } from "./api";
 import type { PreviewRow } from "./duplicateReview";
 import { tr } from "./i18n";
+import { SourceKindIcon } from "./icons";
+import { sourceIconKind } from "./provenance";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
 
 export interface TraceSelection {
@@ -89,9 +91,58 @@ export function CopyTraceDialog({ selection, onClose, formatBytes, children }: {
                   <span className="muted">{formatBytes(copy.size_bytes)}</span>
                   <Verification status={copy.status} />
                 </div>
+                {copy.origin_dir && (
+                  <div className="trace-origin-dir">{tr("原设备目录：{0}", copy.origin_dir)}</div>
+                )}
                 <div className="mono">{copy.uri}</div>
               </div>
             ))}
+            {(() => {
+              const origins = trace.origins ?? [];
+              if (origins.length === 0) return null;
+              const copySourceNames = new Set(trace.copies.map((c) => c.source_name));
+              const hasExtraOrDir =
+                origins.length > trace.copies.length ||
+                origins.some(
+                  (o) =>
+                    !copySourceNames.has(o.source_name) ||
+                    Boolean(o.origin_dir) ||
+                    Boolean(o.device_model) ||
+                    Boolean(o.is_mobile)
+                );
+              if (!hasExtraOrDir) return null;
+              return (
+                <>
+                  <h3>{tr("设备溯源记录 · {0}", origins.length)}</h3>
+                  {origins.map((origin, idx) => {
+                    const displayName = origin.source_name || origin.device_name || origin.source_id;
+                    const showModelPill = Boolean(
+                      origin.device_model && !displayName.includes(origin.device_model)
+                    );
+                    return (
+                      <div className="trace-entry" key={`${origin.source_id || displayName}-${idx}`}>
+                        <div className="trace-line">
+                          <span className="trace-origin-icon">
+                            <SourceKindIcon
+                              kind={sourceIconKind(origin.source_kind, origin.is_mobile, origin.source_name)}
+                              size={12}
+                            />
+                          </span>
+                          <strong>{displayName}</strong>
+                          {showModelPill && <span className="pill subtle">{origin.device_model}</span>}
+                        </div>
+                        {origin.origin_dir && (
+                          <div className="trace-origin-dir">{tr("原设备目录：{0}", origin.origin_dir)}</div>
+                        )}
+                        {origin.origin_name && origin.origin_name !== selection.name && (
+                          <div className="mono">{origin.origin_name}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              );
+            })()}
             <h3>{tr("归档记录 · {0}", trace.archives.length)}</h3>
             {trace.archives.length === 0 && <div className="muted">{tr("暂无归档记录")}</div>}
             {trace.archives.map((archive, index) => (

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { chunkSize, groupRows, photoLayout, photoGap } from "./libraryRows.ts";
+import { chunkSize, groupRows, photoLayout, photoGap, photoTileChromeHeight } from "./libraryRows.ts";
 
+assert.equal(photoTileChromeHeight, 55);
 for (const [width, expected] of [[640, 3], [784, 4], [960, 5], [130, 1]]) {
   const { columns, rowHeight } = photoLayout(width, 160);
   assert.equal(columns, expected);
-  const tile = rowHeight - 12 - 6 - 17;
+  const tile = rowHeight - photoTileChromeHeight;
   assert.ok(Math.abs(tile * columns + photoGap * (columns - 1) - width) < 0.01);
 }
 

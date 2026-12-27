@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --experimental-strip-types src/provenance.test.mjs && node --experimental-strip-types src/shortcuts.test.mjs && node --experimental-strip-types src/updater.test.mjs && node --experimental-strip-types src/ollama.test.mjs && node --experimental-strip-types src/appearance.test.mjs && node --experimental-strip-types src/windowDrag.test.mjs && node --experimental-strip-types src/libraryRows.test.mjs && node --experimental-strip-types src/libraryRefresh.test.mjs && node --experimental-strip-types src/duplicateReview.test.mjs && node --experimental-strip-types src/archive.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

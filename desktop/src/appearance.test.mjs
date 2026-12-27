@@ -2,6 +2,7 @@ import "./explore.test.mjs";
 import "./photoReview.test.mjs";
 import "./discovery.test.mjs";
 import "./mobileReceiver.test.mjs";
+import "./provenance.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
