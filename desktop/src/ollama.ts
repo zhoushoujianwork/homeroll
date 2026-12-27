@@ -1,3 +1,4 @@
+import { readJSONLines } from "./jsonLines.ts";
 import { tr } from "./i18n.ts";
 import type { SavedAIConfig } from "./api";
 
@@ -66,41 +67,20 @@ export function preferredModel(models: OllamaModel[], saved: SavedAIConfig | nul
     installed[0] || models[0];
 }
 
-// A read can end anywhere inside a JSON line or a UTF-8 character. Only a
-// verified, local terminal record is evidence of a successful model switch.
+// Only a verified local terminal record confirms a successful model switch.
 export async function readOllamaRun(
   response: Response, model: string, onProgress: (progress: OllamaProgress) => void
 ): Promise<SavedAIConfig> {
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${response.status}`);
-  }
-  if (!response.body) throw new Error(tr("未收到模型运行结果"));
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let pending = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      pending += decoder.decode(value, { stream: !done });
-      const lines = pending.split("\n");
-      pending = done ? "" : lines.pop()!;
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event: OllamaProgress = JSON.parse(line);
-        if (event.stage === "error") throw new Error(event.message || tr("模型运行失败"));
-        if (event.stage === "done") {
-          const config = localConfig(event.config ?? null);
-          if (!config?.verified_at || !sameModel(model, config.model)) {
-            throw new Error(tr("未能确认本机模型配置，请刷新后重试"));
-          }
-          return config;
-        }
-        onProgress(event);
+  for await (const event of readJSONLines<OllamaProgress>(response)) {
+    if (event.stage === "error") throw new Error(event.message || tr("模型运行失败"));
+    if (event.stage === "done") {
+      const config = localConfig(event.config ?? null);
+      if (!config?.verified_at || !sameModel(model, config.model)) {
+        throw new Error(tr("未能确认本机模型配置，请刷新后重试"));
       }
-      if (done) throw new Error(tr("模型运行连接已断开，请刷新后重试"));
+      return config;
     }
-  } finally {
-    await reader.cancel().catch(() => {});
+    onProgress(event);
   }
+  throw new Error(tr("模型运行连接已断开，请刷新后重试"));
 }

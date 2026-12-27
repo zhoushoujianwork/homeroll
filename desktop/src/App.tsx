@@ -53,6 +53,7 @@ import {
   IconUsers,
 } from "./icons";
 import { OllamaPanel, useOllama } from "./OllamaPanel";
+import { PhotoReviewPanel, usePhotoReview } from "./PhotoReviewPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
 import { photoDate } from "./explore";
@@ -1230,6 +1231,7 @@ export function App() {
     }
   }
 
+  const photoReview = usePhotoReview();
   const ollama = useOllama(
     selectedProviderId === "ollama" && (tab === "ai" || tab === "dedupe"),
     coreOnline,
@@ -6265,6 +6267,10 @@ export function App() {
                   <div className="metric-label">{tr("待审重复与相似")}</div>
                 </button>
               </div>
+
+              <PhotoReviewPanel state={photoReview} online={coreOnline} configure={openAIModels}
+                model={selectedProviderId === "ollama" && ollama.ready && ollama.sendThumbnails
+                  ? ollama.id : ""} />
 
               {aiAdvice && (
                 <div className="ai-advice-banner">

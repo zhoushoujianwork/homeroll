@@ -1,0 +1,181 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { statusText, tr } from "./i18n";
+import type { ReviewDone, ReviewItem } from "./photoReview";
+import "./photoReview.css";
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const selectable = (item: ReviewItem) => item.quality !== "skipped" && item.tags.length > 0;
+
+// Keep the stream and selections in App when switching sidebar tabs.
+export function usePhotoReview() {
+  const [limit, setLimit] = useState(24);
+  const [sceneModel, setSceneModel] = useState("");
+  const [total, setTotal] = useState(0);
+  const [items, setItems] = useState<ReviewItem[]>([]);
+  const [done, setDone] = useState<ReviewDone | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [phase, setPhase] = useState<"idle" | "running" | "canceled" | "saving" | "saved">("idle");
+  const [added, setAdded] = useState(0);
+  const [error, setError] = useState("");
+  const operation = useRef<AbortController | null>(null);
+  useEffect(() => () => operation.current?.abort(), []);
+
+  async function preview(useOllama: boolean) {
+    if (operation.current || phase === "saving") return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setPhase("running");
+    setSelected([]);
+    setItems([]);
+    setDone(null);
+    setTotal(0);
+    setError("");
+    try {
+      const result = await api.reviewPhotos(limit, useOllama, controller.signal, event => {
+        if (controller.signal.aborted) return;
+        if (event.stage === "start") setTotal(event.total);
+        else setItems(rows => [...rows, event.item]);
+      });
+      if (!controller.signal.aborted) setDone(result);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(message(err));
+    } finally {
+      operation.current = null;
+      setPhase(controller.signal.aborted ? "canceled" : "idle");
+    }
+  }
+
+  async function apply() {
+    if (!done?.preview_id || phase !== "idle" || !selected.length) return;
+    setPhase("saving");
+    setError("");
+    try {
+      const result = await api.applyPhotoReview(done.preview_id, selected);
+      setAdded(result.added);
+      setPhase("saved");
+    } catch (err) {
+      setError(message(err));
+      setPhase("idle");
+    }
+  }
+
+  return { limit, setLimit, sceneModel, setSceneModel, items, total, done, selected, setSelected,
+    phase, added, error, preview, apply, cancel: () => operation.current?.abort() };
+}
+
+export function PhotoReviewPanel({ state, online, model, configure }: {
+  state: ReturnType<typeof usePhotoReview>;
+  online: boolean;
+  model: string;
+  configure: () => void;
+}) {
+  const { phase, done, items, total, selected, setSelected, limit, sceneModel } = state;
+  const running = phase === "running";
+  const locked = running || phase === "saving";
+  const useOllama = !!model && model === sceneModel;
+  const choices = items.filter(selectable);
+  const canSelect = !!done && phase === "idle";
+  const all = selected.length === choices.length;
+  const flagged = items.filter(item => item.quality === "review").length;
+
+  return (
+    <section className="group-section photo-review" aria-label={tr("本地照片审阅")}>
+      <div className="group-header-row">
+        <div className="group-header-left">
+          <span className="group-header">{tr("本地照片审阅")}</span>
+          <span className="pill subtle">Apple Vision</span>
+        </div>
+        <div className="form-row">
+          <select className="apple-input" value={limit} aria-label={tr("审阅范围")} disabled={locked}
+            onChange={e => state.setLimit(Number(e.target.value))}>
+            {[6, 12, 24, 60].map(n => <option key={n} value={n}>{tr("最近 {0} 张", n)}</option>)}
+          </select>
+          {running ? <button type="button" className="apple-btn secondary" onClick={state.cancel}>{tr("取消")}</button>
+            : <button type="button" className="apple-btn primary" onClick={() => state.preview(useOllama)}
+                disabled={!online || locked}>{tr("预览标签")}</button>}
+        </div>
+      </div>
+      <div className="inset-list">
+        <div className="review-options">
+          <div>{tr("在本机检测人脸、截图和画质，确认后才添加标签。不识别姓名，不删除照片。")}</div>
+          <div className="form-row">
+            <label className="review-check">
+              <input type="checkbox" checked={useOllama} disabled={!model || locked}
+                onChange={e => state.setSceneModel(e.target.checked ? model : "")} />
+              {tr("用本机 Ollama 补充场景标签")}
+            </label>
+            <span className="review-hint">{tr("仅处理不确定的场景，最多 3 张缩略图")}</span>
+            {!model && <button type="button" className="review-link" onClick={configure}>
+              {tr("配置本机视觉模型")}
+            </button>}
+          </div>
+          <div role="status" className="review-status">
+            {running && <>
+              <progress max={total || 1} value={total ? items.length : undefined} />
+              {total ? tr("已审阅 {0} / {1} 张", items.length, total) : tr("正在准备照片…")}
+            </>}
+            {phase === "canceled" && tr("已取消审阅，未添加标签")}
+            {done && (items.length
+              ? tr("已审阅 {0} 张 · 画质待复核 {1} 张 · Ollama 调用 {2} 次", items.length, flagged, done.model_calls)
+              : tr("没有可审阅的本地照片"))}
+          </div>
+          {done?.warning && <div className="review-warning">{statusText(done.warning)}</div>}
+          {state.error && <div role="alert" className="review-warning">{statusText(state.error)}</div>}
+        </div>
+        {!!items.length && <div className="review-results">
+          {items.map(item => <ReviewRow key={item.asset_id} item={item}
+            checked={selected.includes(item.asset_id)} disabled={!canSelect || !selectable(item)}
+            toggle={() => setSelected(ids => ids.includes(item.asset_id)
+              ? ids.filter(id => id !== item.asset_id) : [...ids, item.asset_id])} />)}
+        </div>}
+        {done && !!items.length && <div className="review-footer">
+          {phase === "saved" ? <span role="status">{tr("已在 HomeRoll 中新增 {0} 项标签", state.added)}</span>
+            : choices.length ? <>
+              <button type="button" className="review-link" disabled={locked}
+                onClick={() => setSelected(all ? [] : choices.map(item => item.asset_id))}>
+                {all ? tr("清除选择") : tr("全选可添加的照片")}
+              </button>
+              <span className="review-hint">{tr("仅追加标签，保留现有标签")}</span>
+              <button type="button" className="apple-btn primary" onClick={state.apply}
+                disabled={!online || locked || !selected.length}>
+                {phase === "saving" ? tr("正在添加…") : tr("确认添加标签（{0} 张）", selected.length)}
+              </button>
+            </> : tr("没有可添加的标签")}
+        </div>}
+      </div>
+    </section>
+  );
+}
+
+function ReviewRow({ item, checked, disabled, toggle }: {
+  item: ReviewItem; checked: boolean; disabled: boolean; toggle: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="review-row">
+      <input type="checkbox" aria-label={tr("选择 {0}", item.name)} checked={checked} disabled={disabled} onChange={toggle} />
+      {item.quality !== "skipped" && item.replica_id && !failed && (
+        <button type="button" className="review-image" aria-expanded={expanded}
+          aria-label={expanded ? tr("收起") : tr("查看照片")} onClick={() => setExpanded(!expanded)}>
+          <img loading="lazy" alt={item.name} src={api.mediaFileURL(item.replica_id)} onError={() => setFailed(true)} />
+        </button>
+      )}
+      <div className="row-main">
+        <div className="row-title" title={item.name}>{item.name}</div>
+        <div className="review-tags">
+          {item.quality === "review" && <span className="pill warn">{tr("画质待复核")}</span>}
+          {item.quality === "protected" && <span className="pill ok">{tr("建议保留")}</span>}
+          {item.quality === "skipped" && <span className="pill subtle">{tr("已跳过")}</span>}
+          {item.face_count > 0 && <span>{tr("检出 {0} 张脸", item.face_count)}</span>}
+          {item.tags.map(tag => <span key={tag} className="pill info" title={tag}>
+            {tr(tag)}{item.scene_tags.includes(tag) && " · Ollama"}
+          </span>)}
+          {!item.tags.length && item.quality !== "skipped" && <span>{tr("暂无建议标签")}</span>}
+        </div>
+        {item.reason && <div className="review-hint">{statusText(item.reason)}</div>}
+      </div>
+    </div>
+  );
+}
