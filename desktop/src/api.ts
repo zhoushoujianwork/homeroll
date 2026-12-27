@@ -763,5 +763,17 @@ export const api = {
     }>("/api/sync/cloud", { method: "POST", body: JSON.stringify(payload) }),
   mediaFileURL: (replicaId?: string) =>
     replicaId ? `${CORE_BASE}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
+  mediaVideoURL: (replicaId?: string) =>
+    replicaId ? `${CORE_BASE}/api/media/video?replica_id=${encodeURIComponent(replicaId)}` : "",
+  registerAppleVideoSession: (payload: { replica_id: string; local_path: string }) =>
+    request<{ ok: boolean; replica_id: string; stream_url: string }>("/api/media/video/apple-session", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  openMediaExternal: (payload: { replica_id: string; local_path?: string }) =>
+    request<{ ok: boolean; path: string }>("/api/media/open-external", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   eventsURL: () => `${CORE_BASE}/api/events`,
 };
