@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 struct CheckResponse: Encodable {
@@ -12,6 +13,7 @@ struct CheckResponse: Encodable {
 struct TagInputItem: Decodable {
     let asset_id: String
     let path: String
+    let review: Bool?
 }
 
 struct TagOutputItem: Encodable {
@@ -19,7 +21,15 @@ struct TagOutputItem: Encodable {
     let tags: [String]
     let ocr_snippet: String
     let vision_labels: [String]
-    let error: String
+    var error: String
+    var face_count = 0
+    var human_count = 0
+    var has_camera = false
+    var brightness = 0.0
+    var detail = 0.0
+    var aesthetic_score: Double?
+    var is_utility = false
+    var thumbnail: String?
 }
 
 struct Config {
@@ -164,7 +174,7 @@ func emitJSON<T: Encodable>(_ value: T) {
     }
 }
 
-func loadThumbnailCGImage(at path: String) throws -> CGImage {
+func loadThumbnailCGImage(at path: String) throws -> (image: CGImage, hasCamera: Bool) {
     let fileManager = FileManager.default
     guard fileManager.fileExists(atPath: path) else {
         throw NSError(
@@ -189,19 +199,102 @@ func loadThumbnailCGImage(at path: String) throws -> CGImage {
         kCGImageSourceCreateThumbnailWithTransform: true,
     ]
 
-    if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-        return thumbnail
+    guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        throw NSError(
+            domain: "HomeRollVisionTagger",
+            code: 422,
+            userInfo: [NSLocalizedDescriptionKey: "failed to decode image: \(path)"]
+        )
     }
 
-    if let fallback = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-        return fallback
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let tiff = properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+    let hasCamera = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel].contains { key in
+        guard let value = tiff?[key] as? String else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    return (thumbnail, hasCamera)
+}
 
-    throw NSError(
-        domain: "HomeRollVisionTagger",
-        code: 422,
-        userInfo: [NSLocalizedDescriptionKey: "failed to decode image: \(path)"]
-    )
+// Draw oriented pixels into a clean sRGB buffer shared by quality analysis and review.
+// Never pass the source, metadata or embedded preview to the JPEG encoder.
+func reviewBitmap(_ image: CGImage) -> CGContext? {
+    let scale = min(1, 560.0 / Double(max(image.width, image.height)))
+    let width = max(1, Int((Double(image.width) * scale).rounded()))
+    let height = max(1, Int((Double(image.height) * scale).rounded()))
+    guard let rgb = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(
+              data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+              space: rgb, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+          ) else { return nil }
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+    context.fill(bounds)
+    context.interpolationQuality = .high
+    context.draw(image, in: bounds)
+    return context
+}
+
+func encodeReviewJPEG(_ bitmap: CGContext) -> String? {
+    let data = NSMutableData()
+    guard let image = bitmap.makeImage(),
+          let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return nil }
+    let options = [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary
+    CGImageDestinationAddImage(destination, image, options)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return data.base64EncodedString()
+}
+
+// Mean luma (0...255) and population variance of the four-neighbour Laplacian.
+// Skip the outermost pixels so an artificial black border cannot inflate sharpness.
+func measurePixels(_ bitmap: CGContext) -> (brightness: Double, detail: Double)? {
+    let width = bitmap.width, height = bitmap.height
+    let count = width * height
+    guard let rgb = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    var gray = [Int](repeating: 0, count: count)
+    var total = 0
+    for i in 0..<count {
+        let r = Int(rgb[i * 4]), g = Int(rgb[i * 4 + 1]), b = Int(rgb[i * 4 + 2])
+        gray[i] = (299 * r + 587 * g + 114 * b + 500) / 1000
+        total += gray[i]
+    }
+    let mean = Double(total) / Double(count)
+    guard width > 2, height > 2 else { return (mean, 0) }
+    var sum = 0, squares = 0
+    for y in 1..<(height - 1) {
+        for x in 1..<(width - 1) {
+            let i = y * width + x
+            let lap = gray[i - 1] + gray[i + 1] + gray[i - width] + gray[i + width] - 4 * gray[i]
+            sum += lap
+            squares += lap * lap
+        }
+    }
+    let n = Double((width - 2) * (height - 2))
+    let avg = Double(sum) / n
+    return (mean, max(0, Double(squares) / n - avg * avg))
+}
+
+func detectPeopleAndAesthetics(_ handler: VNImageRequestHandler, result: inout TagOutputItem) {
+    let faces = VNDetectFaceRectanglesRequest()
+    let humans = VNDetectHumanRectanglesRequest()
+    // These extra measurements must not discard useful classification or OCR results
+    // when a supplemental request is unavailable on this OS or hardware.
+    try? handler.perform([faces, humans])
+    result.face_count = (faces.results ?? []).filter {
+        $0.confidence >= 0.7 && min($0.boundingBox.width, $0.boundingBox.height) >= 0.035
+    }.count
+    result.human_count = (humans.results ?? []).filter {
+        $0.confidence >= 0.65 && min($0.boundingBox.width, $0.boundingBox.height) >= 0.05
+    }.count
+    if #available(macOS 15.0, *) {
+        let aesthetics = VNCalculateImageAestheticsScoresRequest()
+        try? handler.perform([aesthetics])
+        if let score = aesthetics.results?.first, score.overallScore.isFinite {
+            result.aesthetic_score = Double(score.overallScore)
+            result.is_utility = score.isUtility
+        }
+    }
 }
 
 func mapVisionIdentifierToTags(_ identifier: String, into tags: inout Set<String>) {
@@ -264,8 +357,9 @@ func applyOCRRules(_ normalizedOCR: String, into tags: inout Set<String>) {
 func processItem(_ item: TagInputItem, config: Config) -> TagOutputItem {
     return autoreleasepool {
         let cgImage: CGImage
+        let hasCamera: Bool
         do {
-            cgImage = try loadThumbnailCGImage(at: item.path)
+            (cgImage, hasCamera) = try loadThumbnailCGImage(at: item.path)
         } catch {
             return TagOutputItem(
                 asset_id: item.asset_id,
@@ -324,14 +418,24 @@ func processItem(_ item: TagInputItem, config: Config) -> TagOutputItem {
             }
         }
 
-        let sortedTags = tags.sorted()
-        return TagOutputItem(
+        var output = TagOutputItem(
             asset_id: item.asset_id,
-            tags: sortedTags,
+            tags: tags.sorted(),
             ocr_snippet: ocrSnippet,
             vision_labels: visionLabels,
-            error: errors.joined(separator: "; ")
+            error: errors.joined(separator: "; "),
+            has_camera: hasCamera
         )
+        detectPeopleAndAesthetics(handler, result: &output)
+        guard let bitmap = reviewBitmap(cgImage), let metrics = measurePixels(bitmap) else {
+            output.error = "failed to prepare analysis bitmap"
+            return output
+        }
+        (output.brightness, output.detail) = metrics
+        if item.review == true {
+            output.thumbnail = encodeReviewJPEG(bitmap)
+        }
+        return output
     }
 }
 
