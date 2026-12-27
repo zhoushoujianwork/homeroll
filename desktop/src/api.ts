@@ -1,3 +1,5 @@
+import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
+
 export interface Source {
   id: string;
   family_id: string;
@@ -538,6 +540,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ log_id: logId }),
     }),
+  ollamaStatus: (signal?: AbortSignal) =>
+    request<OllamaStatus>("/api/ai/ollama/status", { signal, cache: "no-store" }),
+  previewOllama: (model: string, sendThumbnails: boolean, signal: AbortSignal) =>
+    request<OllamaPlan>("/api/ai/ollama/run", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ model, send_thumbnails: sendThumbnails, confirm: false }),
+    }),
+  runOllama: async (
+    plan: OllamaPlan, sendThumbnails: boolean, signal: AbortSignal,
+    onProgress: (event: OllamaProgress) => void
+  ) => {
+    const response = await fetch(`${CORE_BASE}/api/ai/ollama/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify(confirmedRun(plan, sendThumbnails)),
+    });
+    return readOllamaRun(response, plan.model, onProgress);
+  },
   aiProviders: () => request<{ providers: AIProviderPreset[] }>("/api/ai/providers"),
   openAIProviderConsole: (payload: { provider_id?: string; url?: string }) =>
     request<{ ok: boolean; provider_id: string; url: string }>("/api/ai/providers/open-console", {
