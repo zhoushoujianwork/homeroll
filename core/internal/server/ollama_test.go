@@ -238,6 +238,57 @@ func TestOllamaRunErrorsKeepExistingProvider(t *testing.T) {
 	}
 }
 
+func TestOllamaPullDiagnostics(t *testing.T) {
+	const host = "dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com"
+	const download = `max retries exceeded: Get "https://` + host + `/blob?X-Amz-Signature=secret": `
+	const blocked = download + "redirect target not allowed: "
+	const nonPublic = " resolves to non-public "
+	for _, tc := range []struct {
+		name   string
+		status int
+		detail string
+		want   string
+		filter bool
+	}{
+		{"stream", 200, blocked + host + nonPublic + "198.18.0.88", "Fake-IP", true},
+		{"http", 500, blocked + host + nonPublic + "2001:2::58", "Fake-IP", true},
+		{"private", 200, blocked + host + nonPublic + "192.168.1.1", "非公网", false},
+		{"unknown-host", 500, blocked + host + ".example" + nonPublic + "198.18.0.1", "Fake-IP", false},
+		{"timeout", 200, download + "TLS handshake timeout", "TLS handshake timeout", false},
+		{"long", 500, download + "no space left on device" + strings.Repeat("!", 1000), "no space left on device", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url, db, _ := localAI(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/tags":
+					fmt.Fprint(w, `{"models":[]}`)
+				case "/api/pull":
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": tc.detail})
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+			})
+			events := readProgress(t, runRequest(t, url, `{"model":"qwen2.5vl:7b","confirm":true,"allow_pull":true}`, 200))
+			last := events[len(events)-1]
+			if last.Stage != "error" || !strings.Contains(last.Message, tc.want) || len([]rune(last.Message)) > 240 {
+				t.Fatalf("bad diagnostic: %+v", last)
+			}
+			if strings.Contains(last.Message, "fake-ip-filter") != tc.filter || strings.Contains(last.Message, host) != tc.filter {
+				t.Fatalf("unsafe or missing DNS advice: %q", last.Message)
+			}
+			for _, fragment := range []string{"https://", "/blob", "X-Amz", "secret", ".example"} {
+				if strings.Contains(last.Message, fragment) {
+					t.Fatalf("download details leaked: %q", last.Message)
+				}
+			}
+			if cfg, err := db.GetAIConfig(); err != nil || cfg.Model != "existing" || cfg.APIKey != "remote-api-key" {
+				t.Fatal("failed download changed provider")
+			}
+		})
+	}
+}
+
 func TestOllamaConcurrentAndCancelledPull(t *testing.T) {
 	stopped := make(chan struct{})
 	url, db, _ := localAI(t, func(w http.ResponseWriter, r *http.Request) {

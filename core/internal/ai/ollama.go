@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -22,9 +23,13 @@ import (
 var (
 	ErrOllamaOffline = errors.New("未连接到本机 Ollama，请启动后重试")
 	errOllamaCloud   = errors.New("云端模型不能用于本地审图，请选择本地模型")
+	errOllamaFakeIP  = errors.New("Ollama 已拦截疑似代理 Fake-IP 地址")
 	// Only the default Ollama registry. No hostnames, ports, URL schemes or path traversal.
-	ollamaID     = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
-	ollamaClient = &http.Client{
+	ollamaID          = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
+	ollamaDownloadURL = regexp.MustCompile(`(?i)https?://[^\s"<>]+`)
+	fakeIPv4          = netip.MustParsePrefix("198.18.0.0/15")
+	fakeIPv6          = netip.MustParsePrefix("2001:2::/48")
+	ollamaClient      = &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 )
@@ -125,6 +130,9 @@ func ollamaRequest(ctx context.Context, root, path string, payload any) (*http.R
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure)
+		if path == "/api/pull" {
+			return nil, ollamaPullError(fmt.Sprintf("HTTP %d %s", resp.StatusCode, failure.Error))
+		}
 		return nil, fmt.Errorf("Ollama %s HTTP %d %s", path, resp.StatusCode, failure.Error)
 	}
 	return resp, nil
@@ -240,6 +248,30 @@ type OllamaProgress struct {
 	Config    *domain.SavedAIConfig `json:"config,omitempty"`
 }
 
+// Ollama may include a signed blob URL in both HTTP and streaming errors.
+func ollamaPullError(detail string) error {
+	if _, target, blocked := strings.Cut(detail, "redirect target not allowed: "); blocked {
+		host, rawIP, nonPublic := strings.Cut(target, " resolves to non-public ")
+		if !nonPublic {
+			return errors.New("Ollama 已拦截下载重定向，请检查网络和代理设置")
+		}
+		ip, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+		if err != nil || !(fakeIPv4.Contains(ip.Unmap()) || fakeIPv6.Contains(ip)) {
+			return errors.New("下载域名解析到非公网地址，Ollama 已拦截下载，请检查 DNS 设置")
+		}
+		// Only recommend exact known registry hosts, never arbitrary redirect targets.
+		host = strings.ToLower(host)
+		switch host {
+		case "dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com", "registry.ollama.ai":
+			return fmt.Errorf("%w %s。请将 %s 加入代理的 fake-ip-filter，重载配置后重试", errOllamaFakeIP, ip, host)
+		default:
+			return errors.New("Ollama 已拦截疑似代理 Fake-IP 地址，请检查代理的 DNS 设置后重试")
+		}
+	}
+	detail = ollamaDownloadURL.ReplaceAllString(detail, "下载地址")
+	return fmt.Errorf("模型下载失败：%.200s", strings.Join(strings.Fields(detail), " "))
+}
+
 func (p OllamaPlan) pull(ctx context.Context, emit func(OllamaProgress) error) error {
 	if err := emit(OllamaProgress{Stage: "pulling", Message: "正在获取模型清单…"}); err != nil {
 		return err
@@ -263,7 +295,7 @@ func (p OllamaPlan) pull(ctx context.Context, emit func(OllamaProgress) error) e
 			return fmt.Errorf("无法读取模型下载进度：%w", err)
 		}
 		if update.Error != "" {
-			return fmt.Errorf("模型下载失败：%s", update.Error)
+			return ollamaPullError(update.Error)
 		}
 		if update.Status == "success" {
 			return nil

@@ -87,3 +87,25 @@ func TestOllamaSelectorsAndOfflineStatus(t *testing.T) {
 		t.Fatalf("expected offline error, got %v", err)
 	}
 }
+
+func TestOllamaFakeIPRequiresKnownTargetAndRange(t *testing.T) {
+	const host = "dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com"
+	for _, tc := range []struct {
+		host, ip string
+		want     bool
+	}{
+		{host, "198.18.0.88", true},
+		{host, "198.19.255.255", true},
+		{"registry.ollama.ai", "2001:2::58", true},
+		{host, "2001:2:1::58", false},
+		{host, "198.20.0.1", false},
+		{host, "127.0.0.1", false},
+		{host, "198.18.0.88.invalid", false},
+		{host + ".example", "198.18.0.88", false},
+	} {
+		err := ollamaPullError("redirect target not allowed: " + tc.host + " resolves to non-public " + tc.ip)
+		if errors.Is(err, errOllamaFakeIP) != tc.want {
+			t.Errorf("unexpected classification for %s -> %s: %v", tc.host, tc.ip, err)
+		}
+	}
+}
