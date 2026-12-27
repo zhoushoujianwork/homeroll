@@ -18,6 +18,8 @@ import {
   StorageVolume,
   SyncPlan,
   SyncPlanItem,
+  TagListResponse,
+  TagSummary,
 } from "./api";
 import {
   IconCopy,
@@ -30,6 +32,7 @@ import {
   IconSparkles,
   IconStack,
   IconSync,
+  IconTag,
   IconUsers,
 } from "./icons";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
@@ -168,6 +171,51 @@ const BUILTIN_SOURCE_CARDS: BuiltinSourceCard[] = [
 const DEFAULT_TILE_SIZE = 160;
 const MIN_TILE_SIZE = 104;
 const MAX_TILE_SIZE = 280;
+
+const PRESET_QUICK_TAGS = ["证件", "票据账单", "重要原片", "家人", "旅行"];
+const PRIORITY_CARD_TAGS = new Set(PRESET_QUICK_TAGS);
+
+function isClutterCategory(category?: string): boolean {
+  return category === "screenshot" || category === "non_photo";
+}
+
+function tagGroupMeta(group: string): { label: string; tone: "warn" | "info" | "subtle" | "ok" } {
+  switch (group) {
+    case "document":
+      return { label: "证件文档", tone: "warn" };
+    case "scene":
+      return { label: "场景画面", tone: "info" };
+    case "media":
+      return { label: "媒体类型", tone: "subtle" };
+    case "custom":
+      return { label: "自定义", tone: "ok" };
+    default:
+      return { label: group || "标签", tone: "subtle" };
+  }
+}
+
+function pickCardDisplayTags(tags?: string[]): string[] {
+  if (!tags || tags.length === 0) return [];
+  const prioritized = [
+    ...tags.filter((t) => PRIORITY_CARD_TAGS.has(t)),
+    ...tags.filter((t) => !PRIORITY_CARD_TAGS.has(t)),
+  ];
+  return prioritized.slice(0, 2);
+}
+
+function mergeAssetsById(...lists: Asset[][]): Asset[] {
+  const seen = new Set<string>();
+  const out: Asset[] = [];
+  for (const list of lists) {
+    for (const item of list) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+  }
+  return out;
+}
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -433,8 +481,18 @@ export function App() {
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
 
-  // Filters, search, zoom & overlays
-  const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "family" | "clutter">("all");
+  // Filters, search, tags, zoom & overlays
+  const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "tags" | "clutter">("all");
+  const [tagData, setTagData] = useState<TagListResponse | null>(null);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [queryAssets, setQueryAssets] = useState<Asset[] | null>(null);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [queryRefreshTick, setQueryRefreshTick] = useState(0);
+  const [customTagInput, setCustomTagInput] = useState("");
+  const [tagSaving, setTagSaving] = useState(false);
+  const searchReqIdRef = useRef(0);
+  const prevActiveTagRef = useRef<string | null>(null);
+  const scrollMainRef = useRef<HTMLElement | null>(null);
   const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
@@ -560,13 +618,38 @@ export function App() {
     }
   }
 
+  async function refreshTags() {
+    try {
+      const res = await api.tags(false);
+      setTagData(res);
+    } catch {
+      // ignore if endpoint unavailable
+    }
+  }
+
   async function refreshAll(announce = false) {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, assetRes, dupRes, simRes, burstRes, jobRes, clnRes, volRes, cfgRes] = await Promise.all([
+      const [
+        sum,
+        normalAssetRes,
+        screenshotRes,
+        nonPhotoRes,
+        tagRes,
+        dupRes,
+        simRes,
+        burstRes,
+        jobRes,
+        clnRes,
+        volRes,
+        cfgRes,
+      ] = await Promise.all([
         api.summary(),
-        api.assets(300),
+        api.assets({ limit: 300, exclude_clutter: true }),
+        api.assets({ limit: 200, category: "screenshot" }).catch(() => ({ assets: [] })),
+        api.assets({ limit: 100, category: "non_photo" }).catch(() => ({ assets: [] })),
+        api.tags(false).catch(() => null),
         api.duplicates(),
         api.similar(8),
         api.bursts(8, 14).catch(() => ({ count: 0, stacks: [] })),
@@ -577,7 +660,16 @@ export function App() {
       ]);
       const vols = volRes.volumes ?? [];
       setSummary(sum);
-      setAssets(assetRes.assets ?? []);
+      setAssets(
+        mergeAssetsById(
+          normalAssetRes.assets ?? [],
+          screenshotRes.assets ?? [],
+          nonPhotoRes.assets ?? []
+        )
+      );
+      if (tagRes) {
+        setTagData(tagRes);
+      }
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
       setBurstStacks(burstRes.stacks ?? []);
@@ -587,6 +679,7 @@ export function App() {
       if (cfgRes) {
         hydrateArchiveConfig(cfgRes, vols, false);
       }
+      setQueryRefreshTick((n) => n + 1);
       if (announce) showToast("已刷新照片台账");
     } catch {
       setCoreOnline(false);
@@ -1161,8 +1254,8 @@ export function App() {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "timeline_bursts";
-                  filter?: "all" | "family" | "clutter" | "bursts";
+                  tab?: Tab | "timeline_bursts" | "timeline_tags";
+                  filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
                 };
@@ -1173,6 +1266,9 @@ export function App() {
               if (nextTab === "timeline_bursts") {
                 navigateTab("timeline", true);
                 setTimelineFilter("bursts");
+              } else if (nextTab === "timeline_tags") {
+                navigateTab("timeline", true);
+                setTimelineFilter("tags");
               } else if (
                 nextTab === "overview" ||
                 nextTab === "timeline" ||
@@ -1258,6 +1354,18 @@ export function App() {
               } else if (job.status === "failed") {
                 showToast(`后台对齐失败：${job.error || "未知错误"}`);
               }
+            } else if (job.kind === "tag_index") {
+              if (job.status === "completed") {
+                showToast(
+                  `智能标签识别完成：已处理 ${job.processed_items ?? 0} 张，新增标签 ${job.tagged_count ?? 0} 项`
+                );
+              } else if (job.status === "cancelled") {
+                showToast(
+                  `已停止标签识别（已处理 ${job.processed_items ?? 0} / ${job.total_items ?? 0} 张）`
+                );
+              } else if (job.status === "failed") {
+                showToast(`标签识别失败：${job.error || "未知错误"}`);
+              }
             } else if (job.status === "completed") {
               showToast(
                 `后台扫描完成「${job.source_name}」：索引 ${job.media_indexed} 项（新增 ${job.new_assets}，去重 ${job.duplicate_hits}）`
@@ -1291,6 +1399,8 @@ export function App() {
           "plan_generated",
           "plan_applied",
           "asset_categorized",
+          "asset_tagged",
+          "tags_indexed",
           "member_added",
           "snapshot_merged",
         ]) {
@@ -1369,20 +1479,97 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, summary?.sources_count]);
 
+  // Debounced full-library SQLite search & tag query (searches filename, tags, and OCR text)
+  useEffect(() => {
+    const trimmedQ = searchQuery.trim();
+    if (!coreOnline || tab !== "timeline" || (!trimmedQ && !activeTag)) {
+      prevActiveTagRef.current = activeTag;
+      setQueryAssets(null);
+      setQueryLoading(false);
+      return;
+    }
+
+    const tagChanged = prevActiveTagRef.current !== activeTag;
+    prevActiveTagRef.current = activeTag;
+    const delayMs = tagChanged ? 0 : 220;
+
+    const timer = window.setTimeout(() => {
+      const reqId = ++searchReqIdRef.current;
+      setQueryLoading(true);
+      void api
+        .assets({
+          limit: 300,
+          q: trimmedQ || undefined,
+          tag: activeTag || undefined,
+          exclude_clutter: timelineFilter === "all" && !activeTag,
+        })
+        .then((res) => {
+          if (searchReqIdRef.current === reqId) {
+            setQueryAssets(res.assets ?? []);
+          }
+        })
+        .catch(() => {
+          if (searchReqIdRef.current === reqId) {
+            setQueryAssets(null);
+          }
+        })
+        .finally(() => {
+          if (searchReqIdRef.current === reqId) {
+            setQueryLoading(false);
+          }
+        });
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [coreOnline, tab, searchQuery, activeTag, timelineFilter, queryRefreshTick]);
+
+  useEffect(() => {
+    setCustomTagInput("");
+  }, [lightboxAssetId]);
+
+  const clutterCount = useMemo(
+    () => assets.filter((a) => isClutterCategory(a.category)).length,
+    [assets]
+  );
+
+  const sortedTagSummaries = useMemo<TagSummary[]>(() => {
+    return [...(tagData?.tags ?? [])].sort((a, b) => b.count - a.count);
+  }, [tagData]);
+
+  const filteredTagSummaries = useMemo<TagSummary[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sortedTagSummaries;
+    return sortedTagSummaries.filter((t) => {
+      const groupLabel = tagGroupMeta(t.group).label.toLowerCase();
+      return t.tag.toLowerCase().includes(q) || groupLabel.includes(q);
+    });
+  }, [sortedTagSummaries, searchQuery]);
+
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    if (queryAssets !== null) {
+      return queryAssets.filter((a) => {
+        if (timelineFilter === "clutter" && !isClutterCategory(a.category)) {
+          return false;
+        }
+        if (timelineFilter === "all" && !activeTag && isClutterCategory(a.category)) {
+          return false;
+        }
+        return true;
+      });
+    }
     return assets.filter((a) => {
-      if (timelineFilter === "clutter" && a.category !== "screenshot" && a.category !== "non_photo") {
+      if (timelineFilter === "clutter" && !isClutterCategory(a.category)) {
         return false;
       }
-      if (timelineFilter === "family" && (a.category === "screenshot" || a.category === "non_photo")) {
+      if (timelineFilter === "all" && isClutterCategory(a.category)) {
         return false;
       }
       if (!q) return true;
-      const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type}`.toLowerCase();
+      const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, timelineFilter, searchQuery]);
+  }, [assets, queryAssets, timelineFilter, activeTag, searchQuery]);
 
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1391,32 +1578,44 @@ export function App() {
     return list.filter((s) => `${s.name} ${s.location} ${s.kind}`.toLowerCase().includes(q));
   }, [summary, searchQuery]);
 
+  const cleanBurstStacks = useMemo(() => {
+    const clutterIds = new Set(
+      assets.filter((a) => isClutterCategory(a.category)).map((a) => a.id)
+    );
+    return burstStacks.filter((st) => {
+      const cover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
+      if (!cover) return false;
+      if (isClutterCategory(cover.category) || clutterIds.has(cover.id)) return false;
+      return true;
+    });
+  }, [burstStacks, assets]);
+
   const burstByAssetId = useMemo(() => {
     const map = new Map<string, BurstStack>();
-    for (const st of burstStacks) {
+    for (const st of cleanBurstStacks) {
       for (const a of st.assets) {
         map.set(a.id, st);
       }
     }
     return map;
-  }, [burstStacks]);
+  }, [cleanBurstStacks]);
 
   const activeBurst = useMemo(
-    () => (activeBurstId ? burstStacks.find((s) => s.stack_id === activeBurstId) ?? null : null),
-    [burstStacks, activeBurstId]
+    () => (activeBurstId ? cleanBurstStacks.find((s) => s.stack_id === activeBurstId) ?? null : null),
+    [cleanBurstStacks, activeBurstId]
   );
 
   const filteredBurstStacks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return burstStacks;
-    return burstStacks.filter((st) =>
+    if (!q) return cleanBurstStacks;
+    return cleanBurstStacks.filter((st) =>
       st.assets.some((a) =>
-        `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${st.reason}`
+        `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${st.reason} ${(a.tags ?? []).join(" ")}`
           .toLowerCase()
           .includes(q)
       )
     );
-  }, [burstStacks, searchQuery]);
+  }, [cleanBurstStacks, searchQuery]);
 
   const displayTimelineEntries = useMemo(() => {
     if (timelineFilter === "bursts") {
@@ -1425,7 +1624,7 @@ export function App() {
         return { asset: cover, burst: st };
       });
     }
-    if (!collapseBursts || timelineFilter === "clutter") {
+    if (!collapseBursts || timelineFilter === "clutter" || timelineFilter === "tags" || Boolean(activeTag)) {
       return filteredAssets.map((a) => ({ asset: a, burst: undefined as BurstStack | undefined }));
     }
     const emittedStackIds = new Set<string>();
@@ -1444,7 +1643,7 @@ export function App() {
       }
     }
     return out;
-  }, [filteredAssets, filteredBurstStacks, timelineFilter, collapseBursts, burstByAssetId]);
+  }, [filteredAssets, filteredBurstStacks, timelineFilter, activeTag, collapseBursts, burstByAssetId]);
 
   function openBurstPicker(stack: BurstStack) {
     const coverIdx = Math.max(
@@ -1648,6 +1847,8 @@ export function App() {
             setLightboxAssetId(null);
           } else if (searchQuery) {
             setSearchQuery("");
+          } else if (activeTag) {
+            setActiveTag(null);
           }
           break;
         case "close_or_dismiss":
@@ -1691,7 +1892,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, coreOnline]);
+  }, [activeSheet, activeTag, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
 
@@ -1818,14 +2019,92 @@ export function App() {
   }
 
   async function handleToggleCategory(asset: Asset) {
-    const next = asset.category === "screenshot" || asset.category === "non_photo" ? "family" : "screenshot";
+    const isCurrentlyClutter = isClutterCategory(asset.category);
+    const next = isCurrentlyClutter ? "family" : "screenshot";
+    // Optimistic UI update so marking clutter removes it from 「全部」 instantaneously
+    const applyCat = (list: Asset[]) =>
+      list.map((item) => (item.id === asset.id ? { ...item, category: next } : item));
+    setAssets(applyCat);
+    setQueryAssets((prev) => (prev ? applyCat(prev) : prev));
+    if (
+      lightboxAssetId === asset.id &&
+      ((timelineFilter === "all" && !isCurrentlyClutter) ||
+        (timelineFilter === "clutter" && isCurrentlyClutter))
+    ) {
+      setLightboxAssetId(null);
+    }
     try {
       await api.setCategory({ asset_id: asset.id, category: next });
-      showToast(next === "family" ? "已移回家庭照片" : "已归入截图杂图");
+      showToast(
+        next === "family"
+          ? "已移回「全部」照片"
+          : "已移入「杂图」（不再在全部中展示，可在「杂图」随时恢复）"
+      );
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
+      await refreshAll();
     }
+  }
+
+  async function handleStartTagIndex() {
+    try {
+      const job = await api.startTagIndexJob({ mode: "smart", limit: 300 });
+      upsertJobState(job);
+      showToast("已启动本机智能标签识别，后台运行不阻塞浏览");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleUpdateAssetTags(
+    asset: Asset,
+    payload: { add?: string[]; remove?: string[] }
+  ) {
+    setTagSaving(true);
+    try {
+      const res = await api.setAssetTags({
+        asset_id: asset.id,
+        add: payload.add,
+        remove: payload.remove,
+        source: "user",
+      });
+      const applyTags = (list: Asset[]) =>
+        list.map((item) => (item.id === asset.id ? { ...item, tags: res.tags } : item));
+      setAssets(applyTags);
+      setQueryAssets((prev) => {
+        if (!prev) return prev;
+        const updated = applyTags(prev);
+        if (activeTag && payload.remove?.includes(activeTag)) {
+          return updated.filter((item) => item.id !== asset.id);
+        }
+        return updated;
+      });
+      if (payload.add && payload.add.length > 0) {
+        showToast(`已添加标签「${payload.add.join("、")}」`);
+      } else if (payload.remove && payload.remove.length > 0) {
+        showToast(`已移除标签「${payload.remove.join("、")}」`);
+      }
+      void refreshTags();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTagSaving(false);
+    }
+  }
+
+  async function handleAddCustomTag(e: React.FormEvent, asset: Asset) {
+    e.preventDefault();
+    const cleaned = customTagInput.trim();
+    if (!cleaned) return;
+    setCustomTagInput("");
+    await handleUpdateAssetTags(asset, { add: [cleaned] });
+  }
+
+  function openTagAlbum(tag: string) {
+    setTimelineFilter("tags");
+    setActiveTag(tag);
+    scrollMainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleSaveArchiveConfig(announce = true) {
@@ -1989,8 +2268,12 @@ export function App() {
     () => runningJobs.filter((j) => j.kind === "archive_align"),
     [runningJobs]
   );
+  const runningTagJobs = useMemo(
+    () => runningJobs.filter((j) => j.kind === "tag_index"),
+    [runningJobs]
+  );
   const runningScanJobs = useMemo(
-    () => runningJobs.filter((j) => j.kind !== "archive_align"),
+    () => runningJobs.filter((j) => j.kind !== "archive_align" && j.kind !== "tag_index"),
     [runningJobs]
   );
   const latestFinishedAlignJob = useMemo(
@@ -2003,15 +2286,15 @@ export function App() {
     (summary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
   );
   const totalBurstFrames = useMemo(
-    () => burstStacks.reduce((acc, s) => acc + s.count, 0),
-    [burstStacks]
+    () => cleanBurstStacks.reduce((acc, s) => acc + s.count, 0),
+    [cleanBurstStacks]
   );
   const hasReadOnlyBursts = useMemo(
     () =>
-      burstStacks.some((st) =>
+      cleanBurstStacks.some((st) =>
         st.assets.some((a) => !a.canonical_uri || a.canonical_uri.includes("://"))
       ),
-    [burstStacks]
+    [cleanBurstStacks]
   );
   const selectedVolume = useMemo(
     () =>
@@ -2127,6 +2410,18 @@ export function App() {
               <span className="status-dot scanning" />
               <span>后台对齐 ({runningAlignJobs.length})</span>
             </button>
+          ) : runningTagJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => {
+                navigateTab("timeline");
+                setTimelineFilter("tags");
+              }}
+              title="点击查看智能标签识别进度"
+            >
+              <span className="status-dot scanning" />
+              <span>标签识别 ({runningTagJobs.length})</span>
+            </button>
           ) : runningJobs.length > 0 ? (
             <button
               className="footer-job-pill"
@@ -2166,27 +2461,36 @@ export function App() {
               <div className="segmented no-drag">
                 <button
                   className={timelineFilter === "all" ? "active" : ""}
-                  onClick={() => setTimelineFilter("all")}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("all");
+                  }}
                 >
                   全部
                 </button>
                 <button
                   className={timelineFilter === "bursts" ? "active" : ""}
-                  onClick={() => setTimelineFilter("bursts")}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("bursts");
+                  }}
                 >
-                  连拍{burstStacks.length > 0 ? ` (${burstStacks.length})` : ""}
+                  连拍{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
                 </button>
                 <button
-                  className={timelineFilter === "family" ? "active" : ""}
-                  onClick={() => setTimelineFilter("family")}
+                  className={timelineFilter === "tags" ? "active" : ""}
+                  onClick={() => setTimelineFilter("tags")}
                 >
-                  家庭
+                  标签
                 </button>
                 <button
                   className={timelineFilter === "clutter" ? "active" : ""}
-                  onClick={() => setTimelineFilter("clutter")}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("clutter");
+                  }}
                 >
-                  杂图
+                  杂图{clutterCount > 0 ? ` (${clutterCount})` : ""}
                 </button>
               </div>
             )}
@@ -2216,7 +2520,7 @@ export function App() {
                 className="apple-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索 (⌘F)"
+                placeholder="搜索照片/证件 (⌘F)"
               />
               {searchQuery && (
                 <button
@@ -2299,157 +2603,449 @@ export function App() {
           </div>
         )}
 
-        <main className="mac-scroll">
-          {/* 主页：聚合照片浏览（含连拍组图自动折叠与组图精选） */}
-          {tab === "timeline" && (
-            <div className="page-stack">
-              {timelineFilter === "bursts" && burstStacks.length > 0 && (
-                <div className="burst-action-bar">
-                  <span className="burst-action-summary">
-                    共 {burstStacks.length} 组连拍（{totalBurstFrames} 张）· 支持逐组精选或一键保留每组推荐最佳
-                  </span>
-                  <div className="header-actions">
-                    {hasReadOnlyBursts && (
-                      <button
-                        className="mini-btn"
-                        type="button"
-                        onClick={() => navigateTab("plan", true)}
-                        title="对只读苹果相册连拍，可在归档同步开启仅归档最佳张"
-                      >
-                        归档仅留最佳
-                      </button>
-                    )}
-                    <button
-                      className="apple-btn primary compact-btn"
-                      type="button"
-                      onClick={() => void handleBatchBurstKeepBest()}
-                      disabled={busy || !coreOnline}
+        <main className="mac-scroll" ref={scrollMainRef}>
+          {/* 主页：聚合照片浏览（含连拍组图、App 级智能标签聚合墙、杂图隔离与全库搜索） */}
+          {tab === "timeline" && (() => {
+            const renderPhotoGrid = (entries: Array<{ asset: Asset; burst?: BurstStack }>) => (
+              <div
+                className="photo-grid"
+                style={{
+                  gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`,
+                }}
+              >
+                {entries.map(({ asset: a, burst }) => {
+                  const isClutter = isClutterCategory(a.category);
+                  const displayTags = burst ? [] : pickCardDisplayTags(a.tags);
+                  const frameEl = (
+                    <div
+                      className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
+                      onClick={() => {
+                        if (burst) {
+                          openBurstPicker(burst);
+                        } else {
+                          setLightboxAssetId(a.id);
+                        }
+                      }}
                     >
-                      一键保留全部最佳
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {displayTimelineEntries.length === 0 ? (
-                <div className="empty-card hero-empty">
-                  <div className="empty-icon"><IconPhotos /></div>
-                  <div className="empty-title">
-                    {timelineFilter === "bursts"
-                      ? "暂未检测到连拍组图"
-                      : searchQuery
-                      ? "没有匹配搜索条件的照片"
-                      : "所有分散的照片，聚合在这里"}
-                  </div>
-                  <p className="empty-desc">
-                    {timelineFilter === "bursts"
-                      ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
-                      : searchQuery
-                      ? "按 Esc 清空搜索词，或尝试按年份（如 2025）、文件名关键词搜索。"
-                      : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
-                  </p>
-                  {!searchQuery && timelineFilter !== "bursts" && (
-                    <button
-                      className="apple-btn primary"
-                      onClick={() => navigateTab("overview")}
-                      disabled={!coreOnline}
-                    >
-                      <IconPlus />
-                      <span>配置输入源</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div
-                  className="photo-grid"
-                  style={{
-                    gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`,
-                  }}
-                >
-                  {displayTimelineEntries.map(({ asset: a, burst }) => {
-                    const isClutter = a.category === "screenshot" || a.category === "non_photo";
-                    const frameEl = (
-                      <div
-                        className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
-                        onClick={() => {
-                          if (burst) {
-                            openBurstPicker(burst);
-                          } else {
-                            setLightboxAssetId(a.id);
-                          }
-                        }}
-                      >
-                        <MediaThumb
-                          replicaId={a.canonical_replica_id}
-                          name={a.original_name}
-                          uri={a.canonical_uri}
-                          mediaType={a.media_type}
-                          appleAuthorized={isAppleAuthorized}
-                        />
-                        {burst ? (
-                          <>
-                            <span className="burst-pill">
-                              <IconStack />
-                              <span>连拍 · {burst.count}</span>
-                            </span>
-                            <button
-                              className="tile-action burst-keep-btn"
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                queueBurstKeepBest(burst);
-                              }}
-                              title="保留推荐最佳封面，其余本地连拍帧移入废纸篓"
-                            >
-                              保留最佳
-                            </button>
-                          </>
-                        ) : (
+                      <MediaThumb
+                        replicaId={a.canonical_replica_id}
+                        name={a.original_name}
+                        uri={a.canonical_uri}
+                        mediaType={a.media_type}
+                        appleAuthorized={isAppleAuthorized}
+                      />
+                      {burst ? (
+                        <>
+                          <span className="burst-pill">
+                            <IconStack />
+                            <span>连拍 · {burst.count}</span>
+                          </span>
+                          <button
+                            className="tile-action burst-keep-btn"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              queueBurstKeepBest(burst);
+                            }}
+                            title="保留推荐最佳封面，其余本地连拍帧移入废纸篓"
+                          >
+                            保留最佳
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {displayTags.length > 0 && (
+                            <div className="tile-tag-pills">
+                              {displayTags.map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  className="tile-tag-pill"
+                                  title={`查看标签「${tag}」全部照片`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openTagAlbum(tag);
+                                  }}
+                                >
+                                  {tag}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           <button
                             className="tile-action"
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleToggleCategory(a);
                             }}
                           >
-                            {isClutter ? "移回家庭" : "标为杂图"}
+                            {isClutter ? "移回照片" : "标为杂图"}
                           </button>
-                        )}
-                        <span className="tile-date">
-                          {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
+                        </>
+                      )}
+                      <span className="tile-date">
+                        {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
+                      </span>
+                    </div>
+                  );
+                  return (
+                    <div className="photo-tile" key={burst ? burst.stack_id : a.id}>
+                      {burst ? (
+                        <div className="burst-stack-shell">
+                          <div className="stack-card-back stack-back-2" aria-hidden="true" />
+                          <div className="stack-card-back stack-back-1" aria-hidden="true" />
+                          {frameEl}
+                        </div>
+                      ) : (
+                        <div className="single-frame-shell">{frameEl}</div>
+                      )}
+                      <div className="tile-caption">
+                        <span className="tile-name">
+                          {burst
+                            ? `${burst.reason} · ${a.original_name || ""}`
+                            : a.original_name || a.primary_sha256.slice(0, 10)}
+                        </span>
+                        <span className="tile-size">
+                          {burst
+                            ? `${burst.count} 张`
+                            : a.size_bytes
+                            ? formatBytes(a.size_bytes)
+                            : a.media_type}
                         </span>
                       </div>
-                    );
-                    return (
-                      <div className="photo-tile" key={burst ? burst.stack_id : a.id}>
-                        {burst ? (
-                          <div className="burst-stack-shell">
-                            <div className="stack-card-back stack-back-2" aria-hidden="true" />
-                            <div className="stack-card-back stack-back-1" aria-hidden="true" />
-                            {frameEl}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+
+            return (
+              <div className="page-stack">
+                {timelineFilter === "tags" ? (
+                  <>
+                    {/* App 级智能标签操作栏 */}
+                    <div className="tag-header-bar">
+                      <div className="tag-header-left">
+                        <span className="tag-header-title">
+                          App 级内容标签 · 已索引 {tagData?.total_tagged_assets ?? 0} 张照片
+                        </span>
+                        <span className={`pill ${tagData?.vision_available ? "ok" : "subtle"}`}>
+                          {tagData?.vision_available ? "Apple Vision 本地识别" : "本地规则引擎"}
+                        </span>
+                        {(tagData?.untagged_local_assets ?? 0) > 0 && (
+                          <span className="tag-header-sub">
+                            待识别 {tagData?.untagged_local_assets} 张
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        className="apple-btn primary compact-btn"
+                        type="button"
+                        onClick={() => void handleStartTagIndex()}
+                        disabled={!coreOnline || runningTagJobs.length > 0}
+                      >
+                        {runningTagJobs.length > 0 ? "正在识别标签..." : "开始智能标签识别"}
+                      </button>
+                    </div>
+
+                    {/* 后台标签识别进度条 */}
+                    {runningTagJobs.length > 0 &&
+                      runningTagJobs.map((job) => {
+                        const total = job.total_items ?? 0;
+                        const done = job.processed_items ?? 0;
+                        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                        return (
+                          <div className="align-job-card" key={job.id}>
+                            <div className="align-job-top">
+                              <div className="job-title-row">
+                                <span className="status-dot scanning" />
+                                <span className="row-title">
+                                  正在本地识别标签与证件文字：{done} / {total} · 新增标签{" "}
+                                  {job.tagged_count ?? 0}
+                                </span>
+                                {total > 0 && <span className="pill info">{pct}%</span>}
+                              </div>
+                              <button
+                                className="mini-btn danger"
+                                type="button"
+                                onClick={() => void handleCancelJob(job.id)}
+                              >
+                                停止
+                              </button>
+                            </div>
+                            <div className="align-progress-track">
+                              <div
+                                className={`align-progress-fill ${total === 0 ? "indeterminate" : ""}`}
+                                style={{ width: total > 0 ? `${pct}%` : "38%" }}
+                              />
+                            </div>
+                            {job.current_file && (
+                              <div className="row-sub mono">当前处理：{job.current_file}</div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                    {activeTag ? (
+                      <>
+                        {/* 已选中标签的面包屑筛选条 */}
+                        <div className="tag-breadcrumb-bar">
+                          <div className="tag-breadcrumb-left">
+                            <button
+                              className="mini-btn"
+                              type="button"
+                              onClick={() => setActiveTag(null)}
+                            >
+                              ← 返回标签聚合
+                            </button>
+                            <span className="tag-breadcrumb-title">标签：{activeTag}</span>
+                            <span className="pill info">
+                              {queryLoading ? "加载中..." : `共 ${filteredAssets.length} 张`}
+                            </span>
+                            {searchQuery.trim() && (
+                              <span className="pill subtle">
+                                关键词：{searchQuery.trim()}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            className="mini-btn"
+                            type="button"
+                            onClick={() => {
+                              setActiveTag(null);
+                              setSearchQuery("");
+                            }}
+                          >
+                            清除筛选
+                          </button>
+                        </div>
+
+                        {displayTimelineEntries.length === 0 ? (
+                          <div className="empty-card">
+                            <div className="empty-icon"><IconTag /></div>
+                            <div className="empty-title">
+                              {queryLoading ? "正在检索标签照片..." : `标签「${activeTag}」下暂无匹配照片`}
+                            </div>
+                            <p className="empty-desc">
+                              {searchQuery.trim()
+                                ? "可清除顶部搜索词查看该标签下的全部照片。"
+                                : "在任意照片灯箱中均可随时添加或移除标签。"}
+                            </p>
                           </div>
                         ) : (
-                          <div className="single-frame-shell">{frameEl}</div>
+                          renderPhotoGrid(displayTimelineEntries)
                         )}
-                        <div className="tile-caption">
-                          <span className="tile-name">
-                            {burst ? `${burst.reason} · ${a.original_name || ""}` : a.original_name || a.primary_sha256.slice(0, 10)}
-                          </span>
-                          <span className="tile-size">
-                            {burst
-                              ? `${burst.count} 张`
-                              : a.size_bytes
-                              ? formatBytes(a.size_bytes)
-                              : a.media_type}
-                          </span>
+                      </>
+                    ) : searchQuery.trim() ? (
+                      <>
+                        {filteredTagSummaries.length > 0 && (
+                          <div className="group-section">
+                            <div className="group-header">
+                              匹配标签 ({filteredTagSummaries.length})
+                            </div>
+                            <div className="tag-album-grid">
+                              {filteredTagSummaries.map((t) => {
+                                const grp = tagGroupMeta(t.group);
+                                return (
+                                  <button
+                                    key={t.tag}
+                                    type="button"
+                                    className="tag-album-card"
+                                    onClick={() => openTagAlbum(t.tag)}
+                                  >
+                                    <div className="tag-album-cover">
+                                      <MediaThumb
+                                        replicaId={t.cover_replica_id}
+                                        name={t.cover_name}
+                                        uri={t.cover_uri}
+                                        mediaType={t.cover_media_type}
+                                        appleAuthorized={isAppleAuthorized}
+                                      />
+                                      <span className={`tag-group-badge ${grp.tone}`}>
+                                        {grp.label}
+                                      </span>
+                                    </div>
+                                    <div className="tag-album-body">
+                                      <span className="tag-album-name">{t.tag}</span>
+                                      <span className="tag-album-count">{t.count} 张</span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="group-section">
+                          <div className="group-header-row">
+                            <span className="group-header">
+                              全库搜索「{searchQuery.trim()}」·{" "}
+                              {queryLoading
+                                ? "检索中..."
+                                : `${filteredAssets.length} 张（含文件名、标签与 OCR 文字）`}
+                            </span>
+                            <button
+                              className="mini-btn"
+                              type="button"
+                              onClick={() => setSearchQuery("")}
+                            >
+                              清除搜索
+                            </button>
+                          </div>
+                          {displayTimelineEntries.length === 0 ? (
+                            <div className="empty-card">
+                              <div className="empty-icon"><IconPhotos /></div>
+                              <div className="empty-title">
+                                {queryLoading ? "正在全库检索..." : "未找到匹配照片"}
+                              </div>
+                              <p className="empty-desc">
+                                可尝试点击右上角「开始智能标签识别」先为本地照片建立证件文字与场景标签索引。
+                              </p>
+                            </div>
+                          ) : (
+                            renderPhotoGrid(displayTimelineEntries)
+                          )}
+                        </div>
+                      </>
+                    ) : sortedTagSummaries.length === 0 ? (
+                      <div className="empty-card hero-empty">
+                        <div className="empty-icon"><IconTag /></div>
+                        <div className="empty-title">还没有生成智能内容标签</div>
+                        <p className="empty-desc">
+                          纯本机运行（零云端上传、零 API 费用），自动识别证件、票据账单、人像、美食、风景与聊天截图，支持全库秒搜「证件」等关键词。
+                        </p>
+                        <button
+                          className="apple-btn primary"
+                          type="button"
+                          onClick={() => void handleStartTagIndex()}
+                          disabled={!coreOnline || runningTagJobs.length > 0}
+                        >
+                          <IconSparkles />
+                          <span>开始本机智能标签索引（支持证件/票据/人像/美食）</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="tag-album-grid">
+                        {sortedTagSummaries.map((t) => {
+                          const grp = tagGroupMeta(t.group);
+                          return (
+                            <button
+                              key={t.tag}
+                              type="button"
+                              className="tag-album-card"
+                              onClick={() => openTagAlbum(t.tag)}
+                            >
+                              <div className="tag-album-cover">
+                                <MediaThumb
+                                  replicaId={t.cover_replica_id}
+                                  name={t.cover_name}
+                                  uri={t.cover_uri}
+                                  mediaType={t.cover_media_type}
+                                  appleAuthorized={isAppleAuthorized}
+                                />
+                                <span className={`tag-group-badge ${grp.tone}`}>
+                                  {grp.label}
+                                </span>
+                              </div>
+                              <div className="tag-album-body">
+                                <span className="tag-album-name">{t.tag}</span>
+                                <span className="tag-album-count">{t.count} 张</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {timelineFilter === "bursts" && cleanBurstStacks.length > 0 && (
+                      <div className="burst-action-bar">
+                        <span className="burst-action-summary">
+                          共 {cleanBurstStacks.length} 组连拍（{totalBurstFrames} 张）· 支持逐组精选或一键保留每组推荐最佳
+                        </span>
+                        <div className="header-actions">
+                          {hasReadOnlyBursts && (
+                            <button
+                              className="mini-btn"
+                              type="button"
+                              onClick={() => navigateTab("plan", true)}
+                              title="对只读苹果相册连拍，可在归档同步开启仅归档最佳张"
+                            >
+                              归档仅留最佳
+                            </button>
+                          )}
+                          <button
+                            className="apple-btn primary compact-btn"
+                            type="button"
+                            onClick={() => void handleBatchBurstKeepBest()}
+                            disabled={busy || !coreOnline}
+                          >
+                            一键保留全部最佳
+                          </button>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+                    )}
+
+                    {searchQuery.trim() && timelineFilter !== "bursts" && (
+                      <div className="search-result-bar">
+                        <span className="burst-action-summary">
+                          全库搜索「{searchQuery.trim()}」·{" "}
+                          {queryLoading
+                            ? "正在检索标签与证件文字..."
+                            : `找到 ${filteredAssets.length} 张（匹配文件名、标签与 OCR 文字）`}
+                        </span>
+                        <button
+                          className="mini-btn"
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                        >
+                          清除搜索
+                        </button>
+                      </div>
+                    )}
+
+                    {displayTimelineEntries.length === 0 ? (
+                      <div className="empty-card hero-empty">
+                        <div className="empty-icon"><IconPhotos /></div>
+                        <div className="empty-title">
+                          {timelineFilter === "bursts"
+                            ? "暂未检测到连拍组图"
+                            : timelineFilter === "clutter"
+                            ? "杂图收纳区是空的"
+                            : searchQuery
+                            ? "没有匹配搜索条件的照片"
+                            : "所有分散的照片，聚合在这里"}
+                        </div>
+                        <p className="empty-desc">
+                          {timelineFilter === "bursts"
+                            ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
+                            : timelineFilter === "clutter"
+                            ? "在「全部」中把截图或杂图点击「标为杂图」后，会移入此处统一管理，随时可一键移回照片。"
+                            : searchQuery
+                            ? "按 Esc 清空搜索词，或尝试搜索年份（如 2025）、标签（如 证件/票据账单）或文件名关键词。"
+                            : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
+                        </p>
+                        {!searchQuery && timelineFilter === "all" && (
+                          <button
+                            className="apple-btn primary"
+                            onClick={() => navigateTab("overview")}
+                            disabled={!coreOnline}
+                          >
+                            <IconPlus />
+                            <span>配置输入源</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      renderPhotoGrid(displayTimelineEntries)
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 输入源配置页：已接入数量 + 内置各种数据源卡片 */}
           {tab === "overview" && (
@@ -3636,7 +4232,7 @@ export function App() {
                   }}
                   title="定位到外部 AI MCP 接入配置"
                 >
-                  <div className="metric-num">27</div>
+                  <div className="metric-num">30</div>
                   <div className="metric-label">原生 MCP 工具</div>
                 </button>
                 <div className="metric-divider" />
@@ -3659,7 +4255,7 @@ export function App() {
                   }}
                   title="前往照片墙连拍筛选视图"
                 >
-                  <div className="metric-num">{burstStacks.length}</div>
+                  <div className="metric-num">{cleanBurstStacks.length}</div>
                   <div className="metric-label">连拍组图待精选</div>
                 </button>
               </div>
@@ -3706,7 +4302,7 @@ export function App() {
                 </div>
                 <div className="inset-panel">
                   <p className="panel-hint">
-                    面向 Codex CLI / Claude Code / Antigravity，已暴露 27 个原生 MCP 工具（含{" "}
+                    面向 Codex CLI / Claude Code / Antigravity，已暴露 30 个原生 MCP 工具（含{" "}
                     <code>homeroll_preview_cleanup</code> 与可撤销的 <code>homeroll_trash_duplicates</code>）。
                   </p>
                   <pre className="code-snippet">
@@ -3959,7 +4555,7 @@ export function App() {
                     <div className="row-main">
                       <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
                       <div className="row-sub mono">
-                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（27 个 MCP 工具）
+                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（30 个 MCP 工具）
                       </div>
                     </div>
                     <div className="row-meta">
@@ -4031,7 +4627,7 @@ export function App() {
                     <div className="row-main">
                       <div className="row-title">照片墙自动折叠连拍组图</div>
                       <div className="row-sub">
-                        {`开启后在「照片」页自动将连拍折叠为叠层卡片${burstStacks.length > 0 ? `（当前已聚合 ${burstStacks.length} 组）` : ""}。`}
+                        {`开启后在「照片」页自动将连拍折叠为叠层卡片${cleanBurstStacks.length > 0 ? `（当前已聚合 ${cleanBurstStacks.length} 组）` : ""}。`}
                       </div>
                     </div>
                     <div className="row-meta">
@@ -4459,49 +5055,105 @@ export function App() {
         );
       })()}
 
-      {/* 照片放大灯箱（支持 ← / → 切图，Esc / ⌘W 关闭） */}
-      {lightboxAsset && (
-        <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
-          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <div className="lightbox-stage">
-              <MediaThumb
-                replicaId={lightboxAsset.canonical_replica_id}
-                name={lightboxAsset.original_name}
-                uri={lightboxAsset.canonical_uri}
-                mediaType={lightboxAsset.media_type}
-                highRes
-                appleAuthorized={isAppleAuthorized}
-              />
-            </div>
-            <div className="lightbox-bar">
-              <div className="row-main">
-                <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
-                <div className="row-sub mono">
-                  {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : "未知日期"}
-                  {lightboxAsset.width && lightboxAsset.height
-                    ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
-                    : ""}
-                  {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
-                  {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
-                </div>
+      {/* 照片放大灯箱（支持 ← / → 切图、标签编辑、OCR 文字预览，Esc / ⌘W 关闭） */}
+      {lightboxAsset && (() => {
+        const currentTags = lightboxAsset.tags ?? [];
+        const suggestedTags = PRESET_QUICK_TAGS.filter((t) => !currentTags.includes(t));
+        return (
+          <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
+            <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+              <div className="lightbox-stage">
+                <MediaThumb
+                  replicaId={lightboxAsset.canonical_replica_id}
+                  name={lightboxAsset.original_name}
+                  uri={lightboxAsset.canonical_uri}
+                  mediaType={lightboxAsset.media_type}
+                  highRes
+                  appleAuthorized={isAppleAuthorized}
+                />
               </div>
-              <div className="row-meta">
-                <button
-                  className="apple-btn secondary"
-                  onClick={() => void handleToggleCategory(lightboxAsset)}
-                >
-                  {lightboxAsset.category === "screenshot" || lightboxAsset.category === "non_photo"
-                    ? "移回家庭"
-                    : "标为杂图"}
-                </button>
-                <button className="apple-btn primary" onClick={() => setLightboxAssetId(null)}>
-                  关闭 (Esc)
-                </button>
+
+              <div className="lightbox-tags-bar">
+                <div className="lightbox-tags-row">
+                  <span className="lightbox-tags-label">标签</span>
+                  {currentTags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="tag-chip active"
+                      disabled={tagSaving}
+                      title={`移除标签「${t}」`}
+                      onClick={() => void handleUpdateAssetTags(lightboxAsset, { remove: [t] })}
+                    >
+                      <span>{t}</span>
+                      <span className="tag-chip-x">✕</span>
+                    </button>
+                  ))}
+                  {suggestedTags.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="tag-chip suggest"
+                      disabled={tagSaving}
+                      title={`快速添加「${preset}」`}
+                      onClick={() => void handleUpdateAssetTags(lightboxAsset, { add: [preset] })}
+                    >
+                      + {preset}
+                    </button>
+                  ))}
+                  <form
+                    className="tag-inline-form"
+                    onSubmit={(e) => void handleAddCustomTag(e, lightboxAsset)}
+                  >
+                    <input
+                      className="tag-inline-input"
+                      value={customTagInput}
+                      onChange={(e) => setCustomTagInput(e.target.value)}
+                      placeholder="+ 自定义标签，回车添加"
+                      disabled={tagSaving}
+                    />
+                  </form>
+                </div>
+                {lightboxAsset.ocr_snippet && (
+                  <div className="lightbox-ocr-line" title={lightboxAsset.ocr_snippet}>
+                    识别文字：{lightboxAsset.ocr_snippet}
+                  </div>
+                )}
+              </div>
+
+              <div className="lightbox-bar">
+                <div className="row-main">
+                  <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                  <div className="row-sub mono">
+                    {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : "未知日期"}
+                    {lightboxAsset.width && lightboxAsset.height
+                      ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
+                      : ""}
+                    {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
+                    {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
+                  </div>
+                </div>
+                <div className="row-meta">
+                  <button
+                    className="apple-btn secondary"
+                    type="button"
+                    onClick={() => void handleToggleCategory(lightboxAsset)}
+                  >
+                    {isClutterCategory(lightboxAsset.category) ? "移回照片" : "标为杂图"}
+                  </button>
+                  <button
+                    className="apple-btn primary"
+                    type="button"
+                    onClick={() => setLightboxAssetId(null)}
+                  >
+                    关闭 (Esc)
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 安全移入废纸篓确认弹窗（绝不永久删除，随时可撤销恢复） */}
       {pendingCleanup && (
