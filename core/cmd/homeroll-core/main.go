@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -16,6 +18,8 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/server"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
 func defaultHomeDir() string {
@@ -48,7 +52,7 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|snapshot|cloud-sync|connectors|serve|mcp> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: homeroll-core <version|update-keygen|update-sign|scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|snapshot|cloud-sync|connectors|serve|mcp> [flags]")
 		os.Exit(2)
 	}
 
@@ -56,6 +60,111 @@ func main() {
 	args := os.Args[2:]
 
 	switch cmd {
+	case "version":
+		printJSON(version.Current())
+
+	case "update-keygen":
+		kp, err := updater.GenerateKeyPair()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "update-keygen failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(kp)
+
+	case "update-sign":
+		fs := flag.NewFlagSet("update-sign", flag.ExitOnError)
+		privKey := fs.String("key", os.Getenv("HOMEROLL_UPDATE_PRIVATE_KEY"), "Base64 Ed25519 private key (or HOMEROLL_UPDATE_PRIVATE_KEY env)")
+		filePath := fs.String("file", "", "Path to artifact file to hash and sign")
+		ver := fs.String("version", version.Version, "Release SemVer string")
+		buildNum := fs.Int("build", version.BuildNumber(), "Monotonic build number")
+		channel := fs.String("channel", version.Channel, "Release channel (release|beta|dev)")
+		platform := fs.String("platform", updater.DefaultPlatform(), "Platform key (e.g. darwin-aarch64, darwin-x86_64, windows-x86_64)")
+		downloadURL := fs.String("url", "", "HTTPS (or localhost test) download URL for the artifact")
+		minOS := fs.String("min-os", version.MinMacOS, "Minimum OS version required")
+		notesFlag := fs.String("notes", "", "Release notes (newline-separated or ||-separated; defaults to built-in version notes)")
+		feedOut := fs.String("feed-out", "", "Optional output path to write or merge UpdateFeed JSON")
+		_ = fs.Parse(args)
+
+		if strings.TrimSpace(*privKey) == "" {
+			fmt.Fprintln(os.Stderr, "--key (or HOMEROLL_UPDATE_PRIVATE_KEY) is required")
+			os.Exit(2)
+		}
+		if strings.TrimSpace(*filePath) == "" {
+			fmt.Fprintln(os.Stderr, "--file is required")
+			os.Exit(2)
+		}
+		if strings.TrimSpace(*downloadURL) == "" {
+			fmt.Fprintln(os.Stderr, "--url is required")
+			os.Exit(2)
+		}
+
+		shaHex, size, sigB64, err := updater.SignArtifact(*privKey, *filePath, *ver, *buildNum, *channel, *platform)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "update-sign failed: %v\n", err)
+			os.Exit(1)
+		}
+
+		var notes []string
+		if strings.TrimSpace(*notesFlag) != "" {
+			rawNotes := strings.ReplaceAll(*notesFlag, "||", "\n")
+			for _, line := range strings.Split(rawNotes, "\n") {
+				if s := strings.TrimSpace(line); s != "" {
+					notes = append(notes, s)
+				}
+			}
+		}
+		if len(notes) == 0 {
+			notes = append(notes, version.ReleaseNotes...)
+		}
+
+		feed := updater.UpdateFeed{
+			Version:   *ver,
+			Build:     *buildNum,
+			Channel:   strings.ToLower(strings.TrimSpace(*channel)),
+			PubDate:   time.Now().UTC().Format(time.RFC3339),
+			MinOS:     *minOS,
+			Notes:     notes,
+			Platforms: map[string]updater.FeedPlatform{},
+		}
+
+		if *feedOut != "" {
+			if existingBytes, readErr := os.ReadFile(*feedOut); readErr == nil {
+				var existing updater.UpdateFeed
+				if json.Unmarshal(existingBytes, &existing) == nil &&
+					existing.Version == feed.Version &&
+					existing.Build == feed.Build &&
+					strings.EqualFold(existing.Channel, feed.Channel) &&
+					existing.Platforms != nil {
+					feed.Platforms = existing.Platforms
+				}
+			}
+		}
+
+		feed.Platforms[*platform] = updater.FeedPlatform{
+			URL:       *downloadURL,
+			Size:      size,
+			SHA256:    shaHex,
+			Signature: sigB64,
+		}
+
+		if *feedOut != "" {
+			if err := os.MkdirAll(filepath.Dir(*feedOut), 0o755); err != nil {
+				fmt.Fprintf(os.Stderr, "create feed output dir: %v\n", err)
+				os.Exit(1)
+			}
+			encoded, err := json.MarshalIndent(feed, "", "  ")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "marshal feed: %v\n", err)
+				os.Exit(1)
+			}
+			if err := os.WriteFile(*feedOut, append(encoded, '\n'), 0o644); err != nil {
+				fmt.Fprintf(os.Stderr, "write feed file: %v\n", err)
+				os.Exit(1)
+			}
+		}
+
+		printJSON(feed)
+
 	case "connectors":
 		printJSON(connector.BuiltinSpecs())
 
@@ -365,7 +474,14 @@ func main() {
 		defer db.Close()
 
 		hub := hruntime.NewHub()
+		upd := updater.NewManager(db, updater.Options{
+			Channel:   os.Getenv("HOMEROLL_CHANNEL"),
+			FeedURL:   os.Getenv("HOMEROLL_UPDATE_FEED_URL"),
+			PublicKey: os.Getenv("HOMEROLL_UPDATE_PUBLIC_KEY"),
+		})
+
 		router := mcp.NewRouter(db, hub)
+		router.SetUpdater(upd)
 		if *mcpSocket != "" {
 			ln, err := router.ServeUnixSocket(*mcpSocket)
 			if err != nil {
@@ -377,7 +493,7 @@ func main() {
 			}
 		}
 
-		srv := server.New(db, hub)
+		srv := server.NewWithUpdater(db, hub, upd)
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
 		if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)

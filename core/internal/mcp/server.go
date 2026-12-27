@@ -17,9 +17,11 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
-const ServerVersion = "0.8.0"
+var ServerVersion = version.Version
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -66,6 +68,7 @@ func (t Tool) Definition() map[string]any {
 type Router struct {
 	db         *ledger.DB
 	hub        *hruntime.Hub
+	updater    *updater.Manager
 	tools      []Tool
 	toolByName map[string]Tool
 }
@@ -74,13 +77,40 @@ func NewRouter(db *ledger.DB, hub *hruntime.Hub) *Router {
 	if hub == nil {
 		hub = hruntime.NewHub()
 	}
+	upd := updater.NewManager(db, updater.Options{
+		OnChange: func(st updater.State) {
+			hub.SetAppMetadata(st.InstalledVersion, st.InstalledBuild, st.Channel, st.BundleID)
+			hub.SetUpdaterState(st)
+		},
+	})
+	initSt := upd.State()
+	hub.SetAppMetadata(initSt.InstalledVersion, initSt.InstalledBuild, initSt.Channel, initSt.BundleID)
+	hub.SetUpdaterState(initSt)
+
 	r := &Router{
 		db:         db,
 		hub:        hub,
+		updater:    upd,
 		toolByName: map[string]Tool{},
 	}
 	r.registerBuiltins()
 	return r
+}
+
+// SetUpdater attaches a shared updater.Manager so HTTP and MCP operate on the same instance.
+func (r *Router) SetUpdater(u *updater.Manager) {
+	if u == nil {
+		return
+	}
+	r.updater = u
+	initSt := u.State()
+	r.hub.SetAppMetadata(initSt.InstalledVersion, initSt.InstalledBuild, initSt.Channel, initSt.BundleID)
+	r.hub.SetUpdaterState(initSt)
+}
+
+// Updater returns the updater.Manager attached to this MCP router.
+func (r *Router) Updater() *updater.Manager {
+	return r.updater
 }
 
 func (r *Router) register(t Tool) {
@@ -261,13 +291,18 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
-		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_settings, navigate_ai, refresh_ledger).",
+		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_family, navigate_settings, navigate_ai, refresh_ledger, check_updates, open_update_popover, close_update_popover, set_update_preview).",
 		Properties: map[string]any{
 			"action": map[string]any{
 				"type": "string",
-				"enum": []string{"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan", "navigate_settings", "navigate_ai", "refresh_ledger"},
+				"enum": []string{
+					"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan",
+					"navigate_family", "navigate_settings", "navigate_ai", "refresh_ledger",
+					"check_updates", "open_update_popover", "close_update_popover", "set_update_preview",
+				},
 			},
 			"asset_id": map[string]any{"type": "string"},
+			"preview":  map[string]any{"type": "object", "description": "Optional deterministic preview payload for set_update_preview (Dev QA only)."},
 		},
 		Required: []string{"action"},
 		ReadOnly: false,
@@ -276,6 +311,9 @@ func (r *Router) registerBuiltins() {
 			params := map[string]any{}
 			if aid, ok := args["asset_id"].(string); ok && aid != "" {
 				params["asset_id"] = aid
+			}
+			if prev, ok := args["preview"]; ok && prev != nil {
+				params["preview"] = prev
 			}
 			return r.hub.TriggerAppAction(action, "mcp", params)
 		},
@@ -942,6 +980,101 @@ func (r *Router) registerBuiltins() {
 			}, nil
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_get_update_state",
+		Description: "Inspect the current in-app updater state including installed version/build, channel, feed URL, check phase, download progress, staged artifact path, and user preferences.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			return r.updater.State(), nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_check_updates",
+		Description: "Trigger a coalesced in-app update check against the configured release feed and return the updated state.",
+		Properties: map[string]any{
+			"manual": map[string]any{"type": "boolean", "description": "Whether this check was explicitly triggered by the user (default true)."},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			manual := true
+			if v, ok := args["manual"].(bool); ok {
+				manual = v
+			}
+			return r.updater.Check(context.Background(), updater.CheckOptions{Manual: manual}), nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_configure_updater",
+		Description: "Configure in-app updater preferences and runtime metadata (auto_check, auto_download, feed_url, public_key, channel, installed_version, installed_build, os_version, platform).",
+		Properties: map[string]any{
+			"auto_check":        map[string]any{"type": "boolean"},
+			"auto_download":     map[string]any{"type": "boolean"},
+			"feed_url":          map[string]any{"type": "string"},
+			"public_key":        map[string]any{"type": "string"},
+			"channel":           map[string]any{"type": "string"},
+			"installed_version": map[string]any{"type": "string"},
+			"installed_build":   map[string]any{"type": "integer", "minimum": 1},
+			"os_version":        map[string]any{"type": "string"},
+			"platform":          map[string]any{"type": "string"},
+		},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			var patch updater.ConfigPatch
+			if v, ok := args["auto_check"].(bool); ok {
+				patch.AutoCheck = &v
+			}
+			if v, ok := args["auto_download"].(bool); ok {
+				patch.AutoDownload = &v
+			}
+			if v, ok := args["feed_url"].(string); ok {
+				patch.FeedURL = &v
+			}
+			if v, ok := args["public_key"].(string); ok {
+				patch.PublicKey = &v
+			}
+			if v, ok := args["channel"].(string); ok {
+				patch.Channel = &v
+			}
+			if v, ok := args["installed_version"].(string); ok {
+				patch.InstalledVersion = &v
+			}
+			if v, ok := args["installed_build"].(float64); ok && v > 0 {
+				b := int(v)
+				patch.InstalledBuild = &b
+			}
+			if v, ok := args["os_version"].(string); ok {
+				patch.OSVersion = &v
+			}
+			if v, ok := args["platform"].(string); ok {
+				patch.Platform = &v
+			}
+			return r.updater.Configure(patch)
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_download_update",
+		Description: "Download and cryptographically verify (SHA-256 + Ed25519) the currently available update artifact into the staging directory. Requires explicit confirm=true.",
+		Properties: map[string]any{
+			"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
+		},
+		Required: []string{"confirm"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			confirm, _ := args["confirm"].(bool)
+			if !confirm {
+				return nil, fmt.Errorf("explicit confirm=true is required to download an update")
+			}
+			st, err := r.updater.Download(context.Background())
+			if err != nil && st.Phase != updater.PhaseError {
+				return nil, err
+			}
+			return st, nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {
@@ -1003,7 +1136,7 @@ func (r *Router) HandleLine(line []byte) []byte {
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo": map[string]any{
 				"name":    "homeroll",
-				"version": ServerVersion,
+				"version": version.Version,
 			},
 		})
 

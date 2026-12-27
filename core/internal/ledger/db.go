@@ -224,6 +224,12 @@ CREATE TABLE IF NOT EXISTS archived_records (
 	UNIQUE(asset_id, target_location)
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
@@ -1054,4 +1060,28 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 		out = append(out, entry)
 	}
 	return out, rows.Err()
+}
+
+// GetSetting reads a persisted key-value setting from app_settings.
+func (db *DB) GetSetting(key string) (string, bool, error) {
+	var val string
+	err := db.sql.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, key).Scan(&val)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+// SetSetting upserts a persisted key-value setting in app_settings.
+func (db *DB) SetSetting(key, value string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := db.sql.Exec(`
+		INSERT INTO app_settings(key, value, updated_at)
+		VALUES(?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+	`, key, value, now)
+	return err
 }

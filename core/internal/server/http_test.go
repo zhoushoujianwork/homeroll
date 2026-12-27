@@ -23,6 +23,8 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/server"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
 func TestAlignedStorageHTTPWorkflow(t *testing.T) {
@@ -525,7 +527,7 @@ func TestAIHarnessHTTPEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if !report.BridgeLive || report.MCPToolCount != 30 || report.DetectedCount != 1 {
+	if !report.BridgeLive || report.MCPToolCount != 34 || report.DetectedCount != 1 {
 		t.Fatalf("unexpected GET /api/ai/harnesses report: %+v", report)
 	}
 
@@ -574,7 +576,7 @@ func TestAIHarnessHTTPEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if verifyReport.HealthyCount != 1 || verifyReport.MCPToolCount != 30 {
+	if verifyReport.HealthyCount != 1 || verifyReport.MCPToolCount != 34 {
 		t.Fatalf("unexpected verify report: %+v", verifyReport)
 	}
 
@@ -821,5 +823,209 @@ func TestAIProvidersConfigModelsAndConsoleHTTP(t *testing.T) {
 	_ = resp.Body.Close()
 	if finalCfg.VerifiedAt == nil || finalCfg.LastTestReply != "OK · connected" || finalCfg.Model != "qwen-vl-max-latest" {
 		t.Fatalf("expected persisted verified config, got %+v", finalCfg)
+	}
+}
+
+func TestUpdaterHTTPAndSSEWorkflow(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	platform := "darwin-aarch64"
+	payload := []byte("signed-http-updater-dmg-content")
+	kp, err := updater.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	artPath := filepath.Join(tmp, "HomeRoll-0.9.1.dmg")
+	if err := os.WriteFile(artPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha, sz, sig, err := updater.SignArtifact(kp.PrivateKey, artPath, "0.9.1", 10, "release", platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(updater.UpdateFeed{
+				Version: "0.9.1",
+				Build:   10,
+				Channel: "release",
+				PubDate: "2026-12-27T10:00:00Z",
+				MinOS:   "13.0",
+				Notes:   []string{"Signed update via HTTP test"},
+				Platforms: map[string]updater.FeedPlatform{
+					platform: {
+						URL:       feedSrv.URL + "/HomeRoll-0.9.1.dmg",
+						Size:      sz,
+						SHA256:    sha,
+						Signature: sig,
+					},
+				},
+			})
+		case "/HomeRoll-0.9.1.dmg":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer feedSrv.Close()
+
+	hub := hruntime.NewHub()
+	upd := updater.NewManager(db, updater.Options{
+		StagingDir: filepath.Join(tmp, "staging"),
+	})
+	srv := server.NewWithUpdater(db, hub, upd)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	evCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	postJSON := func(path string, body any) *http.Response {
+		raw, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// 1. GET /health includes version.Version and version.BuildNumber()
+	resp, err := http.Get(ts.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var health map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&health)
+	_ = resp.Body.Close()
+	if health["version"] != version.Version || int(health["build"].(float64)) != version.BuildNumber() {
+		t.Fatalf("unexpected /health version/build: %+v", health)
+	}
+
+	// 2. POST /api/updater/config
+	resp = postJSON("/api/updater/config", map[string]any{
+		"installed_version": "0.9.0",
+		"installed_build":   9,
+		"channel":           "release",
+		"bundle_id":         "com.homeroll.app",
+		"os_version":        "14.5",
+		"platform":          platform,
+		"feed_url":          feedSrv.URL + "/latest.json",
+		"public_key":        kp.PublicKey,
+		"auto_check":        true,
+		"auto_download":     false,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/updater/config status=%d", resp.StatusCode)
+	}
+	var cfgState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&cfgState)
+	_ = resp.Body.Close()
+	if cfgState.FeedURL != feedSrv.URL+"/latest.json" || cfgState.BundleID != "com.homeroll.app" {
+		t.Fatalf("unexpected config state: %+v", cfgState)
+	}
+
+	// Verify SSE event update_state emitted
+	select {
+	case ev := <-evCh:
+		if ev.Type != "update_state" {
+			t.Fatalf("expected update_state SSE event, got %s", ev.Type)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for update_state SSE event")
+	}
+
+	// 3. POST /api/updater/check
+	resp = postJSON("/api/updater/check", map[string]any{"manual": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/updater/check status=%d", resp.StatusCode)
+	}
+	var chkState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&chkState)
+	_ = resp.Body.Close()
+	if chkState.Phase != updater.PhaseAvailable || chkState.TargetVersion != "0.9.1" {
+		t.Fatalf("expected available state, got %+v", chkState)
+	}
+
+	// 4. POST /api/updater/defer
+	resp = postJSON("/api/updater/defer", map[string]any{})
+	var defState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&defState)
+	_ = resp.Body.Close()
+	if defState.DeferredVersion != "0.9.1" || defState.Phase != updater.PhaseAvailable {
+		t.Fatalf("unexpected defer state: %+v", defState)
+	}
+
+	// 5. POST /api/updater/download with wait=true
+	resp = postJSON("/api/updater/download", map[string]any{"wait": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/updater/download status=%d", resp.StatusCode)
+	}
+	var dlState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&dlState)
+	_ = resp.Body.Close()
+	if dlState.Phase != updater.PhaseReady || dlState.StagedSHA256 != sha {
+		t.Fatalf("expected ready state after download, got %+v", dlState)
+	}
+
+	// 6. POST /api/updater/install-on-quit
+	resp = postJSON("/api/updater/install-on-quit", map[string]any{"enabled": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/updater/install-on-quit status=%d", resp.StatusCode)
+	}
+	var ioqState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&ioqState)
+	_ = resp.Body.Close()
+	if !ioqState.InstallOnQuit {
+		t.Fatalf("expected install_on_quit=true, got %+v", ioqState)
+	}
+
+	// 7. GET /api/updater/state matches
+	resp, err = http.Get(ts.URL + "/api/updater/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var curState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&curState)
+	_ = resp.Body.Close()
+	if curState.Phase != updater.PhaseReady || !curState.InstallOnQuit {
+		t.Fatalf("unexpected GET /api/updater/state: %+v", curState)
+	}
+
+	// 8. POST /api/ui/state with update_popover_open & app metadata
+	resp = postJSON("/api/ui/state", map[string]any{
+		"active_tab":          "family",
+		"update_popover_open": true,
+		"app_version":         "0.9.0",
+		"app_build":           9,
+		"app_channel":         "dev",
+		"bundle_id":           "com.homeroll.app.dev",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ui/state status=%d", resp.StatusCode)
+	}
+	var uiState hruntime.UIState
+	_ = json.NewDecoder(resp.Body).Decode(&uiState)
+	_ = resp.Body.Close()
+	if !uiState.UpdatePopoverOpen || uiState.AppChannel != "dev" || uiState.BundleID != "com.homeroll.app.dev" || uiState.ActiveTab != "family" {
+		t.Fatalf("unexpected POST /api/ui/state result: %+v", uiState)
+	}
+
+	// 9. POST /api/updater/reset-error clears error state cleanly
+	_ = postJSON("/api/updater/config", map[string]any{"feed_url": "http://evil.example.com/latest.json"})
+	_ = postJSON("/api/updater/check", map[string]any{"manual": true})
+	resp = postJSON("/api/updater/reset-error", map[string]any{})
+	var resetState updater.State
+	_ = json.NewDecoder(resp.Body).Decode(&resetState)
+	_ = resp.Body.Close()
+	if resetState.Phase != updater.PhaseIdle || resetState.ErrorCode != "" {
+		t.Fatalf("expected reset-error to clear error to idle, got %+v", resetState)
 	}
 }
