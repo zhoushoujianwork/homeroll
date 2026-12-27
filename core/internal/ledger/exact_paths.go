@@ -11,13 +11,15 @@ import (
 // Cloud identifiers (e.g. S3 ETag + size) are not SHA-256 of the file bytes.
 // Use the same eligibility rules for summary counts, group lists and a
 // single preview. The cleanup guard also checks the resolved path on disk.
-const exactPathFilter = `r.status='active' AND r.sha256=a.primary_sha256 AND instr(r.uri, '://') = 0
+const indexedPathFilter = `r.status='active' AND r.sha256=a.primary_sha256
 	AND (r.uri NOT LIKE '%library%' OR (
 		replace(r.uri, char(92), '/') NOT LIKE '%.photoslibrary/%' AND
 		replace(r.uri, char(92), '/') NOT LIKE '%.photolibrary/%' AND
 		replace(r.uri, char(92), '/') NOT LIKE '%.aplibrary/%' AND
 		replace(r.uri, char(92), '/') NOT LIKE '%.migratedphotolibrary/%'
 	))`
+
+const exactPathFilter = indexedPathFilter + ` AND instr(r.uri, '://') = 0`
 
 func exactGroupSQL(filter string) string {
 	return `SELECT r.asset_id, COUNT(DISTINCT r.uri) AS cnt,

@@ -3636,7 +3636,8 @@ export function App() {
     };
   }, [traceSelection, activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab]);
 
-  const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
+  const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
+  const totalDupCount = (exactCount ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
     () => (harnessReport?.harnesses ?? []).filter((h) => h.detected),
     [harnessReport]
@@ -4912,7 +4913,7 @@ export function App() {
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
                 >
-                  {tr("精确重复 (")}{groups.exact.ready ? clusters.length : summary?.duplicate_groups ?? "…"})
+                  {tr("精确重复 (")}{exactCount ?? "…"})
                 </button>
                 <button
                   className={dedupeMode === "similar" ? "active" : ""}

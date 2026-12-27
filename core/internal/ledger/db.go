@@ -734,12 +734,21 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		_ = sRows.Close()
 	}
 
-	// Equal content has one byte size. Each distinct eligible path after
-	// the first contributes once, even when scan roots overlap.
+	// Family snapshots carry content hashes but the other device is not
+	// locally verifiable. Count these matches in the family summary only.
 	err = db.sql.QueryRow(`
-		SELECT COUNT(*), COALESCE(SUM((cnt - 1) * file_size), 0)
-		FROM (`+exactGroupSQL("")+`)
-	`).Scan(&summary.DuplicateGroups, &summary.ReclaimableByte)
+		WITH local_groups AS (`+exactGroupSQL("")+`),
+		device_groups AS (
+			SELECT r.asset_id FROM replicas r JOIN assets a ON a.id = r.asset_id
+			WHERE `+indexedPathFilter+` AND r.asset_id IN (
+				SELECT asset_id FROM replicas WHERE status='active' AND uri LIKE 'device://%'
+			) AND (instr(r.uri, '://') = 0 OR r.uri LIKE 'device://%')
+			GROUP BY r.asset_id HAVING COUNT(DISTINCT r.uri) > 1 AND MIN(r.size_bytes) = MAX(r.size_bytes)
+		)
+		SELECT (SELECT COUNT(*) FROM (SELECT asset_id FROM local_groups UNION SELECT asset_id FROM device_groups)),
+		       COUNT(*), COALESCE(SUM((cnt - 1) * file_size), 0)
+		FROM local_groups
+	`).Scan(&summary.DuplicateGroups, &summary.LocalDuplicateGroups, &summary.ReclaimableByte)
 	if err != nil {
 		return summary, err
 	}

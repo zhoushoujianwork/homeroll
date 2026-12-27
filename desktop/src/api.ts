@@ -34,6 +34,7 @@ export interface LedgerSummary {
   archived_assets_count?: number;
   replicas_count: number;
   duplicate_groups: number;
+  local_duplicate_groups?: number;
   reclaimable_bytes: number;
   by_media_type: Record<string, number>;
   by_source_kind: Record<string, number>;

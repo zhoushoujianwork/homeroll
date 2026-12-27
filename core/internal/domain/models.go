@@ -246,25 +246,25 @@ type SyncPlanItem struct {
 }
 
 type SyncPlan struct {
-	ID                  string         `json:"id"`
-	FamilyID            string         `json:"family_id"`
-	TargetKind          SourceKind     `json:"target_kind"`
-	TargetLocation      string         `json:"target_location"`
-	Status              string         `json:"status"`
-	TotalItems          int            `json:"total_items"`
+	ID                   string         `json:"id"`
+	FamilyID             string         `json:"family_id"`
+	TargetKind           SourceKind     `json:"target_kind"`
+	TargetLocation       string         `json:"target_location"`
+	Status               string         `json:"status"`
+	TotalItems           int            `json:"total_items"`
 	CopyCount            int            `json:"copy_count"`
 	CompressCount        int            `json:"compress_count,omitempty"`
 	SkipCount            int            `json:"skip_count"`
 	BurstSkippedCount    int            `json:"burst_skipped_count,omitempty"`
 	AlreadyArchivedCount int            `json:"already_archived_count,omitempty"`
 	QuarantineCount      int            `json:"quarantine_count"`
-	TotalCopyBytes      int64          `json:"total_copy_bytes"`
-	EstimatedSavedBytes int64          `json:"estimated_saved_bytes,omitempty"`
-	EstimatedWriteBytes int64          `json:"estimated_write_bytes,omitempty"`
-	ScreenshotMode      string         `json:"screenshot_mode,omitempty"`
-	BurstMode           string         `json:"burst_mode,omitempty"`
-	CreatedAt           time.Time      `json:"created_at"`
-	Items               []SyncPlanItem `json:"items"`
+	TotalCopyBytes       int64          `json:"total_copy_bytes"`
+	EstimatedSavedBytes  int64          `json:"estimated_saved_bytes,omitempty"`
+	EstimatedWriteBytes  int64          `json:"estimated_write_bytes,omitempty"`
+	ScreenshotMode       string         `json:"screenshot_mode,omitempty"`
+	BurstMode            string         `json:"burst_mode,omitempty"`
+	CreatedAt            time.Time      `json:"created_at"`
+	Items                []SyncPlanItem `json:"items"`
 }
 
 type ArchivedRecord struct {
@@ -285,18 +285,19 @@ type ArchivedRecord struct {
 }
 
 type LedgerSummary struct {
-	FamilyName          string         `json:"family_name"`
-	MembersCount        int            `json:"members_count"`
-	SourcesCount        int            `json:"sources_count"`
-	AssetsCount         int            `json:"assets_count"`
-	ArchivedAssetsCount int            `json:"archived_assets_count"`
-	ReplicasCount       int            `json:"replicas_count"`
-	DuplicateGroups     int            `json:"duplicate_groups"`
-	ReclaimableByte     int64          `json:"reclaimable_bytes"`
-	ByMediaType         map[string]int `json:"by_media_type"`
-	BySourceKind        map[string]int `json:"by_source_kind"`
-	Members             []Member       `json:"members"`
-	Sources             []Source       `json:"sources"`
+	FamilyName           string         `json:"family_name"`
+	MembersCount         int            `json:"members_count"`
+	SourcesCount         int            `json:"sources_count"`
+	AssetsCount          int            `json:"assets_count"`
+	ArchivedAssetsCount  int            `json:"archived_assets_count"`
+	ReplicasCount        int            `json:"replicas_count"`
+	DuplicateGroups      int            `json:"duplicate_groups"`
+	LocalDuplicateGroups int            `json:"local_duplicate_groups"`
+	ReclaimableByte      int64          `json:"reclaimable_bytes"`
+	ByMediaType          map[string]int `json:"by_media_type"`
+	BySourceKind         map[string]int `json:"by_source_kind"`
+	Members              []Member       `json:"members"`
+	Sources              []Source       `json:"sources"`
 }
 
 type LedgerSnapshot struct {
@@ -311,12 +312,12 @@ type LedgerSnapshot struct {
 }
 
 type SnapshotMergeResult struct {
-	SourceDevice      string `json:"source_device"`
-	MembersMerged     int    `json:"members_merged"`
-	SourcesMerged     int    `json:"sources_merged"`
-	ReplicasMerged    int    `json:"replicas_merged"`
-	CrossDeviceDupes  int    `json:"cross_device_duplicates"`
-	NewFamilyAssets   int    `json:"new_family_assets"`
+	SourceDevice     string `json:"source_device"`
+	MembersMerged    int    `json:"members_merged"`
+	SourcesMerged    int    `json:"sources_merged"`
+	ReplicasMerged   int    `json:"replicas_merged"`
+	CrossDeviceDupes int    `json:"cross_device_duplicates"`
+	NewFamilyAssets  int    `json:"new_family_assets"`
 }
 
 type SavedAIConfig struct {

@@ -1,8 +1,9 @@
 package ledger
 
 import (
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"testing"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 )
 
 func TestOverlapAndProtectedCopies(t *testing.T) {
@@ -25,7 +26,7 @@ func TestOverlapAndProtectedCopies(t *testing.T) {
 			t.Fatalf("wrong locations %+v %v", groups, err)
 		}
 		summary, err := db.Summary()
-		if err != nil || summary.DuplicateGroups != n || summary.ReclaimableByte != int64(n*21) {
+		if err != nil || summary.DuplicateGroups != n || summary.LocalDuplicateGroups != n || summary.ReclaimableByte != int64(n*21) {
 			t.Fatalf("bad summary %+v %v", summary, err)
 		}
 		selected, err := db.ListDuplicateClustersForAsset(id)
