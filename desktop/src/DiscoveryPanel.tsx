@@ -2,49 +2,46 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import {
   portraitStyle, type DiscoveryPhoto, type DiscoveryStatus, type IndexEdit, type IndexPreview,
-  type IndexProgress, type Person, type Results, type Search,
+  type IndexEvent, type IndexProgress, type Person, type Results, type Search,
 } from "./discovery";
 import { statusText, tr } from "./i18n";
 import { IconUsers } from "./icons";
+import { usePhotoTask } from "./usePhotoTask";
 import "./discovery.css";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const client = api.discovery;
 
-// Only the running job belongs to App. Names, search text and unconfirmed
+// Only the background job belongs to App. Names, search text and unconfirmed
 // previews are discarded when leaving the AI tab.
-export function useIndexBuild() {
-  const controller = useRef<AbortController | null>(null);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<IndexProgress>();
-  const [canceled, setCanceled] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => () => controller.current?.abort(), []);
-
+export function useIndexBuild(online: boolean) {
+  const task = usePhotoTask<IndexEvent>("index", online);
+  const [dismissedId, setDismissedId] = useState("");
+  const snapshot = task.snapshot?.id !== dismissedId ? task.snapshot : null;
+  let progress: IndexProgress | undefined;
+  let error = task.error;
+  for (const event of snapshot?.events ?? []) {
+    if (event.stage === "error") error ||= event.message || tr("建立索引失败");
+    else progress = event;
+  }
+  if (snapshot?.status === "failed") error ||= tr("建立索引失败");
   function reset() {
-    setProgress(undefined);
-    setCanceled(false);
-    setError("");
+    setDismissedId(task.snapshot?.id ?? "");
+    task.clearError();
   }
-
-  async function start(plan: IndexPreview) {
-    if (controller.current) return;
-    reset();
-    const next = new AbortController();
-    controller.current = next;
-    setRunning(true);
-    try {
-      const done = await client.build(plan, next.signal, setProgress);
-      if (!next.signal.aborted) setProgress(done);
-    } catch (err) {
-      if (!next.signal.aborted) setError(message(err));
-    } finally {
-      controller.current = null;
-      setCanceled(next.signal.aborted);
-      setRunning(false);
-    }
-  }
-  return { running, progress, canceled, error, start, reset, stop: () => controller.current?.abort() };
+  return {
+    running: task.pending || snapshot?.status === "running",
+    progress,
+    canceled: snapshot?.status === "cancelled",
+    error,
+    start(plan: IndexPreview) {
+      reset();
+      return task.start(signal => client.startBuild(plan, signal));
+    },
+    reset,
+    stop: task.cancel,
+    canStop: task.canCancel,
+  };
 }
 
 type BuildTask = ReturnType<typeof useIndexBuild>;
@@ -127,7 +124,7 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
           {status && <span className="pill subtle">{tr("已索引 {0} 张", status.indexed)}</span>}
         </div>
         {running
-          ? <button type="button" className="apple-btn secondary" onClick={task.stop}>{tr("停止索引")}</button>
+          ? <button type="button" className="apple-btn secondary" onClick={task.stop} disabled={!task.canStop}>{tr("停止索引")}</button>
           : <div className="form-row">
             <select className="apple-input" value={limit} disabled={locked || !status?.ready}
               aria-label={tr("索引范围")} onChange={e => setLimit(Number(e.target.value))}>
@@ -144,8 +141,9 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
             ? <><progress max={progress.total || 1} value={progress.indexed + progress.skipped} />
               {tr("正在处理 {0} / {1} 张 · 跳过 {2} 张", progress.indexed + progress.skipped, progress.total, progress.skipped)}</>
             : tr("正在准备照片…"))}
-          {!running && (task.canceled ? tr("已停止，本次完成的索引已保留")
-            : progress?.stage === "done" && tr("本次已索引 {0} 张 · 跳过 {1} 张", progress.indexed, progress.skipped))}
+          {!running && task.canceled && tr("已停止，本次完成的索引已保留")}
+          {!running && progress && (progress.stage === "done" || task.canceled || task.error) &&
+            tr("本次已索引 {0} 张 · 跳过 {1} 张", progress.indexed, progress.skipped)}
           {!online && tr("等待连接 HomeRoll 核心服务…")}
           {online && !running && !error && (!status || busy) && tr("正在载入…")}
         </div>

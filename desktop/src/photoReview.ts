@@ -15,7 +15,9 @@ export interface ReviewItem {
   tag_conflict?: boolean;
 }
 
-export type ReviewProgress = { stage: "start"; total: number } | { stage: "item"; item: ReviewItem };
+export type ReviewBatch = { limit: number; offset: number; check_chat?: boolean; sample_dates?: boolean };
+export type ReviewStart = { stage: "start"; total: number } & Partial<ReviewBatch>;
+export type ReviewProgress = ReviewStart | { stage: "item"; item: ReviewItem };
 type SearchState = "matched" | "no_match" | "unavailable";
 export type ReviewDone = {
   stage: "done";
@@ -27,12 +29,36 @@ export type ReviewDone = {
   search_state?: SearchState;
   has_more?: boolean;
 };
-type ReviewEvent = ReviewProgress | ReviewDone | { stage: "error"; message: string };
+export type ReviewEvent = ReviewProgress | ReviewDone | { stage: "error"; message: string };
 
-export function reviewBatch(range: string, page: number) {
+export function reviewBatch(range: string, page: number): ReviewBatch {
   const limit = range === "chat" ? 24 : range === "dates" ? 60 : Number(range);
   const scope = range === "dates" ? { sample_dates: true } : { check_chat: range === "chat" };
   return { limit, offset: page * limit, ...scope };
+}
+
+export function readReviewSnapshot(events: ReviewEvent[]) {
+  let start: ReviewStart | undefined;
+  const items = new Map<string, ReviewItem>();
+  let done: ReviewDone | undefined;
+  let error = "";
+  for (const event of events) {
+    if (event.stage === "start" && !start && Number.isInteger(event.total) && event.total >= 0) {
+      start = event;
+    } else if (event.stage === "item" && start && items.size < start.total && event.item?.asset_id && !items.has(event.item.asset_id)) {
+      const item = event.item;
+      items.set(item.asset_id, { ...item, tags: item.tags ?? [], scene_tags: item.scene_tags ?? [] });
+    } else if (event.stage === "done" && start && items.size === start.total && (start.total === 0 || event.preview_id)) {
+      done = event;
+      break;
+    } else if (event.stage === "error") {
+      error = event.message || tr("照片审阅失败");
+      break;
+    } else {
+      break;
+    }
+  }
+  return { start, items: [...items.values()], done, error };
 }
 
 // Only the explicit matches from a completed batch are safe to display.

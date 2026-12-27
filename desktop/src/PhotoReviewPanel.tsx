@@ -1,78 +1,82 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { statusText, tr } from "./i18n";
-import { reviewBatch, selectable, visibleSelection, type ReviewDone, type ReviewItem } from "./photoReview";
+import { readReviewSnapshot, reviewBatch, selectable, visibleSelection, type ReviewEvent, type ReviewItem } from "./photoReview";
+import { usePhotoTask } from "./usePhotoTask";
 import "./photoReview.css";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-// Keep the stream and selections in App when switching sidebar tabs.
-export function usePhotoReview() {
+export function usePhotoReview(online: boolean) {
+  const task = usePhotoTask<ReviewEvent>("review", online);
   const [range, setRange] = useState("24");
   const [page, setPage] = useState(0);
   const [sceneModel, setSceneModel] = useState("");
-  const [total, setTotal] = useState(0);
-  const [items, setItems] = useState<ReviewItem[]>([]);
-  const [done, setDone] = useState<ReviewDone | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [phase, setPhase] = useState<"idle" | "running" | "canceled" | "saving" | "saved">("idle");
-  const [added, setAdded] = useState(0);
-  const [error, setError] = useState("");
-  const operation = useRef<AbortController | null>(null);
-  useEffect(() => () => operation.current?.abort(), []);
-
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<{ id: string; added: number }>();
+  const [dismissedId, setDismissedId] = useState("");
+  const [applyError, setApplyError] = useState("");
+  const snapshot = task.snapshot?.id !== dismissedId ? task.snapshot : null;
+  const { start, items, done: finished, error } = useMemo(() => readReviewSnapshot(snapshot?.events ?? []), [snapshot]);
+  const jobId = snapshot?.id;
+  const done = snapshot?.status === "completed" ? finished : undefined;
+  const added = snapshot?.applied ?? (saved?.id === jobId ? saved?.added : undefined);
+  const running = task.pending || snapshot?.status === "running";
+  const phase = running ? "running" : saving ? "saving" : added !== undefined ? "saved" :
+    snapshot?.status === "cancelled" ? "canceled" : "idle";
   const visible = visibleSelection(items, selected);
 
-  function reset() {
-    setPhase("idle");
-    setPage(0);
+  // The server echoes the accepted batch, so page navigation is restored
+  // even when Desk closed before receiving the start response.
+  const limit = start?.limit;
+  const offset = start?.offset;
+  const checkChat = start?.check_chat;
+  const sampleDates = start?.sample_dates;
+  useEffect(() => {
+    if (!jobId) return;
     setSelected([]);
-    setItems([]);
-    setDone(null);
-    setTotal(0);
-    setError("");
+    if (!limit) return;
+    setRange(sampleDates ? "dates" : checkChat ? "chat" : String(limit));
+    setPage(Math.floor((offset ?? 0) / limit));
+  }, [jobId, limit, offset, checkChat, sampleDates]);
+
+  function reset() {
+    setDismissedId(task.snapshot?.id ?? "");
+    setSelected([]);
+    setApplyError("");
+    task.clearError();
   }
 
-  async function preview(useOllama: boolean, nextPage = 0) {
-    if (operation.current || phase === "saving") return;
-    const controller = new AbortController();
-    operation.current = controller;
+  function preview(useOllama: boolean, nextPage = 0) {
+    if (running || saving) return;
     reset();
     setPage(nextPage);
-    setPhase("running");
-    try {
-      const batch = reviewBatch(range, nextPage);
-      const result = await api.reviewPhotos(batch, useOllama, "", controller.signal, event => {
-        if (controller.signal.aborted) return;
-        if (event.stage === "start") setTotal(event.total);
-        else setItems(rows => [...rows, event.item]);
-      });
-      if (!controller.signal.aborted) setDone(result);
-    } catch (err) {
-      if (!controller.signal.aborted) setError(message(err));
-    } finally {
-      operation.current = null;
-      setPhase(controller.signal.aborted ? "canceled" : "idle");
-    }
+    return task.start(signal => api.startPhotoReview(reviewBatch(range, nextPage), useOllama, signal));
   }
 
   async function apply() {
-    if (!done?.preview_id || phase !== "idle" || !visible.length) return;
-    setPhase("saving");
-    setError("");
+    if (!jobId || !done?.preview_id || phase !== "idle" || !visible.length) return;
+    setSaving(true);
+    setApplyError("");
     try {
       const result = await api.applyPhotoReview(done.preview_id, visible);
-      setAdded(result.added);
-      setPhase("saved");
+      setSaved({ id: jobId, added: result.added });
+      task.reload();
     } catch (err) {
-      setError(message(err));
-      setPhase("idle");
+      setApplyError(message(err));
+    } finally {
+      setSaving(false);
     }
   }
 
-  return { range, page, sceneModel, setSceneModel, items, total, done, selected: visible, setSelected,
-    setRange(value: string) { reset(); setRange(value); },
-    phase, added, error, preview, apply, cancel: () => operation.current?.abort() };
+  const taskError = snapshot?.status === "failed" ? error || tr("照片审阅失败")
+    : snapshot?.status === "completed" && !done ? tr("未收到完整的照片预览，请重新审阅") : "";
+  return { range, page, sceneModel, setSceneModel, items, total: start?.total ?? 0, done,
+    selected: visible, setSelected,
+    setRange(value: string) { reset(); setPage(0); setRange(value); },
+    phase, added, error: applyError || task.error || taskError,
+    preview, apply, cancel: task.cancel, canCancel: task.canCancel };
 }
 
 export function PhotoReviewPanel({ state, online, model, configure }: {
@@ -109,12 +113,8 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
             <option value="chat">{tr("旧聊天截图标签")}</option>
             <option value="dates">{tr("跨日期抽样 60 张")}</option>
           </select>
-          {running ? <button type="button" className="apple-btn secondary" onClick={event => {
-            // Aborting can synchronously replace this button with the submit
-            // control before the browser dispatches the default click action.
-            event.preventDefault();
-            state.cancel();
-          }}>{tr("取消")}</button>
+          {running ? <button type="button" className="apple-btn secondary" disabled={!state.canCancel}
+            onClick={state.cancel}>{tr("取消")}</button>
             : <button type="submit" className="apple-btn primary"
                 disabled={!online || locked}>{tr("预览标签")}</button>}
         </div>
@@ -140,7 +140,10 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
               <progress max={total || 1} value={total ? items.length : undefined} />
               {total ? tr("已审阅 {0} / {1} 张", items.length, total) : tr("正在准备照片…")}
             </>}
-            {phase === "canceled" && tr("已取消审阅，未添加标签")}
+            {phase === "canceled" && <>
+              {tr("已取消审阅，未添加标签")}
+              {total > 0 && <span>{tr("已审阅 {0} / {1} 张", items.length, total)}</span>}
+            </>}
             {done && (items.length
               ? tr("已审阅 {0} 张 · 画质待复核 {1} 张 · Ollama 调用 {2} 次", items.length, flagged, done.model_calls)
               : tr("没有可审阅的本地照片"))}

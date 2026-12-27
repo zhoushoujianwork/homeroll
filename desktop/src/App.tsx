@@ -1268,8 +1268,8 @@ export function App() {
   }
 
   const mobileReceiver = useMobileReceiver(coreOnline);
-  const photoReview = usePhotoReview();
-  const indexBuild = useIndexBuild();
+  const photoReview = usePhotoReview(coreOnline);
+  const indexBuild = useIndexBuild(coreOnline);
   const ollama = useOllama(
     selectedProviderId === "ollama",
     coreOnline,
@@ -2553,6 +2553,9 @@ export function App() {
           disconnected = true;
         });
         es.addEventListener("open", () => {
+          // Take a fresh snapshot after subscribing to catch changes between
+          // the startup read and the first live event.
+          refreshJobs();
           if (disconnected) {
             scheduleRefresh();
             void mobileReceiver.refresh();
