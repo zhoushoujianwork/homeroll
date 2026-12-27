@@ -2509,7 +2509,9 @@ export function App() {
               action !== "close_update_popover"
             ) {
               showToast(`AI 协同 · ${action ?? "已更新视图"}`);
-              void refreshAll();
+              // Match sidebar navigation. A full refresh would queue large similarity
+              // queries ahead of model detection every time the user changes tabs.
+              if (!action?.startsWith("navigate_")) void refreshAll();
             }
           } catch {
             // ignore
