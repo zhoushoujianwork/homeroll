@@ -19,6 +19,7 @@ import { photoReview } from "./locales/photoReview.ts";
 import { discovery } from "./locales/discovery.ts";
 import { archive } from "./locales/archive.ts";
 import { mobile } from "./locales/mobile.ts";
+import { cloud } from "./locales/cloud.ts";
 
 const defaults = { language: "zh-CN", theme: "system" };
 for (const raw of [null, "null", "{", "[]", '{"theme":"sepia","language":"fr"}']) {
@@ -50,7 +51,7 @@ assert.equal(setAppearance(defaults), false);
 assert.equal(tr("照片"), "照片");
 assert.equal(events.length, 2);
 
-const entries = [general, library, preferences, controls, explore, photoReview, discovery, archive, mobile].flatMap(Object.entries);
+const entries = [general, library, preferences, controls, explore, photoReview, discovery, archive, mobile, cloud].flatMap(Object.entries);
 assert.equal(new Set(entries.map(([s]) => s)).size, entries.length, "Duplicate translation");
 for (const [source, english] of entries) {
   const tokens = s => (s.match(/\{\d+\}/g) || []).sort();
@@ -65,7 +66,7 @@ assert.equal(translate("en", "toString"), "toString");
 
 // Verify every literal UI message has a translation and enough values for interpolation.
 const messages = new Map(entries);
-for (const name of ["App.tsx", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "mobileReceiver.ts", "useMobileReceiver.ts"]) {
+for (const name of ["App.tsx", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "mobileReceiver.ts", "useMobileReceiver.ts", "S3AlignPanel.tsx", "s3Align.ts", "GooglePhotosSheet.tsx", "GooglePhotosArchiveCard.tsx", "googlePhotos.ts"]) {
   const file = ts.createSourceFile(name, readFileSync(new URL(name, import.meta.url), "utf8"), ts.ScriptTarget.Latest);
   function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&

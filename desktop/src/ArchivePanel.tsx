@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArchiveConfig, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
+import type { ArchiveConfig, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
 import { archiveAutoLabel, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
 import "./archive.css";
+import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
+import { S3AlignPanel } from "./S3AlignPanel";
+import { GooglePhotosArchiveCard } from "./GooglePhotosArchiveCard";
 
 function CloudIcon() {
   return (
@@ -322,9 +325,29 @@ interface ArchivePanelProps extends LocalProps {
   running: ScanJob[];
   last: ScanJob | null;
   cancel: (id: string) => Promise<boolean>;
+  onAligned?: () => void;
+  onOpenGooglePhotos?: () => void;
+  onJob?: (job: ScanJob) => void;
+  onGoogleStatusChanged?: (status: GooglePhotosStatus) => void;
+  googleStatusVersion?: number;
+  notify?: (message: string) => void;
 }
 
-export function ArchivePanel({ state, online, busy, running, last, cancel, ...localProps }: ArchivePanelProps) {
+export function ArchivePanel({
+  state,
+  online,
+  busy,
+  running,
+  last,
+  cancel,
+  onAligned,
+  onOpenGooglePhotos,
+  onJob,
+  onGoogleStatusChanged,
+  googleStatusVersion = 0,
+  notify,
+  ...localProps
+}: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
@@ -388,7 +411,7 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
           {activeId ? running.map(job =>
             <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />
           ) : last && <ArchiveActivity key={last.id} job={last} online={online} cancel={cancel}
-            retry={!waiting && current && (!last.archive_trial || canTrial)
+            retry={last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
               ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
         </div>
       ) : showAuto ? null : (
@@ -436,7 +459,21 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
                 <span aria-hidden>{state.showCloud ? "⌃" : "⌄"}</span>
               </button>
             )}
-            {showCloud && <CloudSettings state={state} />}
+            {showCloud && (
+              <>
+                <CloudSettings state={state} />
+                <S3AlignPanel
+                  cloud={draft.cloud}
+                  keys={keys}
+                  disabled={waiting || !online}
+                  onAligned={async () => {
+                    await state.reload(true);
+                    onAligned?.();
+                  }}
+                  notify={notify}
+                />
+              </>
+            )}
           </div>
         </section>
 
@@ -478,6 +515,18 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
           {state.canEnableAuto && <AutoArchiveConsent state={state} waiting={waiting} />}
         </div>
       )}
+
+      <GooglePhotosArchiveCard
+        online={online}
+        disabled={waiting}
+        screenshotMode={draft.screenshot_mode}
+        burstMode={draft.burst_mode}
+        statusVersion={googleStatusVersion}
+        onOpenConnect={onOpenGooglePhotos}
+        onJob={onJob}
+        onStatusChanged={onGoogleStatusChanged}
+        notify={notify}
+      />
     </>
   );
 }

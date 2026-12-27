@@ -1,6 +1,7 @@
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import { ArchivePill } from "./ArchiveActivity";
 import { AdvisorActivity } from "./AdvisorActivity";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
@@ -430,9 +431,9 @@ const BUILTIN_SOURCE_CARDS: BuiltinSourceCard[] = [
   },
   {
     id: "takeout",
-    title: "Google Photos Takeout",
-    subtitle: "解析 sidecar JSON 恢复拍摄时间，与本地存量去重对齐",
-    tag: "存量对齐",
+    title: "Google Photos",
+    subtitle: "OAuth 在线选图导入（Picker API）、相册归档上传与 Takeout 全量导入",
+    tag: "双向接入",
     accent: "#34c759",
   },
 ];
@@ -1213,6 +1214,8 @@ export function App() {
   const [s3Prefix, setS3Prefix] = useState("");
   const [s3AK, setS3AK] = useState("");
   const [s3SK, setS3SK] = useState("");
+  const [s3PathStyle, setS3PathStyle] = useState(false);
+  const [googleStatusVersion, setGoogleStatusVersion] = useState(0);
 
   // Plan, Aligned Storage & Family controls
   const [storageVolumes, setStorageVolumes] = useState<StorageVolume[]>([]);
@@ -1773,6 +1776,9 @@ export function App() {
     setPickedPaths([]);
     setSheetError("");
     setSheetProgress("");
+    if (kind === "s3") {
+      setS3PathStyle(false);
+    }
     setActiveSheet(kind);
     if (kind === "apple") {
       if (isTauriRuntime()) {
@@ -2865,9 +2871,22 @@ export function App() {
               }
               return;
             }
-            if (job.kind === "archive_align") {
+            if (job.kind === "archive_align" || job.kind === "google_photos_archive") {
               void mobileReceiver.refresh();
-              if (job.status === "completed") {
+              if (job.kind === "google_photos_archive") {
+                setGoogleStatusVersion((v) => v + 1);
+                if (job.status === "completed") {
+                  showToast(
+                    tr("Google Photos 归档完成 · 已上传 {0} 项 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
+                  );
+                } else if (job.status === "cancelled") {
+                  showToast(
+                    tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
+                  );
+                } else if (job.status === "failed") {
+                  showToast(tr("Google Photos 归档失败：{0}", job.error || tr("未知错误")));
+                }
+              } else if (job.status === "completed") {
                 showToast(
                   job.archive_trial
                     ? tr("试归档完成 · 写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
@@ -2931,6 +2950,9 @@ export function App() {
                 showToast(tr("标签识别失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.status === "completed") {
+              if (job.kind === "google_photos_picker") {
+                setGoogleStatusVersion((v) => v + 1);
+              }
               showToast(
                 tr("后台扫描完成「{0}」：索引 {1} 项（新增 {2}，去重 {3}）", job.source_name, job.media_indexed, job.new_assets, job.duplicate_hits)
               );
@@ -3956,7 +3978,7 @@ export function App() {
         setActiveSheet(null);
       } else if (activeSheet === "s3") {
         if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
-        const res = await api.scanS3({
+        const job = await api.startS3ScanJob({
           source_name: scanName.trim() || `OSS · ${s3Bucket.trim()}`,
           endpoint: s3Endpoint.trim(),
           region: s3Region.trim() || "oss-cn-hangzhou",
@@ -3964,8 +3986,10 @@ export function App() {
           prefix: s3Prefix.trim(),
           access_key_id: s3AK.trim(),
           secret_access_key: s3SK.trim(),
+          path_style: s3PathStyle,
         });
-        showToast(tr("对象存储扫描完成：{0} 项", res.media_indexed));
+        upsertJobState(job);
+        showToast(tr("已将对象存储「{0}」加入后台只读扫描", job.source_name || s3Bucket.trim()));
         setActiveSheet(null);
       } else if (activeSheet === "apple") {
         setSheetError("");
@@ -4417,7 +4441,7 @@ export function App() {
     return effectiveUpdate?.installed_release_notes ?? [];
   }, [effectiveUpdate, updatePhase]);
   const runningAlignJobs = useMemo(
-    () => runningJobs.filter((j) => j.kind === "archive_align"),
+    () => runningJobs.filter((j) => j.kind === "archive_align" || j.kind === "google_photos_archive"),
     [runningJobs]
   );
   const runningTagJobs = useMemo(
@@ -4464,6 +4488,7 @@ export function App() {
       runningJobs.filter(
         (j) =>
           j.kind !== "archive_align" &&
+          j.kind !== "google_photos_archive" &&
           j.kind !== "tag_index" &&
           j.kind !== "cleanup_trash" &&
           j.kind !== "ai_advise"
@@ -4511,7 +4536,12 @@ export function App() {
     postAlignPreviewBusy,
   ]);
   const latestFinishedAlignJob = useMemo(
-    () => jobs.find((j) => j.kind === "archive_align" && j.status !== "running") ?? null,
+    () =>
+      jobs.find(
+        (j) =>
+          (j.kind === "archive_align" || j.kind === "google_photos_archive") &&
+          j.status !== "running"
+      ) ?? null,
     [jobs]
   );
   const runningLocations = useMemo(() => new Set(runningJobs.map((j) => j.location)), [runningJobs]);
@@ -6410,6 +6440,12 @@ export function App() {
                 running={runningAlignJobs}
                 last={latestFinishedAlignJob}
                 cancel={handleCancelJob}
+                onAligned={scheduleRefresh}
+                onOpenGooglePhotos={() => openSourceConfig("takeout")}
+                onJob={upsertJobState}
+                onGoogleStatusChanged={() => setGoogleStatusVersion((v) => v + 1)}
+                googleStatusVersion={googleStatusVersion}
+                notify={showToast}
               />
 
               {archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
@@ -7767,8 +7803,20 @@ export function App() {
         </SettingsDialog>
       )}
 
+      {/* Google Photos 统一接入弹窗（OAuth + Picker 在线选图导入 / Takeout 离线全量导入） */}
+      {activeSheet === "takeout" && (
+        <GooglePhotosSheet
+          online={coreOnline}
+          onClose={() => setActiveSheet(null)}
+          onJob={upsertJobState}
+          onPickFolder={(allowCreate, message) => pickNativeFolders(false, allowCreate, message)}
+          onStatusChanged={() => setGoogleStatusVersion((v) => v + 1)}
+          notify={showToast}
+        />
+      )}
+
       {/* 点击内置数据源卡片弹出的极简配置 Sheet */}
-      {activeSheet && activeCardMeta && (
+      {activeSheet && activeSheet !== "takeout" && activeCardMeta && (
         <div className="sheet-backdrop" onClick={() => setActiveSheet(null)}>
           <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
@@ -7885,6 +7933,9 @@ export function App() {
 
               {activeSheet === "s3" && (
                 <>
+                  <div className="sheet-note">
+                    {tr("S3 / OSS 扫描严格保持只读，自动识别阿里云 OSS 归档（Archive）/ 冷归档（ColdArchive）等存储类型，绝不触发下载或解冻费用，并通过本地 MD5/ETag 自动去重对齐。")}
+                  </div>
                   <label className="field">
                     <span>Endpoint</span>
                     <input
@@ -7942,32 +7993,13 @@ export function App() {
                       />
                     </label>
                   </div>
-                </>
-              )}
-
-              {activeSheet === "takeout" && (
-                <>
-                  <div className="sheet-note">
-                    {tr("自动解析 Google Takeout 解压目录中的")} <code>.supplemental-metadata.json</code>{tr("，恢复精确拍摄时间并与本地照片去重对齐。")}
-                  </div>
-                  <label className="field">
-                    <span>{tr("Takeout 解压目录")}</span>
-                    <div className="path-picker-row">
-                      <input
-                        className="apple-input grow"
-                        value={scanPath}
-                        onChange={(e) => setScanPath(e.target.value)}
-                        placeholder="/Volumes/1TB/Takeout/Google Photos"
-                        required
-                      />
-                      <button
-                        className="apple-btn secondary"
-                        type="button"
-                        onClick={() => void handlePickSourceFolders()}
-                      >
-                        {tr("选择目录…")}
-                      </button>
-                    </div>
+                  <label className="archive-check">
+                    <input
+                      type="checkbox"
+                      checked={s3PathStyle}
+                      onChange={(e) => setS3PathStyle(e.target.checked)}
+                    />
+                    <span>{tr("路径式寻址（MinIO）")}</span>
                   </label>
                 </>
               )}
