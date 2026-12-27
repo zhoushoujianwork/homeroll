@@ -1447,7 +1447,7 @@ func TestBackgroundCleanupAndAIAdviseJobsHTTP(t *testing.T) {
 					t.Fatalf("expected populated advice_result, got nil")
 				}
 				rawAdvice, _ := json.Marshal(j.AdviceResult)
-				if !strings.Contains(string(rawAdvice), "已建议保留主库原图") {
+				if !strings.Contains(string(rawAdvice), `"model":"qwen-vl-max"`) || !strings.Contains(string(rawAdvice), `"suggest_trash_redundant":true`) {
 					t.Fatalf("unexpected advice_result payload: %s", string(rawAdvice))
 				}
 				aiDone = true
