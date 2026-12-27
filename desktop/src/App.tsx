@@ -2396,7 +2396,6 @@ export function App() {
         }
         await api.health();
         if (!active) return;
-        await refreshAll();
 
         try {
           const configured = await api.configureUpdater({
@@ -2435,6 +2434,8 @@ export function App() {
         });
 
         es = new EventSource(api.eventsURL());
+        // Hydrate large photo ledgers without blocking SSE, updater, or MCP readiness.
+        void refreshAll();
         es.addEventListener("update_state", (e) => {
           try {
             const ev = JSON.parse((e as MessageEvent).data) as {
