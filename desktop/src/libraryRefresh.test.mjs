@@ -47,3 +47,12 @@ const progress = { ...running, kind: "archive_align", processed_items: 5, update
 assert.equal(currentJob(progress, { ...progress, processed_items: 0 }), progress);
 assert.equal(currentJob(progress, { ...progress, updated_at: "2026-12-27T15:00:00Z" }), progress);
 assert.equal(currentJob(progress, { ...progress, status: "failed" }).status, "failed");
+
+
+// A reconnect snapshot may lag the current phase or arrive after completion.
+const advising = { ...running, kind: "ai_advise", updated_at: "2026-12-27T15:00:02Z", current_file: "model" };
+const pendingAdvisor = { ...advising, updated_at: "2026-12-27T15:00:01Z", current_file: "preparing" };
+const canceledAdvisor = { ...advising, status: "cancelled", updated_at: "2026-12-27T15:00:03Z" };
+assert.equal(currentJob(advising, pendingAdvisor), advising);
+assert.equal(currentJob(advising, canceledAdvisor), canceledAdvisor);
+assert.equal(currentJob(canceledAdvisor, advising), canceledAdvisor);
