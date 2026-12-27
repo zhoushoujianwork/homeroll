@@ -153,7 +153,11 @@ func newCleanupGuard(ctx context.Context, db *ledger.DB, items []CleanupActionIt
 
 // A custom, looser preview must never permit cleanup of unrelated images.
 func defaultBurstMembership(db *ledger.DB) (map[string]string, error) {
-	stacks, err := db.ListBurstStacks(8, 14)
+	return defaultBurstMembershipContext(context.Background(), db)
+}
+
+func defaultBurstMembershipContext(ctx context.Context, db *ledger.DB) (map[string]string, error) {
+	stacks, err := db.ListBurstStacksContext(ctx, 8, 14)
 	if err != nil {
 		return nil, err
 	}

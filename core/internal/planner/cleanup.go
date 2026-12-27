@@ -165,7 +165,7 @@ func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (Cle
 	if opts.Scope == "post_align" {
 		return BuildPostAlignCleanupPlan(db, opts.TargetLocation, opts.KeepOneSource)
 	}
-	return buildCleanupPlan(db, opts)
+	return buildCleanupPlan(context.Background(), db, opts)
 }
 
 // BuildPostAlignCleanupPlan computes a strictly read-only Dry-Run cleanup preview for assets already archived
@@ -373,10 +373,18 @@ func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverride
 // BuildCleanupPlanWithWindow computes a read-only Dry-Run cleanup preview supporting custom burst window seconds.
 // "all" is exact only, "everything" adds burst stacks. The legacy "similar" scope always returns an empty plan.
 func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, windowSeconds int, keepOverrides map[string]string) (CleanupPlan, error) {
-	return buildCleanupPlan(db, CleanupPreviewOptions{Scope: scope, MaxDistance: maxDistance, Window: windowSeconds, KeepOverrides: keepOverrides})
+	return buildCleanupPlan(context.Background(), db, CleanupPreviewOptions{Scope: scope, MaxDistance: maxDistance, Window: windowSeconds, KeepOverrides: keepOverrides})
 }
 
-func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
+// BuildCleanupPlanContext lets a background review cancel read-only planning.
+func BuildCleanupPlanContext(ctx context.Context, db *ledger.DB, scope string, maxDistance int) (CleanupPlan, error) {
+	return buildCleanupPlan(ctx, db, CleanupPreviewOptions{Scope: scope, MaxDistance: maxDistance})
+}
+
+func buildCleanupPlan(ctx context.Context, db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return CleanupPlan{}, err
+	}
 	scope, maxDistance, windowSeconds, keepOverrides := opts.Scope, opts.MaxDistance, opts.Window, opts.KeepOverrides
 	if scope == "" {
 		scope = "all"
@@ -409,17 +417,23 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 	exactKeeps := map[string]bool{}
 
 	if scope == "all" || scope == "exact" || scope == "everything" {
-		exactClusters, err := db.ListDuplicateClustersForAsset(opts.AssetID)
+		exactClusters, err := db.ListDuplicateClustersForAssetContext(ctx, opts.AssetID)
 		if err != nil {
 			return plan, err
 		}
 		for _, c := range exactClusters {
+			if err := ctx.Err(); err != nil {
+				return plan, err
+			}
 			keepID := c.CanonicalID
 			if ov := keepOverrides[c.AssetID]; ov != "" {
 				keepID = ov
 			}
 			var keepRep domain.Replica
 			for _, r := range c.Replicas {
+				if err := ctx.Err(); err != nil {
+					return plan, err
+				}
 				if r.ID == keepID {
 					keepRep = r
 					break
@@ -441,6 +455,9 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 				Redundant:        []CleanupCandidate{},
 			}
 			for _, r := range c.Replicas {
+				if err := ctx.Err(); err != nil {
+					return plan, err
+				}
 				if r.ID == keepRep.ID {
 					continue
 				}
@@ -468,22 +485,28 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 	}
 
 	if scope == "bursts" || scope == "everything" {
-		stacks, err := db.ListBurstStacks(windowSeconds, burstDist)
+		stacks, err := db.ListBurstStacksContext(ctx, windowSeconds, burstDist)
 		if err != nil {
 			return plan, err
 		}
 		var standard map[string]string
 		if windowSeconds != 8 || burstDist != 14 {
-			standard, err = defaultBurstMembership(db)
+			standard, err = defaultBurstMembershipContext(ctx, db)
 			if err != nil {
 				return plan, err
 			}
 		}
 		for _, stack := range stacks {
+			if err := ctx.Err(); err != nil {
+				return plan, err
+			}
 			keepID := stack.CoverReplicaID
 			if ov := keepOverrides[stack.StackID]; ov != "" {
 				keepID = ""
 				for _, a := range stack.Assets {
+					if err := ctx.Err(); err != nil {
+						return plan, err
+					}
 					if a.CanonicalReplicaID == ov {
 						keepID = ov
 						break
@@ -499,7 +522,7 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 			}
 			var keepRep domain.Replica
 			if keepID != "" {
-				if rep, err := db.GetReplicaByID(keepID); err == nil {
+				if rep, err := db.GetReplicaByIDContext(ctx, keepID); err == nil {
 					keepRep = rep
 				}
 			}
@@ -553,7 +576,7 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 					Height:       a.Height,
 					SizeBytes:    a.SizeBytes,
 				}
-				if lookedUp, err := db.GetReplicaByID(repID); err == nil {
+				if lookedUp, err := db.GetReplicaByIDContext(ctx, repID); err == nil {
 					candRep = lookedUp
 				}
 
@@ -577,7 +600,7 @@ func buildCleanupPlan(db *ledger.DB, opts CleanupPreviewOptions) (CleanupPlan, e
 	}
 
 	plan.GroupCount = len(plan.Groups)
-	return plan, nil
+	return plan, ctx.Err()
 }
 
 func resolveTrashDirForPath(srcPath string) (string, error) {

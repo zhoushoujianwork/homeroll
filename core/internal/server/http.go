@@ -1953,22 +1953,27 @@ func (s *Server) routes() {
 			}
 			defer func() { <-s.aiSem }()
 
-			s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
-				j.CurrentFile = "AI 模型正在低占用后台分析照片组..."
+			// Bound both library preparation and the provider request.
+			reviewCtx, stop := context.WithTimeout(ctx, 4*time.Minute)
+			defer stop()
+			res, advErr := ai.AdviseCleanupWithProgress(reviewCtx, s.db, req.BYOKConfig, scope, req.MaxDistance, func(phase string) {
+				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) { j.CurrentFile = phase })
 			})
-			res, advErr := ai.AdviseCleanup(ctx, s.db, req.BYOKConfig, scope, req.MaxDistance)
 			finalStatus := hruntime.JobCompleted
 			errMsg := ""
-			if errors.Is(advErr, context.Canceled) || ctx.Err() != nil {
+			switch {
+			case ctx.Err() != nil:
 				finalStatus = hruntime.JobCancelled
-			} else if advErr != nil {
+			case errors.Is(advErr, context.DeadlineExceeded) || reviewCtx.Err() != nil:
+				finalStatus = hruntime.JobFailed
+				errMsg = "AI 审图等待超时，请稍后重试"
+			case advErr != nil:
 				finalStatus = hruntime.JobFailed
 				errMsg = advErr.Error()
 			}
 			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
 				if finalStatus == hruntime.JobCompleted {
-					cp := res
-					j.AdviceResult = &cp
+					j.AdviceResult = &res
 				}
 			})
 		}()

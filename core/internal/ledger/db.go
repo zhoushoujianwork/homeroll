@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -705,9 +706,13 @@ func (db *DB) SetAssetCategory(assetID string, category domain.AssetCategory) er
 }
 
 func (db *DB) GetReplicaByID(replicaID string) (domain.Replica, error) {
+	return db.GetReplicaByIDContext(context.Background(), replicaID)
+}
+
+func (db *DB) GetReplicaByIDContext(ctx context.Context, replicaID string) (domain.Replica, error) {
 	var rep domain.Replica
 	var discStr string
-	err := db.sql.QueryRow(`
+	err := db.sql.QueryRowContext(ctx, `
 		SELECT id, asset_id, source_id, uri, original_name, size_bytes, sha256, perceptual_hash, width, height, quality_score, status, discovered_at
 		FROM replicas WHERE id = ?
 	`, replicaID).Scan(

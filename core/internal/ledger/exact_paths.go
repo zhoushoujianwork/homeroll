@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -40,13 +41,17 @@ func exactGroupSQL(filter string) string {
 // asset ID selects the entire library. Order canonical first so a second
 // source pointing at the same path never displaces the selected replica.
 func (db *DB) ListDuplicateClustersForAsset(assetID string) ([]domain.DedupeCluster, error) {
+	return db.ListDuplicateClustersForAssetContext(context.Background(), assetID)
+}
+
+func (db *DB) ListDuplicateClustersForAssetContext(ctx context.Context, assetID string) ([]domain.DedupeCluster, error) {
 	filter := ""
 	var args []any
 	if assetID != "" {
 		filter = " AND r.asset_id = ?"
 		args = append(args, assetID)
 	}
-	rows, err := db.sql.Query(`
+	rows, err := db.sql.QueryContext(ctx, `
 		WITH duplicates AS (`+exactGroupSQL(filter)+`)
 		SELECT a.primary_sha256, d.cnt,
 		       r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
