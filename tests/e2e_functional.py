@@ -75,7 +75,7 @@ def http_json(base: str, method: str, path: str, payload: dict | None = None) ->
 
 def mcp_unix_call(sock_path: str, req: dict) -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(5)
+        s.settimeout(25)
         s.connect(sock_path)
         s.sendall((json.dumps(req) + "\n").encode())
         buf = b""
