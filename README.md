@@ -66,7 +66,27 @@ New scans read embedded EXIF and QuickTime data, authorized PhotoKit records, an
 
 Original camera wall times take precedence. Where only a PhotoKit or Takeout instant is available, the display marks whether the time zone was estimated from a nearby city or taken from the computer. File names and modification times are labeled separately. Place matching runs locally with a 40 km search radius using [GeoNames data under CC BY 4.0](core/internal/places/NOTICE.md). Coordinates outside that radius use a rounded area. Precise coordinates are excluded from family snapshots and AI review requests.
 
-### Local photo review with Ollama
+### On-device photo review
+
+On macOS, open **AI 助手 → 本地照片审阅** and select **预览标签**. The
+preview checks recent indexed photos from local folders, including local
+Takeout and YiKe exports. It skips cloud placeholders and Photos library
+packages. Review face counts, screenshot evidence, and quality warnings.
+Faces are counted without identifying anyone. Quality warnings never trigger
+cleanup. Select the photos you want and confirm to add their suggested tags
+in HomeRoll. Existing tags and original files stay intact. The preview expires
+after 30 minutes, a new completed preview, or a core restart.
+
+Apple Vision provides classification, OCR, and face and human detection.
+On macOS 15 or later, its aesthetic and utility scores help prioritize review.
+The optional **用本机 Ollama 补充场景标签** switch lets a verified local
+vision model suggest scene tags for up to three ambiguous photos per run.
+The model receives re-encoded JPEGs up to 560 pixels on the long edge.
+Filenames, file paths, and extracted text stay out of that request.
+Thumbnails may still contain legible text. The ordinary background tag
+index uses the native and rule-based classifiers without calling Ollama.
+
+### Setting up Ollama
 
 Open **AI 助手 → 模式 B → 本地 Ollama**. HomeRoll checks the service on
 `127.0.0.1:11434` and lists installed models separately from downloads.

@@ -481,6 +481,26 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 	if err != nil {
 		return "", "", false, err
 	}
+	return db.upsertAssetReplica(item, familyID, memberID, false)
+}
+
+type IngestFunc func(IngestItem) (string, string, bool, error)
+
+// WithIngestBatch resolves the family once for a single transaction. A new
+// asset with its first new replica need not run a ranking query in that batch.
+func (db *DB) WithIngestBatch(fn func(IngestFunc) error) error {
+	return db.WithBatchTx(func() error {
+		familyID, memberID, err := db.EnsureDefaultFamily()
+		if err != nil {
+			return err
+		}
+		return fn(func(item IngestItem) (string, string, bool, error) {
+			return db.upsertAssetReplica(item, familyID, memberID, true)
+		})
+	})
+}
+
+func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, batch bool) (assetID string, replicaID string, isDuplicate bool, err error) {
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	var captureStr sql.NullString
@@ -489,6 +509,7 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 	}
 
 	metadata := "{}"
+	var firstReplica string
 	if item.Metadata != nil {
 		raw, err := json.Marshal(item.Metadata)
 		if err != nil {
@@ -496,9 +517,19 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		}
 		metadata = string(raw)
 	}
+	err = db.sql.QueryRow(`SELECT id FROM replicas WHERE source_id = ? AND uri = ?`, item.SourceID, item.URI).Scan(&replicaID)
+	newReplica := err == sql.ErrNoRows
+	if newReplica {
+		replicaID = newID("rep")
+	} else if err != nil {
+		return "", "", false, err
+	}
 	err = db.sql.QueryRow(`SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?`, familyID, item.SHA256).Scan(&assetID)
 	if err == sql.ErrNoRows {
 		assetID = newID("ast")
+		if batch && newReplica {
+			firstReplica = replicaID
+		}
 		relInt := 0
 		if item.DateReliable {
 			relInt = 1
@@ -508,10 +539,10 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 				id, family_id, owner_member_id, media_type, capture_time,
 				date_source, date_reliable, pair_group, pair_role, burst_id, category,
 				canonical_replica_id, primary_sha256, created_at, photo_metadata
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, assetID, familyID, memberID, string(item.MediaType), captureStr,
 			string(item.DateSource), relInt, item.PairGroup, item.PairRole, item.BurstID, string(item.Category),
-			item.SHA256, now, metadata)
+			firstReplica, item.SHA256, now, metadata)
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert asset: %w", err)
 		}
@@ -526,10 +557,7 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		}
 	}
 
-	// Upsert replica for (source_id, uri)
-	err = db.sql.QueryRow(`SELECT id FROM replicas WHERE source_id = ? AND uri = ?`, item.SourceID, item.URI).Scan(&replicaID)
-	if err == sql.ErrNoRows {
-		replicaID = newID("rep")
+	if newReplica {
 		_, err = db.sql.Exec(`
 			INSERT INTO replicas(
 				id, asset_id, source_id, uri, original_name, size_bytes,
@@ -540,7 +568,7 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
 		}
-	} else if err == nil {
+	} else {
 		_, err = db.sql.Exec(`
 			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?,
 				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END
@@ -550,13 +578,12 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		if err != nil {
 			return "", "", false, fmt.Errorf("update replica: %w", err)
 		}
-	} else {
-		return "", "", false, err
 	}
 
-	// Recompute best canonical_replica_id for this asset based on quality_score + source priority.
-	var bestReplicaID string
-	err = db.sql.QueryRow(`
+	if firstReplica == "" {
+		// Recompute best canonical_replica_id for this asset based on quality_score + source priority.
+		var bestReplicaID string
+		err = db.sql.QueryRow(`
 		SELECT r.id
 		FROM replicas r
 		JOIN sources s ON s.id = r.source_id
@@ -564,8 +591,9 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
 		LIMIT 1
 	`, assetID).Scan(&bestReplicaID)
-	if err == nil && bestReplicaID != "" {
-		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+		if err == nil && bestReplicaID != "" {
+			_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+		}
 	}
 
 	if item.BurstID != "" {

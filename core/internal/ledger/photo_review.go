@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -25,6 +26,10 @@ func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]P
 		}
 	}
 	args = append(args, limit)
+	absolute := `p.uri LIKE '/%' AND p.uri NOT LIKE '//%'`
+	if runtime.GOOS == "windows" {
+		absolute = `p.uri GLOB '[A-Za-z]:[\/]*'`
+	}
 	rows, err := db.sql.QueryContext(ctx, `
   SELECT a.id, a.category, COALESCE(json_extract(a.photo_metadata, '$.camera'), '') <> '',
      r.id, r.uri, r.original_name, r.sha256, r.size_bytes, s.location
@@ -33,7 +38,7 @@ func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]P
     WHERE p.asset_id=a.id AND p.status='active'
       AND src.kind IN ('local','google-photos','yike-import')
       AND instr(src.location,'://')=0 AND instr(p.uri,'://')=0
-      AND p.uri LIKE '/%' AND p.uri NOT LIKE '//%' AND p.uri NOT LIKE '%.photoslibrary/%'
+      AND `+absolute+` AND p.uri NOT LIKE '%.photoslibrary/%'
       AND p.size_bytes>0 AND p.sha256=a.primary_sha256
     ORDER BY p.quality_score DESC, p.id LIMIT 1
   ) JOIN sources s ON s.id=r.source_id

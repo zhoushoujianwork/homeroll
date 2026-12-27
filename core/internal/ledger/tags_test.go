@@ -267,3 +267,98 @@ func TestTagsOCRSummariesAndSearch(t *testing.T) {
 		t.Fatalf("expected 0 remaining vision items after AddVisionTags, got %+v", visionItemsAfter)
 	}
 }
+
+func TestVisionEmptyResultsAndReviewProvenance(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dir := t.TempDir()
+	src, err := db.UpsertSource("local", domain.SourceLocal, dir, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ledger.IngestItem{SourceID: src.ID, URI: filepath.Join(dir, "test.jpg"), MediaType: domain.MediaPhoto, Category: domain.CategoryFamily, SizeBytes: 20, SHA256: "photo"}
+	id, _, _, err := db.UpsertAssetReplica(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetAssetTags(id, []string{"人像"}, nil, "user", 1); err != nil {
+		t.Fatal(err)
+	}
+	c, err := db.PhotoCandidates(t.Context(), []string{id}, 1)
+	if err != nil || len(c) != 1 {
+		t.Fatal(err, c)
+	}
+	n, err := db.ApplyReviewedTags(t.Context(), []ledger.ReviewedTags{{PhotoCandidate: c[0], Tags: []string{"人像", "多人"}}})
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if todo, err := db.ListLocalPhotosForVision(1, false); err != nil || len(todo) != 1 {
+		t.Fatalf("confirmed tags must not skip OCR: %+v %v", todo, err)
+	}
+	if err := db.MarkVisionIndexed(id); err != nil {
+		t.Fatal(err)
+	}
+	if todo, err := db.ListLocalPhotosForVision(1, false); err != nil || len(todo) != 0 {
+		t.Fatalf("repeat after empty analysis: %+v %v", todo, err)
+	}
+	if todo, err := db.ListLocalPhotosForVision(1, true); err != nil || len(todo) != 1 {
+		t.Fatal(todo, err)
+	}
+	if _, _, todo, err := db.ListTagSummaries(false); err != nil || todo != 0 {
+		t.Fatal(todo, err)
+	}
+}
+
+func TestBatchCanonicalOnFreshDuplicateAndChangedContent(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dir := t.TempDir()
+	src, err := db.UpsertSource("camera", domain.SourceLocal, dir, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ledger.IngestItem{SourceID: src.ID, URI: filepath.Join(dir, "p.jpg"), MediaType: domain.MediaPhoto, Category: domain.CategoryFamily, SizeBytes: 20, SHA256: "one", QualityScore: 45}
+	ingest := func() string {
+		t.Helper()
+		var rep string
+		err := db.WithIngestBatch(func(add ledger.IngestFunc) error {
+			var err error
+			_, rep, _, err = add(item)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	first := ingest()
+	if again := ingest(); again != first {
+		t.Fatal("URI changed replica")
+	}
+	item.URI = filepath.Join(dir, "duplicate.jpg")
+	item.QualityScore = 90
+	best := ingest()
+	if list, err := db.ListDuplicateClusters(); err != nil || len(list) != 1 || list[0].CanonicalID != best {
+		t.Fatal(list, err)
+	}
+	item.URI = filepath.Join(dir, "p.jpg")
+	item.SHA256 = "two"
+	if changed := ingest(); changed != first {
+		t.Fatal("replacement lost replica ID")
+	}
+	list, err := db.ListAssetsFiltered("", "", 10)
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, a := range list {
+		if a.CanonicalReplicaID != map[string]string{"one": best, "two": first}[a.PrimarySHA256] {
+			t.Fatal("invalid master", a)
+		}
+	}
+}

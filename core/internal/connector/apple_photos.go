@@ -110,7 +110,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 		Kind:       string(src.Kind),
 	}
 
-	err = db.WithBatchTx(func() error {
+	err = db.WithIngestBatch(func(ingest ledger.IngestFunc) error {
 		for _, rec := range records {
 			stats.ScannedFiles++
 			if rec.LocalIdentifier == "" {
@@ -140,7 +140,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 			score := media.ComputeQualityScoreWithDims(domain.SourceApplePhotos, mt, estSize, reliable, rec.PixelWidth, rec.PixelHeight)
 			metaHash := sha256Hex("apple-photos:" + rec.LocalIdentifier)
 
-			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
+			_, _, isDup, err := ingest(ledger.IngestItem{
 				SourceID:     src.ID,
 				URI:          "apple-photos://" + rec.LocalIdentifier,
 				OriginalName: name,
