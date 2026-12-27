@@ -201,6 +201,21 @@ func TestMobileEndToEndPairingManifestIngestDedupeRevokeAndIsolation(t *testing.
 		t.Fatalf("unexpected grant.SyncConfig: %+v", grant.SyncConfig)
 	}
 
+	for sessionID, expectedName := range map[string]string{payload.SessionID: grant.DeviceName, "unknown": "", "": ""} {
+		r, err := http.Get(desktopTS.URL + "/api/mobile/status?pairing_session_id=" + url.QueryEscape(sessionID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var status struct {
+			PairedDeviceName string `json:"paired_device_name"`
+		}
+		err = json.NewDecoder(r.Body).Decode(&status)
+		r.Body.Close()
+		if err != nil || r.StatusCode != http.StatusOK || status.PairedDeviceName != expectedName {
+			t.Fatalf("pairing result mismatch for session: status=%d result=%+v error=%v", r.StatusCode, status, err)
+		}
+	}
+
 	// 6. Replay of same session_id MUST fail.
 	resp, err = http.Post(mobileBaseURL+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
 	if err != nil {
@@ -311,11 +326,19 @@ func TestMobileEndToEndPairingManifestIngestDedupeRevokeAndIsolation(t *testing.
 
 	// Verify SSE event was broadcast.
 	sawIngestEvent := false
+	sawPairingEvent := false
 	for len(eventsCh) > 0 {
 		ev := <-eventsCh
 		if ev.Type == "mobile_ingest_completed" {
 			sawIngestEvent = true
 		}
+		if ev.Type == "mobile_device_paired" && ev.Payload["session_id"] == payload.SessionID &&
+			ev.Payload["device_name"] == grant.DeviceName {
+			sawPairingEvent = true
+		}
+	}
+	if !sawPairingEvent {
+		t.Fatal("expected mobile_device_paired event identifying the exact successful session")
 	}
 	if !sawIngestEvent {
 		t.Fatalf("expected mobile_ingest_completed SSE event on hub")

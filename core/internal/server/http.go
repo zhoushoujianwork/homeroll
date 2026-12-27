@@ -73,15 +73,17 @@ type Server struct {
 	ioSem              chan struct{}
 	aiSem              chan struct{}
 
-	mobilePairing    *mobile.PairingManager
-	mobileMu         sync.Mutex
-	mobileIngestMu   sync.Mutex
-	mobileListenAddr string
-	mobileInboxDir   string
-	mobileListener   net.Listener
-	mobileServer     *http.Server
-	mobilePort       int
-	mobileRunning    bool
+	mobilePairing     *mobile.PairingManager
+	mobileControlMu   sync.Mutex
+	mobilePairResults map[string]mobilePairingResult
+	mobileMu          sync.Mutex
+	mobileIngestMu    sync.Mutex
+	mobileListenAddr  string
+	mobileInboxDir    string
+	mobileListener    net.Listener
+	mobileServer      *http.Server
+	mobilePort        int
+	mobileRunning     bool
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
