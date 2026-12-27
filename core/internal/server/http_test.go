@@ -7,8 +7,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -821,5 +823,317 @@ func TestAIProvidersConfigModelsAndConsoleHTTP(t *testing.T) {
 	_ = resp.Body.Close()
 	if finalCfg.VerifiedAt == nil || finalCfg.LastTestReply != "OK · connected" || finalCfg.Model != "qwen-vl-max-latest" {
 		t.Fatalf("expected persisted verified config, got %+v", finalCfg)
+	}
+}
+
+func TestVideoStreamingAppleSessionAndOpenExternalHTTP(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// 1. Seed a local video file and scan it into the ledger
+	videoDir := filepath.Join(tmp, "videos")
+	if err := os.MkdirAll(videoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localVideoPayload := bytes.Repeat([]byte("0123456789ABCDEF"), 4) // 64 bytes
+	localVideoPath := filepath.Join(videoDir, "clip_20260401.mp4")
+	if err := os.WriteFile(localVideoPath, localVideoPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "Videos", domain.SourceLocal, videoDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Seed two Apple Photos video records via cross-platform ingest
+	if _, err := connector.IngestApplePhotosRecords(db, "Mac Apple Photos", []connector.ApplePhotoRecord{
+		{
+			LocalIdentifier:  "APPLE-VID-001/L0/001",
+			MediaType:        "video",
+			CreationDate:     "2026-04-02T12:00:00Z",
+			PixelWidth:       1920,
+			PixelHeight:      1080,
+			OriginalFilename: "IMG_0001.MOV",
+		},
+		{
+			LocalIdentifier:  "APPLE-VID-002/L0/001",
+			MediaType:        "video",
+			CreationDate:     "2026-04-03T12:00:00Z",
+			PixelWidth:       1920,
+			PixelHeight:      1080,
+			OriginalFilename: "IMG_0002.MOV",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assets, err := db.SearchAssets(ledger.AssetQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localRepID, appleRepID, appleRepID2 string
+	for _, a := range assets {
+		switch a.OriginalName {
+		case "clip_20260401.mp4":
+			localRepID = a.CanonicalReplicaID
+		case "IMG_0001.MOV":
+			appleRepID = a.CanonicalReplicaID
+		case "IMG_0002.MOV":
+			appleRepID2 = a.CanonicalReplicaID
+		}
+	}
+	if localRepID == "" || appleRepID == "" || appleRepID2 == "" {
+		t.Fatalf("failed to resolve seeded replica IDs: local=%q apple1=%q apple2=%q", localRepID, appleRepID, appleRepID2)
+	}
+
+	var openedPaths []string
+	restoreOpen := server.SetOpenExternalFileForTest(func(_ context.Context, targetPath string) error {
+		openedPaths = append(openedPaths, targetPath)
+		return nil
+	})
+	defer restoreOpen()
+
+	hub := hruntime.NewHub()
+	srv := server.New(db, hub)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postJSON := func(path string, body any) *http.Response {
+		raw, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// 3. Verify CORS headers allow HEAD, Range, and expose Content-Range / Accept-Ranges / Content-Length
+	optReq, _ := http.NewRequest(http.MethodOptions, ts.URL+"/api/media/video", nil)
+	optReq.Header.Set("Origin", "http://localhost:1420")
+	optResp, err := http.DefaultClient.Do(optReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = optResp.Body.Close()
+	if optResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("OPTIONS /api/media/video status=%d, want 204", optResp.StatusCode)
+	}
+	if !strings.Contains(optResp.Header.Get("Access-Control-Allow-Methods"), "HEAD") ||
+		!strings.Contains(optResp.Header.Get("Access-Control-Allow-Headers"), "Range") ||
+		!strings.Contains(optResp.Header.Get("Access-Control-Expose-Headers"), "Content-Range") {
+		t.Fatalf("unexpected CORS headers: methods=%q allow-headers=%q expose=%q",
+			optResp.Header.Get("Access-Control-Allow-Methods"),
+			optResp.Header.Get("Access-Control-Allow-Headers"),
+			optResp.Header.Get("Access-Control-Expose-Headers"))
+	}
+
+	// 4. GET /api/media/video with Range: bytes=0-15 -> 206 Partial Content + exact 16 bytes
+	rangeReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/media/video?replica_id="+url.QueryEscape(localRepID), nil)
+	rangeReq.Header.Set("Range", "bytes=0-15")
+	resp, err := http.DefaultClient.Do(rangeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("GET Range /api/media/video status=%d, want 206 (body=%q)", resp.StatusCode, string(body))
+	}
+	if resp.Header.Get("Content-Type") != "video/mp4" {
+		t.Fatalf("Content-Type=%q, want video/mp4", resp.Header.Get("Content-Type"))
+	}
+	if resp.Header.Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("Accept-Ranges=%q, want bytes", resp.Header.Get("Accept-Ranges"))
+	}
+	if resp.Header.Get("Content-Range") != "bytes 0-15/64" {
+		t.Fatalf("Content-Range=%q, want bytes 0-15/64", resp.Header.Get("Content-Range"))
+	}
+	if !bytes.Equal(body, localVideoPayload[:16]) {
+		t.Fatalf("Range body=%q, want %q", string(body), string(localVideoPayload[:16]))
+	}
+
+	// 5. HEAD /api/media/video works with Accept-Ranges and Content-Length
+	headReq, _ := http.NewRequest(http.MethodHead, ts.URL+"/api/media/video?replica_id="+url.QueryEscape(localRepID), nil)
+	headResp, err := http.DefaultClient.Do(headReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headBody, _ := io.ReadAll(headResp.Body)
+	_ = headResp.Body.Close()
+	if headResp.StatusCode != http.StatusOK || len(headBody) != 0 || headResp.Header.Get("Accept-Ranges") != "bytes" || headResp.Header.Get("Content-Length") != "64" {
+		t.Fatalf("unexpected HEAD /api/media/video: status=%d len=%d accept-ranges=%q content-length=%q",
+			headResp.StatusCode, len(headBody), headResp.Header.Get("Accept-Ranges"), headResp.Header.Get("Content-Length"))
+	}
+
+	// 6. Apple Photos video BEFORE apple-session returns 404
+	resp, err = http.Get(ts.URL + "/api/media/video?replica_id=" + url.QueryEscape(appleRepID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 before apple-session init, got %d", resp.StatusCode)
+	}
+
+	// 7. POST /api/media/video/apple-session validation rejections
+	exportedMOVPath := filepath.Join(tmp, "exported_apple.mov")
+	applePayload := bytes.Repeat([]byte("APPLEVIDEOBYTES!"), 4) // 64 bytes
+	if err := os.WriteFile(exportedMOVPath, applePayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	emptyFilePath := filepath.Join(tmp, "empty.mov")
+	if err := os.WriteFile(emptyFilePath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unknown replica -> 404
+	resp = postJSON("/api/media/video/apple-session", map[string]any{
+		"replica_id": "nonexistent-replica",
+		"local_path": exportedMOVPath,
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown replica_id, got %d", resp.StatusCode)
+	}
+
+	// Non-apple local replica -> 400
+	resp = postJSON("/api/media/video/apple-session", map[string]any{
+		"replica_id": localRepID,
+		"local_path": exportedMOVPath,
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-apple replica, got %d", resp.StatusCode)
+	}
+
+	// Empty file -> 400
+	resp = postJSON("/api/media/video/apple-session", map[string]any{
+		"replica_id": appleRepID,
+		"local_path": emptyFilePath,
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for 0-byte local_path, got %d", resp.StatusCode)
+	}
+
+	// Directory path -> 400
+	resp = postJSON("/api/media/video/apple-session", map[string]any{
+		"replica_id": appleRepID,
+		"local_path": tmp,
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for directory local_path, got %d", resp.StatusCode)
+	}
+
+	// 8. Valid POST /api/media/video/apple-session -> 200 OK & subsequent GET + Range works!
+	resp = postJSON("/api/media/video/apple-session", map[string]any{
+		"replica_id": appleRepID,
+		"local_path": exportedMOVPath,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/media/video/apple-session status=%d, want 200", resp.StatusCode)
+	}
+	var sessionResp struct {
+		OK        bool   `json:"ok"`
+		ReplicaID string `json:"replica_id"`
+		StreamURL string `json:"stream_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&sessionResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	wantStreamURL := "/api/media/video?replica_id=" + url.QueryEscape(appleRepID)
+	if !sessionResp.OK || sessionResp.ReplicaID != appleRepID || sessionResp.StreamURL != wantStreamURL {
+		t.Fatalf("unexpected apple-session response: %+v", sessionResp)
+	}
+
+	// Full GET on Apple stream_url -> 200 OK
+	resp, err = http.Get(ts.URL + sessionResp.StreamURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullAppleBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "video/quicktime" || !bytes.Equal(fullAppleBody, applePayload) {
+		t.Fatalf("unexpected full Apple video GET: status=%d ct=%q len=%d", resp.StatusCode, resp.Header.Get("Content-Type"), len(fullAppleBody))
+	}
+
+	// Range GET on Apple stream_url -> 206 Partial Content
+	appleRangeReq, _ := http.NewRequest(http.MethodGet, ts.URL+sessionResp.StreamURL, nil)
+	appleRangeReq.Header.Set("Range", "bytes=4-19")
+	resp, err = http.DefaultClient.Do(appleRangeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appleSlice, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent || resp.Header.Get("Content-Range") != "bytes 4-19/64" || !bytes.Equal(appleSlice, applePayload[4:20]) {
+		t.Fatalf("unexpected Apple Range GET: status=%d range=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Range"), string(appleSlice))
+	}
+
+	// 9. POST /api/media/open-external validation & stub invocation
+	// Missing replica -> 404
+	resp = postJSON("/api/media/open-external", map[string]any{"replica_id": "missing-id"})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown replica in open-external, got %d", resp.StatusCode)
+	}
+
+	// Unregistered Apple replica without local_path -> 400
+	resp = postJSON("/api/media/open-external", map[string]any{"replica_id": appleRepID2})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unregistered apple replica without local_path, got %d", resp.StatusCode)
+	}
+
+	// Local replica -> 200 OK
+	resp = postJSON("/api/media/open-external", map[string]any{"replica_id": localRepID})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/media/open-external (local) status=%d", resp.StatusCode)
+	}
+	var openExtResp struct {
+		OK   bool   `json:"ok"`
+		Path string `json:"path"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&openExtResp)
+	_ = resp.Body.Close()
+	if !openExtResp.OK || openExtResp.Path != filepath.Clean(localVideoPath) {
+		t.Fatalf("unexpected open-external (local) response: %+v", openExtResp)
+	}
+
+	// Registered Apple replica -> 200 OK using session path
+	resp = postJSON("/api/media/open-external", map[string]any{"replica_id": appleRepID})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/media/open-external (apple session) status=%d", resp.StatusCode)
+	}
+	openExtResp = struct {
+		OK   bool   `json:"ok"`
+		Path string `json:"path"`
+	}{}
+	_ = json.NewDecoder(resp.Body).Decode(&openExtResp)
+	_ = resp.Body.Close()
+	if !openExtResp.OK || openExtResp.Path != filepath.Clean(exportedMOVPath) {
+		t.Fatalf("unexpected open-external (apple session) response: %+v", openExtResp)
+	}
+
+	// Unregistered Apple replica WITH valid local_path -> 200 OK
+	resp = postJSON("/api/media/open-external", map[string]any{
+		"replica_id": appleRepID2,
+		"local_path": exportedMOVPath,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/media/open-external (apple explicit local_path) status=%d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	if len(openedPaths) != 3 ||
+		openedPaths[0] != filepath.Clean(localVideoPath) ||
+		openedPaths[1] != filepath.Clean(exportedMOVPath) ||
+		openedPaths[2] != filepath.Clean(exportedMOVPath) {
+		t.Fatalf("unexpected stub openExternalFileFn invocations: %+v", openedPaths)
 	}
 }

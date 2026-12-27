@@ -7,9 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
@@ -20,12 +25,42 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
+var openExternalFileFn = defaultOpenExternalFile
+
+// SetOpenExternalFileForTest overrides the OS default media launcher for hermetic tests and returns a restore callback.
+func SetOpenExternalFileForTest(fn func(ctx context.Context, targetPath string) error) func() {
+	prev := openExternalFileFn
+	if fn == nil {
+		openExternalFileFn = defaultOpenExternalFile
+	} else {
+		openExternalFileFn = fn
+	}
+	return func() {
+		openExternalFileFn = prev
+	}
+}
+
+func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.CommandContext(ctx, "open", targetPath).Run()
+	case "windows":
+		return exec.CommandContext(ctx, "cmd", "/c", "start", "", targetPath).Run()
+	case "linux":
+		return exec.CommandContext(ctx, "xdg-open", targetPath).Run()
+	default:
+		return fmt.Errorf("opening external files is not supported on %s", runtime.GOOS)
+	}
+}
+
 type Server struct {
 	db                 *ledger.DB
 	hub                *hruntime.Hub
 	mux                *http.ServeMux
 	harnessEnvOverride *ai.HarnessEnv
 	ollamaHostOverride string
+	appleVideoMu       sync.RWMutex
+	appleVideoPaths    map[string]string
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
@@ -51,9 +86,10 @@ func New(db *ledger.DB, hub *hruntime.Hub) *Server {
 		hub = hruntime.NewHub()
 	}
 	s := &Server{
-		db:  db,
-		hub: hub,
-		mux: http.NewServeMux(),
+		db:              db,
+		hub:             hub,
+		mux:             http.NewServeMux(),
+		appleVideoPaths: make(map[string]string),
 	}
 	s.routes()
 	return s
@@ -70,8 +106,9 @@ func (s *Server) Handler() http.Handler {
 			if origin != "" {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 			}
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Range")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -908,6 +945,154 @@ func (s *Server) routes() {
 		}
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 		http.ServeFile(w, r, servePath)
+	})
+
+	s.mux.HandleFunc("POST /api/media/video/apple-session", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ReplicaID string `json:"replica_id"`
+			LocalPath string `json:"local_path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		replicaID := strings.TrimSpace(req.ReplicaID)
+		localPath := strings.TrimSpace(req.LocalPath)
+		if replicaID == "" || localPath == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "replica_id and local_path are required"})
+			return
+		}
+		rep, err := s.db.GetReplicaByID(replicaID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "replica not found"})
+			return
+		}
+		if !strings.HasPrefix(rep.URI, "apple-photos://") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "replica is not an Apple Photos asset"})
+			return
+		}
+		cleanPath := filepath.Clean(localPath)
+		st, statErr := os.Stat(cleanPath)
+		if statErr != nil || st.IsDir() || !st.Mode().IsRegular() || st.Size() <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "local_path must be an existing non-empty regular file"})
+			return
+		}
+
+		s.appleVideoMu.Lock()
+		s.appleVideoPaths[replicaID] = cleanPath
+		s.appleVideoMu.Unlock()
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"replica_id": replicaID,
+			"stream_url": "/api/media/video?replica_id=" + url.QueryEscape(replicaID),
+		})
+	})
+
+	s.mux.HandleFunc("GET /api/media/video", func(w http.ResponseWriter, r *http.Request) {
+		replicaID := strings.TrimSpace(r.URL.Query().Get("replica_id"))
+		if replicaID == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "replica_id is required"})
+			return
+		}
+		rep, err := s.db.GetReplicaByID(replicaID)
+		if err != nil || rep.URI == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "replica not found"})
+			return
+		}
+
+		var videoPath string
+		if strings.HasPrefix(rep.URI, "apple-photos://") {
+			s.appleVideoMu.RLock()
+			videoPath = s.appleVideoPaths[replicaID]
+			s.appleVideoMu.RUnlock()
+			if videoPath == "" {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "apple video session not initialized"})
+				return
+			}
+		} else if strings.Contains(rep.URI, "://") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "non-local media cannot be streamed"})
+			return
+		} else {
+			videoPath = rep.URI
+		}
+
+		f, openErr := os.Open(videoPath)
+		if openErr != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "video file not found"})
+			return
+		}
+		defer f.Close()
+
+		st, statErr := f.Stat()
+		if statErr != nil || st.IsDir() {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "video file not found"})
+			return
+		}
+
+		w.Header().Set("Content-Type", media.VideoContentType(videoPath))
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		http.ServeContent(w, r, filepath.Base(videoPath), st.ModTime(), f)
+	})
+
+	s.mux.HandleFunc("POST /api/media/open-external", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ReplicaID string `json:"replica_id"`
+			LocalPath string `json:"local_path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		replicaID := strings.TrimSpace(req.ReplicaID)
+		if replicaID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "replica_id is required"})
+			return
+		}
+		rep, err := s.db.GetReplicaByID(replicaID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "replica not found"})
+			return
+		}
+
+		var targetPath string
+		if rep.URI != "" && !strings.Contains(rep.URI, "://") {
+			targetPath = filepath.Clean(rep.URI)
+		} else if strings.HasPrefix(rep.URI, "apple-photos://") {
+			s.appleVideoMu.RLock()
+			targetPath = s.appleVideoPaths[replicaID]
+			s.appleVideoMu.RUnlock()
+			if targetPath == "" && strings.TrimSpace(req.LocalPath) != "" {
+				candidate := filepath.Clean(strings.TrimSpace(req.LocalPath))
+				if st, sErr := os.Stat(candidate); sErr == nil && !st.IsDir() && st.Mode().IsRegular() {
+					targetPath = candidate
+				}
+			}
+			if targetPath == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot open non-local media directly"})
+				return
+			}
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot open non-local media directly"})
+			return
+		}
+
+		st, statErr := os.Stat(targetPath)
+		if statErr != nil || st.IsDir() {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found on disk"})
+			return
+		}
+
+		if err := openExternalFileFn(r.Context(), targetPath); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"path": targetPath,
+		})
 	})
 
 	s.mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
