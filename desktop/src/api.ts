@@ -237,6 +237,7 @@ export interface ArchiveConfig {
   screenshot_quality: number;
   screenshot_max_edge: number;
   burst_mode: "best_only" | "all";
+  keep_one_source?: boolean;
   last_aligned_at?: string;
   last_plan_id?: string;
   updated_at?: string;
@@ -250,23 +251,25 @@ export interface ArchiveConfig {
 
 export interface CleanupCandidate {
   cluster_id: string;
-  cluster_kind: string; // "exact" | "similar" | "burst"
+  cluster_kind: string; // "exact" | "similar" | "burst" | "post_align"
   replica_id: string;
-  keep_replica_id: string;
+  keep_replica_id?: string;
+  keep_archive_path?: string;
   original_name: string;
   uri: string;
   width?: number;
   height?: number;
   size_bytes: number;
   hamming_distance?: number;
-  action: "move_to_trash" | "skip_non_local";
+  action: "move_to_trash" | "skip_non_local" | "skip_archive_unverified";
   reason: string;
 }
 
 export interface CleanupGroup {
   cluster_id: string;
   cluster_kind: string;
-  keep_replica_id: string;
+  keep_replica_id?: string;
+  keep_archive_path?: string;
   keep_original_name: string;
   keep_uri: string;
   keep_width?: number;
@@ -282,6 +285,11 @@ export interface CleanupPlan {
   group_count: number;
   trashable_count: number;
   skipped_remote_count: number;
+  skipped_offline_count?: number;
+  target_location?: string;
+  keep_one_source?: boolean;
+  kept_source_count?: number;
+  archive_online?: boolean;
   reclaimable_bytes: number;
   groups: CleanupGroup[];
 }
@@ -336,6 +344,11 @@ export interface ScanJob {
   bytes_written?: number;
   bytes_saved?: number;
   tagged_count?: number;
+  trashed_count?: number;
+  skipped_count?: number;
+  reclaimed_bytes?: number;
+  queued?: boolean;
+  advice_result?: CleanupAdviceResponse;
 }
 
 export interface CleanupLog {
@@ -353,7 +366,8 @@ export interface CleanupLog {
 
 export interface CleanupActionItem {
   replica_id: string;
-  keep_replica_id: string;
+  keep_replica_id?: string;
+  keep_archive_path?: string;
   reason?: string;
 }
 
@@ -615,6 +629,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  startCleanupJob: (payload: { items: CleanupActionItem[]; confirm: boolean; label?: string }) =>
+    request<ScanJob>("/api/jobs/cleanup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startAIAdviseJob: (payload: {
+    base_url: string;
+    api_key: string;
+    model: string;
+    send_thumbnails: boolean;
+    scope?: string;
+    max_distance?: number;
+  }) =>
+    request<ScanJob>("/api/jobs/ai-advise", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   restoreCleanupLog: (logId: string) =>
     request<CleanupLog>("/api/cleanup/restore", {
       method: "POST",
@@ -816,10 +847,12 @@ export const api = {
     );
   },
   previewCleanup: (payload: {
-    scope: string;
+    scope?: string;
     window?: number;
     max_distance?: number;
     keep_overrides?: Record<string, string>;
+    target_location?: string;
+    keep_one_source?: boolean;
   }) =>
     request<CleanupPlan>("/api/cleanup/preview", {
       method: "POST",

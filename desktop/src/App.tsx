@@ -16,6 +16,7 @@ import {
   CleanupActionItem,
   CleanupAdviceResponse,
   CleanupLog,
+  CleanupPlan,
   DedupeCluster,
   getCoreBase,
   HarnessReport,
@@ -1051,6 +1052,8 @@ export function App() {
     items: CleanupActionItem[];
     totalBytes: number;
     note?: string;
+    strategyBadge?: string;
+    previewItems?: Array<{ name: string; uri: string; sizeBytes: number; keepSummary?: string }>;
   } | null>(null);
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
   const [aiAdviceScope, setAiAdviceScope] = useState<"all" | "bursts">("all");
@@ -1171,6 +1174,17 @@ export function App() {
   const [screenshotQuality, setScreenshotQuality] = useState<number>(78);
   const [screenshotMaxEdge, setScreenshotMaxEdge] = useState<number>(1920);
   const [burstMode, setBurstMode] = useState<"best_only" | "all">("best_only");
+  const [keepOneSource, setKeepOneSource] = useState<boolean>(true);
+  const [postAlignCleanup, setPostAlignCleanup] = useState<CleanupPlan | null>(null);
+  const [postAlignPreviewBusy, setPostAlignPreviewBusy] = useState<boolean>(false);
+  const keepOneSourceRef = useRef(keepOneSource);
+  keepOneSourceRef.current = keepOneSource;
+  const targetLocRef = useRef(targetLoc);
+  targetLocRef.current = targetLoc;
+  const archiveConfigRef = useRef(archiveConfig);
+  archiveConfigRef.current = archiveConfig;
+  const postAlignReqIdRef = useRef(0);
+  const postAlignAutoLoadedKeyRef = useRef("");
   const [alignNudgeDismissed, setAlignNudgeDismissed] = useState(false);
   const [savingArchiveConfig, setSavingArchiveConfig] = useState(false);
   const archiveConfigHydratedRef = useRef(false);
@@ -1259,6 +1273,7 @@ export function App() {
         setScreenshotMaxEdge(cfg.screenshot_max_edge);
       }
       if (cfg.burst_mode) setBurstMode(cfg.burst_mode);
+      setKeepOneSource(cfg.keep_one_source ?? true);
     }
   }
 
@@ -1832,18 +1847,16 @@ export function App() {
 
   async function handleConfirmCleanup() {
     if (!pendingCleanup || pendingCleanup.items.length === 0) return;
+    const items = pendingCleanup.items;
+    const label = pendingCleanup.title;
     setBusy(true);
     try {
-      const res = await api.executeCleanup({ items: pendingCleanup.items, confirm: true });
+      const job = await api.startCleanupJob({ items, confirm: true, label });
       setPendingCleanup(null);
-      if (res.trashed_count > 0) {
-        showToast(
-          tr("已安全移入废纸篓 {0} 项（释放 {1}），下方随时可一键恢复", res.trashed_count, formatBytes(res.reclaimed_bytes))
-        );
-      } else {
-        showToast(res.errors?.[0] || tr("没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）"));
-      }
-      await refreshAll();
+      upsertJobState(job);
+      showToast(
+        tr("已加入后台低占用清理队列（{0} 份），可自由切换页面浏览照片", items.length)
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2127,13 +2140,8 @@ export function App() {
     const targetScope = scopeOverride ?? dedupeMode;
     const bannerScope: "all" | "bursts" = targetScope === "bursts" ? "bursts" : "all";
     setAiBusy(true);
-    showToast(
-      targetScope === "bursts"
-        ? tr("正在调用 {0} 挑选连拍最佳照片...", model)
-        : tr("正在调用 {0} 审阅当前重复与相似照片...", model)
-    );
     try {
-      const res = await api.adviseCleanup({
+      const job = await api.startAIAdviseJob({
         base_url: baseUrl,
         api_key: local ? "" : globalSettings.aiApiKey.trim(),
         model,
@@ -2142,21 +2150,8 @@ export function App() {
         max_distance: targetScope === "bursts" ? 14 : 8,
       });
       setAiAdviceScope(bannerScope);
-      setAiAdvice(res);
-      const nextOverrides: Record<string, string> = {};
-      for (const adv of res.advices ?? []) {
-        if (adv.cluster_id && adv.recommended_keep_replica_id) {
-          nextOverrides[adv.cluster_id] = adv.recommended_keep_replica_id;
-        }
-      }
-      if (Object.keys(nextOverrides).length > 0) {
-        setKeepOverrides((prev) => ({ ...prev, ...nextOverrides }));
-      }
-      showToast(
-        targetScope === "bursts"
-          ? tr("AI 连拍精选完成（{0}）：已为 {1} 组推荐最佳照片", res.model, res.advices?.length ?? 0)
-          : tr("AI 审图完成（{0}）：已为 {1} 组给出保留建议", res.model, res.advices?.length ?? 0)
-      );
+      upsertJobState(job);
+      showToast(tr("已启动 AI 后台审图任务（低占用运行），可自由切换页面"));
     } catch (err) {
       showToast(tr("AI 审图失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
@@ -2248,8 +2243,15 @@ export function App() {
 
   async function handleCancelJob(jobId: string) {
     try {
+      const target = jobs.find((j) => j.id === jobId);
       await api.cancelJob(jobId);
-      showToast(tr("正在停止该后台扫描任务（已索引的照片会保留）"));
+      if (target?.kind === "cleanup_trash") {
+        showToast(tr("正在停止后台清理任务（已移入废纸篓的项目随时可恢复）"));
+      } else if (target?.kind === "ai_advise") {
+        showToast(tr("正在停止 AI 后台审图任务"));
+      } else {
+        showToast(tr("正在停止该后台扫描任务（已索引的照片会保留）"));
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -2683,12 +2685,55 @@ export function App() {
                 showToast(
                   tr("后台对齐完成：写入原片 {0}，压缩截图 {1}{2}，跳过已有 {3}", job.copied_count ?? 0, job.compressed_count ?? 0, job.bytes_saved ? tr("（已省 {0}）", formatBytes(job.bytes_saved)) : "", job.skipped_existing ?? 0)
                 );
+                void loadPostAlignCleanupPreview({ silent: true });
               } else if (job.status === "cancelled") {
                 showToast(
                   tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
                 );
               } else if (job.status === "failed") {
                 showToast(tr("后台对齐失败：{0}", job.error || tr("未知错误")));
+              }
+            } else if (job.kind === "cleanup_trash") {
+              if (job.status === "completed") {
+                if ((job.trashed_count ?? 0) > 0) {
+                  showToast(
+                    tr("已安全移入废纸篓 {0} 份（释放 {1}），随时可一键恢复", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
+                  );
+                } else {
+                  showToast(tr("没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）"));
+                }
+              } else if (job.status === "cancelled") {
+                showToast(
+                  tr("已停止后台清理（已处理 {0} / {1} 项，已移入废纸篓 {2} 份）", job.processed_items ?? 0, job.total_items ?? 0, job.trashed_count ?? 0)
+                );
+              } else if (job.status === "failed") {
+                showToast(tr("后台清理失败：{0}", job.error || tr("未知错误")));
+              }
+              void loadPostAlignCleanupPreview({ silent: true });
+            } else if (job.kind === "ai_advise") {
+              if (job.status === "completed") {
+                const res = job.advice_result;
+                if (res) {
+                  setAiAdvice(res);
+                  const nextOverrides: Record<string, string> = {};
+                  for (const adv of res.advices ?? []) {
+                    if (adv.cluster_id && adv.recommended_keep_replica_id) {
+                      nextOverrides[adv.cluster_id] = adv.recommended_keep_replica_id;
+                    }
+                  }
+                  if (Object.keys(nextOverrides).length > 0) {
+                    setKeepOverrides((prev) => ({ ...prev, ...nextOverrides }));
+                  }
+                  showToast(
+                    tr("AI 后台审图完成（{0}）：已为 {1} 组给出保留建议", res.model, res.advices?.length ?? 0)
+                  );
+                } else {
+                  showToast(tr("AI 后台审图已完成"));
+                }
+              } else if (job.status === "cancelled") {
+                showToast(tr("已停止 AI 后台审图任务"));
+              } else if (job.status === "failed") {
+                showToast(tr("AI 后台审图失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.kind === "photo_metadata") {
               if (job.status === "failed") showToast(tr("拍摄信息读取失败 · {0}", job.error || tr("未知错误")));
@@ -2729,7 +2774,16 @@ export function App() {
           ]).then(([cfg, volRes]) => {
             const vols = volRes.volumes ?? [];
             setStorageVolumes(vols);
-            if (cfg) hydrateArchiveConfig(cfg, vols, true);
+            if (cfg) {
+              hydrateArchiveConfig(cfg, vols, true);
+              if (cfg.configured) {
+                void loadPostAlignCleanupPreview({
+                  targetLocation: cfg.target_location,
+                  keepOneSourceOverride: cfg.keep_one_source ?? true,
+                  silent: true,
+                });
+              }
+            }
           });
         });
         es.addEventListener("harnesses_updated", () => {
@@ -3674,6 +3728,170 @@ export function App() {
     scrollMainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  async function loadPostAlignCleanupPreview(opts?: {
+    targetLocation?: string;
+    keepOneSourceOverride?: boolean;
+    openModalIfFound?: boolean;
+    silent?: boolean;
+  }) {
+    const reqId = ++postAlignReqIdRef.current;
+    const target = (
+      opts?.targetLocation ??
+      (targetLocRef.current.trim() || archiveConfigRef.current?.target_location || "")
+    ).trim();
+    const keepOne = opts?.keepOneSourceOverride ?? keepOneSourceRef.current;
+    setPostAlignPreviewBusy(true);
+    try {
+      const res = await api.previewCleanup({
+        scope: "post_align",
+        target_location: target,
+        keep_one_source: keepOne,
+      });
+      if (reqId !== postAlignReqIdRef.current) return null;
+      setPostAlignCleanup(res);
+      if (opts?.openModalIfFound) {
+        if (res.trashable_count > 0) {
+          queuePostAlignCleanup(res);
+        } else if ((res.skipped_offline_count ?? 0) > 0) {
+          showToast(
+            tr(
+              "归档盘当前未在线或文件未校验落盘，已安全跳过 {0} 份本地源（不执行清理）",
+              res.skipped_offline_count ?? 0
+            )
+          );
+        } else {
+          showToast(tr("当前策略下没有需要清理的多余本地源副本"));
+        }
+      } else if (!opts?.silent) {
+        if (res.trashable_count > 0) {
+          showToast(
+            tr(
+              "已生成清理预览：可移入废纸篓 {0} 份本地副本（预计释放 {1}）",
+              res.trashable_count,
+              formatBytes(res.reclaimable_bytes)
+            )
+          );
+        } else if ((res.skipped_offline_count ?? 0) > 0) {
+          showToast(
+            tr(
+              "归档盘当前未在线或文件未校验落盘，已安全跳过 {0} 份本地源（不执行清理）",
+              res.skipped_offline_count ?? 0
+            )
+          );
+        } else {
+          showToast(tr("当前策略下没有需要清理的多余本地源副本"));
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!opts?.silent) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+      return null;
+    } finally {
+      if (reqId === postAlignReqIdRef.current) {
+        setPostAlignPreviewBusy(false);
+      }
+    }
+  }
+
+  function queuePostAlignCleanup(cp: CleanupPlan) {
+    const effectiveKeepOne = cp.keep_one_source ?? keepOneSourceRef.current;
+    const items: CleanupActionItem[] = [];
+    const previewItems: Array<{ name: string; uri: string; sizeBytes: number; keepSummary?: string }> = [];
+    for (const g of cp.groups ?? []) {
+      for (const cand of g.redundant ?? []) {
+        if (cand.action !== "move_to_trash") continue;
+        const keepReplicaId = cand.keep_replica_id || g.keep_replica_id;
+        const keepArchivePath = cand.keep_archive_path || g.keep_archive_path;
+        items.push({
+          replica_id: cand.replica_id,
+          ...(keepReplicaId ? { keep_replica_id: keepReplicaId } : {}),
+          ...(keepArchivePath ? { keep_archive_path: keepArchivePath } : {}),
+          reason:
+            cand.reason ||
+            (effectiveKeepOne ? "对齐后保留一份源清理多余副本" : "对齐归档已落盘清理本地源"),
+        });
+        const keepSummary = keepReplicaId
+          ? tr("保留源原件：{0}", g.keep_uri || g.keep_original_name || keepReplicaId)
+          : keepArchivePath
+          ? tr("已校验归档盘：{0}", keepArchivePath)
+          : undefined;
+        previewItems.push({
+          name: cand.original_name || cand.uri.split("/").pop() || cand.replica_id,
+          uri: cand.uri,
+          sizeBytes: cand.size_bytes,
+          keepSummary,
+        });
+      }
+    }
+    if (items.length === 0 || cp.trashable_count === 0) {
+      if ((cp.skipped_offline_count ?? 0) > 0) {
+        showToast(
+          tr(
+            "归档盘当前未在线或文件未校验落盘，已安全跳过 {0} 份本地源（不执行清理）",
+            cp.skipped_offline_count ?? 0
+          )
+        );
+      } else {
+        showToast(tr("当前策略下没有需要清理的多余本地源副本"));
+      }
+      return;
+    }
+
+    const noteParts: string[] = [];
+    if (effectiveKeepOne) {
+      noteParts.push(
+        tr(
+          "已自动保护 {0} 份本地主原件源不被移动，仅清理其余多余本地副本；移入可恢复废纸篓后仍可随时撤销。",
+          cp.kept_source_count ?? 0
+        )
+      );
+    } else {
+      noteParts.push(
+        tr("仅对归档盘上已校验存在的文件执行源清理，所有移除项均进入可恢复废纸篓，随时可一键撤销恢复。")
+      );
+    }
+    if (cp.skipped_remote_count > 0) {
+      noteParts.push(tr("另有 {0} 份只读苹果相册/远程源已自动跳过。", cp.skipped_remote_count));
+    }
+    if ((cp.skipped_offline_count ?? 0) > 0) {
+      noteParts.push(tr("另有 {0} 份因归档文件未校验落盘已安全跳过。", cp.skipped_offline_count ?? 0));
+    }
+
+    setPendingCleanup({
+      title: tr("对齐后清理 {0} 份本地源副本", items.length),
+      strategyBadge: effectiveKeepOne ? tr("保留归档盘 + 1 份源") : tr("仅保留归档盘"),
+      items,
+      totalBytes: cp.reclaimable_bytes,
+      note: noteParts.join(" "),
+      previewItems,
+    });
+  }
+
+  async function handleToggleKeepOneSource(next: boolean) {
+    setKeepOneSource(next);
+    keepOneSourceRef.current = next;
+    if (archiveConfig?.configured && coreOnline) {
+      setSavingArchiveConfig(true);
+      try {
+        const saved = await api.saveArchiveConfig({ keep_one_source: next });
+        setArchiveConfig(saved);
+        if ((summary?.archived_assets_count ?? 0) > 0) {
+          void loadPostAlignCleanupPreview({
+            targetLocation: saved.target_location || targetLoc.trim() || archiveConfig?.target_location || "",
+            keepOneSourceOverride: next,
+            silent: true,
+          });
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSavingArchiveConfig(false);
+      }
+    }
+  }
+
   async function handleSaveArchiveConfig(announce = true) {
     if (!targetLoc.trim()) {
       if (announce) showToast(tr("请先选择或填写对齐存储目标路径"));
@@ -3690,12 +3908,20 @@ export function App() {
         screenshot_quality: screenshotQuality,
         screenshot_max_edge: screenshotMaxEdge,
         burst_mode: burstMode,
+        keep_one_source: keepOneSource,
       });
       setArchiveConfig(saved);
       if (targetKind === "local") {
         updateGlobalSettings({ defaultArchiveDir: targetLoc.trim() });
       }
       void refreshStorageVolumes(false);
+      if ((summary?.archived_assets_count ?? 0) > 0) {
+        void loadPostAlignCleanupPreview({
+          targetLocation: saved.target_location,
+          keepOneSourceOverride: saved.keep_one_source ?? keepOneSource,
+          silent: true,
+        });
+      }
       if (announce) {
         showToast(tr("已保存对齐存储配置：{0}", saved.target_location));
       }
@@ -3866,10 +4092,56 @@ export function App() {
     () => runningJobs.filter((j) => j.kind === "tag_index"),
     [runningJobs]
   );
-  const runningScanJobs = useMemo(
-    () => runningJobs.filter((j) => j.kind !== "archive_align" && j.kind !== "tag_index"),
+  const runningCleanupJobs = useMemo(
+    () => runningJobs.filter((j) => j.kind === "cleanup_trash"),
     [runningJobs]
   );
+  const runningAIAdviseJobs = useMemo(
+    () => runningJobs.filter((j) => j.kind === "ai_advise"),
+    [runningJobs]
+  );
+  const runningScanJobs = useMemo(
+    () =>
+      runningJobs.filter(
+        (j) =>
+          j.kind !== "archive_align" &&
+          j.kind !== "tag_index" &&
+          j.kind !== "cleanup_trash" &&
+          j.kind !== "ai_advise"
+      ),
+    [runningJobs]
+  );
+
+  const archivedAssetsCount = summary?.archived_assets_count ?? 0;
+  useEffect(() => {
+    if (tab !== "plan") {
+      postAlignAutoLoadedKeyRef.current = "";
+      return;
+    }
+    if (!coreOnline || !archiveConfig?.configured || archivedAssetsCount <= 0) {
+      return;
+    }
+    if (postAlignCleanup || postAlignPreviewBusy) {
+      return;
+    }
+    const effectiveTarget = (targetLoc.trim() || archiveConfig.target_location || "").trim();
+    const key = `${effectiveTarget}|${archivedAssetsCount}|${keepOneSource ? "1" : "0"}`;
+    if (postAlignAutoLoadedKeyRef.current === key) {
+      return;
+    }
+    postAlignAutoLoadedKeyRef.current = key;
+    void loadPostAlignCleanupPreview({ silent: true });
+  }, [
+    tab,
+    coreOnline,
+    archiveConfig?.configured,
+    archiveConfig?.target_location,
+    archivedAssetsCount,
+    targetLoc,
+    keepOneSource,
+    postAlignCleanup,
+    postAlignPreviewBusy,
+  ]);
   const latestFinishedAlignJob = useMemo(
     () => jobs.find((j) => j.kind === "archive_align" && j.status !== "running") ?? null,
     [jobs]
@@ -4329,6 +4601,31 @@ export function App() {
             >
               <span className="status-dot scanning" />
               <span>{tr("后台对齐 (")}{runningAlignJobs.length})</span>
+            </button>
+          ) : runningCleanupJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
+              title={tr("点击查看后台清理进度")}
+            >
+              <span className="status-dot scanning" />
+              <span>{tr("后台清理 (")}{runningCleanupJobs.length})</span>
+            </button>
+          ) : runningAIAdviseJobs.length > 0 ? (
+            <button
+              className="footer-job-pill"
+              onClick={() => {
+                if (aiAdviceScope === "bursts") {
+                  setTimelineFilter("bursts");
+                  navigateTab("timeline");
+                } else {
+                  navigateTab("dedupe");
+                }
+              }}
+              title={tr("点击查看 AI 后台审图进度")}
+            >
+              <span className="status-dot scanning" />
+              <span>{tr("AI 审图 (")}{runningAIAdviseJobs.length})</span>
             </button>
           ) : runningTagJobs.length > 0 ? (
             <button
@@ -4922,6 +5219,47 @@ export function App() {
                   </>
                 ) : (
                   <>
+                    {timelineFilter === "bursts" && runningAIAdviseJobs.length > 0 && (
+                      <div className="group-section" style={{ marginBottom: 12 }}>
+                        {runningAIAdviseJobs.map((job) => {
+                          const total = job.total_items ?? 0;
+                          const done = job.processed_items ?? 0;
+                          const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                          return (
+                            <div className="align-job-card" key={job.id}>
+                              <div className="align-job-top">
+                                <div className="job-title-row">
+                                  <span className="status-dot scanning" />
+                                  <span className="row-title">
+                                    {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
+                                  </span>
+                                  <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                                    {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
+                                  </span>
+                                </div>
+                                <button
+                                  className="mini-btn danger"
+                                  type="button"
+                                  onClick={() => void handleCancelJob(job.id)}
+                                >
+                                  {tr("停止审图")}
+                                </button>
+                              </div>
+                              <div className="align-progress-track">
+                                <div
+                                  className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                                  style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                                />
+                              </div>
+                              {job.current_file && (
+                                <div className="row-sub mono">{job.current_file}</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {timelineFilter === "bursts" && cleanBurstStacks.length > 0 && (
                       <div className="burst-action-bar">
                         <span className="burst-action-summary">
@@ -5365,10 +5703,14 @@ export function App() {
                     <button
                       className="mini-btn"
                       onClick={() => void handleRunBYOKAdvisor()}
-                      disabled={aiBusy || ollama.busy || !coreOnline}
+                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || ollama.busy || !coreOnline}
                       title={tr("使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件")}
                     >
-                      {aiBusy ? tr("AI 审图中...") : tr("AI 参谋审图")}
+                      {runningAIAdviseJobs.length > 0
+                        ? tr("AI 后台审图中...")
+                        : aiBusy
+                        ? tr("AI 审图中...")
+                        : tr("AI 参谋审图")}
                     </button>
                     <button
                       className="apple-btn primary compact-btn"
@@ -5378,6 +5720,97 @@ export function App() {
                       {tr("一键清理全部冗余 → 废纸篓")}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {runningCleanupJobs.length > 0 && (
+                <div className="group-section">
+                  {runningCleanupJobs.map((job) => {
+                    const total = job.total_items ?? 0;
+                    const done = job.processed_items ?? 0;
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    return (
+                      <div className="align-job-card" key={job.id}>
+                        <div className="align-job-top">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">
+                              {tr("后台清理 ·")} {job.source_name || tr("低占用移入废纸篓")}
+                            </span>
+                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                              {job.queued ? tr("排队中") : total > 0 ? `${pct}%` : tr("准备中")}
+                            </span>
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            type="button"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            {tr("停止清理")}
+                          </button>
+                        </div>
+                        <div className="align-progress-track">
+                          <div
+                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                          />
+                        </div>
+                        <div className="row-sub mono">
+                          {tr(
+                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                            done,
+                            total,
+                            job.trashed_count ?? 0,
+                            formatBytes(job.reclaimed_bytes ?? 0)
+                          )}
+                        </div>
+                        {job.current_file && (
+                          <div className="row-sub mono">{tr("当前文件：")}{job.current_file}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {runningAIAdviseJobs.length > 0 && (
+                <div className="group-section">
+                  {runningAIAdviseJobs.map((job) => {
+                    const total = job.total_items ?? 0;
+                    const done = job.processed_items ?? 0;
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    return (
+                      <div className="align-job-card" key={job.id}>
+                        <div className="align-job-top">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">
+                              {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
+                            </span>
+                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                              {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
+                            </span>
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            type="button"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            {tr("停止审图")}
+                          </button>
+                        </div>
+                        <div className="align-progress-track">
+                          <div
+                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                          />
+                        </div>
+                        {job.current_file && (
+                          <div className="row-sub mono">{job.current_file}</div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -5859,6 +6292,30 @@ export function App() {
                       </button>
                     </div>
                   </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">{tr("对齐后自动保留一份源（其他地方做清理）")}</div>
+                      <div className="row-sub">
+                        {keepOneSource
+                          ? tr("默认开启：对齐到归档盘后，仍原地保留 1 份主原件源，其余地方的本地重复副本在对齐完成后生成可清理清单。")
+                          : tr("已关闭：归档盘写入并校验落盘后，其他所有本地源副本都可移入可恢复废纸篓，仅保留归档盘一份。")}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <label
+                        className={`archive-check-toggle ${keepOneSource ? "checked" : ""} ${!coreOnline || savingArchiveConfig ? "disabled" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={keepOneSource}
+                          onChange={(e) => void handleToggleKeepOneSource(e.target.checked)}
+                          disabled={!coreOnline || savingArchiveConfig}
+                        />
+                        <span>{keepOneSource ? tr("保留 1 份源") : tr("仅留归档盘")}</span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="plan-strategy-actions">
@@ -5950,6 +6407,146 @@ export function App() {
                     : latestFinishedAlignJob.status === "cancelled"
                     ? tr("最近后台对齐已停止（已处理 {0} / {1} 项）", latestFinishedAlignJob.processed_items ?? 0, latestFinishedAlignJob.total_items ?? 0)
                     : tr("最近后台对齐失败：{0}", latestFinishedAlignJob.error || tr("请检查外接盘连接状态"))}
+                </div>
+              )}
+
+              {archiveConfig?.configured && (summary?.archived_assets_count ?? 0) > 0 && (
+                <div className="group-section archive-options">
+                  <div className="group-header-row">
+                    <span className="group-header">{tr("对齐后源清理 · 可逆废纸篓")}</span>
+                    <button
+                      className="mini-btn"
+                      type="button"
+                      onClick={() => void loadPostAlignCleanupPreview({ openModalIfFound: false, silent: false })}
+                      disabled={postAlignPreviewBusy || !coreOnline}
+                    >
+                      {postAlignPreviewBusy
+                        ? tr("计算中...")
+                        : postAlignCleanup
+                        ? tr("刷新预览")
+                        : tr("预览可清理源 (Dry-Run)")}
+                    </button>
+                  </div>
+                  <div className="inset-list">
+                    <div className="list-row post-align-cleanup-row">
+                      <div className="row-main">
+                        <div className="row-title">
+                          {postAlignCleanup
+                            ? postAlignCleanup.trashable_count > 0
+                              ? tr(
+                                  "可清理 {0} 份本地副本 · 预计释放 {1}",
+                                  postAlignCleanup.trashable_count,
+                                  formatBytes(postAlignCleanup.reclaimable_bytes)
+                                )
+                              : (postAlignCleanup.skipped_offline_count ?? 0) > 0
+                              ? tr("归档盘未在线 · 已安全跳过 {0} 份", postAlignCleanup.skipped_offline_count ?? 0)
+                              : tr("当前无多余本地源")
+                            : postAlignPreviewBusy
+                            ? tr("正在计算对齐后可清理源...")
+                            : tr("点击右上角生成对齐后源清理预览")}
+                        </div>
+                        <div className="post-align-cleanup-meta">
+                          <span className={`pill ${keepOneSource ? "info" : "warn"}`}>
+                            {keepOneSource ? tr("策略：归档盘 + 1 份源") : tr("策略：仅留归档盘")}
+                          </span>
+                          {postAlignCleanup && keepOneSource && (postAlignCleanup.kept_source_count ?? 0) > 0 && (
+                            <span className="pill ok">
+                              {tr("自动保护 {0} 份源原件", postAlignCleanup.kept_source_count ?? 0)}
+                            </span>
+                          )}
+                          {postAlignCleanup && postAlignCleanup.skipped_remote_count > 0 && (
+                            <span className="pill subtle">
+                              {tr("只读跳过 {0} 份", postAlignCleanup.skipped_remote_count)}
+                            </span>
+                          )}
+                          {postAlignCleanup && (postAlignCleanup.skipped_offline_count ?? 0) > 0 && (
+                            <span className="pill warn">
+                              {tr("未校验落盘跳过 {0} 份", postAlignCleanup.skipped_offline_count ?? 0)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="row-meta">
+                        {postAlignCleanup && postAlignCleanup.trashable_count > 0 ? (
+                          <button
+                            className="apple-btn danger compact-btn"
+                            type="button"
+                            onClick={() => queuePostAlignCleanup(postAlignCleanup)}
+                            disabled={busy || runningCleanupJobs.length > 0 || !coreOnline}
+                          >
+                            {tr("查看清单并清理 → 废纸篓")}
+                          </button>
+                        ) : postAlignCleanup ? (
+                          <span
+                            className={`pill ${(postAlignCleanup.skipped_offline_count ?? 0) > 0 ? "warn" : "ok"}`}
+                          >
+                            {(postAlignCleanup.skipped_offline_count ?? 0) > 0
+                              ? tr("归档盘未在线 · 已安全跳过 {0} 份", postAlignCleanup.skipped_offline_count ?? 0)
+                              : tr("当前无多余本地源")}
+                          </span>
+                        ) : (
+                          <button
+                            className="apple-btn secondary compact-btn"
+                            type="button"
+                            onClick={() => void loadPostAlignCleanupPreview({ openModalIfFound: true })}
+                            disabled={postAlignPreviewBusy || !coreOnline}
+                          >
+                            {tr("预览可清理源 (Dry-Run)")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {runningCleanupJobs.length > 0 && (
+                <div className="group-section">
+                  {runningCleanupJobs.map((job) => {
+                    const total = job.total_items ?? 0;
+                    const done = job.processed_items ?? 0;
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    return (
+                      <div className="align-job-card" key={job.id}>
+                        <div className="align-job-top">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">
+                              {tr("后台清理 ·")} {job.source_name || tr("低占用移入废纸篓")}
+                            </span>
+                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                              {job.queued ? tr("排队中") : total > 0 ? `${pct}%` : tr("准备中")}
+                            </span>
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            type="button"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            {tr("停止清理")}
+                          </button>
+                        </div>
+                        <div className="align-progress-track">
+                          <div
+                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                          />
+                        </div>
+                        <div className="row-sub mono">
+                          {tr(
+                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                            done,
+                            total,
+                            job.trashed_count ?? 0,
+                            formatBytes(job.reclaimed_bytes ?? 0)
+                          )}
+                        </div>
+                        {job.current_file && (
+                          <div className="row-sub mono">{tr("当前文件：")}{job.current_file}</div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -6266,6 +6863,47 @@ export function App() {
                   <div className="metric-label">{tr("待审重复与相似")}</div>
                 </button>
               </div>
+
+              {runningAIAdviseJobs.length > 0 && (
+                <div className="group-section">
+                  {runningAIAdviseJobs.map((job) => {
+                    const total = job.total_items ?? 0;
+                    const done = job.processed_items ?? 0;
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    return (
+                      <div className="align-job-card" key={job.id}>
+                        <div className="align-job-top">
+                          <div className="job-title-row">
+                            <span className="status-dot scanning" />
+                            <span className="row-title">
+                              {tr("AI 后台审图 ·")} {job.source_name || tr("低占用执行")}
+                            </span>
+                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                              {job.queued ? tr("排队等待标签识别完成") : total > 0 ? `${pct}%` : tr("后台审图中")}
+                            </span>
+                          </div>
+                          <button
+                            className="mini-btn danger"
+                            type="button"
+                            onClick={() => void handleCancelJob(job.id)}
+                          >
+                            {tr("停止审图")}
+                          </button>
+                        </div>
+                        <div className="align-progress-track">
+                          <div
+                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                          />
+                        </div>
+                        {job.current_file && (
+                          <div className="row-sub mono">{job.current_file}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {aiAdvice && (
                 <div className="ai-advice-banner">
@@ -6619,7 +7257,7 @@ export function App() {
                 {selectedProviderId === "ollama" ? (
                   <OllamaPanel
                     state={ollama}
-                    advising={aiBusy}
+                    advising={aiBusy || runningAIAdviseJobs.length > 0}
                     openDownload={() => void handleOpenAIProviderConsole(activeAIProvider)}
                     advise={scope => void handleRunBYOKAdvisor(scope)}
                   />
@@ -6809,17 +7447,17 @@ export function App() {
                       className="apple-btn primary"
                       type="button"
                       onClick={() => void handleRunBYOKAdvisor("all")}
-                      disabled={aiBusy || !coreOnline}
+                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
                     >
-                      {aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
+                      {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
                     </button>
                     <button
                       className="apple-btn secondary"
                       type="button"
                       onClick={() => void handleRunBYOKAdvisor("bursts")}
-                      disabled={aiBusy || !coreOnline}
+                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
                     >
-                      {aiBusy ? tr("AI 挑图中...") : tr("AI 选连拍最佳")}
+                      {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 挑图中...") : tr("AI 选连拍最佳")}
                     </button>
                   </div>
 
@@ -7863,9 +8501,14 @@ export function App() {
       {/* 安全移入废纸篓确认弹窗（绝不永久删除，随时可撤销恢复） */}
       {pendingCleanup && (
         <div className="sheet-backdrop" onClick={() => setPendingCleanup(null)}>
-          <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="apple-sheet cleanup-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
-              <h2>{pendingCleanup.title}</h2>
+              <div className="cleanup-sheet-head">
+                <h2>{pendingCleanup.title}</h2>
+                {pendingCleanup.strategyBadge && (
+                  <span className="pill info">{pendingCleanup.strategyBadge}</span>
+                )}
+              </div>
               <button className="sheet-close" onClick={() => setPendingCleanup(null)}>
                 ✕
               </button>
@@ -7880,6 +8523,33 @@ export function App() {
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>
                   • {pendingCleanup.note}
+                </div>
+              )}
+              {pendingCleanup.previewItems && pendingCleanup.previewItems.length > 0 && (
+                <div className="cleanup-preview-list">
+                  {pendingCleanup.previewItems.slice(0, 12).map((item, idx) => (
+                    <div className="cleanup-preview-row" key={`${item.uri}-${idx}`}>
+                      <div className="cleanup-preview-main">
+                        <div className="cleanup-preview-name" title={item.name}>
+                          {item.name}
+                        </div>
+                        <div className="cleanup-preview-path mono" title={item.uri}>
+                          {item.uri}
+                        </div>
+                        {item.keepSummary && (
+                          <div className="cleanup-preview-keep mono" title={item.keepSummary}>
+                            {item.keepSummary}
+                          </div>
+                        )}
+                      </div>
+                      <span className="cleanup-preview-size">{formatBytes(item.sizeBytes)}</span>
+                    </div>
+                  ))}
+                  {pendingCleanup.previewItems.length > 12 && (
+                    <div className="cleanup-preview-more">
+                      {tr("+ 另有 {0} 份", pendingCleanup.previewItems.length - 12)}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -7897,7 +8567,7 @@ export function App() {
                 onClick={() => void handleConfirmCleanup()}
                 disabled={busy}
               >
-                {busy ? tr("正在安全移入...") : tr("确认移入废纸篓")}
+                {busy ? tr("正在加入后台队列...") : tr("确认移入废纸篓")}
               </button>
             </div>
           </div>
