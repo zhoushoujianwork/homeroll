@@ -13,6 +13,7 @@ import {
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
+  partitionMobileDevices,
   type MobileReceiver,
 } from "./useMobileReceiver";
 import { BrandLogo, IconArchiveCheck, IconCopy, IconRefresh, IconShield } from "./icons";
@@ -93,6 +94,24 @@ function PipelineArrowIcon() {
     >
       <line x1="4" y1="12" x2="19" y2="12" />
       <polyline points="13 6 19 12 13 18" />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="6 3.5 10.5 8 6 12.5" />
     </svg>
   );
 }
@@ -233,6 +252,9 @@ export function MobileCompanionPanel({
   const [remainingSec, setRemainingSec] = useState(0);
   const [copiedTarget, setCopiedTarget] = useState<"uri" | "doc" | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokedExpanded, setRevokedExpanded] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [clearingRevoked, setClearingRevoked] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     id: string;
     kind: "approve" | "reject";
@@ -325,6 +347,49 @@ export function MobileCompanionPanel({
     }
   }
 
+  async function handleRemoveRevoked(device: MobileDeviceInfo) {
+    if (!online || busy || removingId !== null || clearingRevoked) return;
+    setRemovingId(device.id);
+    try {
+      await api.removeMobileDevice(device.id);
+      await receiver.refresh();
+      notify?.(
+        tr(
+          "已移除「{0}」的历史记录（已备份到图库的照片不受影响）",
+          device.name || device.id
+        )
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify?.(tr("移除历史记录失败：{0}", message));
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  async function handleClearRevoked() {
+    if (!online || busy || clearingRevoked || removingId !== null || revokedDevices.length === 0) {
+      return;
+    }
+    setClearingRevoked(true);
+    try {
+      const res = await api.clearRevokedMobileDevices();
+      setRevokedExpanded(false);
+      await receiver.refresh();
+      notify?.(
+        tr(
+          "已清空 {0} 条已解绑设备历史记录（已备份到图库的照片不受影响）",
+          res.removed
+        )
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify?.(tr("清空历史记录失败：{0}", message));
+    } finally {
+      setClearingRevoked(false);
+    }
+  }
+
   async function handleApproveDiscovery(req: PendingMobileRequest) {
     if (!online || busy || pendingAction) return;
     setPendingAction({ id: req.request_id, kind: "approve" });
@@ -381,15 +446,18 @@ export function MobileCompanionPanel({
     [pairing?.qr_svg]
   );
 
-  const devices = useMemo(() => {
-    const list = status?.devices ?? [];
-    return [...list].sort((a, b) => Number(a.revoked) - Number(b.revoked));
-  }, [status?.devices]);
-
-  const activeDeviceCount = useMemo(
-    () => devices.filter((d) => !d.revoked).length,
-    [devices]
+  const { activeDevices, revokedDevices } = useMemo(
+    () => partitionMobileDevices(status?.devices),
+    [status?.devices]
   );
+
+  const activeDeviceCount = activeDevices.length;
+
+  useEffect(() => {
+    if (revokedDevices.length === 0) {
+      setRevokedExpanded(false);
+    }
+  }, [revokedDevices.length]);
 
   const endpointText = status
     ? status.host && status.port
@@ -904,21 +972,18 @@ export function MobileCompanionPanel({
             <span>{tr("已配对设备（{0}）", activeDeviceCount)}</span>
           </div>
 
-          {devices.length === 0 ? (
+          {activeDevices.length === 0 ? (
             <div className="mobile-empty-devices">
               {tr("尚未配对手机设备。")}
             </div>
           ) : (
-            devices.map((device) => {
+            activeDevices.map((device) => {
               const modelLabel = resolveModelLabel(device.device_model, device.device_model_id);
               const modelTooltip = resolveModelTooltip(device.device_model, device.device_model_id);
               const osLabel = formatOsPill(device.platform, device.os_version);
 
               return (
-                <div
-                  className={`list-row mobile-device-row ${device.revoked ? "revoked" : ""}`}
-                  key={device.id}
-                >
+                <div className="list-row mobile-device-row" key={device.id}>
                   <div className="mobile-device-left">
                     <div className="mobile-device-avatar">
                       <SmartphoneIcon />
@@ -940,9 +1005,6 @@ export function MobileCompanionPanel({
                             v{device.app_version.replace(/^v/i, "")}
                           </span>
                         )}
-                        {device.revoked && (
-                          <span className="pill warn">{tr("已解除配对")}</span>
-                        )}
                       </div>
                       <div className="row-sub">
                         {tr(
@@ -954,20 +1016,117 @@ export function MobileCompanionPanel({
                     </div>
                   </div>
                   <div className="row-meta">
-                    {!device.revoked && (
-                      <button
-                        type="button"
-                        className="mini-btn danger"
-                        disabled={!online || busy || revokingId === device.id}
-                        onClick={() => void handleRevoke(device)}
-                      >
-                        {revokingId === device.id ? tr("解除中…") : tr("解除配对")}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="mini-btn danger"
+                      disabled={!online || busy || revokingId === device.id}
+                      onClick={() => void handleRevoke(device)}
+                    >
+                      {revokingId === device.id ? tr("解除中…") : tr("解除配对")}
+                    </button>
                   </div>
                 </div>
               );
             })
+          )}
+
+          {revokedDevices.length > 0 && (
+            <div className="mobile-revoked-section">
+              <div className="mobile-revoked-footer">
+                <button
+                  type="button"
+                  className="mobile-revoked-toggle"
+                  aria-expanded={revokedExpanded}
+                  aria-controls="mobile-revoked-history-list"
+                  onClick={() => setRevokedExpanded((prev) => !prev)}
+                >
+                  <span className="mobile-revoked-chevron">
+                    <ChevronRightIcon />
+                  </span>
+                  <span className="mobile-revoked-toggle-label">
+                    {tr("历史已解绑设备（{0}）", revokedDevices.length)}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="mobile-history-clear-btn"
+                  disabled={!online || busy || clearingRevoked || removingId !== null}
+                  onClick={() => void handleClearRevoked()}
+                >
+                  {clearingRevoked ? tr("清空中…") : tr("清空历史")}
+                </button>
+              </div>
+
+              {revokedExpanded && (
+                <div
+                  id="mobile-revoked-history-list"
+                  className="mobile-revoked-list"
+                >
+                  {revokedDevices.map((device) => {
+                    const modelLabel = resolveModelLabel(
+                      device.device_model,
+                      device.device_model_id
+                    );
+                    const modelTooltip = resolveModelTooltip(
+                      device.device_model,
+                      device.device_model_id
+                    );
+                    const osLabel = formatOsPill(device.platform, device.os_version);
+                    const isRemoving = removingId === device.id;
+
+                    return (
+                      <div
+                        className="list-row mobile-device-row revoked"
+                        key={device.id}
+                      >
+                        <div className="mobile-device-left">
+                          <div className="mobile-device-avatar">
+                            <SmartphoneIcon />
+                          </div>
+                          <div className="row-main">
+                            <div className="mobile-device-title-row">
+                              <span className="row-title">{device.name || device.id}</span>
+                              {modelLabel && (
+                                <span
+                                  className="pill mobile-model-pill"
+                                  title={modelTooltip}
+                                >
+                                  {modelLabel}
+                                </span>
+                              )}
+                              <span className="pill info">{osLabel}</span>
+                              {device.app_version && (
+                                <span className="pill subtle mono">
+                                  v{device.app_version.replace(/^v/i, "")}
+                                </span>
+                              )}
+                              <span className="pill warn">{tr("已解除配对")}</span>
+                            </div>
+                            <div className="row-sub">
+                              {tr(
+                                "已上传 {0} 项 · 最近活跃 {1}",
+                                device.uploaded_count,
+                                formatLastSeen(device.last_seen_at || device.created_at)
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="row-meta">
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={!online || busy || clearingRevoked || removingId !== null}
+                            onClick={() => void handleRemoveRevoked(device)}
+                          >
+                            {isRemoving ? tr("移除中…") : tr("移除记录")}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </section>
