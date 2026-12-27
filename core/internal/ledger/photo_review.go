@@ -31,6 +31,12 @@ type PhotoCandidate struct {
 }
 
 func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]PhotoCandidate, error) {
+	return db.ReviewCandidates(ctx, ids, limit, 0, false)
+}
+
+// ReviewCandidates applies the optional audit scope before pagination so
+// that an empty page never falls back to an unrelated batch of recent photos.
+func (db *DB) ReviewCandidates(ctx context.Context, ids []string, limit, offset int, checkChat bool) ([]PhotoCandidate, error) {
 	args := []any{}
 	filter := ""
 	if len(ids) > 0 {
@@ -39,7 +45,11 @@ func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]P
 			args = append(args, id)
 		}
 	}
-	args = append(args, limit)
+	if checkChat {
+		filter += ` AND a.category!='screenshot' AND EXISTS (
+		  SELECT 1 FROM asset_tags t WHERE t.asset_id=a.id AND t.tag='聊天截图' AND t.source='rule')`
+	}
+	args = append(args, limit, offset)
 	absolute := `p.uri LIKE '/%' AND p.uri NOT LIKE '//%'`
 	if runtime.GOOS == "windows" {
 		absolute = `p.uri GLOB '[A-Za-z]:[\/]*'`
@@ -57,7 +67,7 @@ func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]P
     ORDER BY p.quality_score DESC, p.id LIMIT 1
   ) JOIN sources s ON s.id=r.source_id
   WHERE a.media_type='photo'`+filter+`
-  ORDER BY COALESCE(a.capture_time,a.created_at) DESC, a.id LIMIT ?`, args...)
+  ORDER BY COALESCE(a.capture_time,a.created_at) DESC, a.id LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +86,33 @@ func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]P
 type ReviewedTags struct {
 	PhotoCandidate
 	Tags, SceneTags []string
+}
+
+// RuleChatTags is only for previewing historical rule hints. Manual,
+// imported and Vision tags are not targets of this audit.
+func (db *DB) RuleChatTags(ctx context.Context, photos []PhotoCandidate) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(photos) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(photos))
+	for i, c := range photos {
+		args[i] = c.AssetID
+	}
+	rows, err := db.sql.QueryContext(ctx, `SELECT asset_id FROM asset_tags
+	WHERE source='rule' AND tag='聊天截图' AND asset_id IN (`+strings.Repeat("?,", len(args)-1)+"?)", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 var ErrStaleReview = errors.New("预览已过期，请重新审阅")

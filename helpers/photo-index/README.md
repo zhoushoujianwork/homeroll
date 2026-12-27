@@ -35,6 +35,7 @@ printf '%s\n' '{"op":"status"}' | helpers/photo-index/homeroll-photo-index
 | --- | --- |
 | `{"op":"status"}` | `ready` 轻量检查依赖和文件大小 |
 | `{"op":"text","text":"海边的家庭合影"}` | `vector[768]` |
+| `{"op":"visual","path":"/absolute/path.jpg"}` | 仅 `vector[768]`，用于单次搜图，不加载人脸模型 |
 | `{"op":"image","path":"/absolute/path.jpg"}` | `vector[768]`、`faces`，每项含 `vector[128]` 和 `box`。框为按 EXIF 转正后图片左上角起算的相对 `[x,y,w,h]` |
 
 出错时 `error` 为 `request`、`decode` 或 `model`，不回显路径和查询内容。
