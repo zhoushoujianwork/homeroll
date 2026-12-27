@@ -1,3 +1,4 @@
+import { tr, statusText } from "./i18n.ts";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, type SavedAIConfig } from "./api";
@@ -82,7 +83,7 @@ export function useOllama(
     const timer = window.setTimeout(() => {
       void api.previewOllama(id, sendThumbnails, signal).then(plan => {
         if (signal.aborted) return;
-        if (!sameModel(plan.model, id)) throw new Error("模型名称已变化，请重新检测");
+        if (!sameModel(plan.model, id)) throw new Error(tr("模型名称已变化，请重新检测"));
         setPreview({ ...plan, vision: sendThumbnails });
       }).catch(err => {
         if (!signal.aborted) setPreviewError(errorMessage(err));
@@ -117,10 +118,10 @@ export function useOllama(
     resetMessages();
     try {
       if (!online) {
-        setProgress({ stage: "runtime", message: install ? "正在下载并安装 Ollama…" : "正在启动 Ollama…" });
+        setProgress({ stage: "runtime", message: install ? tr("正在下载并安装 Ollama…") : tr("正在启动 Ollama…") });
         const native = await invoke<OllamaRuntime>("ensure_ollama_runtime", { install, confirm: true });
         setRuntime(native);
-        setProgress({ stage: "runtime", message: "正在等待本机服务就绪…" });
+        setProgress({ stage: "runtime", message: tr("正在等待本机服务就绪…") });
         for (let i = 0; i < 24; i++) {
           if (signal.aborted) return;
           const result = await api.ollamaStatus(signal);
@@ -130,19 +131,19 @@ export function useOllama(
           }
           await new Promise(resolve => setTimeout(resolve, 750));
         }
-        throw new Error("Ollama 尚未响应，请确认已完成首次启动，再重新检测");
+        throw new Error(tr("Ollama 尚未响应，请确认已完成首次启动，再重新检测"));
       }
       if (!plan) return;
       setProgress(plan.needs_pull
-        ? { stage: "pulling", message: "正在连接模型库…" }
-        : { stage: "testing", message: "正在加载并测试模型…" });
+        ? { stage: "pulling", message: tr("正在连接模型库…") }
+        : { stage: "testing", message: tr("正在加载并测试模型…") });
       const config = await api.runOllama(plan, sendThumbnails, signal, setProgress);
       if (signal.aborted) return;
       onSaved(config);
       choose(config.model);
-      setNotice(`${config.model} 已运行并保存`);
+      setNotice(tr("{0} 已运行并保存", config.model));
     } catch (err) {
-      if (signal.aborted) setNotice("已取消本次运行");
+      if (signal.aborted) setNotice(tr("已取消本次运行"));
       else setFailure(errorMessage(err));
     } finally {
       setChecking(true);
@@ -154,7 +155,7 @@ export function useOllama(
   return {
     status: coreOnline ? status : null, checking, online, busy, canStart, install, model, manual, id, sendThumbnails,
     plan, progress, notice, ready, choose, execute,
-    error: !coreOnline ? "请先连接 HomeRoll 核心服务" : checkError || failure || previewError,
+    error: !coreOnline ? tr("请先连接 HomeRoll 核心服务") : checkError || failure || previewError,
     refresh() { resetMessages(); setRefreshId(i => i + 1); },
     cancel() { operation.current?.abort(); },
     toggleVision() { resetMessages(); setVision(!sendThumbnails); },
@@ -171,20 +172,20 @@ export function OllamaPanel({ state, advising, openDownload, advise }: {
   const locked = state.busy || advising || checking;
   const installed = status?.models.filter(m => m.installed) ?? [];
   const suggested = status?.models.filter(m => !m.installed) ?? [];
-  const title = online ? "Ollama 运行中" : !status ? "本机 Ollama"
-    : state.install ? "尚未安装 Ollama" : state.canStart ? "Ollama 未启动" : "未连接 Ollama";
+  const title = online ? tr("Ollama 运行中") : !status ? tr("本机 Ollama")
+    : state.install ? tr("尚未安装 Ollama") : state.canStart ? tr("Ollama 未启动") : tr("未连接 Ollama");
   const summary = online
-    ? [installed.length ? `已安装 ${installed.length} 个本地模型` : "暂无本地模型",
-        status?.cloud_count ? `已排除 ${status.cloud_count} 个云模型` : ""].filter(Boolean).join(" · ")
+    ? [installed.length ? tr("已安装 {0} 个本地模型", installed.length) : tr("暂无本地模型"),
+        status?.cloud_count ? tr("已排除 {0} 个云模型", status.cloud_count) : ""].filter(Boolean).join(" · ")
     : !status ? "" : state.canStart
-      ? state.install ? "将从官网下载、验证并安装到本机，随后启动服务" : "启动后自动识别本机模型"
-      : "请在本机安装并启动服务，然后重新检测";
+      ? state.install ? tr("将从官网下载、验证并安装到本机，随后启动服务") : tr("启动后自动识别本机模型")
+      : tr("请在本机安装并启动服务，然后重新检测");
   const download = plan?.needs_pull ?? !model?.installed;
-  const estimate = model?.size_bytes ? `约 ${sizeLabel(model.size_bytes)}` : "可能需要数 GB";
-  const hint = error && !plan ? "请检查模型名称或重新检测本机服务"
-    : !id ? "请输入本地模型名，例如 qwen2.5vl:3b"
-    : ready ? state.notice || "已验证并保存 · 审图在本机进行"
-    : `${download ? `联网下载${manual || !model?.size_bytes ? `（${estimate}）` : ""}，` : ""}验证成功后将替换当前 AI 配置`;
+  const estimate = model?.size_bytes ? tr("约 {0}", sizeLabel(model.size_bytes)) : tr("可能需要数 GB");
+  const hint = error && !plan ? tr("请检查模型名称或重新检测本机服务")
+    : !id ? tr("请输入本地模型名，例如 qwen2.5vl:3b")
+    : ready ? state.notice || tr("已验证并保存 · 审图在本机进行")
+    : tr("{0}验证成功后将替换当前 AI 配置", download ? tr("联网下载{0}，", manual || !model?.size_bytes ? tr("（{0}）", estimate) : "") : "");
   const fraction = progress?.stage === "pulling" && progress.total
     ? Math.min(1, (progress.completed ?? 0) / progress.total) : null;
 
@@ -197,53 +198,53 @@ export function OllamaPanel({ state, advising, openDownload, advise }: {
         </div>
         {!online && status && state.canStart && (
           <button type="button" className="apple-btn primary" disabled={locked} onClick={state.execute}>
-            {state.install ? "一键安装并启动" : "启动 Ollama"}
+            {state.install ? tr("一键安装并启动") : tr("启动 Ollama")}
           </button>
         )}
         {!online && status && (!state.canStart || error) && (
           <button type="button" className="apple-btn secondary" disabled={locked} onClick={openDownload}>
-            官网下载 <IconExternalLink />
+            {tr("官网下载")} <IconExternalLink />
           </button>
         )}
         <button type="button" className="mini-btn ollama-refresh" disabled={locked} onClick={state.refresh}>
-          <IconRefresh />{checking ? "检测中" : "重新检测"}
+          <IconRefresh />{checking ? tr("检测中") : tr("重新检测")}
         </button>
       </div>
 
       {online && (
         <>
           <div className="provider-model-row">
-            <select className="apple-input provider-model-select" aria-label="选择本机模型"
+            <select className="apple-input provider-model-select" aria-label={tr("选择本机模型")}
               disabled={locked} value={manual ? "__manual__" : model?.id ?? id}
               onChange={e => e.target.value === "__manual__" ? state.choose("", true) : state.choose(e.target.value)}>
               {[installed, suggested].map((group, i) => group.length > 0 && (
-                <optgroup key={i} label={i ? "可下载" : "已安装"}>
+                <optgroup key={i} label={i ? tr("可下载") : tr("已安装")}>
                   {group.map(m => (
                     <option key={m.id} value={m.id}>
-                      {m.label || m.id} · {m.vision ? "视觉" : "文本"}
-                      {m.running ? " · 运行中" : m.installed ? " · 已安装" : m.size_bytes ? ` · 约 ${sizeLabel(m.size_bytes)}` : ""}
+                      {m.label || m.id} · {m.vision ? tr("视觉") : tr("文本")}
+                      {m.running ? tr(" · 运行中") : m.installed ? tr(" · 已安装") : m.size_bytes ? tr(" · 约 {0}", sizeLabel(m.size_bytes)) : ""}
                     </option>
                   ))}
                 </optgroup>
               ))}
               {!manual && !model && id && <option value={id}>{id}</option>}
-              <option value="__manual__">手动输入模型名…</option>
+              <option value="__manual__">{tr("手动输入模型名…")}</option>
             </select>
             <button type="button" className={`mini-btn ${state.sendThumbnails ? "active-toggle" : ""}`}
               disabled={locked || model?.vision === false} aria-pressed={state.sendThumbnails}
-              title="启用后，审图时向本地模型提供照片缩略图" onClick={state.toggleVision}>
-              视觉看图：{state.sendThumbnails ? "开" : "关"}
+              title={tr("启用后，审图时向本地模型提供照片缩略图")} onClick={state.toggleVision}>
+              {tr("视觉看图：")}{state.sendThumbnails ? tr("开") : tr("关")}
             </button>
             {progress ? progress.stage !== "runtime" && (
-              <button type="button" className="apple-btn secondary" onClick={state.cancel}>取消</button>
+              <button type="button" className="apple-btn secondary" onClick={state.cancel}>{tr("取消")}</button>
             ) : (
               <button type="button" className="apple-btn primary" disabled={locked || !plan} onClick={state.execute}>
-                {download ? "下载并运行" : ready && model?.running ? "重新运行" : "运行模型"}
+                {download ? tr("下载并运行") : ready && model?.running ? tr("重新运行") : tr("运行模型")}
               </button>
             )}
           </div>
           {manual && (
-            <input autoFocus className="apple-input" aria-label="本地模型名" placeholder="例如 qwen2.5vl:3b"
+            <input autoFocus className="apple-input" aria-label={tr("本地模型名")} placeholder={tr("例如 qwen2.5vl:3b")}
               value={id} disabled={locked} onChange={e => state.choose(e.target.value, true)} spellCheck={false} />
           )}
         </>
@@ -251,23 +252,23 @@ export function OllamaPanel({ state, advising, openDownload, advise }: {
 
       {progress ? (
         <div className="ollama-feedback" role="status">
-          {progress.message}{fraction != null && ` · 当前文件 ${Math.round(fraction * 100)}%`}
+          {statusText(progress.message)}{fraction != null && tr(" · 当前文件 {0}%", Math.round(fraction * 100))}
           {!online && progress.stage !== "runtime" && (
-            <button type="button" className="mini-btn" onClick={state.cancel}>取消</button>
+            <button type="button" className="mini-btn" onClick={state.cancel}>{tr("取消")}</button>
           )}
-          <progress value={fraction ?? undefined} max={1} aria-label="Ollama 任务进度" />
+          <progress value={fraction ?? undefined} max={1} aria-label={tr("Ollama 任务进度")} />
         </div>
       ) : (
         <>
-          {error && <div className="ollama-feedback ollama-error" role="alert">{error}</div>}
+          {error && <div className="ollama-feedback ollama-error" role="alert">{statusText(error)}</div>}
           {online && (
             <div className="provider-action-row">
               <span className="ollama-feedback" role="status">{!ready && state.notice ? `${state.notice} · ` : ""}{hint}</span>
               <button type="button" className="apple-btn secondary" disabled={!ready || advising} onClick={() => advise("all")}>
-                AI 审重复与相似
+                {tr("AI 审重复与相似")}
               </button>
               <button type="button" className="apple-btn secondary" disabled={!ready || advising} onClick={() => advise("bursts")}>
-                AI 选连拍最佳
+                {tr("AI 选连拍最佳")}
               </button>
             </div>
           )}
