@@ -186,6 +186,19 @@ def main() -> int:
             top_member = sim_res["clusters"][0]["members"][0]
             assert top_member["replica"]["original_name"] == "IMG_20250601_100000.png", f"expected hi-res master, got {top_member}"
 
+            assert top_member["relation"] == "reference" and top_member["copy_count"] == 2
+            assert sim_res["clusters"][0]["reclaimable_bytes"] == 0
+            assert all(not m["is_recommended_master"] for m in sim_res["clusters"][0]["members"])
+            asset_id = top_member["asset_id"]
+            code, trace = http_json(base, "GET", f"/api/assets/{asset_id}/copies")
+            assert code == 200 and len(trace["copies"]) == 2 and not trace["archives"], trace
+            assert all(c["status"] == "verified" for c in trace["copies"]), trace
+            code, similar_preview = http_json(base, "POST", "/api/cleanup/preview", {"scope": "similar"})
+            assert code == 200 and not similar_preview["groups"] and similar_preview["trashable_count"] == 0
+            code, exact_preview = http_json(base, "POST", "/api/cleanup/preview", {"scope": "exact", "asset_id": asset_id})
+            assert code == 200 and exact_preview["trashable_count"] == 1, exact_preview
+            assert exact_preview["groups"][0]["keep_replica_id"] == top_member["replica"]["id"]
+
             # 5. Category toggle test
             screenshot_asset = next(a for a in a_res["assets"] if a["category"] == "screenshot")
             code, _ = http_json(base, "POST", "/api/assets/category", {"asset_id": screenshot_asset["id"], "category": "family"})
@@ -289,6 +302,9 @@ def main() -> int:
             code, unarchived = http_json(base, "GET", "/api/assets?limit=50&exclude_archived=1")
             assert code == 200 and len(unarchived["assets"]) == 0, f"expected 0 unarchived assets after full archive, got {unarchived}"
 
+            code, trace = http_json(base, "GET", f"/api/assets/{asset_id}/copies")
+            assert code == 200 and any(a["status"] == "verified" for a in trace["archives"]), trace
+
             # 8b. Clutter exclusion + App-Level Smart Tags + Full-Library Search
             code, clean_assets = http_json(base, "GET", "/api/assets?limit=50&exclude_clutter=1")
             assert code == 200 and len(clean_assets["assets"]) == 2, f"exclude_clutter failed: {clean_assets}"
@@ -338,6 +354,12 @@ def main() -> int:
                 "params": {"name": "homeroll_preview_cleanup", "arguments": {"scope": "bursts"}},
             })
             assert "error" not in r_cln, r_cln
+            read_only = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+                "params": {"name": "homeroll_preview_cleanup", "arguments": {"scope": "similar"}},
+            })
+            preview = json.loads(read_only["result"]["content"][0]["text"])
+            assert preview["trashable_count"] == 0 and not preview["groups"], preview
 
             r_vol = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

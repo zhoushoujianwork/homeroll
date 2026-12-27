@@ -24,7 +24,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_list_tags` | Read-only | List aggregated App-Level photo tags (`证件`, `票据账单`, `人像`, `美食`, `风景`, etc.) with counts and cover assets |
 | `homeroll_set_asset_tags` | Tag update | Add or remove custom or AI-detected tags on an asset |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
-| `homeroll_list_similar` | Read-only | Find visually similar photos across qualities (original vs compressed copy) via 64-bit dHash |
+| `homeroll_list_similar` | Read-only | Compare 64-bit dHash neighbors for review only. Keep every image, including possible compressed versions |
 | `homeroll_list_bursts` | Read-only | Auto-group burst photo sequences (iPhone burstIdentifier, rapid shots, same-scene takes) into collapsible stacks with best-shot cover picks |
 | `homeroll_scan_local` | Read-only scan | Index a local folder, external drive, or YiKe export directory into the SQLite ledger (with fast incremental skip on rescan) |
 | `homeroll_discover_local` | Read-only discovery | Safely probe standard local photo folders (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) |
@@ -33,8 +33,8 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_scan_takeout` | Read-only scan | Index an extracted Google Photos Takeout directory, recovering timestamps from sidecar JSON |
 | `homeroll_scan_apple_photos` | Read-only scan | Index Mac Apple Photos metadata safely through the native Swift PhotoKit helper |
 | `homeroll_set_asset_category` | Ledger tag update | Classify an asset as `family`, `non_photo`, `screenshot`, or `unclassified` |
-| `homeroll_preview_cleanup` | Dry-Run cleanup | Preview exact + visually similar duplicate groups with recommended masters and local trashable redundant files |
-| `homeroll_trash_duplicates` | Reversible Trash | Safely move approved redundant local copies to macOS Trash / `.HomeRoll-Trash` (requires `confirm: true`; verifies kept master exists; 1-click undoable) |
+| `homeroll_preview_cleanup` | Dry-Run cleanup | Preview exact local copies by default. Visual matches have no cleanup candidates. Review bursts and post-alignment separately |
+| `homeroll_trash_duplicates` | Reversible Trash | Safely move approved redundant local copies to macOS Trash / `.HomeRoll-Trash` (requires `confirm: true`; rechecks local file hashes and identities before moving exact copies) |
 | `homeroll_preview_plan` | Dry-Run | Build a `SyncPlan` showing canonical copies, compressed screenshots, skipped duplicates/bursts, and quarantined non-photos |
 | `homeroll_list_storage_volumes` | Read-only | Detect mounted external disks with free/total capacity and suggested aligned archive paths |
 | `homeroll_configure_archive_storage` | Storage config | Inspect or save persistent aligned archive storage target (external disk path, screenshot compression quality/max-edge, burst best-only policy) |
@@ -48,6 +48,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 
 1. **Inspect current state**: Call `homeroll_get_summary` and `homeroll_list_connectors`.
 2. **Ingest sources (read-only)**: Scan local/YiKe (`homeroll_scan_local`), OSS/S3 (`homeroll_scan_s3`), Google Takeout (`homeroll_scan_takeout`), and/or Mac Apple Photos (`homeroll_scan_apple_photos`).
-3. **Review exact + visual duplicates**: Call `homeroll_list_duplicates` and `homeroll_list_similar`, and open the Dedupe tab via `homeroll_trigger_app_action({"action": "navigate_dedupe"})`.
+3. **Review exact copies and visual matches**: Call `homeroll_list_duplicates` and `homeroll_list_similar`, and open the Dedupe tab via `homeroll_trigger_app_action({"action": "navigate_dedupe"})`.
+   For exact cleanup, show the kept path and each candidate from the preview before seeking confirmation. A selected copy has no proven origin. Never submit visual matches for cleanup. A separately confirmed burst requires the preview’s `cluster_kind` and `cluster_id` on each frame.
 4. **Isolate non-family clutter**: Filter via `homeroll_list_assets` and update with `homeroll_set_asset_category`.
 5. **Plan → Confirm → Apply / Sync**: Generate a Dry-Run plan with `homeroll_preview_plan`, confirm counts with the user, and ONLY then execute `homeroll_apply_plan` or `homeroll_sync_google_photos` with `confirm=true`.

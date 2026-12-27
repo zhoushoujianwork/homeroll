@@ -650,50 +650,7 @@ func (db *DB) ListSources() ([]domain.Source, error) {
 }
 
 func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
-	// Keep each asset's copies together, including when several groups have
-	// equal counts and creation timestamps. Avoid one SQL query per group.
-	rows, err := db.sql.Query(`
-		WITH duplicates AS (
-			SELECT asset_id, COUNT(*) AS cnt FROM replicas
-			WHERE status='active' GROUP BY asset_id HAVING COUNT(*) > 1
-		)
-		SELECT a.primary_sha256, a.canonical_replica_id, d.cnt,
-		       r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
-		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
-		FROM duplicates d
-		JOIN assets a ON a.id=d.asset_id
-		JOIN replicas r ON r.asset_id=d.asset_id AND r.status='active'
-		ORDER BY d.cnt DESC, a.created_at DESC, a.id, r.quality_score DESC, r.size_bytes DESC, r.rowid
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var clusters []domain.DedupeCluster
-	for rows.Next() {
-		var sha, canonical, discStr string
-		var count int
-		var rep domain.Replica
-		if err := rows.Scan(&sha, &canonical, &count, &rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI,
-			&rep.OriginalName, &rep.SizeBytes, &rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height,
-			&rep.QualityScore, &rep.Status, &discStr); err != nil {
-			return nil, err
-		}
-		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
-		if len(clusters) == 0 || clusters[len(clusters)-1].AssetID != rep.AssetID {
-			clusters = append(clusters, domain.DedupeCluster{
-				AssetID: rep.AssetID, SHA256: sha, CanonicalID: canonical, ReplicaCount: count,
-				Replicas: make([]domain.Replica, 0, count),
-			})
-		}
-		group := &clusters[len(clusters)-1]
-		group.Replicas = append(group.Replicas, rep)
-		if rep.ID != group.CanonicalID {
-			group.ReclaimableSize += rep.SizeBytes
-		}
-	}
-	return clusters, rows.Err()
+	return db.ListDuplicateClustersForAsset("")
 }
 
 func (db *DB) ListAssets(limit int) ([]domain.Asset, error) {
@@ -779,15 +736,11 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		_ = sRows.Close()
 	}
 
-	// Match the detail view's active-only, non-canonical byte calculation
-	// without materializing paths, hashes or full replica lists.
+	// Equal content has one byte size. Each distinct eligible path after
+	// the first contributes once, even when scan roots overlap.
 	err = db.sql.QueryRow(`
-		SELECT COUNT(*), COALESCE(SUM(reclaim), 0) FROM (
-			SELECT SUM(CASE WHEN r.id <> a.canonical_replica_id THEN r.size_bytes ELSE 0 END) AS reclaim
-			FROM assets a JOIN replicas r ON r.asset_id = a.id
-			WHERE r.status = 'active'
-			GROUP BY a.id HAVING COUNT(*) > 1
-		)
+		SELECT COUNT(*), COALESCE(SUM((cnt - 1) * file_size), 0)
+		FROM (`+exactGroupSQL("")+`)
 	`).Scan(&summary.DuplicateGroups, &summary.ReclaimableByte)
 	if err != nil {
 		return summary, err
@@ -1014,19 +967,50 @@ type CleanupLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-func (db *DB) recomputeCanonical(assetID string) {
-	var bestReplicaID string
-	err := db.sql.QueryRow(`
-		SELECT r.id
-		FROM replicas r
-		JOIN sources s ON s.id = r.source_id
-		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
-		LIMIT 1
-	`, assetID).Scan(&bestReplicaID)
-	if err == nil && bestReplicaID != "" {
-		_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, assetID)
+// A move changes the status of every index entry for the same asset and
+// path. Update those entries, the canonical choice and the log atomically.
+func (db *DB) recordLocationChange(entry CleanupLog, restore bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
 	}
+	defer tx.Rollback()
+	before, after := "active", "trashed"
+	if restore {
+		before, after = after, before
+	}
+	result, err := tx.Exec(`UPDATE replicas SET status = ?
+		WHERE asset_id = ? AND uri = ? AND status = ?
+		AND EXISTS (SELECT 1 FROM replicas WHERE id = ? AND asset_id = ? AND uri = ? AND status = ?)`,
+		after, entry.AssetID, entry.OriginalURI, before, entry.ReplicaID, entry.AssetID, entry.OriginalURI, before)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return fmt.Errorf("replica changed before cleanup was recorded")
+	}
+	if restore {
+		_, err = tx.Exec("UPDATE cleanup_logs SET status = 'restored' WHERE id = ?", entry.ID)
+	} else {
+		_, err = tx.Exec(`
+			INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
+		`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, entry.CreatedAt.Format(time.RFC3339))
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE assets SET canonical_replica_id = COALESCE((
+		SELECT r.id FROM replicas r JOIN sources s ON s.id = r.source_id
+		WHERE r.asset_id = ? AND r.status = 'active'
+		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC, r.rowid
+		LIMIT 1), '') WHERE id = ?`, entry.AssetID, entry.AssetID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // MarkReplicaTrashed records a reversible Trash move in cleanup_logs and marks the replica status='trashed'.
@@ -1044,17 +1028,9 @@ func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) 
 		Status:       "trashed",
 		CreatedAt:    now,
 	}
-	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'trashed' WHERE id = ?`, rep.ID); err != nil {
+	if err := db.recordLocationChange(entry, false); err != nil {
 		return CleanupLog{}, err
 	}
-	_, err := db.sql.Exec(`
-		INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
-	`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, now.Format(time.RFC3339))
-	if err != nil {
-		return CleanupLog{}, err
-	}
-	db.recomputeCanonical(rep.AssetID)
 	return entry, nil
 }
 
@@ -1079,13 +1055,12 @@ func (db *DB) MarkCleanupLogRestored(logID string) (CleanupLog, error) {
 	if err != nil {
 		return CleanupLog{}, err
 	}
-	if _, err := db.sql.Exec(`UPDATE cleanup_logs SET status = 'restored' WHERE id = ?`, logID); err != nil {
+	if entry.Status == "restored" {
+		return entry, nil
+	}
+	if err := db.recordLocationChange(entry, true); err != nil {
 		return CleanupLog{}, err
 	}
-	if _, err := db.sql.Exec(`UPDATE replicas SET status = 'active' WHERE id = ?`, entry.ReplicaID); err != nil {
-		return CleanupLog{}, err
-	}
-	db.recomputeCanonical(entry.AssetID)
 	entry.Status = "restored"
 	return entry, nil
 }
