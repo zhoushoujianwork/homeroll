@@ -151,7 +151,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
 	if localAutoRequest(r) {
 		if grant != nil {
-			_, eligible, _ = planner.AutoBatch(plans[0], 0)
+			_, eligible, _ = planner.AutoPlan(plans[0])
 		}
 		summary.AutoID = s.autoArchive.offer(grant, eligible, preview.ID)
 	}
@@ -246,17 +246,20 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
 		defer func() { <-s.ioSem }()
 	}
-	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial)
+	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial, nil)
 }
 
 // The caller either owns the I/O slot or has already been cancelled. Auto
 // holds the slot across planning and execution to avoid a stale work queue.
-func (s *Server) executeArchive(ctx context.Context, id string, preview *archivePreview, targets []hruntime.ArchiveTarget, dest connector.CloudSyncConfig, markAligned bool) (hruntime.JobStatus, error) {
+func (s *Server) executeArchive(ctx context.Context, id string, preview *archivePreview, targets []hruntime.ArchiveTarget, dest connector.CloudSyncConfig, markAligned bool, onUpdate func([]hruntime.ArchiveTarget)) (hruntime.JobStatus, error) {
 	final := hruntime.JobCompleted
 	var cause error
 	var failures []string
 	publish := func(name string) {
 		s.hub.UpdateJob(id, func(j *hruntime.ScanJob) { updateTargets(j, targets); j.CurrentFile = name })
+		if onUpdate != nil {
+			onUpdate(targets)
+		}
 	}
 	if ctx.Err() == nil {
 		for i, p := range preview.Plans {

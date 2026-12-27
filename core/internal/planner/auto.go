@@ -101,15 +101,16 @@ func InspectAutoScope(db *ledger.DB, cfg domain.ArchiveConfig) (AutoScope, error
 	return AutoScope{Sources: fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(keys, "\n")))), Volume: fmt.Sprintf("%x", sha256.Sum256([]byte(volume+"\x00"+target)))}, nil
 }
 
-const (
-	autoMaxItems = 32
-	autoMaxBytes = 256 << 20
-)
+// DefaultAutoArchiveConcurrency bounds automatic background archiving to a
+// single sequential file transfer/compression worker running continuously.
+const DefaultAutoArchiveConcurrency = 1
 
-// Keep the planner's selection and transforms intact. Copies larger than
-// the byte budget run alone. Count uncompressed source sizes for headroom.
-func AutoBatch(plan domain.SyncPlan, offset int) (batch domain.SyncPlan, pending int, requiredBytes int64) {
-	batch = domain.SyncPlan{ID: plan.ID, FamilyID: plan.FamilyID, TargetKind: plan.TargetKind, TargetLocation: plan.TargetLocation, Status: plan.Status, CreatedAt: plan.CreatedAt, ScreenshotMode: plan.ScreenshotMode, BurstMode: plan.BurstMode}
+// AutoPlan keeps the planner's selection and transforms intact in one
+// continuous local archive plan. minRequiredBytes is the size of the first
+// eligible item so pre-flight checks avoid starting a doomed run while still
+// allowing large libraries to archive continuously until free - reserve is met.
+func AutoPlan(plan domain.SyncPlan) (work domain.SyncPlan, pending int, minRequiredBytes int64) {
+	work = domain.SyncPlan{ID: plan.ID, FamilyID: plan.FamilyID, TargetKind: plan.TargetKind, TargetLocation: plan.TargetLocation, Status: plan.Status, CreatedAt: plan.CreatedAt, ScreenshotMode: plan.ScreenshotMode, BurstMode: plan.BurstMode}
 	if plan.TargetKind != domain.SourceLocal {
 		return
 	}
@@ -121,42 +122,30 @@ func AutoBatch(plan domain.SyncPlan, offset int) (batch domain.SyncPlan, pending
 		return false
 	}
 	for _, x := range plan.Items {
-		if eligible(x) {
-			pending++
-		}
-	}
-	if offset < 0 || offset >= pending {
-		offset = 0
-	}
-	for _, x := range plan.Items {
 		if !eligible(x) {
 			continue
 		}
-		if offset > 0 {
-			offset--
-			continue
-		}
-		if batch.TotalItems >= autoMaxItems || (batch.TotalItems > 0 && x.SizeBytes > autoMaxBytes-requiredBytes) {
-			break
-		}
-		requiredBytes += x.SizeBytes
-		batch.Items = append(batch.Items, x)
-		batch.TotalItems++
+		work.Items = append(work.Items, x)
+		work.TotalItems++
 		switch x.Action {
 		case domain.ActionArchiveCopy:
-			batch.CopyCount++
-			batch.TotalCopyBytes += x.SizeBytes
+			work.CopyCount++
+			work.TotalCopyBytes += x.SizeBytes
 		case domain.ActionArchiveCompress:
-			batch.CompressCount++
+			work.CompressCount++
 		case domain.ActionQuarantine:
-			batch.QuarantineCount++
+			work.QuarantineCount++
 		}
 		estimate := x.SizeBytes
 		if x.EstimatedBytes > 0 && x.EstimatedBytes < estimate {
 			estimate = x.EstimatedBytes
 		}
-		batch.EstimatedWriteBytes += estimate
-		batch.EstimatedSavedBytes += x.SizeBytes - estimate
+		work.EstimatedWriteBytes += estimate
+		work.EstimatedSavedBytes += x.SizeBytes - estimate
+	}
+	pending = len(work.Items)
+	if pending > 0 {
+		minRequiredBytes = work.Items[0].SizeBytes
 	}
 	return
 }

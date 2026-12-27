@@ -16,6 +16,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
@@ -50,7 +51,7 @@ func newAutoFixture(t *testing.T, count int) *autoFixture {
 	f.scan()
 	f.call("archive/config", autoBody{"target_kind": "local", "target_location": filepath.Join(dir, "archive"), "burst_mode": "all", "screenshot_mode": "original"}, 200, &f.cfg)
 	a := &f.autoArchive
-	a.first, a.batch, a.idle, a.retry = time.Millisecond, 50*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond
+	a.first, a.wait, a.idle, a.retry = time.Millisecond, 50*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond
 	a.space = func(string) (bool, int64, int64) { return true, 100_000_000_000, 100_000_000_000 }
 	return f
 }
@@ -186,55 +187,56 @@ func TestAutoArchiveAuthorization(t *testing.T) {
 	req["reserve_bytes"] = 50_000_000_000
 	var status autoStatus
 	f.call("archive/auto", req, 200, &status)
-	if !status.Enabled || status.State != "waiting" || status.Pending != 1 || status.Reserve != 50_000_000_000 || status.Next == nil {
+	if !status.Enabled || status.State != "waiting" || status.Pending != 1 || status.Reserve != 50_000_000_000 || status.MaxConcurrency != planner.DefaultAutoArchiveConcurrency || status.Next == nil {
 		t.Fatal(status)
 	}
 	f.call("jobs/archive", autoBody{"preview_id": p.ID, "confirm": true}, 409, nil)
 	f.call("archive/auto", req, 409, nil)
 	f.restart()
-	if status := f.status(); !status.Enabled || status.State != "waiting" || status.Reserve != 50_000_000_000 {
+	if status := f.status(); !status.Enabled || status.State != "waiting" || status.Reserve != 50_000_000_000 || status.MaxConcurrency != planner.DefaultAutoArchiveConcurrency {
 		t.Fatal(status)
 	}
 	f.call("archive/auto", autoBody{"enabled": false, "confirm": true}, 200, nil)
 	f.call("archive/auto", req, 409, nil)
 	f.restart()
-	if status := f.status(); status.Enabled || status.State != "off" {
+	if status := f.status(); status.Enabled || status.State != "off" || status.MaxConcurrency != 0 {
 		t.Fatal(status)
 	}
 }
 
-func TestAutoArchiveBatchesAndNewPhotos(t *testing.T) {
+func TestAutoArchiveContinuousAndNewPhotos(t *testing.T) {
 	f := newAutoFixture(t, 35)
-	f.autoArchive.batch = 250 * time.Millisecond
+	f.autoArchive.wait = 250 * time.Millisecond
 	p := f.preview()
 	events, stop := f.hub.Subscribe()
 	defer stop()
-	f.call("archive/auto", autoEnable(p.AutoID), 200, nil)
+	var enabledStatus autoStatus
+	f.call("archive/auto", autoEnable(p.AutoID), 200, &enabledStatus)
+	if enabledStatus.MaxConcurrency != 1 {
+		t.Fatalf("expected MaxConcurrency=1, got %+v", enabledStatus)
+	}
 	select {
 	case ev := <-events:
 		job, ok := ev.Payload["job"].(hruntime.ScanJob)
-		if ev.Type != "job_progress" || !ok || job.Kind != "archive_align" || !job.ArchiveAuto || job.ArchiveTrial || job.TotalItems != 32 {
+		if ev.Type != "job_progress" || !ok || job.Kind != "archive_align" || !job.ArchiveAuto || job.ArchiveTrial || job.TotalItems != 35 {
 			t.Fatal(ev)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no archive event")
 	}
-	f.wait("waiting", 3)
-	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 32 || cfg.LastPlanID != "" {
-		t.Fatal(cfg, err)
+	idleStatus := f.wait("idle", 0)
+	if idleStatus.MaxConcurrency != 1 {
+		t.Fatalf("expected MaxConcurrency=1 while idle, got %+v", idleStatus)
 	}
-	f.wait("idle", 0)
 	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 35 || cfg.LastPlanID == "" {
 		t.Fatal(cfg, err)
 	}
 	jobs := f.hub.ListJobs()
-	if len(jobs) != 2 || jobs[0].CopiedCount+jobs[1].CopiedCount != 35 {
+	if len(jobs) != 1 || jobs[0].TotalItems != 35 || jobs[0].CopiedCount != 35 {
 		t.Fatal(jobs)
 	}
-	for _, job := range jobs {
-		if !job.ArchiveAuto || job.Status != hruntime.JobCompleted || job.ProcessedItems != job.TotalItems {
-			t.Fatal(job)
-		}
+	if !jobs[0].ArchiveAuto || jobs[0].Status != hruntime.JobCompleted || jobs[0].ProcessedItems != jobs[0].TotalItems {
+		t.Fatal(jobs[0])
 	}
 	for i := 0; i < 35; i++ {
 		if data, err := os.ReadFile(f.photo(i)); err != nil || string(data) != fmt.Sprintf("original %d", i) {
@@ -248,13 +250,13 @@ func TestAutoArchiveBatchesAndNewPhotos(t *testing.T) {
 	}
 	f.call("archive/auto", autoEnable(empty.AutoID), 200, nil)
 	f.wait("idle", 0)
-	if len(f.hub.ListJobs()) != 2 {
+	if len(f.hub.ListJobs()) != 1 {
 		t.Fatal("empty job started")
 	}
 	if err := os.WriteFile(f.photo(35), []byte("new photo"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.scan()
+	f.call("sources/rescan", autoBody{}, 200, nil)
 	end := time.Now().Add(5 * time.Second)
 	for {
 		cfg, err := f.db.GetArchiveConfig()
@@ -267,7 +269,7 @@ func TestAutoArchiveBatchesAndNewPhotos(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	f.wait("idle", 0)
-	if jobs := f.hub.ListJobs(); len(jobs) != 3 || jobs[0].CopiedCount != 1 {
+	if jobs := f.hub.ListJobs(); len(jobs) != 2 || jobs[0].CopiedCount != 1 {
 		t.Fatal(jobs)
 	}
 }
@@ -349,7 +351,7 @@ func TestAutoArchiveChangedApproval(t *testing.T) {
 	}
 	// A source attached after confirmation also revokes the authorization.
 	f.ioSem <- struct{}{}
-	f.autoArchive.first, f.autoArchive.batch = time.Millisecond, 20*time.Millisecond
+	f.autoArchive.first, f.autoArchive.wait = time.Millisecond, 20*time.Millisecond
 	f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
 	if _, err := connector.ScanLocalDirectory(f.db, "Third", domain.SourceLocal, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -498,4 +500,231 @@ func TestAutoArchiveUnavailableSourceReturns(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	f.wait("idle", 0)
+}
+
+func TestAutoArchivePartialSpaceContinuous(t *testing.T) {
+	f := newAutoFixture(t, 0)
+	for i := 0; i < 3; i++ {
+		payload := bytes.Repeat([]byte{'a' + byte(i)}, 1000)
+		if err := os.WriteFile(f.photo(i), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.scan()
+	// Headroom above reserve fits 2 of the 3 photos (2500 bytes vs 3000 needed).
+	var headroom atomic.Int64
+	headroom.Store(2500)
+	f.autoArchive.space = func(string) (bool, int64, int64) {
+		var used int64
+		_ = filepath.Walk(f.cfg.TargetLocation, func(_ string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				used += info.Size()
+			}
+			return nil
+		})
+		free := defaultReserve + headroom.Load() - used
+		return true, free, 100_000_000_000
+	}
+
+	f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
+	s := f.wait("low_space", 1)
+	if !s.Enabled || s.Error != autoLowSpace || s.MaxConcurrency != 1 {
+		t.Fatalf("unexpected low_space status: %+v", s)
+	}
+	jobs := f.hub.ListJobs()
+	if len(jobs) != 1 || jobs[0].TotalItems != 3 || jobs[0].CopiedCount != 2 || jobs[0].Status != hruntime.JobFailed {
+		t.Fatalf("expected 1 continuous job copying 2/3 items before low_space: %+v", jobs)
+	}
+	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 2 || cfg.LastPlanID != "" {
+		t.Fatalf("expected 2 archived and unaligned: cfg=%+v err=%v", cfg, err)
+	}
+
+	var archivedFiles int
+	if err := filepath.Walk(f.cfg.TargetLocation, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() && filepath.Base(path) != filepath.Base(f.cfg.TargetLocation) && len(filepath.Base(path)) > 0 && filepath.Base(path)[0] == '.' {
+			t.Errorf("left temporary directory on disk: %s", path)
+		}
+		if !info.IsDir() {
+			if filepath.Base(path)[0] == '.' {
+				t.Errorf("left temporary file on disk: %s", path)
+			}
+			archivedFiles++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if archivedFiles != 2 {
+		t.Fatalf("expected 2 preserved archived files on disk, got %d", archivedFiles)
+	}
+
+	// Freeing space allows the remaining photo to archive cleanly.
+	headroom.Store(5000)
+	f.wait("idle", 0)
+	if cfg, err := f.db.GetArchiveConfig(); err != nil || cfg.LocalArchivedCount != 3 || cfg.LastPlanID == "" {
+		t.Fatalf("expected all 3 archived after space recovered: cfg=%+v err=%v", cfg, err)
+	}
+}
+
+func TestAutoArchiveWakeSemantics(t *testing.T) {
+	t.Run("wakes_idle_immediately", func(t *testing.T) {
+		f := newAutoFixture(t, 1)
+		f.autoArchive.idle = time.Hour
+		f.autoArchive.retry = time.Hour
+		f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
+		f.wait("idle", 0)
+
+		if err := os.WriteFile(f.photo(1), []byte("arrived while idle"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Local scan HTTP endpoint records scan_completed and wakes idle auto archive.
+		f.call("scan/local", autoBody{"source_name": "Photos", "kind": "local", "path": f.source}, 200, nil)
+
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			cfg, err := f.db.GetArchiveConfig()
+			if err == nil && cfg.LocalArchivedCount == 2 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("idle scheduler did not wake immediately: status=%+v cfg=%+v err=%v", f.status(), cfg, err)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		f.wait("idle", 0)
+		if jobs := f.hub.ListJobs(); len(jobs) != 2 || jobs[0].CopiedCount != 1 {
+			t.Fatalf("unexpected jobs after idle wake: %+v", jobs)
+		}
+	})
+
+	t.Run("mid_run_wake_and_live_pending", func(t *testing.T) {
+		f := newAutoFixture(t, 2)
+		f.autoArchive.idle = time.Hour
+		f.autoArchive.retry = time.Hour
+		var calls atomic.Int32
+		midRun, release := make(chan struct{}), make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		defer resume()
+		f.autoArchive.space = func(string) (bool, int64, int64) {
+			// Call 1: pre-flight, 2: applyLocal root, 3: item 0 pre-write, 4: item 0 post-stage,
+			// 5: item 1 pre-write (item 0 is already copied and progress reported).
+			if calls.Add(1) == 5 {
+				close(midRun)
+				<-release
+			}
+			return true, 100_000_000_000, 100_000_000_000
+		}
+		f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
+		select {
+		case <-midRun:
+		case <-time.After(5 * time.Second):
+			t.Fatal("archive never reached second item")
+		}
+		// Verify live pending count decremented from 2 to 1 mid-run.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			st := f.status()
+			if st.State == "running" && st.Pending == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expected live running status with pending=1, got %+v", st)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		// Ingest a new photo while the continuous run is active.
+		if err := os.WriteFile(f.photo(2), []byte("arrived mid-run"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.call("scan/local", autoBody{"source_name": "Photos", "kind": "local", "path": f.source}, 200, nil)
+		resume()
+
+		deadline = time.Now().Add(5 * time.Second)
+		for {
+			cfg, err := f.db.GetArchiveConfig()
+			if err == nil && cfg.LocalArchivedCount == 3 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("mid-run wake did not trigger follow-up check: status=%+v cfg=%+v err=%v", f.status(), cfg, err)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		f.wait("idle", 0)
+		if jobs := f.hub.ListJobs(); len(jobs) != 2 || jobs[0].CopiedCount != 1 || jobs[1].CopiedCount != 2 {
+			t.Fatalf("unexpected jobs after mid-run wake: %+v", jobs)
+		}
+	})
+
+	t.Run("does_not_bypass_offline_backoff", func(t *testing.T) {
+		f := newAutoFixture(t, 1)
+		f.autoArchive.idle = time.Hour
+		f.autoArchive.retry = time.Hour
+		var online atomic.Bool
+		var probes atomic.Int32
+		f.autoArchive.space = func(string) (bool, int64, int64) {
+			probes.Add(1)
+			if !online.Load() {
+				return false, 0, 100_000_000_000
+			}
+			return true, 100_000_000_000, 100_000_000_000
+		}
+		f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
+		f.wait("offline", 1)
+
+		before := probes.Load()
+		online.Store(true)
+		f.wakeAutoArchive()
+		time.Sleep(50 * time.Millisecond)
+		if got := f.status(); got.State != "offline" || probes.Load() != before || len(f.hub.ListJobs()) != 0 {
+			t.Fatalf("wake bypassed offline backoff: status=%+v probes=%d->%d jobs=%d", got, before, probes.Load(), len(f.hub.ListJobs()))
+		}
+	})
+
+	t.Run("does_not_bypass_low_space_backoff", func(t *testing.T) {
+		f := newAutoFixture(t, 1)
+		f.autoArchive.idle = time.Hour
+		f.autoArchive.retry = time.Hour
+		var free atomic.Int64
+		free.Store(defaultReserve)
+		var probes atomic.Int32
+		f.autoArchive.space = func(string) (bool, int64, int64) {
+			probes.Add(1)
+			return true, free.Load(), 100_000_000_000
+		}
+		f.call("archive/auto", autoEnable(f.preview().AutoID), 200, nil)
+		f.wait("low_space", 1)
+
+		before := probes.Load()
+		free.Store(defaultReserve + 1_000_000)
+		f.wakeAutoArchive()
+		time.Sleep(50 * time.Millisecond)
+		if got := f.status(); got.State != "low_space" || probes.Load() != before || len(f.hub.ListJobs()) != 0 {
+			t.Fatalf("wake bypassed low_space backoff: status=%+v probes=%d->%d jobs=%d", got, before, probes.Load(), len(f.hub.ListJobs()))
+		}
+	})
+
+	t.Run("does_not_bypass_retry_backoff", func(t *testing.T) {
+		f := newAutoFixture(t, 1)
+		f.autoArchive.idle = time.Hour
+		f.autoArchive.retry = time.Hour
+		p := f.preview()
+		if err := os.WriteFile(f.photo(0), []byte("modified 0"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.call("archive/auto", autoEnable(p.AutoID), 200, nil)
+		f.wait("retry", 1)
+
+		if err := os.WriteFile(f.photo(0), []byte("original 0"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.wakeAutoArchive()
+		time.Sleep(50 * time.Millisecond)
+		if got := f.status(); got.State != "retry" || len(f.hub.ListJobs()) != 1 {
+			t.Fatalf("wake bypassed retry backoff: status=%+v jobs=%d", got, len(f.hub.ListJobs()))
+		}
+	})
 }
