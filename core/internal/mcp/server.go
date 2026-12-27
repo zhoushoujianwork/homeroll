@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
@@ -74,26 +76,30 @@ type Router struct {
 }
 
 func NewRouter(db *ledger.DB, hub *hruntime.Hub) *Router {
+	return NewRouterWithUpdater(db, hub, nil)
+}
+
+// Select the Beta tools before registering any schemas. Changing the updater
+// later must not change which tools a running MCP server can invoke.
+func NewRouterWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Router {
 	if hub == nil {
 		hub = hruntime.NewHub()
 	}
-	upd := updater.NewManager(db, updater.Options{
-		OnChange: func(st updater.State) {
-			hub.SetAppMetadata(st.InstalledVersion, st.InstalledBuild, st.Channel, st.BundleID)
-			hub.SetUpdaterState(st)
-		},
+	if upd == nil {
+		upd = updater.NewManager(db, updater.Options{})
+	}
+	upd.SetOnChange(func(st updater.State) {
+		hub.SetAppMetadata(st.InstalledVersion, st.InstalledBuild, st.Channel, st.BundleID)
+		hub.SetUpdaterState(st)
 	})
-	initSt := upd.State()
-	hub.SetAppMetadata(initSt.InstalledVersion, initSt.InstalledBuild, initSt.Channel, initSt.BundleID)
-	hub.SetUpdaterState(initSt)
 
 	r := &Router{
 		db:         db,
 		hub:        hub,
-		updater:    upd,
 		toolByName: map[string]Tool{},
 	}
-	r.registerBuiltins()
+	r.SetUpdater(upd)
+	r.registerBuiltins(photoreview.SearchEnabled(upd.State().Channel))
 	return r
 }
 
@@ -118,7 +124,7 @@ func (r *Router) register(t Tool) {
 	r.toolByName[t.Name] = t
 }
 
-func (r *Router) registerBuiltins() {
+func (r *Router) registerBuiltins(searchBeta bool) {
 	r.register(Tool{
 		Name:        "homeroll_get_summary",
 		Description: "Return the family photo ledger summary: connected sources, unique assets, physical replicas, duplicate clusters, and reclaimable space.",
@@ -573,12 +579,16 @@ func (r *Router) registerBuiltins() {
 			}
 		},
 	})
+	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "dedupe", "overview", "plan", "family", "mobile", "settings", "ai", "ai_models"}
+	if searchBeta {
+		captureTabs = append(captureTabs, "ai_search")
+	}
 	r.register(Tool{
 		Name:        "homeroll_capture_window",
 		Description: "Capture a zero-permission in-process PNG screenshot of the live HomeRoll desktop window (optional tab switch and window width/height for responsive visual verification).",
 		Properties: map[string]any{
 			"include_image": map[string]any{"type": "boolean", "description": "Include base64 PNG image block in MCP response (default true)."},
-			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "timeline_bursts", "explore", "explore_places", "dedupe", "overview", "plan", "family", "mobile", "settings", "ai", "ai_models"}},
+			"tab":           map[string]any{"type": "string", "enum": captureTabs},
 			"width":         map[string]any{"type": "integer", "minimum": 640, "maximum": 3840},
 			"height":        map[string]any{"type": "integer", "minimum": 420, "maximum": 2400},
 		},
@@ -589,6 +599,9 @@ func (r *Router) registerBuiltins() {
 				includeImage = v
 			}
 			tab := strArg(args, "tab")
+			if tab == "ai_search" && !searchBeta {
+				return nil, errors.New(photoreview.SearchBetaOnly)
+			}
 			w, h := 0, 0
 			if v, ok := args["width"].(float64); ok && v > 0 {
 				w = int(v)
@@ -994,7 +1007,7 @@ func (r *Router) registerBuiltins() {
 		},
 	})
 
-	r.register(photoReviewTool(r.db))
+	r.register(photoReviewTool(r.db, searchBeta))
 
 	r.register(Tool{
 		Name:        "homeroll_search_assets",

@@ -67,18 +67,20 @@ func parseReviewArgs(args map[string]any) (reviewArgs, error) {
 	return req, nil
 }
 
-func photoReviewTool(db *ledger.DB) Tool {
+func photoReviewTool(db *ledger.DB, searchBeta bool) Tool {
 	var busy sync.Mutex
-	return Tool{
+	tool := Tool{
 		Name:        reviewToolName,
 		ReadOnly:    true,
-		Description: "Review local photos in memory with Apple Vision for tag suggestions, possible tag conflicts, face counts and quality warnings. Add a text query for SigLIP 2 + Vision ranking. Outputs asset IDs and observations only. No names, paths, OCR text, embeddings, writes, remote calls or prior index.",
+		Description: "Review local photos in memory with Apple Vision for tag suggestions, possible tag conflicts, face counts and quality warnings. Outputs asset IDs and observations only. No names, paths, OCR text, embeddings, writes, remote calls or prior index.",
 		Properties: map[string]any{
 			"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": reviewID.String()}, "minItems": 1, "maxItems": reviewMax, "uniqueItems": true, "description": "Select specific asset IDs from homeroll_search_assets. Omit for the latest local photos."},
 			"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": reviewMax, "description": "Defaults to the selected ID count, or 12 for recent photos. Must cover all supplied IDs."},
-			"query":     map[string]any{"type": "string", "maxLength": 160, "description": "Optional scene description, e.g. 海边的家庭合影. Only matched_ids are likely matches. search_state=no_match means none. items includes all reviewed photos in combined order, semantic_rank is the original SigLIP 2 position."},
 		},
 		Handler: func(args map[string]any) (any, error) {
+			if _, supplied := args["query"]; supplied && !searchBeta {
+				return nil, errors.New(photoreview.SearchBetaOnly)
+			}
 			req, err := parseReviewArgs(args)
 			if err != nil {
 				return nil, err
@@ -103,6 +105,11 @@ func photoReviewTool(db *ledger.DB) Tool {
 			return report, nil
 		},
 	}
+	if searchBeta {
+		tool.Description += " Add a text query for SigLIP 2 + Vision ranking (Beta)."
+		tool.Properties["query"] = map[string]any{"type": "string", "maxLength": 160, "description": "Optional scene description, e.g. 海边的家庭合影. Only matched_ids are likely matches. search_state=no_match means none. items includes all reviewed photos in combined order, semantic_rank is the original SigLIP 2 position."}
+	}
+	return tool
 }
 
 // Leave standard bridge calls on the short deadline. Local inference alone

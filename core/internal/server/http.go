@@ -61,6 +61,7 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
+	searchBeta         bool
 	autoArchive        archiveScheduler
 	archivePreview     atomic.Pointer[archivePreview]
 	db                 *ledger.DB
@@ -128,6 +129,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	hub.SetUpdaterState(initState)
 
 	s := &Server{
+		searchBeta:       photoreview.SearchEnabled(initState.Channel),
 		db:               db,
 		hub:              hub,
 		updater:          upd,

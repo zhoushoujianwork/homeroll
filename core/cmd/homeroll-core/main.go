@@ -489,8 +489,9 @@ func main() {
 			PublicKey: os.Getenv("HOMEROLL_UPDATE_PUBLIC_KEY"),
 		})
 
-		router := mcp.NewRouter(db, hub)
-		router.SetUpdater(upd)
+		router := mcp.NewRouterWithUpdater(db, hub, upd)
+		srv := server.NewWithUpdater(db, hub, upd)
+		defer srv.Close()
 		if *mcpSocket != "" {
 			ln, err := router.ServeUnixSocket(*mcpSocket)
 			if err != nil {
@@ -502,8 +503,6 @@ func main() {
 			}
 		}
 
-		srv := server.NewWithUpdater(db, hub, upd)
-		defer srv.Close()
 		if strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN")) != "1" {
 			if mHost, mPort, mErr := srv.EnsureMobileListener(); mErr != nil {
 				fmt.Fprintf(os.Stderr, "warning: mobile LAN listener disabled (%v)\n", mErr)
@@ -532,7 +531,8 @@ func main() {
 		}
 		defer db.Close()
 
-		router := mcp.NewRouter(db, hruntime.NewHub())
+		upd := updater.NewManager(db, updater.Options{Channel: os.Getenv("HOMEROLL_CHANNEL")})
+		router := mcp.NewRouterWithUpdater(db, hruntime.NewHub(), upd)
 		targetSocket := *socketPath
 		if *standalone {
 			targetSocket = ""

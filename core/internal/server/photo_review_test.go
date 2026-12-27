@@ -22,6 +22,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
 func TestSpecialistDecisions(t *testing.T) {
@@ -52,6 +53,45 @@ func TestSpecialistDecisions(t *testing.T) {
 				t.Fatalf("unexpected decision %+v", got)
 			}
 		})
+	}
+}
+
+func TestDescriptionSearchRequiresBetaLaunch(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "off")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, channel := range []string{"", "release", "nightly", "beta", "dev"} {
+		s := NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: channel}))
+		post := func(path, body string, status int) {
+			t.Helper()
+			r := httptest.NewRequest("POST", "/api/"+path, strings.NewReader(body))
+			r.RemoteAddr = "127.0.0.1:12345"
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != status || (status == 403 && !strings.Contains(w.Body.String(), photoreview.SearchBetaOnly)) {
+				t.Fatalf("channel %q %s: %d %s", channel, path, w.Code, w.Body.String())
+			}
+		}
+		post("ui/state", `{"app_channel":"dev","bundle_id":"com.homeroll.app.dev"}`, 200)
+		post("updater/config", `{"channel":"beta","prerelease":true}`, 200)
+		post("ai/photo-review", `{"query":" ", "limit":61}`, 400)
+		post("ai/discovery/search", `{"person_id":"person", "limit":101}`, 400)
+		expected := 403
+		if channel == "dev" || channel == "beta" {
+			// Validation runs before a platform-specific helper is required.
+			expected = 400
+		}
+		post("ai/photo-review", `{"query":"海边","limit":61}`, expected)
+		post("ai/discovery/search", `{"query":"海边","limit":101}`, expected)
+		if expected == 403 {
+			post("ai/photo-review", `{"query":"海边"}`, 403)
+			post("ai/discovery/search", `{"query":"海边"}`, 403)
+		}
+		s.Close()
 	}
 }
 
@@ -107,7 +147,8 @@ print(json.dumps([{"asset_id": x["asset_id"], "face_count": 2, "thumbnail": "` +
 		}
 	}))
 	defer mock.Close()
-	s := New(db, nil)
+	s := NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: "dev"}))
+	defer s.Close()
 	s.SetOllamaHost(mock.URL)
 	post := func(path, raw string, want int) string {
 		t.Helper()
@@ -163,6 +204,16 @@ print(json.dumps([{"asset_id": x["asset_id"], "face_count": 2, "thumbnail": "` +
 	}
 	id := first.Item.AssetID
 	apply := fmt.Sprintf(`{"confirm":true,"preview_id":%q,"asset_ids":[%q]}`, done.ID, id)
+	search := post("", fmt.Sprintf(`{"query":"海边","asset_ids":[%q]}`, id), 200)
+	lines = strings.Split(strings.TrimSpace(search), "\n")
+	var result struct {
+		ID string `json:"preview_id"`
+	}
+	if len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &result) != nil || result.ID == "" || result.ID == done.ID {
+		t.Fatal(search)
+	}
+	// The search ID is read-only. The existing tag preview remains usable.
+	post("/apply", strings.Replace(apply, done.ID, result.ID, 1), 409)
 	post("/apply", strings.Replace(apply, "true", "false", 1), 400)
 	post("/apply", strings.Replace(apply, id, "not-in-preview", 1), 409)
 	if _, n, _, err := db.ListTagSummaries(false); err != nil || n != 0 {
