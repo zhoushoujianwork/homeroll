@@ -7,7 +7,7 @@ This file is the single source of truth for all AI agents (Antigravity, Claude C
 HomeRoll follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
 
 - **`core/` (Go, pure cross-platform, CGO-free)**:
-  - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`, `asset_tags`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), App-Level smart tagging + OCR full-text search, pure-Go screenshot compression on archive write, mounted external disk detection, background scan/alignment/tag-indexing job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, and the 30-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
+  - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`, `asset_tags`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), App-Level smart tagging + OCR full-text search, pure-Go screenshot compression on archive write, mounted external disk detection, background scan/alignment/tag-indexing job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, signed in-app updater (Ed25519 + SHA-256 verification, coalesced checks, restart/on-quit staging), and the 34-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
   - Must remain 100% buildable and headless-testable on macOS, Windows, and Linux (`go test ./...` + `GOOS=windows GOARCH=amd64 go build`).
   - **Safety invariant**: Scanning any source is strictly **read-only**. Destructive or mutating operations require Dry-Run preview + explicit user confirmation (`confirm: true`), and cleanup MUST move redundant local files to reversible Trash / `.HomeRoll-Trash` (never permanent `os.Remove`) after verifying the kept master exists on disk.
 - **`desktop/` (Tauri 2 + React + TypeScript + macOS Objective-C Bridge)**:
@@ -59,12 +59,14 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 ## 4. Verification & DeskLoop Hygiene
 
+- **Single-source version truth (`version.json`)**: `version.json` defines `version`, `build`, `min_macos`, and `release_notes` for all 8 targets (`desktop/package.json`, `tauri.conf.json`, `Cargo.toml`, `Info.plist`, 3 plugin manifests, `core/internal/version/version.go`). Always verify alignment via `make check-version` (or sync via `make sync-version`); `make build-core` and `make install-dev-app` stamp version/build/channel metadata directly from `version.json`.
 - Strict two-slot macOS install hygiene: `/Applications/HomeRoll.app` (Release, `com.homeroll.app`) and `/Applications/HomeRoll Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
-- **Persistent macOS Dev Signing**: `make install-dev-app` automatically signs `/Applications/HomeRoll Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
+- **Persistent macOS Dev Signing**: `make install-dev-app` stamps `CFBundleShortVersionString`, `CFBundleVersion`, and `HomeRollChannel=dev` from `version.json` before signing `/Applications/HomeRoll Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
 - Always run headless verification before UI launch (or via `python3 /Volumes/1TB/github/DeskLoop/harness/deskloop_reward.py --spec deskloop.reward.json`):
-  1. `cd core && go test -v ./...` & `make cross-win`
-  2. `make test-desktop` (Chrome shortcut tests + `pnpm typecheck` + `pnpm build`)
-  3. `make e2e-functional`
-  4. `make build-swift && make check-tauri && make validate-plugin`
-  5. **Mandatory dual-size visual screenshot verification for ANY UI change**: rebuild & launch `/Applications/HomeRoll Dev.app`, invoke `homeroll_capture_window` via MCP at both standard width (`1040×680`) and minimum narrow width (`880×620`) across modified tabs, and visually inspect the resulting PNGs before claiming UI work is done. Keep `/Applications/HomeRoll Dev.app` running for human review.
+  1. `make check-version`
+  2. `cd core && go test -v ./...` & `make cross-win`
+  3. `make test-desktop` (Chrome shortcut & updater tests + `pnpm typecheck` + `pnpm build`)
+  4. `make e2e-functional` and `make e2e-updater` (reports controlled `feed_checks` and isolated signed `completed_upgrades` separately; `--feed-only` in headless CI)
+  5. `make build-swift && make check-tauri && make validate-plugin`
+  6. **Mandatory dual-size visual screenshot verification for ANY UI change**: rebuild & launch `/Applications/HomeRoll Dev.app`, invoke `homeroll_capture_window` via MCP at both standard width (`1040×680`) and minimum narrow width (`880×620`) across modified tabs, and visually inspect the resulting PNGs before claiming UI work is done. For version badge & in-app updater changes, also inspect the toolbar badge and open update popover at both sizes across long version, download progress, ready actions (Restart and Install / Install on Quit), and error states. Keep `/Applications/HomeRoll Dev.app` running for human review.
 - See `.agents/skills/homeroll-verify/SKILL.md` for the project-local verification procedure.
