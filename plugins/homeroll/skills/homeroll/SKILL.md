@@ -42,7 +42,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_apply_plan` | Confirmed copy | Execute an approved Dry-Run archive plan locally (`confirm: true`; sources remain read-only) |
 | `homeroll_sync_google_photos` | Confirmed upload | Upload approved canonical family assets via official `photoslibrary.appendonly` API (`confirm: true`, idempotent) |
 | `homeroll_get_ui_state` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |
-| `homeroll_trigger_app_action` | DeskLoop UI control | Drive the live desktop UI (`navigate_overview`, `navigate_timeline`, `navigate_dedupe`, `navigate_plan`, `refresh_ledger`) |
+| `homeroll_trigger_app_action` | DeskLoop UI control | Drive the live desktop UI (`navigate_overview`, `navigate_timeline`, `navigate_plan`, `refresh_ledger`). Use `navigate_dedupe` when the live action schema advertises it |
 | `homeroll_capture_window` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live HomeRoll window (supports `tab`, `width`, `height`, `include_image`) for multimodal UI inspection |
 | `homeroll_get_update_state` | Read-only | Inspect installed version/build, release channel, updater phase, progress, and preferences |
 | `homeroll_check_updates` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
@@ -59,7 +59,7 @@ Only report IDs from `matched_ids` as possible scene matches. If `search_state` 
 
 1. **Inspect current state**: Call `homeroll_get_summary` and `homeroll_list_connectors`.
 2. **Ingest sources (read-only)**: Scan local/YiKe (`homeroll_scan_local`), OSS/S3 (`homeroll_scan_s3`), Google Takeout (`homeroll_scan_takeout`), and/or Mac Apple Photos (`homeroll_scan_apple_photos`).
-3. **Review exact copies and visual matches**: Call `homeroll_list_duplicates` and `homeroll_list_similar`, and open the Dedupe tab via `homeroll_trigger_app_action({"action": "navigate_dedupe"})`.
+3. **Review exact copies and visual matches**: Call `homeroll_list_duplicates` and `homeroll_list_similar`, then check the live app action schema. When it advertises `navigate_dedupe`, open **AI 助手 → 重复项目 (Beta)** with `homeroll_trigger_app_action({"action": "navigate_dedupe"})`.
    For exact cleanup, show the kept path and each candidate from the preview before seeking confirmation. A selected copy has no proven origin. Never submit visual matches for cleanup. A separately confirmed burst requires the preview’s `cluster_kind` and `cluster_id` on each frame.
 4. **Isolate non-family clutter**: Filter via `homeroll_list_assets` and update with `homeroll_set_asset_category`.
 5. **Plan → Confirm → Apply / Sync**: Generate a Dry-Run plan with `homeroll_preview_plan`, confirm counts with the user, and ONLY then execute `homeroll_apply_plan` or `homeroll_sync_google_photos` with `confirm=true`.
