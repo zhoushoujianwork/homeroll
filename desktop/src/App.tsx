@@ -4791,7 +4791,6 @@ export function App() {
               title={tr("重复项目 (⌘2)")}>
               <span className="nav-icon" aria-hidden><IconCopy /></span>
               <span className="nav-label">{tr("重复项目")}</span>
-              {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
               <span className="ai-beta-badge">Beta</span>
             </button>
           </div>}
