@@ -637,6 +637,22 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 	if fav, disc := triageCall("discard"); fav || !disc {
 		t.Fatalf("expected favorite=false discarded=true, got fav=%v disc=%v", fav, disc)
 	}
+	// Verify discarded item appears in Desktop's scope=discarded cleanup preview!
+	prevBody, _ := json.Marshal(map[string]string{"scope": "discarded"})
+	prevResp, err := http.Post(desktopTS.URL+"/api/cleanup/preview", "application/json", bytes.NewReader(prevBody))
+	if err != nil || prevResp.StatusCode != http.StatusOK {
+		t.Fatalf("cleanup preview discarded failed: err=%v resp=%v", err, prevResp)
+	}
+	var prevPlan struct {
+		Scope          string `json:"scope"`
+		TrashableCount int    `json:"trashable_count"`
+	}
+	_ = json.NewDecoder(prevResp.Body).Decode(&prevPlan)
+	prevResp.Body.Close()
+	if prevPlan.Scope != "discarded" || prevPlan.TrashableCount != 1 {
+		t.Fatalf("expected discarded cleanup preview with 1 trashable item, got %+v", prevPlan)
+	}
+
 	if fav, disc := triageCall("restore"); fav || disc {
 		t.Fatalf("expected favorite=false discarded=false, got fav=%v disc=%v", fav, disc)
 	}

@@ -206,6 +206,34 @@ func (g *cleanupGuard) verify(ctx context.Context, db *ledger.DB, it CleanupActi
 			it.ClusterID != g.burstByReplica[it.KeepReplicaID] || it.KeepArchivePath != "" {
 			return "", errors.New("both frames must be in the specified current burst stack")
 		}
+	case "discarded":
+		if it.ClusterID != "" && it.ClusterID != rep.AssetID {
+			return "", errors.New("mismatched discarded asset")
+		}
+		tagsMap, err := db.GetTagsForAssets([]string{rep.AssetID})
+		if err != nil {
+			return "", fmt.Errorf("read asset tags: %w", err)
+		}
+		hasDiscardTag := false
+		for _, t := range tagsMap[rep.AssetID] {
+			if t == "待清理" || t == "discard" {
+				hasDiscardTag = true
+				break
+			}
+		}
+		if !hasDiscardTag {
+			return "", errors.New("asset is no longer marked 「待清理」")
+		}
+		if cfg, err := db.GetArchiveConfig(); err == nil && cfg.Configured && cfg.TargetKind == domain.SourceLocal && isPathInsideTarget(rep.URI, cfg.TargetLocation) {
+			return "", errors.New("candidate is inside protected local archive target")
+		}
+		if err := dirs.checkPath(rep.URI); err != nil {
+			return "", err
+		}
+		if st, err := os.Lstat(rep.URI); err != nil || !st.Mode().IsRegular() {
+			return "", errors.New("discarded candidate file missing or not regular")
+		}
+		return "手机/桌面标记「待清理」", nil
 	default:
 		return "", errors.New("visual similarity is review-only or cleanup type is unsupported")
 	}

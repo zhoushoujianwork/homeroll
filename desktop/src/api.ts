@@ -452,7 +452,7 @@ export interface CleanupLog {
 }
 
 export interface CleanupActionItem {
-  cluster_kind?: "exact" | "burst" | "post_align";
+  cluster_kind?: "exact" | "burst" | "post_align" | "discarded";
   cluster_id?: string;
   replica_id: string;
   keep_replica_id?: string;

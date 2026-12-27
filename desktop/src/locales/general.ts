@@ -362,5 +362,13 @@ export const general: Record<string, string> = {
   "已切换主题：{0}": "Theme switched to {0}.",
   "对齐归档后自动保留一份源": "Automatically keep 1 source copy after alignment",
   "默认开启：归档盘保留 1 份，原地再保留 1 份主原件源，其余地方本地重复副本可安全移入废纸篓。": "On by default: keep 1 copy on the archive drive and 1 primary source in place; move other local copies to Trash.",
-  "已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。": "Off: once verified on the archive drive, all local source copies can be moved to reversible Trash."
+  "已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。": "Off: once verified on the archive drive, all local source copies can be moved to reversible Trash.",
+  "已收藏": "Favorited",
+  "已标记 {0} 项「待清理」（手机/桌面同步，已排除出常规归档）": "{0} items marked for cleanup (synced from Mobile/Desktop, excluded from normal archive)",
+  "预览移入废纸篓": "Preview Move to Trash",
+  "已标记待清理的 {0} 项位于只读系统相册/云端，已自动排除出归档且不修改原图库": "{0} marked items live in read-only Apple Photos/cloud; excluded from archive without modifying the source library.",
+  "当前暂无可移入废纸篓的本地「待清理」文件": "No local files marked for cleanup can be moved to Trash right now.",
+  "将 {0} 份「待清理」本地照片移入废纸篓": "Move {0} local photos marked for cleanup to Trash",
+  "另有 {0} 份位于只读苹果相册/云端已安全跳过；移入废纸篓的文件随时可在「去重与清理」一键恢复。": "{0} read-only Apple Photos/cloud copies were safely skipped; trashed files can be restored anytime in Dedupe & Cleanup.",
+  "文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。": "Files will be moved to the recoverable OS Trash and can be restored anytime in Dedupe & Cleanup."
 };
