@@ -45,9 +45,9 @@ def exercise(tmp):
                 assert not target.exists()
             api("archive/auto", {"enabled": False, "confirm": True})
             return
-        wait_for(api, "waiting", 3)
-        assert api("archive/config")["local_archived_count"] == 32
-        assert not api("archive/config").get("last_aligned_at")
+        wait_for(api, "idle", 0)
+        assert api("archive/config")["local_archived_count"] == 35
+        assert api("archive/config").get("last_aligned_at")
         assert any(j.get("archive_auto") for j in api("jobs")["jobs"])
         # Let the same grant handle newly scanned items from an existing source.
         make_scene_png(source / "new.png", 49, tint=17)
