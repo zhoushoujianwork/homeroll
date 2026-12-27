@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readPhotoReview, reviewBatch, reviewResults, visibleSelection } from "./photoReview.ts";
+import { readPhotoReview, reviewBatch, searchMatches, visibleSelection } from "./photoReview.ts";
 
 const start = { stage: "start", total: 1 };
 const row = { stage: "item", item: { asset_id: "a", tags: ["人像"], scene_tags: null } };
@@ -35,21 +35,18 @@ const rows = [
 assert.deepEqual(reviewBatch("dates", 1), { sample_dates: true, limit: 60, offset: 60 });
 assert.deepEqual(reviewBatch("chat", 2), { check_chat: true, limit: 24, offset: 48 });
 assert.deepEqual(reviewBatch("12", 2), { check_chat: false, limit: 12, offset: 24 });
-assert.equal(reviewResults(rows, null, false, false).rows, rows);
-assert.deepEqual(reviewResults(rows, null, true, true).rows, []);
 const ranked_ids = ["face", "missing", "skip", "face", "check", "old"];
 const result = await read([{ ...start, total: rows.length }, ...rows.map(item => ({ stage: "item", item })),
   { ...done, ranked_ids, search_state: "matched", matched_ids: ["check", "face"] }]);
-const hits = reviewResults(rows, result, true, false);
+const hits = searchMatches(rows, result);
 assert.equal(hits.state, "matched");
 assert.equal(hits.scored, 3);
 assert.deepEqual(hits.rows, [rows[3], rows[2]]);
-const expanded = reviewResults(rows, result, true, true);
-assert.deepEqual(expanded.rows, rows);
-const selected = visibleSelection(expanded.rows, rows.map(r => r.asset_id));
+assert.deepEqual(searchMatches(rows, { ...result, matched_ids: ["face", "face"] }).rows, [rows[2]]);
+const selected = visibleSelection(rows, rows.map(r => r.asset_id));
 assert.deepEqual(selected, ["old", "face"]);
 assert.deepEqual(visibleSelection(hits.rows, selected), ["face"]);
-const empty = reviewResults(rows, { ...result, search_state: "no_match", matched_ids: [] }, true, false);
+const empty = searchMatches(rows, { ...result, search_state: "no_match", matched_ids: [] });
 assert.equal(empty.state, "no_match");
 assert.equal(empty.scored, 3);
 assert.deepEqual(empty.rows, []);
@@ -59,9 +56,8 @@ for (const bad of [
   { ...result, ranked_ids: undefined }, { ...result, matched_ids: ["skip"] },
   { ...result, matched_ids: ["missing"] }, { ...result, matched_ids: [] },
 ]) {
-  const failed = reviewResults(rows, bad, true, false);
+  const failed = searchMatches(rows, bad);
   assert.equal(failed.state, "unavailable");
   assert.deepEqual(failed.rows, []);
-  assert.deepEqual(reviewResults(rows, bad, true, true).rows, rows);
 }
 console.log("Photo review streaming, sampling, match visibility and selection checks passed");
