@@ -300,14 +300,18 @@ fn core_is_reachable() -> bool {
     false
 }
 
-fn spawn_core_if_needed() -> Option<Child> {
+fn spawn_core_if_needed(app: &tauri::AppHandle) -> Option<Child> {
     if core_is_reachable() {
         return None;
     }
     let bin = resolve_core_binary()?;
     let addr = core_addr();
     let mut cmd = Command::new(bin);
-    cmd.args(["serve", "--addr", &addr])
+    // Feature availability must be fixed before the HTTP and MCP routes start.
+    // A Release launch also overrides a channel inherited from a shell.
+    let meta = installed_metadata(locate_running_app_bundle().as_deref());
+    cmd.env("HOMEROLL_CHANNEL", installed_channel(app, &meta))
+        .args(["serve", "--addr", &addr])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -566,17 +570,33 @@ fi
     Ok(())
 }
 
+fn installed_metadata(bundle: Option<&Path>) -> BundlePlistMeta {
+    bundle.map(read_bundle_plist_meta).unwrap_or_default()
+}
+
+fn installed_channel(app: &tauri::AppHandle, meta: &BundlePlistMeta) -> &'static str {
+    let identifier = meta.bundle_id.as_deref().unwrap_or(&app.config().identifier);
+    let channel = meta.channel.as_deref().unwrap_or_default();
+    if channel.eq_ignore_ascii_case("beta") {
+        "beta"
+    } else if channel.eq_ignore_ascii_case("dev")
+        || identifier.ends_with(".dev")
+        || meta.short_version.as_deref().map_or_else(
+            || !app.package_info().version.pre.is_empty(),
+            |version| version.contains('-'),
+        )
+    {
+        "dev"
+    } else {
+        "release"
+    }
+}
+
 #[tauri::command]
 fn app_info(app: tauri::AppHandle) -> serde_json::Value {
     let bundle_path = locate_running_app_bundle();
-    #[cfg(target_os = "macos")]
-    let plist_meta = bundle_path
-        .as_deref()
-        .map(read_bundle_plist_meta)
-        .unwrap_or_default();
-    #[cfg(not(target_os = "macos"))]
-    let plist_meta = BundlePlistMeta::default();
-
+    let plist_meta = installed_metadata(bundle_path.as_deref());
+    let channel = installed_channel(&app, &plist_meta);
     let version = plist_meta
         .short_version
         .unwrap_or_else(|| app.package_info().version.to_string());
@@ -588,19 +608,7 @@ fn app_info(app: tauri::AppHandle) -> serde_json::Value {
     let bundle_id = plist_meta
         .bundle_id
         .unwrap_or_else(|| app.config().identifier.clone());
-    let channel = if plist_meta
-        .channel
-        .as_deref()
-        .map(|c| c.eq_ignore_ascii_case("dev"))
-        .unwrap_or(false)
-        || bundle_id.ends_with(".dev")
-        || version.contains('-')
-    {
-        "dev"
-    } else {
-        "release"
-    };
-    let prerelease = channel == "dev" || version.contains('-');
+    let prerelease = channel != "release" || version.contains('-');
     let name = plist_meta.display_name.unwrap_or_else(|| {
         if channel == "dev" {
             "HomeRoll Dev".to_string()
@@ -827,11 +835,14 @@ fn cancel_install_on_quit(state: tauri::State<'_, PendingUpdateInstall>) -> Resu
 }
 
 #[tauri::command]
-fn ensure_core_running(state: tauri::State<'_, ManagedCore>) -> Result<bool, String> {
+fn ensure_core_running(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ManagedCore>,
+) -> Result<bool, String> {
     if core_is_reachable() {
         return Ok(true);
     }
-    if let Some(child) = spawn_core_if_needed() {
+    if let Some(child) = spawn_core_if_needed(&app) {
         if let Ok(mut guard) = state.0.lock() {
             if let Some(mut prev) = guard.take() {
                 let _ = prev.kill();
@@ -1219,7 +1230,7 @@ pub fn run() {
             if let Ok(menu) = build_app_menu(app) {
                 let _ = app.set_menu(menu);
             }
-            if let Some(child) = spawn_core_if_needed() {
+            if let Some(child) = spawn_core_if_needed(app.handle()) {
                 if let Ok(mut guard) = app.state::<ManagedCore>().0.lock() {
                     *guard = Some(child);
                 }

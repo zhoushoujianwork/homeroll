@@ -86,7 +86,9 @@ import {
   shouldConfirmBeforeQuit,
 } from "./updater";
 
-type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "settings";
+type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "ai_search" | "settings";
+const QuickPhotoSearch = React.lazy(() => import("./QuickPhotoSearch").then(m => ({ default: m.QuickPhotoSearch })));
+const showsSearchBeta = (info: AppInfo) => info.channel === "dev" || info.channel === "beta";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
 interface PermissionReport {
@@ -988,6 +990,9 @@ export function App() {
     };
   });
   const appInfoRef = useRef<AppInfo>(appInfo);
+  const searchBeta = showsSearchBeta(appInfo);
+  const [aiExpanded, setAIExpanded] = useState(true);
+  const [indexedSearch, setIndexedSearch] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const updateStateRef = useRef<UpdateState | null>(null);
   const [updatePreview, setUpdatePreview] = useState<UpdateState | null>(null);
@@ -1682,6 +1687,9 @@ export function App() {
   }
 
   function navigateTab(next: Tab, recordHistory = true) {
+    // SSE listeners are long-lived. Use the native build channel, never the updater preview.
+    if (next === "ai_search" && !showsSearchBeta(appInfoRef.current)) return;
+    if (next === "ai_search" || next === "ai") setAIExpanded(true);
     setTraceSelection(null);
     if (next === "settings") {
       openSettings(settingsRef.current ?? "appearance");
@@ -2597,6 +2605,7 @@ export function App() {
               nextTab === "family" ||
               nextTab === "mobile" ||
               nextTab === "ai" ||
+              nextTab === "ai_search" ||
               nextTab === "settings"
             ) {
               navigateTab(nextTab, true);
@@ -2653,6 +2662,7 @@ export function App() {
                 nextTab === "family" ||
                 nextTab === "mobile" ||
                 nextTab === "ai" ||
+                nextTab === "ai_search" ||
                 nextTab === "settings"
               ) {
                 navigateTab(nextTab, true);
@@ -4101,6 +4111,7 @@ export function App() {
     family: tr("家庭空间"),
     mobile: tr("连接手机"),
     ai: tr("AI 助手"),
+    ai_search: tr("AI 搜图"),
   };
 
   const needsPhotoAuth = Boolean(
@@ -4657,15 +4668,36 @@ export function App() {
 
         <div className="sidebar-section">
           <div className="sidebar-heading">{tr("AI 与系统")}</div>
-          <button
-            className={`nav-item ${tab === "ai" ? "active" : ""}`}
-            onClick={() => navigateTab("ai")}
-            title={tr("AI 助手 (⌘6)")}
-          >
-            <span className="nav-icon"><IconSparkles /></span>
-            <span className="nav-label">{tr("AI 助手")}</span>
-            {aiAdvice && <span className="pill info nav-pill">{tr("已审")}</span>}
-          </button>
+          <div className="ai-nav-group">
+            <button type="button"
+              className={`nav-item ${tab === "ai" || (!aiExpanded && tab === "ai_search") ? "active" : ""}`}
+              aria-current={tab === "ai" ? "page" : undefined}
+              onClick={() => navigateTab("ai")}
+              title={tr("AI 助手 (⌘6)")}
+            >
+              <span className="nav-icon"><IconSparkles /></span>
+              <span className="nav-label">{tr("AI 助手")}</span>
+              {aiAdvice && <span className="pill info nav-pill">{tr("已审")}</span>}
+            </button>
+            {searchBeta && <button type="button" className="ai-disclosure" aria-expanded={aiExpanded}
+              aria-controls="ai-submenu" aria-label={tr("AI 助手子菜单")} onClick={() => setAIExpanded(open => !open)}>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
+                <path d="M4.25 2.5 7.75 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>}
+          </div>
+          {searchBeta && <div id="ai-submenu" hidden={!aiExpanded}>
+            <button type="button" className={`nav-item ai-search-link ${tab === "ai_search" ? "active" : ""}`}
+              aria-current={tab === "ai_search" ? "page" : undefined} onClick={() => navigateTab("ai_search")}>
+              <span className="nav-icon" aria-hidden>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <circle cx="6.8" cy="6.8" r="4.9"/><path d="m10.5 10.5 3.8 3.8" strokeLinecap="round"/>
+                </svg>
+              </span>
+              <span className="nav-label">{tr("AI 搜图")}</span>
+              <span className="ai-beta-badge">Beta</span>
+            </button>
+          </div>}
           <button
             className="nav-item"
             aria-haspopup="dialog"
@@ -4744,6 +4776,7 @@ export function App() {
         >
           <div className="toolbar-left">
             <h1 className="page-title">{pageTitle[tab]}</h1>
+            {tab === "ai_search" && searchBeta && <span className="ai-beta-badge">Beta</span>}
 
             {tab === "timeline" && (
               <div className="segmented no-drag" {...windowNoDragProps}>
@@ -6226,6 +6259,19 @@ export function App() {
           {tab === "mobile" && (
             <div className="page-stack">
               <MobileCompanionPanel receiver={mobileReceiver} online={coreOnline} busy={busy} notify={showToast} />
+            </div>
+          )}
+
+          {tab === "ai_search" && searchBeta && (
+            <div className="page-stack ai-search-page">
+              <div role="group" aria-label={tr("搜图范围")} className="segmented">
+                <button type="button" className={!indexedSearch ? "active" : ""}
+                  aria-pressed={!indexedSearch} onClick={() => setIndexedSearch(false)}>{tr("快速搜图")}</button>
+                <button type="button" className={indexedSearch ? "active" : ""}
+                  aria-pressed={indexedSearch} onClick={() => setIndexedSearch(true)}>{tr("已索引照片")}</button>
+              </div>
+              {indexedSearch ? <DiscoveryPanel key="indexed" task={indexBuild} online={coreOnline} searchOnly />
+                : <React.Suspense fallback={<LoadingGrid />}><QuickPhotoSearch online={coreOnline} /></React.Suspense>}
             </div>
           )}
 

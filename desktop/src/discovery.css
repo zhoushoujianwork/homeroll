@@ -1,4 +1,37 @@
 .discovery .group-header-row { flex-wrap: wrap; }
+.discovery-person-filter { max-width: 145px; }
+.ai-search-page { gap: 16px; }
+.ai-search-page > .segmented { align-self: center; }
+.ai-search-page > .segmented button { min-width: 105px; padding: 5px 14px; }
+.ai-nav-group { position: relative; }
+.ai-nav-group:has(.ai-disclosure) .nav-item { padding-right: 31px; }
+.ai-disclosure {
+  position: absolute;
+  inset: 3px 4px 3px auto;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ai-disclosure:hover { background: var(--hover); color: var(--text); }
+.ai-disclosure[aria-expanded=true] svg { transform: rotate(90deg); }
+.nav-item.ai-search-link { padding-left: 29px; gap: 7px; }
+.ai-beta-badge {
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+@media (max-height: 610px) {
+  .mac-sidebar:has(.ai-search-link) .sidebar-section { margin-bottom: 7px; }
+}
 .discovery .apple-input { min-width: 0; height: 28px; font-size: 12px; }
 .discovery .apple-input:not(.grow):is(input) { width: 148px; }
 .discovery-body, .discovery-controls, .discovery-confirm {

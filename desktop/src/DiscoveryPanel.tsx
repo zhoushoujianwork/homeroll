@@ -52,7 +52,10 @@ type EditIntent = { edit: IndexEdit; subject?: DiscoveryPhoto; target?: Person; 
 type Preview = { kind: "index"; plan: IndexPreview }
   | ({ kind: "edit"; plan: { preview_id: string; count: number } } & EditIntent);
 
-export function DiscoveryPanel({ task, online }: { task: BuildTask; online: boolean }) {
+export function DiscoveryPanel({ task, online, searchOnly = false }: {
+  task: BuildTask; online: boolean; searchOnly?: boolean;
+}) {
+  const title = searchOnly ? tr("本地索引") : tr("人物相册");
   const [limit, setLimit] = useState(100);
   const [status, setStatus] = useState<DiscoveryStatus>();
   const [revision, setRevision] = useState(0);
@@ -117,10 +120,10 @@ export function DiscoveryPanel({ task, online }: { task: BuildTask; online: bool
   }
 
   return (
-    <section className="group-section discovery" aria-label={tr("人物与搜图")}>
+    <section className="group-section discovery" aria-label={title}>
       <div className="group-header-row">
         <div className="group-header-left">
-          <span className="group-header">{tr("人物与搜图")}</span>
+          <span className="group-header">{title}</span>
           {status && <span className="pill subtle">{tr("已索引 {0} 张", status.indexed)}</span>}
         </div>
         {running
@@ -156,17 +159,19 @@ export function DiscoveryPanel({ task, online }: { task: BuildTask; online: bool
             <button type="button" className="mini-btn" disabled={locked} onClick={refresh}>{tr("重试")}</button>
           </div>}
           {status.indexed > 0
-            ? <Albums status={status} locked={locked} prepare={prepare} />
+            ? <Albums status={status} locked={locked} prepare={prepare} searchOnly={searchOnly} />
             : <div className="discovery-welcome">
               <span><IconUsers /></span>
               <div>
-                <strong>{tr("按人物浏览，也可以用一句话找照片")}</strong>
-                <div className="discovery-meta">{tr("先预览本地照片，确认建索引后试试“海边的家庭合影”。")}</div>
+                <strong>{searchOnly ? tr("还没有已索引的照片") : tr("按人物浏览本地照片")}</strong>
+                <div className="discovery-meta">{searchOnly
+                  ? tr("先预览并确认建立索引，之后可以按画面描述搜索。也可以直接使用快速搜图。")
+                  : tr("预览并确认建立本地索引后，可以浏览、命名和整理人物相册。")}</div>
               </div>
             </div>}
           <div className="discovery-footer discovery-meta">
-            <span>{tr("仅在本机处理，原图只读")} · YuNet / SFace · SigLIP 2</span>
-            {status.stored > 0 && <button className="discovery-link" type="button" disabled={locked}
+            <span>{tr("仅在本机处理，原图只读")} · {searchOnly ? "SigLIP 2" : "YuNet / SFace"}</span>
+            {!searchOnly && status.stored > 0 && <button className="discovery-link" type="button" disabled={locked}
               onClick={() => prepare({ edit: { action: "clear" } })}>{tr("清空索引")}</button>}
           </div>
         </>}
@@ -219,7 +224,7 @@ function PreviewDialog({ preview, cancel, confirm }: { preview: Preview; cancel:
       info = tr("更改仅用于此设备上的人物相册，共 {0} 张照片。", plan.count);
       action = tr("确认更改");
     } else {
-      title = tr("清空本机人物和搜图索引？");
+      title = tr("清空本机照片与人物索引？");
       info = tr("将清除 {0} 张照片的图像和人脸特征、人物分组与名称。无法撤销，原图和标签会保留。", plan.count);
       action = tr("确认清空");
     }
@@ -301,10 +306,11 @@ function People({ people, selected, merging, select }: {
 const firstSearch: Search = { person_id: "", query: "", offset: 0 };
 const pageSize = 12;
 
-function Albums({ status, locked, prepare }: {
-  status: DiscoveryStatus; locked: boolean; prepare: (intent: EditIntent) => void;
+function Albums({ status, locked, prepare, searchOnly }: {
+  status: DiscoveryStatus; locked: boolean; prepare: (intent: EditIntent) => void; searchOnly: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [person, setPerson] = useState("");
   const [search, setSearch] = useState(firstSearch);
   const [merging, setMerging] = useState(false);
   const [opened, setOpened] = useState<DiscoveryPhoto>();
@@ -344,29 +350,40 @@ function Albums({ status, locked, prepare }: {
     } else openAlbum(person.id === selected?.id ? "" : person.id);
   }
   function showAll() {
-    setSearch({ ...firstSearch, person_id: selected?.id ?? "" });
+    setSearch({ ...firstSearch, person_id: searchOnly ? "" : selected?.id ?? "" });
     setQuery("");
   }
 
   return <>
     <fieldset disabled={locked} className="discovery-controls">
-      {status.ready && <form className="form-row" onSubmit={e => {
+      {searchOnly && status.ready && <form className="form-row" onSubmit={e => {
         e.preventDefault();
         if (query.trim()) {
           setMerging(false);
-          setSearch({ person_id: selected?.id ?? "", query: query.trim(), offset: 0 });
+          setSearch({ person_id: person, query: query.trim(), offset: 0 });
         }
       }}>
+        {!!status.people.length && <select className="apple-input discovery-person-filter" value={person}
+          aria-label={tr("限定人物")} onChange={e => {
+            setPerson(e.target.value);
+            setSearch(firstSearch);
+          }}>
+          <option value="">{tr("不限人物")}</option>
+          {status.people.map((p, i) => <option key={p.id} value={p.id}>
+            {p.name || tr("未命名人物 {0}", i + 1)}
+          </option>)}
+        </select>}
         <input className="apple-input grow" type="search" maxLength={160} value={query} autoComplete="off"
-          placeholder={selected ? tr("在此人物的照片里搜，例如“生日吃蛋糕”") : tr("描述画面，例如“两个宝宝一起玩水”")}
+          placeholder={person ? tr("在此人物的照片里搜，例如“生日吃蛋糕”") : tr("描述画面，例如“两个宝宝一起玩水”")}
           aria-label={tr("描述画面搜图")} onChange={e => {
             if (!e.target.value && search.query) showAll();
             else setQuery(e.target.value);
           }} />
         <button type="submit" className="apple-btn primary" disabled={!query.trim()}>{tr("搜图")}</button>
       </form>}
-      {!!status.people.length && <People people={status.people} selected={selected} merging={merging} select={select} />}
-      {selected && <div className="discovery-selected">
+      {!searchOnly && !!status.people.length && <People people={status.people} selected={selected} merging={merging} select={select} />}
+      {!searchOnly && !status.people.length && <div className="discovery-meta">{tr("已索引的照片中暂未发现人物。")}</div>}
+      {!searchOnly && selected && <div className="discovery-selected">
         <Portrait key={`cover-${selected.replica_id}`} photo={selected} />
         <form className="form-row" key={`name-${selected.id}-${selected.name}`} onSubmit={e => {
           e.preventDefault();
@@ -410,7 +427,7 @@ function Albums({ status, locked, prepare }: {
             <div className="row-title">{opened.name}</div>
             {selected && <div className="row-sub">{selected.name || tr("未命名")}</div>}
           </div>
-          {selected && selected.count > 1 && opened.face_id && opened.box && <button type="button" className="mini-btn"
+          {!searchOnly && selected && selected.count > 1 && opened.face_id && opened.box && <button type="button" className="mini-btn"
             onClick={() => {
               setOpened(undefined);
               prepare({ edit: { action: "split", person_id: selected.id, face_id: opened.face_id! }, subject: opened });

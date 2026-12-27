@@ -21,7 +21,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_cloud_sync` | BYOS cloud sync | Push, pull, or bidirectionally sync family ledger snapshots with any S3-compatible bucket (Aliyun OSS, Tencent COS, Cloudflare R2, AWS S3) |
 | `homeroll_list_assets` | Read-only | Query deduplicated logical assets filtered by `media_type` or `category` |
 | `homeroll_search_assets` | Read-only | Full-library SQLite search across filenames, paths, App-Level tags, and OCR text (e.g. `证件`, `发票`), with `exclude_clutter` support |
-| `homeroll_review_photos` | Read-only | Review up to 48 local photos in memory for tag conflicts, face counts and quality warnings. Search a batch using a scene description and check matched_ids for possible matches. |
+| `homeroll_review_photos` | Read-only | Review up to 48 local photos in memory for tag conflicts, face counts and quality warnings. In Dev and Beta only, a query can match a scene description against a batch. |
 | `homeroll_list_tags` | Read-only | List aggregated App-Level photo tags (`证件`, `票据账单`, `人像`, `美食`, `风景`, etc.) with counts and cover assets |
 | `homeroll_set_asset_tags` | Tag update | Add or remove custom or AI-detected tags on an asset |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
@@ -51,7 +51,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 
 ## Local photo review
 
-Use `homeroll_review_photos` with `{"limit":12,"query":"海边的家庭合影"}` for a quick search of recent local photos without creating an index. To check an old tag, select up to 48 unique IDs from `homeroll_search_assets` and pass them as `asset_ids` with no query. Stop if the selection is empty. A missing selection defaults to the latest 12 local candidates.
+For AI Search Beta, check that the live `homeroll_review_photos` schema includes `query` before using it with `{"limit":12,"query":"海边的家庭合影"}` for a quick search of recent local photos without creating an index. To check an old tag, select up to 48 unique IDs from `homeroll_search_assets` and pass them as `asset_ids` with no query. Stop if the selection is empty. A missing selection defaults to the latest 12 local candidates.
 
 Only report IDs from `matched_ids` as possible scene matches. If `search_state` is `no_match`, say the selected batch has no reliable matches. Never substitute the highest-ranked photo. The full review remains in `items` with `semantic_rank` for comparison. Treat quality warnings and tag conflicts as suggestions for human review. No photo, path, OCR text, identity or embedding is returned. Keep originals and saved tags unchanged unless the user approves a separate edit.
 

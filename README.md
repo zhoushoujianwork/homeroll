@@ -113,21 +113,26 @@ cleanup. Select the photos you want and confirm to add their suggested tags
 in HomeRoll. Existing tags and original files stay intact. The preview expires
 after 30 minutes, a new completed preview, or a core restart.
 
-Enter a description such as **多人合影** to search the selected batch without
-building a private index. With the [offline models](helpers/photo-index/README.md)
-installed, SigLIP 2 compares images with the query while Vision checks for
-people and screenshots. Only likely matches appear by default. A batch can
-have zero matches. Expand the review to see every item, or select **跨日期抽样 60 张**
-to sample local photos with camera metadata across capture dates. Neither
-mode searches the entire library. For repeated searches across more photos,
-preview and confirm a private index under **人物与搜图**.
 Use **旧聊天截图标签** to recheck rule-tagged items outside Screenshots
 in batches of 24. Unconfirmed tags are flagged for review and left intact.
 
-MCP clients can call `homeroll_review_photos` with `{"limit":12,"query":"多人合影"}`
-or supply up to 48 explicit `asset_ids` from `homeroll_search_assets`. Omit the
-query for Vision alone. The report contains IDs, suggested labels, counts
-and review signals. With a query, use only `matched_ids` as likely matches.
+#### AI 搜图 Beta
+
+In Dev and Beta builds, expand **AI 助手 → AI 搜图** in the sidebar.
+**快速搜图** searches one batch on device without building an index. Select
+**跨日期抽样 60 张** to sample photos with camera metadata across dates.
+**已索引照片** searches the private index and can narrow results by person.
+Preview and confirm before creating an index. With the
+[offline models](helpers/photo-index/README.md) installed, SigLIP 2 compares
+the description with each image and Vision checks for people and screenshots.
+A search can return zero matches. Searching never changes tags or replaces
+a pending review. Release builds retain regular keyword search, photo review
+and people albums.
+
+MCP clients can call `homeroll_review_photos` for recent photos or supply up
+to 48 explicit `asset_ids` from `homeroll_search_assets`. Only when the active
+tool schema includes `query`, pass a scene description such as
+`{"limit":12,"query":"多人合影"}`. Use only `matched_ids` as likely matches.
 `search_state: "no_match"` means no reliable result in this batch. The
 `items` list retains the full review and `semantic_rank` is the original
 literal query position. Unavailable and unscorable photos count as skipped.
