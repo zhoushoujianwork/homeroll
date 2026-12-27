@@ -1,0 +1,205 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+)
+
+const (
+	mobileListenerSettingKey = "mobile_lan_enabled"
+	maxMobilePairingResults  = 128
+)
+
+type mobilePairingResult struct {
+	deviceName  string
+	completedAt time.Time
+}
+
+func mobileListenerAvailable(addr string) bool {
+	return !strings.EqualFold(addr, "off") && !strings.EqualFold(addr, "disabled")
+}
+
+func (s *Server) mobileListenerSetting() (enabled, configured bool, err error) {
+	raw, configured, err := s.db.GetSetting(mobileListenerSettingKey)
+	return raw == "true", configured, err
+}
+
+func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+
+	enabled, configured, err := s.mobileListenerSetting()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	devices, err := s.db.ListMobileDevices()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	running, host, port, listenAddr, inboxDir := s.mobileStatusSnapshot()
+	available := mobileListenerAvailable(listenAddr)
+	totalIngested := 0
+	activeDevices := false
+	for _, d := range devices {
+		totalIngested += d.UploadedCount
+		if d.RevokedAt == "" {
+			activeDevices = true
+		}
+	}
+	if !configured {
+		enabled = running || activeDevices
+	}
+	response := map[string]any{
+		"enabled":          available && enabled,
+		"available":        available,
+		"running":          running,
+		"host":             host,
+		"port":             port,
+		"listen_addr":      listenAddr,
+		"inbox_dir":        inboxDir,
+		"protocol_version": mobile.ProtocolVersion,
+		"total_ingested":   totalIngested,
+		"devices":          devices,
+	}
+	if sessionID := r.URL.Query().Get("pairing_session_id"); sessionID != "" {
+		if name := s.mobilePairedDeviceName(sessionID); name != "" {
+			response["paired_device_name"] = name
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleMobileListenerSetting(w http.ResponseWriter, r *http.Request) {
+	// The LAN server does not expose this route. Also reject remote callers if
+	// the desktop server's listen address was explicitly set to a nonlocal one.
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !net.ParseIP(host).IsLoopback() {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile listener settings require a local connection"})
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Enabled == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enabled must be a boolean"})
+		return
+	}
+
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+	running, _, _, addr, _ := s.mobileStatusSnapshot()
+	if *req.Enabled {
+		if !mobileListenerAvailable(addr) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile LAN listener is disabled by configuration"})
+			return
+		}
+		if _, _, err := s.EnsureMobileListener(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if err := s.db.SetSetting(mobileListenerSettingKey, strconv.FormatBool(*req.Enabled)); err != nil {
+		if *req.Enabled && !running {
+			_ = s.shutdownMobileListener()
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if !*req.Enabled {
+		if err := s.shutdownMobileListener(); err != nil {
+			s.publishMobileListenerChanged("ui")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	s.publishMobileListenerChanged("ui")
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": *req.Enabled})
+}
+
+func (s *Server) shutdownMobileListener() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return s.stopMobileListener(ctx)
+}
+
+func (s *Server) publishMobileListenerChanged(actor string) {
+	s.hub.Broadcast(hruntime.Event{Type: "mobile_listener_changed", Actor: actor})
+}
+
+func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request) {
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+	enabled, configured, err := s.mobileListenerSetting()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if configured && !enabled {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "enable mobile LAN reception before pairing"})
+		return
+	}
+	running, _, _, _, _ := s.mobileStatusSnapshot()
+	host, port, err := s.EnsureMobileListener()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if !running {
+		s.publishMobileListenerChanged("ui")
+	}
+	res, err := s.mobilePairing.StartSession(host, port)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, res)
+}
+
+// The desktop can recover from a dropped SSE event by querying the exact QR
+// session. Keep only recent successes in memory, without retaining credentials.
+func (s *Server) recordMobilePairingResult(sessionID, deviceName string) {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+	now := time.Now()
+	if s.mobilePairResults == nil {
+		s.mobilePairResults = make(map[string]mobilePairingResult)
+	}
+	var oldestID string
+	var oldestAt time.Time
+	for id, result := range s.mobilePairResults {
+		if now.Sub(result.completedAt) >= mobile.DefaultPairingTTL {
+			delete(s.mobilePairResults, id)
+			continue
+		}
+		if oldestID == "" || result.completedAt.Before(oldestAt) {
+			oldestID, oldestAt = id, result.completedAt
+		}
+	}
+	if len(s.mobilePairResults) >= maxMobilePairingResults {
+		delete(s.mobilePairResults, oldestID)
+	}
+	s.mobilePairResults[sessionID] = mobilePairingResult{deviceName: deviceName, completedAt: now}
+}
+
+func (s *Server) mobilePairedDeviceName(sessionID string) string {
+	s.mobileMu.Lock()
+	defer s.mobileMu.Unlock()
+	result, ok := s.mobilePairResults[sessionID]
+	if !ok || time.Since(result.completedAt) >= mobile.DefaultPairingTTL {
+		return ""
+	}
+	return result.deviceName
+}

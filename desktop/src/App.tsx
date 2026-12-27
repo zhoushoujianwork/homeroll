@@ -2,7 +2,8 @@ import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./Copy
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
 import { ArchivePill } from "./ArchiveActivity";
-import { MobileCompanionPanel } from "./MobileCompanionPanel";
+import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
+import { mobileReceiverLabel, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
 import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
@@ -85,7 +86,7 @@ import {
   shouldConfirmBeforeQuit,
 } from "./updater";
 
-type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings";
+type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "settings";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
 interface PermissionReport {
@@ -1255,6 +1256,7 @@ export function App() {
     }
   }
 
+  const mobileReceiver = useMobileReceiver(coreOnline);
   const photoReview = usePhotoReview();
   const indexBuild = useIndexBuild();
   const ollama = useOllama(
@@ -2465,11 +2467,36 @@ export function App() {
         es = new EventSource(api.eventsURL());
         // The stream has no replay buffer. Reconcile missed changes on reconnect.
         let disconnected = false;
-        es.addEventListener("error", () => { disconnected = true; });
+        es.addEventListener("error", () => {
+          if (!disconnected) void mobileReceiver.refresh();
+          disconnected = true;
+        });
         es.addEventListener("open", () => {
-          if (disconnected) scheduleRefresh();
+          if (disconnected) {
+            scheduleRefresh();
+            void mobileReceiver.refresh();
+          }
           disconnected = false;
         });
+        es.addEventListener("mobile_device_paired", (event) => {
+          try {
+            const { payload } = JSON.parse((event as MessageEvent).data) as {
+              payload?: { session_id?: string; device_name?: string };
+            };
+            if (payload?.session_id) {
+              mobileReceiver.completePairing(payload.session_id, payload.device_name ?? "");
+            }
+          } catch {
+            // The status endpoint also resolves completed sessions.
+          }
+          void mobileReceiver.refresh();
+        });
+        for (const name of ["mobile_listener_changed", "mobile_device_revoked", "mobile_ingest_completed"]) {
+          es.addEventListener(name, () => {
+            void mobileReceiver.refresh();
+            if (name === "mobile_ingest_completed") scheduleRefresh();
+          });
+        }
         es.addEventListener("update_state", (e) => {
           try {
             const ev = JSON.parse((e as MessageEvent).data) as {
@@ -2538,6 +2565,7 @@ export function App() {
               nextTab === "dedupe" ||
               nextTab === "plan" ||
               nextTab === "family" ||
+              nextTab === "mobile" ||
               nextTab === "ai" ||
               nextTab === "settings"
             ) {
@@ -2593,6 +2621,7 @@ export function App() {
                 nextTab === "dedupe" ||
                 nextTab === "plan" ||
                 nextTab === "family" ||
+                nextTab === "mobile" ||
                 nextTab === "ai" ||
                 nextTab === "settings"
               ) {
@@ -4053,6 +4082,7 @@ export function App() {
     overview: tr("输入源"),
     plan: tr("归档同步"),
     family: tr("家庭空间"),
+    mobile: tr("连接手机"),
     ai: tr("AI 助手"),
   };
 
@@ -4570,6 +4600,14 @@ export function App() {
             <span className="nav-icon"><IconUsers /></span>
             <span className="nav-label">{tr("家庭空间")}</span>
             <span className="nav-count">{summary?.members_count ?? 1}</span>
+          </button>
+          <button type="button" className={`nav-item ${tab === "mobile" ? "active" : ""}`}
+            onClick={() => navigateTab("mobile")} aria-current={tab === "mobile" ? "page" : undefined}>
+            <span className="nav-icon"><SmartphoneIcon /></span>
+            <span className="nav-label">{tr("连接手机")}</span>
+            <span className={`pill nav-pill ${coreOnline && mobileReceiver.status?.running ? "ok" : "subtle"}`}>
+              {mobileReceiverLabel(coreOnline, mobileReceiver.status)}
+            </span>
           </button>
         </div>
 
@@ -6184,13 +6222,6 @@ export function App() {
                 </form>
               </div>
 
-              <MobileCompanionPanel
-                online={coreOnline}
-                busy={busy}
-                notify={showToast}
-                onLedgerUpdated={scheduleRefresh}
-              />
-
               <FamilyCloud
                 state={archive}
                 device={cloudDevice}
@@ -6238,6 +6269,12 @@ export function App() {
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {tab === "mobile" && (
+            <div className="page-stack">
+              <MobileCompanionPanel receiver={mobileReceiver} online={coreOnline} busy={busy} notify={showToast} />
             </div>
           )}
 

@@ -73,8 +73,17 @@ func (s *Server) Close() error {
 
 // StopMobileListener shuts down the isolated LAN mobile HTTP server if running.
 func (s *Server) StopMobileListener(ctx context.Context) error {
+	s.mobileControlMu.Lock()
+	defer s.mobileControlMu.Unlock()
+	return s.stopMobileListener(ctx)
+}
+
+// stopMobileListener is called with mobileControlMu held. Active uploads have
+// a short grace period and their sockets are closed if they have not finished.
+func (s *Server) stopMobileListener(ctx context.Context) error {
+	s.mobilePairing.DiscardPendingSessions()
 	s.mobileMu.Lock()
-	srv := s.mobileServer
+	srv, ln := s.mobileServer, s.mobileListener
 	s.mobileServer = nil
 	s.mobileListener = nil
 	s.mobileRunning = false
@@ -83,19 +92,35 @@ func (s *Server) StopMobileListener(ctx context.Context) error {
 	if srv == nil {
 		return nil
 	}
-	return srv.Shutdown(ctx)
+	// If shutdown beats the Serve goroutine to the socket, net/http has not
+	// registered the listener yet. Close it in that case as well.
+	defer ln.Close()
+	if err := srv.Shutdown(ctx); err != nil {
+		return srv.Close()
+	}
+	return nil
 }
 
 func (s *Server) maybeAutoStartMobileListener() {
 	s.mobileMu.Lock()
 	addr := s.mobileListenAddr
 	s.mobileMu.Unlock()
-	if strings.EqualFold(addr, "off") || strings.EqualFold(addr, "disabled") {
+	if !mobileListenerAvailable(addr) {
 		return
 	}
-	cnt, err := s.db.CountActiveMobileDevices()
-	if err != nil || cnt <= 0 {
+	enabled, configured, err := s.mobileListenerSetting()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to read mobile LAN setting: %v\n", err)
 		return
+	}
+	if configured && !enabled {
+		return
+	}
+	if !configured {
+		cnt, err := s.db.CountActiveMobileDevices()
+		if err != nil || cnt <= 0 {
+			return
+		}
 	}
 	if _, _, err := s.EnsureMobileListener(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to auto-start mobile LAN listener on %s: %v\n", addr, err)
@@ -116,7 +141,7 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 	if addr == "" {
 		addr = defaultMobileAddr
 	}
-	if strings.EqualFold(addr, "off") || strings.EqualFold(addr, "disabled") {
+	if !mobileListenerAvailable(addr) {
 		return "", 0, fmt.Errorf("mobile LAN listener is disabled")
 	}
 
@@ -145,13 +170,17 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 		if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			fmt.Fprintf(os.Stderr, "mobile LAN listener stopped: %v\n", serveErr)
 			s.mobileMu.Lock()
-			if s.mobileServer == httpSrv {
+			current := s.mobileServer == httpSrv
+			if current {
 				s.mobileRunning = false
 				s.mobileListener = nil
 				s.mobileServer = nil
 				s.mobilePort = 0
 			}
 			s.mobileMu.Unlock()
+			if current {
+				s.publishMobileListenerChanged("core")
+			}
 		}
 	}()
 
@@ -289,42 +318,9 @@ func desktopDisplayName() string {
 
 // mobileRoutes registers loopback-only desktop management endpoints on s.mux.
 func (s *Server) mobileRoutes() {
-	s.mux.HandleFunc("GET /api/mobile/status", func(w http.ResponseWriter, r *http.Request) {
-		devices, err := s.db.ListMobileDevices()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		totalIngested := 0
-		for _, d := range devices {
-			totalIngested += d.UploadedCount
-		}
-		running, host, port, listenAddr, inboxDir := s.mobileStatusSnapshot()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"running":          running,
-			"host":             host,
-			"port":             port,
-			"listen_addr":      listenAddr,
-			"inbox_dir":        inboxDir,
-			"protocol_version": mobile.ProtocolVersion,
-			"total_ingested":   totalIngested,
-			"devices":          devices,
-		})
-	})
-
-	s.mux.HandleFunc("POST /api/mobile/pairing/start", func(w http.ResponseWriter, r *http.Request) {
-		host, port, err := s.EnsureMobileListener()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		res, err := s.mobilePairing.StartSession(host, port)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, res)
-	})
+	s.mux.HandleFunc("GET /api/mobile/status", s.handleMobileStatus)
+	s.mux.HandleFunc("POST /api/mobile/listener", s.handleMobileListenerSetting)
+	s.mux.HandleFunc("POST /api/mobile/pairing/start", s.handleMobilePairingStart)
 
 	s.mux.HandleFunc("POST /api/mobile/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -414,7 +410,8 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 	}
 
 	var pairedDev ledger.MobileDevice
-	encResp, err := s.mobilePairing.CompletePairing(req.SessionID, req.MobilePubKey, func(host string, port int) (mobile.PairingGrant, error) {
+	sessionID := strings.TrimSpace(req.SessionID)
+	encResp, err := s.mobilePairing.CompletePairing(sessionID, req.MobilePubKey, func(host string, port int) (mobile.PairingGrant, error) {
 		rawToken, err := mobile.GenerateBearerToken()
 		if err != nil {
 			return mobile.PairingGrant{}, err
@@ -454,7 +451,9 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	s.recordMobilePairingResult(sessionID, pairedDev.Name)
 	s.hub.RecordLedgerMutation("mobile_device_paired", "mobile", map[string]any{
+		"session_id":  sessionID,
 		"device_id":   pairedDev.ID,
 		"device_name": pairedDev.Name,
 		"platform":    pairedDev.Platform,
