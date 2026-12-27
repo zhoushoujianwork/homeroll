@@ -34,6 +34,7 @@ export interface LedgerSummary {
   archived_assets_count?: number;
   replicas_count: number;
   duplicate_groups: number;
+  local_duplicate_groups?: number;
   reclaimable_bytes: number;
   by_media_type: Record<string, number>;
   by_source_kind: Record<string, number>;
@@ -116,7 +117,27 @@ export interface DedupeCluster {
   replicas: Replica[];
 }
 
+export type CopyStatus = "verified" | "changed" | "unavailable" | "unverified";
+
+export interface CopyTrace {
+  asset_id: string;
+  copies: Array<{
+    replica_id: string;
+    source_name: string;
+    uri: string;
+    original_name: string;
+    size_bytes: number;
+    status: CopyStatus;
+  }>;
+  archives: Array<{ uri: string; compressed: boolean; status: CopyStatus }>;
+}
+
 export interface SimilarMember {
+  relation: "reference" | "possible_compressed" | "visual";
+  copy_count: number;
+  archive_count: number;
+  capture_time?: string;
+  date_reliable: boolean;
   asset_id: string;
   replica: Replica;
   hamming_distance: number;
@@ -256,7 +277,7 @@ export interface ArchiveConfig {
 
 export interface CleanupCandidate {
   cluster_id: string;
-  cluster_kind: string; // "exact" | "similar" | "burst" | "post_align"
+  cluster_kind: string; // "exact" | "burst" | "post_align"
   replica_id: string;
   keep_replica_id?: string;
   keep_archive_path?: string;
@@ -266,7 +287,7 @@ export interface CleanupCandidate {
   height?: number;
   size_bytes: number;
   hamming_distance?: number;
-  action: "move_to_trash" | "skip_non_local" | "skip_archive_unverified";
+  action: "move_to_trash" | "skip_non_local" | "skip_archive_unverified" | "skip_unverified";
   reason: string;
 }
 
@@ -370,6 +391,8 @@ export interface CleanupLog {
 }
 
 export interface CleanupActionItem {
+  cluster_kind?: "exact" | "burst" | "post_align";
+  cluster_id?: string;
   replica_id: string;
   keep_replica_id?: string;
   keep_archive_path?: string;
@@ -822,6 +845,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload ?? { mode: "smart", limit: 300 }),
     }),
+  copies: (assetId: string, signal: AbortSignal) =>
+    request<CopyTrace>(`/api/assets/${encodeURIComponent(assetId)}/copies`, { signal }),
   duplicates: (signal?: AbortSignal) => request<{ clusters: DedupeCluster[] }>("/api/duplicates", { signal }),
   similar: (maxDistance = 8, signal?: AbortSignal) =>
     request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`, { signal }),
@@ -892,13 +917,15 @@ export const api = {
   },
   previewCleanup: (payload: {
     scope?: string;
+    asset_id?: string;
     window?: number;
     max_distance?: number;
     keep_overrides?: Record<string, string>;
     target_location?: string;
     keep_one_source?: boolean;
-  }) =>
+  }, signal?: AbortSignal) =>
     request<CleanupPlan>("/api/cleanup/preview", {
+      signal,
       method: "POST",
       body: JSON.stringify(payload),
     }),

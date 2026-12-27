@@ -1550,6 +1550,7 @@ func (s *Server) routes() {
 	// Safe reversible Trash cleanup + 1-click Undo endpoints
 	s.mux.HandleFunc("POST /api/cleanup/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			AssetID        string            `json:"asset_id"`
 			Scope          string            `json:"scope"`
 			MaxDistance    int               `json:"max_distance"`
 			Window         int               `json:"window"`
@@ -1559,6 +1560,7 @@ func (s *Server) routes() {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		plan, err := planner.BuildCleanupPlanWithOptions(s.db, planner.CleanupPreviewOptions{
+			AssetID:        req.AssetID,
 			Scope:          req.Scope,
 			MaxDistance:    req.MaxDistance,
 			Window:         req.Window,

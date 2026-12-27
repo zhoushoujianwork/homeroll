@@ -66,6 +66,14 @@ New scans read embedded EXIF and QuickTime data, authorized PhotoKit records, an
 
 Original camera wall times take precedence. Where only a PhotoKit or Takeout instant is available, the display marks whether the time zone was estimated from a nearby city or taken from the computer. File names and modification times are labeled separately. Place matching runs locally with a 40 km search radius using [GeoNames data under CC BY 4.0](core/internal/places/NOTICE.md). Coordinates outside that radius use a rounded area. Precise coordinates are excluded from family snapshots and AI review requests.
 
+### Reviewing copies
+
+In **重复项目 → 精确重复**, green marks the path selected to stay. Select a different path before previewing if needed. A matching hash alone cannot identify the first file created. Overlapping sources count the same path once. The list excludes cloud identifiers and files inside managed Apple photo libraries. After confirmation, HomeRoll checks file identity and rechecks both local SHA-256 values before moving eligible copies to reversible Trash. Offline, changed and unverifiable pairs are skipped. The size estimate counts file bytes and may differ from space reclaimed on disk.
+
+**视觉相似** is read-only. Every pair in a group must meet the distance threshold. Distance is the number of differing bits in a 64-bit brightness fingerprint, measured from the fixed reference image. Even a distance of zero can occur with different content. A possible compressed version needs matching trusted capture times and similar framing, fewer pixels and bytes, and a close fingerprint. Missing evidence leaves the relationship unconfirmed.
+
+Open **文件位置与归档** to check the exact asset's indexed locations. This reads local content on demand. Multiple paths may point to one file or disk. A compressed archive or an offline record cannot establish a verified original backup.
+
 ### On-device photo review
 
 On macOS, open **AI 助手 → 本地照片审阅** and select **预览标签**. The

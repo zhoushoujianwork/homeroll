@@ -12,6 +12,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 )
 
@@ -142,6 +143,13 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 	}
 
 	ingest := func(srcID, uri, name, sha, burstID string, size int64, quality int) string {
+		if srcID == srcLocal.ID {
+			var err error
+			sha, err = media.HashFileSHA256(uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		_, repID, _, err := db.UpsertAssetReplica(ledger.IngestItem{
 			SourceID:       srcID,
 			URI:            uri,
@@ -215,7 +223,7 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 		t.Fatalf("expected keep_overrides to keep %s", rep1)
 	}
 
-	// 3. "everything" scope must deduplicate replicas across similar + bursts
+	// 3. "everything" scope must deduplicate replicas across exact + bursts
 	everythingPlan, err := planner.BuildCleanupPlan(db, "everything", 8, nil)
 	if err != nil {
 		t.Fatalf("BuildCleanupPlan(everything): %v", err)
@@ -234,11 +242,22 @@ func TestBurstCleanupPlanAndEverythingScope(t *testing.T) {
 	var actions []planner.CleanupActionItem
 	for _, c := range localBurstGrp.Redundant {
 		actions = append(actions, planner.CleanupActionItem{
+			ClusterKind:   c.ClusterKind,
+			ClusterID:     c.ClusterID,
 			ReplicaID:     c.ReplicaID,
 			KeepReplicaID: c.KeepReplicaID,
 			Reason:        c.Reason,
 		})
 	}
+	// Even a genuine burst cannot be cleaned by an old similarity request
+	// or by guessing the stack ID.
+	missingKind := actions[0]
+	missingKind.ClusterKind = ""
+	missingKind.ClusterID = ""
+	expectSkipped(t, db, missingKind)
+	wrongStack := actions[0]
+	wrongStack.ClusterID = "bst_other"
+	expectSkipped(t, db, wrongStack)
 	// A cancelled job must only report the moved frame, not the skipped
 	// read-only frame or the pending second local frame.
 	ctx, cancel := context.WithCancel(context.Background())

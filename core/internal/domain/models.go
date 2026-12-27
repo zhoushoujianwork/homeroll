@@ -134,11 +134,17 @@ type DedupeCluster struct {
 	Replicas        []Replica `json:"replicas"`
 }
 
+// SimilarMember is a visual comparison, never proof of a duplicate or backup.
 type SimilarMember struct {
-	AssetID      string  `json:"asset_id"`
-	Replica      Replica `json:"replica"`
-	Distance     int     `json:"hamming_distance"`
-	IsRecommended bool   `json:"is_recommended_master"`
+	AssetID       string     `json:"asset_id"`
+	Replica       Replica    `json:"replica"`
+	Distance      int        `json:"hamming_distance"`      // relative to the first member
+	IsRecommended bool       `json:"is_recommended_master"` // always false, kept for API compatibility
+	Relation      string     `json:"relation"`              // reference | possible_compressed | visual
+	CopyCount     int        `json:"copy_count"`            // distinct active URIs with matching SHA-256, including this one
+	ArchiveCount  int        `json:"archive_count"`         // records, not verified backups
+	CaptureTime   *time.Time `json:"capture_time,omitempty"`
+	DateReliable  bool       `json:"date_reliable"` // requires recorded capture time, never an inferred file date
 }
 
 type SimilarCluster struct {
@@ -181,37 +187,37 @@ const ArchiveBoth SourceKind = "both"
 // ArchiveCloud stores only the public routing information. Per-session
 // credentials are supplied when the user confirms a transfer.
 type ArchiveCloud struct {
- Endpoint string `json:"endpoint"`
- Region string `json:"region"`
- Bucket string `json:"bucket"`
- Prefix string `json:"prefix"`
- PathStyle bool `json:"path_style"`
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	PathStyle bool   `json:"path_style"`
 }
 
 type ArchiveConfig struct {
- Cloud *ArchiveCloud `json:"cloud,omitempty"`
- CloudLocation string `json:"-"`
- LocalArchivedCount int `json:"local_archived_count"`
- CloudArchivedCount int `json:"cloud_archived_count"`
- BothArchivedCount int `json:"both_archived_count"`
-	Configured                 bool       `json:"configured"`
-	TargetKind                 SourceKind `json:"target_kind"`
-	TargetLocation             string     `json:"target_location"`
-	VolumeName                 string     `json:"volume_name"`
-	ScreenshotMode             string     `json:"screenshot_mode"`     // "compress" | "original" | "skip"
-	ScreenshotQuality          int        `json:"screenshot_quality"`  // 55..95
-	ScreenshotMaxEdge          int        `json:"screenshot_max_edge"` // 0 | 1920 | 2560
-	BurstMode                  string     `json:"burst_mode"`          // "best_only" | "all"
-	KeepOneSource              bool       `json:"keep_one_source"`
-	LastAlignedAt              *time.Time `json:"last_aligned_at,omitempty"`
-	LastPlanID                 string     `json:"last_plan_id,omitempty"`
-	UpdatedAt                  time.Time  `json:"updated_at"`
-	VolumeOnline               bool       `json:"volume_online"`
-	FreeBytes                  int64      `json:"free_bytes"`
-	TotalBytes                 int64      `json:"total_bytes"`
-	ScreenshotCount            int        `json:"screenshot_count"`
-	ScreenshotBytes            int64      `json:"screenshot_bytes"`
-	EstimatedScreenshotSavings int64      `json:"estimated_screenshot_savings"`
+	Cloud                      *ArchiveCloud `json:"cloud,omitempty"`
+	CloudLocation              string        `json:"-"`
+	LocalArchivedCount         int           `json:"local_archived_count"`
+	CloudArchivedCount         int           `json:"cloud_archived_count"`
+	BothArchivedCount          int           `json:"both_archived_count"`
+	Configured                 bool          `json:"configured"`
+	TargetKind                 SourceKind    `json:"target_kind"`
+	TargetLocation             string        `json:"target_location"`
+	VolumeName                 string        `json:"volume_name"`
+	ScreenshotMode             string        `json:"screenshot_mode"`     // "compress" | "original" | "skip"
+	ScreenshotQuality          int           `json:"screenshot_quality"`  // 55..95
+	ScreenshotMaxEdge          int           `json:"screenshot_max_edge"` // 0 | 1920 | 2560
+	BurstMode                  string        `json:"burst_mode"`          // "best_only" | "all"
+	KeepOneSource              bool          `json:"keep_one_source"`
+	LastAlignedAt              *time.Time    `json:"last_aligned_at,omitempty"`
+	LastPlanID                 string        `json:"last_plan_id,omitempty"`
+	UpdatedAt                  time.Time     `json:"updated_at"`
+	VolumeOnline               bool          `json:"volume_online"`
+	FreeBytes                  int64         `json:"free_bytes"`
+	TotalBytes                 int64         `json:"total_bytes"`
+	ScreenshotCount            int           `json:"screenshot_count"`
+	ScreenshotBytes            int64         `json:"screenshot_bytes"`
+	EstimatedScreenshotSavings int64         `json:"estimated_screenshot_savings"`
 }
 
 type ApplyResult struct {
@@ -258,26 +264,26 @@ type SyncPlanItem struct {
 }
 
 type SyncPlan struct {
- NonLocalCount int `json:"non_local_count,omitempty"`
-	ID                  string         `json:"id"`
-	FamilyID            string         `json:"family_id"`
-	TargetKind          SourceKind     `json:"target_kind"`
-	TargetLocation      string         `json:"target_location"`
-	Status              string         `json:"status"`
-	TotalItems          int            `json:"total_items"`
+	ID                   string         `json:"id"`
+	FamilyID             string         `json:"family_id"`
+	TargetKind           SourceKind     `json:"target_kind"`
+	TargetLocation       string         `json:"target_location"`
+	Status               string         `json:"status"`
+	TotalItems           int            `json:"total_items"`
+	NonLocalCount        int            `json:"non_local_count,omitempty"`
 	CopyCount            int            `json:"copy_count"`
 	CompressCount        int            `json:"compress_count,omitempty"`
 	SkipCount            int            `json:"skip_count"`
 	BurstSkippedCount    int            `json:"burst_skipped_count,omitempty"`
 	AlreadyArchivedCount int            `json:"already_archived_count,omitempty"`
 	QuarantineCount      int            `json:"quarantine_count"`
-	TotalCopyBytes      int64          `json:"total_copy_bytes"`
-	EstimatedSavedBytes int64          `json:"estimated_saved_bytes,omitempty"`
-	EstimatedWriteBytes int64          `json:"estimated_write_bytes,omitempty"`
-	ScreenshotMode      string         `json:"screenshot_mode,omitempty"`
-	BurstMode           string         `json:"burst_mode,omitempty"`
-	CreatedAt           time.Time      `json:"created_at"`
-	Items               []SyncPlanItem `json:"items"`
+	TotalCopyBytes       int64          `json:"total_copy_bytes"`
+	EstimatedSavedBytes  int64          `json:"estimated_saved_bytes,omitempty"`
+	EstimatedWriteBytes  int64          `json:"estimated_write_bytes,omitempty"`
+	ScreenshotMode       string         `json:"screenshot_mode,omitempty"`
+	BurstMode            string         `json:"burst_mode,omitempty"`
+	CreatedAt            time.Time      `json:"created_at"`
+	Items                []SyncPlanItem `json:"items"`
 }
 
 type ArchivedRecord struct {
@@ -298,18 +304,19 @@ type ArchivedRecord struct {
 }
 
 type LedgerSummary struct {
-	FamilyName          string         `json:"family_name"`
-	MembersCount        int            `json:"members_count"`
-	SourcesCount        int            `json:"sources_count"`
-	AssetsCount         int            `json:"assets_count"`
-	ArchivedAssetsCount int            `json:"archived_assets_count"`
-	ReplicasCount       int            `json:"replicas_count"`
-	DuplicateGroups     int            `json:"duplicate_groups"`
-	ReclaimableByte     int64          `json:"reclaimable_bytes"`
-	ByMediaType         map[string]int `json:"by_media_type"`
-	BySourceKind        map[string]int `json:"by_source_kind"`
-	Members             []Member       `json:"members"`
-	Sources             []Source       `json:"sources"`
+	FamilyName           string         `json:"family_name"`
+	MembersCount         int            `json:"members_count"`
+	SourcesCount         int            `json:"sources_count"`
+	AssetsCount          int            `json:"assets_count"`
+	ArchivedAssetsCount  int            `json:"archived_assets_count"`
+	ReplicasCount        int            `json:"replicas_count"`
+	DuplicateGroups      int            `json:"duplicate_groups"`
+	LocalDuplicateGroups int            `json:"local_duplicate_groups"`
+	ReclaimableByte      int64          `json:"reclaimable_bytes"`
+	ByMediaType          map[string]int `json:"by_media_type"`
+	BySourceKind         map[string]int `json:"by_source_kind"`
+	Members              []Member       `json:"members"`
+	Sources              []Source       `json:"sources"`
 }
 
 type LedgerSnapshot struct {
@@ -324,12 +331,12 @@ type LedgerSnapshot struct {
 }
 
 type SnapshotMergeResult struct {
-	SourceDevice      string `json:"source_device"`
-	MembersMerged     int    `json:"members_merged"`
-	SourcesMerged     int    `json:"sources_merged"`
-	ReplicasMerged    int    `json:"replicas_merged"`
-	CrossDeviceDupes  int    `json:"cross_device_duplicates"`
-	NewFamilyAssets   int    `json:"new_family_assets"`
+	SourceDevice     string `json:"source_device"`
+	MembersMerged    int    `json:"members_merged"`
+	SourcesMerged    int    `json:"sources_merged"`
+	ReplicasMerged   int    `json:"replicas_merged"`
+	CrossDeviceDupes int    `json:"cross_device_duplicates"`
+	NewFamilyAssets  int    `json:"new_family_assets"`
 }
 
 type SavedAIConfig struct {

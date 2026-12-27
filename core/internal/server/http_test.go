@@ -1419,6 +1419,19 @@ func TestBackgroundCleanupAndAIAdviseJobsHTTP(t *testing.T) {
 		return r
 	}
 
+	// A single-asset preview must never broaden into full-library cleanup.
+	for _, args := range []map[string]any{
+		{"scope": "exact", "asset_id": "ast_unknown"},
+		{"scope": "similar"},
+	} {
+		response := postJSON("/api/cleanup/preview", args)
+		var p planner.CleanupPlan
+		err := json.NewDecoder(response.Body).Decode(&p)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || p.TrashableCount != 0 || len(p.Groups) != 0 {
+			t.Fatalf("unexpected scoped preview: %+v, err=%v", p, err)
+		}
+	}
 	// 1. Test POST /api/jobs/ai-advise -> 202 Accepted and completes with advice_result populated
 	resp := postJSON("/api/jobs/ai-advise", map[string]any{
 		"base_url":        mockOpenAI.URL + "/v1",

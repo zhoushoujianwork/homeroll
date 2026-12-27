@@ -1,3 +1,5 @@
+import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
+import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -1070,13 +1072,14 @@ export function App() {
   const [jobs, setJobs] = useState<ScanJob[]>([]);
   const [cleanupLogs, setCleanupLogs] = useState<CleanupLog[]>([]);
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
+  const [traceSelection, setTraceSelection] = useState<TraceSelection | null>(null);
   const [pendingCleanup, setPendingCleanup] = useState<{
     title: string;
     items: CleanupActionItem[];
     totalBytes: number;
     note?: string;
     strategyBadge?: string;
-    previewItems?: Array<{ name: string; uri: string; sizeBytes: number; keepSummary?: string }>;
+    previewItems?: PreviewRow[];
   } | null>(null);
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
   const [aiAdviceScope, setAiAdviceScope] = useState<"all" | "bursts">("all");
@@ -1127,10 +1130,8 @@ export function App() {
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
   const selectedGroups = groups[dedupeMode];
-  const reclaimableBytes = useMemo(() => dedupeMode === "exact"
-    ? clusters.reduce((total, c) => total + c.reclaimable_bytes, 0)
-    : similarClusters.reduce((total, c) => total + c.reclaimable_bytes, 0),
-    [dedupeMode, clusters, similarClusters]);
+  const [previewRequest, setPreviewRequest] = useState<AbortController | null>(null);
+  useEffect(() => () => previewRequest?.abort(), [previewRequest, tab, dedupeMode, groupRevision]);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1740,6 +1741,7 @@ export function App() {
   }
 
   function navigateTab(next: Tab, recordHistory = true) {
+    setTraceSelection(null);
     if (next === "settings") {
       openSettings(settingsRef.current ?? "appearance");
       return;
@@ -1943,81 +1945,33 @@ export function App() {
     }
   }
 
-  function queueExactClusterCleanup(c: DedupeCluster) {
-    const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
-    const localRedundant = c.replicas.filter((r) => r.id !== keepId && !r.uri.includes("://"));
-    if (localRedundant.length === 0) {
-      showToast(tr("该组没有可移入废纸篓的本地冗余文件（远程/苹果图库原片仅在归档时跳过）"));
-      return;
-    }
-    setPendingCleanup({
-      title: tr("清理本组 {0} 份完全重复副本", localRedundant.length),
-      items: localRedundant.map((r) => ({
-        replica_id: r.id,
-        keep_replica_id: keepId,
-        reason: "精确重复一键清理",
-      })),
-      totalBytes: localRedundant.reduce((acc, r) => acc + r.size_bytes, 0),
-    });
-  }
-
-  function queueSimilarClusterCleanup(sc: SimilarCluster) {
-    const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
-    const localRedundant = sc.members
-      .map((m) => m.replica)
-      .filter((r) => r.id !== keepId && !r.uri.includes("://"));
-    if (localRedundant.length === 0) {
-      showToast(tr("该组没有可移入废纸篓的本地相似副本"));
-      return;
-    }
-    setPendingCleanup({
-      title: tr("清理本组 {0} 张视觉相似冗余副本", localRedundant.length),
-      items: localRedundant.map((r) => ({
-        replica_id: r.id,
-        keep_replica_id: keepId,
-        reason: "视觉相似一键清理",
-      })),
-      totalBytes: localRedundant.reduce((acc, r) => acc + r.size_bytes, 0),
-    });
-  }
-
-  function queueAllCurrentModeCleanup() {
-    const items: CleanupActionItem[] = [];
-    let totalBytes = 0;
-    if (dedupeMode === "exact") {
-      for (const c of clusters) {
-        const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
-        for (const r of c.replicas) {
-          if (r.id !== keepId && !r.uri.includes("://")) {
-            items.push({ replica_id: r.id, keep_replica_id: keepId, reason: "批量精确重复清理" });
-            totalBytes += r.size_bytes;
-          }
-        }
+  async function previewExact(group?: DedupeCluster) {
+    if (dedupeMode !== "exact" || !groups.exact.ready || busy) return;
+    const controller = new AbortController();
+    setPreviewRequest(controller);
+    setBusy(true);
+    try {
+      const plan = await api.previewCleanup({
+        scope: "exact", asset_id: group?.asset_id, keep_overrides: keepOverrides,
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      const preview = exactPreview(plan, group ? [group] : clusters, keepOverrides);
+      if (!preview.items.length) {
+        showToast(tr("没有可清理的本地副本。请核对保留位置、文件状态和访问权限。"));
+        return;
       }
-    } else {
-      for (const sc of similarClusters) {
-        const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
-        for (const m of sc.members) {
-          if (m.replica.id !== keepId && !m.replica.uri.includes("://")) {
-            items.push({
-              replica_id: m.replica.id,
-              keep_replica_id: keepId,
-              reason: "批量视觉相似清理",
-            });
-            totalBytes += m.replica.size_bytes;
-          }
-        }
-      }
+      const skipped = plan.skipped_remote_count + (plan.skipped_offline_count ?? 0);
+      setPendingCleanup({
+        ...preview,
+        title: tr("精确重复 · 待清理 {0} 份", preview.items.length),
+        note: skipped ? tr("已跳过 {0} 份只读或无法核验的文件。", skipped) : undefined,
+      });
+    } catch (err) {
+      if (!controller.signal.aborted) showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPreviewRequest(null);
+      setBusy(false);
     }
-    if (items.length === 0) {
-      showToast(tr("当前页没有可移入废纸篓的本地冗余文件"));
-      return;
-    }
-    setPendingCleanup({
-      title: tr("一键清理当前全部 {0} 份冗余副本", items.length),
-      items,
-      totalBytes,
-    });
   }
 
   function handleSelectAIProvider(p: AIProviderPreset) {
@@ -2770,7 +2724,9 @@ export function App() {
             } else if (job.kind === "cleanup_trash") {
               finishedCleanupRef.current = job.id;
               if (job.status === "completed") {
-                if ((job.trashed_count ?? 0) > 0) {
+                if ((job.skipped_count ?? 0) > 0) {
+                  showToast(tr("已移入废纸篓 {0} 份，另有 {1} 份跳过。请检查文件状态。", job.trashed_count ?? 0, job.skipped_count));
+                } else if ((job.trashed_count ?? 0) > 0) {
                   showToast(
                     tr("已安全移入废纸篓 {0} 份（释放 {1}），随时可一键恢复", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
                   );
@@ -2792,7 +2748,8 @@ export function App() {
                   setAiAdvice(res);
                   const nextOverrides: Record<string, string> = {};
                   for (const adv of res.advices ?? []) {
-                    if (adv.cluster_id && adv.recommended_keep_replica_id) {
+                    // Only burst suggestions preselect a frame. File locations are user choices.
+                    if (adv.cluster_id?.startsWith("bst_") && adv.recommended_keep_replica_id) {
                       nextOverrides[adv.cluster_id] = adv.recommended_keep_replica_id;
                     }
                   }
@@ -3330,11 +3287,9 @@ export function App() {
     setActiveBurstId(null);
     setPendingCleanup({
       title: tr("保留精选「{0}」，清理其余 {1} 张连拍", keepAsset.original_name || tr("当前照片"), localOthers.length),
-      items: localOthers.map((a) => ({
-        replica_id: a.canonical_replica_id!,
-        keep_replica_id: keepRepId,
-        reason: `连拍精选保留 ${keepAsset.original_name || keepAsset.id}`,
-      })),
+      items: localOthers.map(a => burstItem(
+        stack.stack_id, a.canonical_replica_id!, keepRepId, `连拍精选保留 ${keepAsset.original_name || keepAsset.id}`
+      )),
       totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
       note:
         remoteOthers.length > 0
@@ -3365,11 +3320,9 @@ export function App() {
     setActiveBurstId(null);
     setPendingCleanup({
       title: tr("保留推荐最佳「{0}」，清理其余 {1} 张连拍", best.original_name || tr("封面照片"), localOthers.length),
-      items: localOthers.map((a) => ({
-        replica_id: a.canonical_replica_id!,
-        keep_replica_id: keepRepId,
-        reason: `连拍一键保留最佳 ${best.original_name || best.id}`,
-      })),
+      items: localOthers.map(a => burstItem(
+        stack.stack_id, a.canonical_replica_id!, keepRepId, `连拍一键保留最佳 ${best.original_name || best.id}`
+      )),
       totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
       note:
         remoteOthers.length > 0
@@ -3385,12 +3338,8 @@ export function App() {
       const items: CleanupActionItem[] = [];
       for (const g of res.groups ?? []) {
         for (const cand of g.redundant ?? []) {
-          if (cand.action === "move_to_trash") {
-            items.push({
-              replica_id: cand.replica_id,
-              keep_replica_id: cand.keep_replica_id,
-              reason: cand.reason || "连拍一键保留全部最佳",
-            });
+          if (g.cluster_kind === "burst" && cand.action === "move_to_trash" && cand.keep_replica_id) {
+            items.push(burstItem(g.cluster_id, cand.replica_id, cand.keep_replica_id, cand.reason || "连拍一键保留全部最佳"));
           }
         }
       }
@@ -3491,6 +3440,13 @@ export function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (traceSelection) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
+          e.preventDefault();
+          setTraceSelection(null);
+        }
+        return; // Native dialog owns Escape and Tab while the underlying view is inert.
+      }
       const target = e.target as HTMLElement | null;
       const isTypingTarget = Boolean(
         target &&
@@ -3678,9 +3634,10 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab]);
+  }, [traceSelection, activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab]);
 
-  const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
+  const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
+  const totalDupCount = (exactCount ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
     () => (harnessReport?.harnesses ?? []).filter((h) => h.detected),
     [harnessReport]
@@ -3736,7 +3693,7 @@ export function App() {
     2
   );
   const aiOrganizePrompt =
-    tr("请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 和 homeroll_list_bursts 检查重复项、相似图与连拍组，逐组给出推荐保留的原片理由，等我确认后再移入废纸篓；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。");
+    tr("请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 预览精确重复，列出保留和移走的路径，等我确认后再移入废纸篓。用 homeroll_list_similar 和 homeroll_list_bursts 只读查看相似图与连拍，全部保留；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。");
 
   async function handleSubmitSource(e: React.FormEvent) {
     e.preventDefault();
@@ -4021,7 +3978,7 @@ export function App() {
   function queuePostAlignCleanup(cp: CleanupPlan) {
     const effectiveKeepOne = cp.keep_one_source ?? keepOneSourceRef.current;
     const items: CleanupActionItem[] = [];
-    const previewItems: Array<{ name: string; uri: string; sizeBytes: number; keepSummary?: string }> = [];
+    const previewItems: PreviewRow[] = [];
     for (const g of cp.groups ?? []) {
       for (const cand of g.redundant ?? []) {
         if (cand.action !== "move_to_trash") continue;
@@ -4956,7 +4913,7 @@ export function App() {
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
                 >
-                  {tr("精确重复 (")}{summary?.duplicate_groups ?? (groups.exact.ready ? clusters.length : "…")})
+                  {tr("精确重复 (")}{exactCount ?? "…"})
                 </button>
                 <button
                   className={dedupeMode === "similar" ? "active" : ""}
@@ -5898,30 +5855,32 @@ export function App() {
             </div>
           )}
 
-          {/* 重复项目（支持切换主原件、安全移入废纸篓一键清理、撤销恢复与 BYOK AI 审图） */}
+          {/* 精确重复可预览清理，视觉相似仅供对比 */}
           {tab === "dedupe" && (
             <div className="page-stack">
               {((dedupeMode === "exact" && clusters.length > 0) ||
                 (dedupeMode === "similar" && similarClusters.length > 0)) && (
                 <div className="cleanup-bar">
                   <div className="cleanup-bar-left">
-                    <strong>
-                      {dedupeMode === "exact"
-                        ? tr("{0} 组完全重复", clusters.length)
-                        : tr("{0} 组视觉相似", similarClusters.length)}
-                    </strong>
-                    <span className="muted">
-                      {tr("预计可释放")}{" "}
-                      {formatBytes(reclaimableBytes)}
-                      {" · "}{tr("点任意照片可切换「保留原图」")}
-                    </span>
+                    {dedupeMode === "exact" ? (
+                      <>
+                        <strong>{tr("{0} 组完全重复", clusters.length)}</strong>
+                        <span className="muted">{tr("仅列可比对的本地文件，Apple 照片图库受保护。绿色标出保留位置，点击可改选。无法核验时跳过。")}</span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>{tr("{0} 组视觉相似", similarClusters.length)}</strong>
+                        <span className="pill info">{tr("只读 · 全部保留")}</span>
+                        <span className="muted">{tr("与参考图的距离为 0–64，越小越像。即使为 0，也可能是不同照片。")}</span>
+                      </>
+                    )}
                   </div>
                   <div className="header-actions">
                     <button
                       className="mini-btn"
                       onClick={() => void handleRunBYOKAdvisor()}
                       disabled={aiBusy || runningAIAdviseJobs.length > 0 || ollama.busy || !coreOnline}
-                      title={tr("使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件")}
+                      title={tr("仅供参考，不会更改保留位置")}
                     >
                       {runningAIAdviseJobs.length > 0
                         ? tr("AI 后台审图中...")
@@ -5929,18 +5888,17 @@ export function App() {
                         ? tr("AI 审图中...")
                         : tr("AI 参谋审图")}
                     </button>
-                    <button
-                      className="apple-btn primary compact-btn"
-                      onClick={queueAllCurrentModeCleanup}
-                      disabled={busy || !selectedGroups.ready || !coreOnline}
-                    >
-                      {tr("一键清理全部冗余 → 废纸篓")}
-                    </button>
+                    {dedupeMode === "exact" && (
+                      <button className="apple-btn primary compact-btn" onClick={() => void previewExact()}
+                        disabled={busy || !selectedGroups.ready || !coreOnline || runningCleanupJobs.length > 0}>
+                        {previewRequest ? tr("正在准备预览…") : tr("预览批量清理")}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
 
-              {runningCleanupJobs.length > 0 && (
+              {dedupeMode === "exact" && runningCleanupJobs.length > 0 && (
                 <div className="group-section">
                   {runningCleanupJobs.map((job) => {
                     const total = job.total_items ?? 0;
@@ -6051,40 +6009,42 @@ export function App() {
                   <div className="empty-card">
                     <div className="empty-icon"><IconCopy /></div>
                     <div className="empty-title">{tr("没有发现完全重复的照片")}</div>
-                    <p className="empty-desc">{tr("接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。")}</p>
+                    <p className="empty-desc">{tr("仅列出扫描时 SHA-256 一致的本地文件，Apple 照片图库受保护。")}</p>
                   </div>
                 ) : (
                   <ClusterGrid key="clusters" initialOffset={initialOffset} scroll={scrollMainRef} items={clusters} count={replicaCount}>
                     {(c, start, end) => {
-                      const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
+                      const keepId = selectedCopy(c, keepOverrides);
+                      const keep = c.replicas.find(r => r.id === keepId);
                       const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
                       return (
                         <>
                           {start === 0 && <div className="dedupe-card-head">
                             <div className="dedupe-head-left">
-                              <span>{c.replica_count} {tr("份完全一致副本")}</span>
-                              <span className="muted">{tr("可节省")} {formatBytes(c.reclaimable_bytes)}</span>
+                              <span>{tr("{0} 份文件 · 扫描时 SHA-256 一致", c.replica_count)}</span>
                               {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                             </div>
-                            <button
-                              className="mini-btn danger"
-                              onClick={() => queueExactClusterCleanup(c)}
-                              disabled={busy || !selectedGroups.ready}
-                            >
-                              {tr("清理本组冗余")}
-                            </button>
+                            <div className="header-actions">
+                              <button type="button" className="mini-btn" disabled={busy} onClick={() => setTraceSelection({
+                                assetId: c.asset_id, keepId, name: keep?.original_name || c.replicas[0].original_name,
+                                replicaId: keepId, uri: keep?.uri,
+                              })}>{tr("位置与归档")}</button>
+                              <button type="button" className="mini-btn" onClick={() => void previewExact(c)}
+                                disabled={busy || !selectedGroups.ready || !coreOnline || runningCleanupJobs.length > 0}>
+                                {tr("预览本组清理")}
+                              </button>
+                            </div>
                           </div>}
                           <div className="dedupe-grid">
                             {c.replicas.slice(start, end).map((r) => {
                               const isMaster = r.id === keepId;
                               return (
-                                <div
+                                <button type="button" aria-pressed={isMaster}
                                   className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
                                   key={r.id}
-                                  onClick={() =>
-                                    setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
-                                  }
-                                  title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
+                                  disabled={busy || !selectedGroups.ready || runningCleanupJobs.length > 0}
+                                  onClick={() => setKeepOverrides(prev => ({ ...prev, [c.asset_id]: r.id }))}
+                                  title={r.uri}
                                 >
                                   <div className="dedupe-thumb">
                                     <MediaThumb
@@ -6097,14 +6057,14 @@ export function App() {
                                   <div className="dedupe-info">
                                     <div className="dedupe-top">
                                       <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
-                                        {isMaster ? tr("保留主原件") : tr("冗余副本 · 点此改保留")}
+                                        {isMaster ? tr("将保留") : tr("改为保留此处")}
                                       </span>
                                       <span className="muted">{formatBytes(r.size_bytes)}</span>
                                     </div>
                                     <div className="row-title">{r.original_name}</div>
                                     <div className="row-sub mono">{r.uri}</div>
                                   </div>
-                                </div>
+                                </button>
                               );
                             })}
                           </div>
@@ -6117,68 +6077,53 @@ export function App() {
                 <div className="empty-card">
                   <div className="empty-icon"><IconCopy /></div>
                   <div className="empty-title">{tr("没有发现视觉相似照片")}</div>
-                  <p className="empty-desc">{tr("当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。")}</p>
+                  <p className="empty-desc">{tr("有相似照片时可在这里对比画面、查看文件位置和归档记录。")}</p>
                 </div>
               ) : (
                 <ClusterGrid key="similarClusters" initialOffset={initialOffset} scroll={scrollMainRef} items={similarClusters} count={memberCount}>
                   {(sc, start, end) => {
-                    const keepId = keepOverrides[sc.cluster_id] || sc.canonical_replica_id;
-                    const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
+                    const adv = aiAdvice?.advices?.find(a => a.cluster_id === sc.cluster_id);
                     return (
                       <>
                         {start === 0 && <div className="dedupe-card-head">
                           <div className="dedupe-head-left">
-                            <span>{sc.members.length} {tr("张视觉相似照片 · 汉明距离 ≤")} {sc.max_distance}</span>
-                            <span className="muted">{tr("预计可省")} {formatBytes(sc.reclaimable_bytes)}</span>
+                            <span>{tr("{0} 张相似照片", sc.members.length)}</span>
+                            <span className="muted">{tr("点击照片核对位置与归档")}</span>
                             {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                           </div>
-                          <button
-                            className="mini-btn danger"
-                            onClick={() => queueSimilarClusterCleanup(sc)}
-                            disabled={busy || !selectedGroups.ready}
-                          >
-                            {tr("清理本组冗余")}
-                          </button>
                         </div>}
                         <div className="dedupe-grid">
-                          {sc.members.slice(start, end).map((m) => {
-                            const isMaster = m.replica.id === keepId;
+                          {sc.members.slice(start, end).map(m => {
+                            const r = m.replica;
+                            const reference = r.id === sc.canonical_replica_id;
+                            const compressed = m.relation === "possible_compressed";
+                            const details = reference ? tr("参考图仅用于比较画面，无法据此认定原图。")
+                              : compressed ? tr("拍摄时间相同，画面接近，尺寸和文件大小均小于参考图。仍需人工核对。")
+                              : tr("画面与参考图相近，文件内容可能不同。");
+                            const size = (r.width && r.height ? `${r.width}×${r.height} · ` : "") + formatBytes(r.size_bytes);
                             return (
-                              <div
-                                className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
-                                key={m.replica.id}
-                                onClick={() =>
-                                  setKeepOverrides((prev) => ({
-                                    ...prev,
-                                    [sc.cluster_id]: m.replica.id,
-                                  }))
-                                }
-                                title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
-                              >
+                              <button type="button" className="dedupe-item clickable-card" key={r.id}
+                                onClick={() => setTraceSelection({
+                                  assetId: m.asset_id, replicaId: r.id, uri: r.uri, name: r.original_name, details,
+                                  captureTime: m.date_reliable ? m.capture_time : undefined,
+                                })} title={details}>
                                 <div className="dedupe-thumb">
-                                  <MediaThumb
-                                    replicaId={m.replica.id}
-                                    name={m.replica.original_name}
-                                    uri={m.replica.uri}
-                                    appleAuthorized={isAppleAuthorized}
-                                  />
+                                  <MediaThumb replicaId={r.id} name={r.original_name} uri={r.uri} appleAuthorized={isAppleAuthorized} />
                                 </div>
                                 <div className="dedupe-info">
                                   <div className="dedupe-top">
-                                    <span className={`pill ${isMaster ? "ok" : "warn"}`}>
-                                      {isMaster ? tr("推荐保留原图") : tr("相似距离 {0}", m.hamming_distance)}
+                                    <span className={`pill ${reference ? "info" : "subtle"}`}>
+                                      {reference ? tr("参考图") : tr("距离 {0}", m.hamming_distance)}
                                     </span>
-                                    <span className="muted">
-                                      {m.replica.width && m.replica.height
-                                        ? `${m.replica.width}×${m.replica.height} · `
-                                        : ""}
-                                      {formatBytes(m.replica.size_bytes)}
-                                    </span>
+                                    {compressed && <span className="pill warn">{tr("疑似压缩")}</span>}
+                                    <span className="muted" title={size}>{size}</span>
                                   </div>
-                                  <div className="row-title">{m.replica.original_name}</div>
-                                  <div className="row-sub mono">{m.replica.uri}</div>
+                                  <div className="row-title">{r.original_name}</div>
+                                  <div className="row-sub trace-link">
+                                    {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
+                                  </div>
                                 </div>
-                              </div>
+                              </button>
                             );
                           })}
                         </div>
@@ -6189,7 +6134,7 @@ export function App() {
               )}
 
               {/* 安全废纸篓撤销恢复区 */}
-              {cleanupLogs.length > 0 && (
+              {dedupeMode === "exact" && cleanupLogs.length > 0 && (
                 <div className="group-section">
                   <div className="group-header">
                     {tr("最近移入废纸篓 (")}{cleanupLogs.length}{tr(") · 随时可一键恢复原处")}
@@ -8655,6 +8600,10 @@ export function App() {
                   )}
                 </div>
                 <div className="row-meta">
+                  <button type="button" className="apple-btn secondary" onClick={() => setTraceSelection({
+                    assetId: lightboxAsset.id, name: lightboxAsset.original_name || lightboxAsset.id,
+                    replicaId: lightboxAsset.canonical_replica_id, uri: lightboxAsset.canonical_uri,
+                  })}>{tr("位置与归档")}</button>
                   {isLightboxVideo && (
                     <button
                       className="apple-btn secondary"
@@ -8687,59 +8636,46 @@ export function App() {
         );
       })()}
 
-      {/* 安全移入废纸篓确认弹窗（绝不永久删除，随时可撤销恢复） */}
+      {traceSelection && (
+        <CopyTraceDialog selection={traceSelection} formatBytes={formatBytes} onClose={() => setTraceSelection(null)}>
+          <div className="dedupe-thumb">
+            <MediaThumb replicaId={traceSelection.replicaId} uri={traceSelection.uri} name={traceSelection.name}
+              appleAuthorized={isAppleAuthorized} />
+          </div>
+        </CopyTraceDialog>
+      )}
+
+      {/* 安全移入废纸篓确认弹窗 */}
       {pendingCleanup && (
         <div className="sheet-backdrop" onClick={() => setPendingCleanup(null)}>
           <div className="apple-sheet cleanup-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-head">
+            <div className="sheet-head" {...windowDragProps}>
               <div className="cleanup-sheet-head">
                 <h2>{pendingCleanup.title}</h2>
                 {pendingCleanup.strategyBadge && (
                   <span className="pill info">{pendingCleanup.strategyBadge}</span>
                 )}
               </div>
-              <button className="sheet-close" onClick={() => setPendingCleanup(null)}>
+              <button className="sheet-close" {...windowNoDragProps} onClick={() => setPendingCleanup(null)}>
                 ✕
               </button>
             </div>
             <div className="sheet-note">
-              {tr("将把")} <strong>{pendingCleanup.items.length}</strong> {tr("份冗余副本（共")}{" "}
-              <strong>{formatBytes(pendingCleanup.totalBytes)}</strong>{tr("）移入 macOS 废纸篓 / 同盘可恢复隔离区。")}
+              {tr("计划移入废纸篓或同盘可恢复隔离区，共 {0} 份文件（{1}）。",
+                pendingCleanup.items.length, formatBytes(pendingCleanup.totalBytes))}
               <div style={{ marginTop: 6 }}>
-                {tr("• 每组选中的主原件会先校验存在且完好，")}<strong>{tr("绝不会被触碰")}</strong>{tr("。")}<br />
-                {tr("• 绝不执行永久删除，清理后可随时在页面底部点击「撤销恢复」一键放回原处。")}
+                {pendingCleanup.items[0]?.cluster_kind === "exact" && (
+                  <strong>{tr("移走前会重新读取两份本地文件。仅当 SHA-256 均与扫描记录一致才会移动，否则跳过。")}</strong>
+                )}
+                <div>{tr("清空废纸篓前，可在「精确重复」底部恢复。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>
                   • {pendingCleanup.note}
                 </div>
               )}
-              {pendingCleanup.previewItems && pendingCleanup.previewItems.length > 0 && (
-                <div className="cleanup-preview-list">
-                  {pendingCleanup.previewItems.slice(0, 12).map((item, idx) => (
-                    <div className="cleanup-preview-row" key={`${item.uri}-${idx}`}>
-                      <div className="cleanup-preview-main">
-                        <div className="cleanup-preview-name" title={item.name}>
-                          {item.name}
-                        </div>
-                        <div className="cleanup-preview-path mono" title={item.uri}>
-                          {item.uri}
-                        </div>
-                        {item.keepSummary && (
-                          <div className="cleanup-preview-keep mono" title={item.keepSummary}>
-                            {item.keepSummary}
-                          </div>
-                        )}
-                      </div>
-                      <span className="cleanup-preview-size">{formatBytes(item.sizeBytes)}</span>
-                    </div>
-                  ))}
-                  {pendingCleanup.previewItems.length > 12 && (
-                    <div className="cleanup-preview-more">
-                      {tr("+ 另有 {0} 份", pendingCleanup.previewItems.length - 12)}
-                    </div>
-                  )}
-                </div>
+              {!!pendingCleanup.previewItems?.length && (
+                <CleanupPreviewList rows={pendingCleanup.previewItems} formatBytes={formatBytes} />
               )}
             </div>
             <div className="sheet-actions">
