@@ -76,7 +76,8 @@ install-dev-app: install-plugin build-dev-app
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
 	mkdir -p "$$HOME/.local/bin"
-	cp "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
+	# Replace the executable atomically so macOS doesn't reuse a stale code signature.
+	/usr/bin/install -S -m 755 "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
 	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
