@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -14,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 	"github.com/zhoushoujianwork/homeroll/core/internal/server"
 )
@@ -394,5 +397,143 @@ print(json.dumps(out, ensure_ascii=False))
 		if len(assetsResp.Assets) != 3 {
 			t.Fatalf("expected 3 vision-tagged assets matching OCR+tag, got %d", len(assetsResp.Assets))
 		}
+	}
+}
+
+func TestAIHarnessHTTPEndpoints(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Start a live MCP bridge socket in a short /tmp path so unix socket length fits on macOS.
+	sockDir, err := os.MkdirTemp("", "hr-http-mcp-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sockDir)
+
+	hub := hruntime.NewHub()
+	router := mcp.NewRouter(db, hub)
+	sockPath := filepath.Join(sockDir, "bridge.sock")
+	ln, err := router.ServeUnixSocket(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	home := filepath.Join(tmp, "home")
+	binDir := filepath.Join(home, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\necho homeroll\n"), 0o755)
+	coreBin := filepath.Join(home, ".local", "bin", "homeroll-core")
+	_ = os.MkdirAll(filepath.Dir(coreBin), 0o755)
+	_ = os.WriteFile(coreBin, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+
+	launched := false
+	srv := server.New(db, hub)
+	srv.SetHarnessEnv(ai.HarnessEnv{
+		HomeDir:            home,
+		GOOS:               "darwin",
+		PathEnv:            binDir,
+		BridgeSocket:       sockPath,
+		CoreBinary:         coreBin,
+		DisableSystemPaths: true,
+		LaunchRunner: func(_ context.Context, _ string, _ ...string) error {
+			launched = true
+			return nil
+		},
+	})
+
+	evCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. GET /api/ai/harnesses?verify=0
+	resp, err := http.Get(ts.URL + "/api/ai/harnesses?verify=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/ai/harnesses status=%d", resp.StatusCode)
+	}
+	var report ai.HarnessReport
+	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !report.BridgeLive || report.MCPToolCount != 30 || report.DetectedCount != 1 {
+		t.Fatalf("unexpected GET /api/ai/harnesses report: %+v", report)
+	}
+
+	// 2. POST /api/ai/harnesses/install
+	rawBody, _ := json.Marshal(map[string]any{"harness_id": "codex"})
+	resp, err = http.Post(ts.URL+"/api/ai/harnesses/install", "application/json", bytes.NewReader(rawBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/harnesses/install status=%d", resp.StatusCode)
+	}
+	var installResp struct {
+		OK        bool             `json:"ok"`
+		Installed []string         `json:"installed"`
+		Report    ai.HarnessReport `json:"report"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&installResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !installResp.OK || len(installResp.Installed) != 1 || installResp.Installed[0] != "codex" || installResp.Report.HealthyCount != 1 {
+		t.Fatalf("unexpected install response: %+v", installResp)
+	}
+
+	// Verify SSE broadcast event "harnesses_updated"
+	select {
+	case ev := <-evCh:
+		if ev.Type != "harnesses_updated" {
+			t.Fatalf("expected SSE event harnesses_updated, got %s", ev.Type)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for harnesses_updated SSE event")
+	}
+
+	// 3. POST /api/ai/harnesses/verify
+	resp, err = http.Post(ts.URL+"/api/ai/harnesses/verify", "application/json", bytes.NewReader([]byte(`{"harness_id":"all"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/harnesses/verify status=%d", resp.StatusCode)
+	}
+	var verifyReport ai.HarnessReport
+	if err := json.NewDecoder(resp.Body).Decode(&verifyReport); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if verifyReport.HealthyCount != 1 || verifyReport.MCPToolCount != 30 {
+		t.Fatalf("unexpected verify report: %+v", verifyReport)
+	}
+
+	// 4. POST /api/ai/harnesses/launch-terminal
+	launchBody, _ := json.Marshal(map[string]any{"harness_id": "codex", "prompt": "检查重复照片"})
+	resp, err = http.Post(ts.URL+"/api/ai/harnesses/launch-terminal", "application/json", bytes.NewReader(launchBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/harnesses/launch-terminal status=%d", resp.StatusCode)
+	}
+	var launchRes ai.LaunchResult
+	if err := json.NewDecoder(resp.Body).Decode(&launchRes); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !launchRes.OK || !launched || launchRes.HarnessID != "codex" || launchRes.Terminal != "Terminal.app" {
+		t.Fatalf("unexpected launch response: %+v launched=%v", launchRes, launched)
 	}
 }
