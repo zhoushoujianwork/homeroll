@@ -42,12 +42,13 @@ type listBucketResultV2 struct {
 }
 
 type s3Object struct {
-	Key          string `xml:"Key"`
-	LastModified string `xml:"LastModified"`
-	ETag         string `xml:"ETag"`
-	Size         int64  `xml:"Size"`
-	StorageClass string `xml:"StorageClass"`
-	RestoreInfo  string `xml:"RestoreInfo"`
+	Key            string `xml:"Key"`
+	LastModified   string `xml:"LastModified"`
+	ETag           string `xml:"ETag"`
+	Size           int64  `xml:"Size"`
+	StorageClass   string `xml:"StorageClass"`
+	RestoreInfo    string `xml:"RestoreInfo"`
+	TransitionTime string `xml:"TransitionTime"`
 }
 
 // IsColdStorageClass reports whether sc is an OSS/S3 cold or archive tier
@@ -303,7 +304,12 @@ func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, cont
 		return listBucketResultV2{}, err
 	}
 	if cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
-		signS3V4(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, time.Now().UTC())
+		if isAliyunOSSEndpoint(cfg.Endpoint) && !cfg.PathStyle {
+			ossRegion := normalizeAliyunOSSRegion(cfg.Endpoint, cfg.Region)
+			signAliyunOSSV4(req, cfg.Bucket, ossRegion, cfg.AccessKeyID, cfg.SecretAccessKey, time.Now().UTC())
+		} else {
+			signS3V4(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, time.Now().UTC())
+		}
 	}
 
 	resp, err := client.Do(req)
@@ -324,7 +330,88 @@ func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, cont
 	if err := xml.Unmarshal(body, &parsed); err != nil {
 		return listBucketResultV2{}, fmt.Errorf("parse s3 xml: %w", err)
 	}
+	for i := range parsed.Contents {
+		if strings.TrimSpace(parsed.Contents[i].StorageClass) == "" && strings.TrimSpace(parsed.Contents[i].TransitionTime) != "" {
+			parsed.Contents[i].StorageClass = "Archive"
+		}
+	}
 	return parsed, nil
+}
+
+func isAliyunOSSEndpoint(endpoint string) bool {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "aliyuncs.com" || strings.HasSuffix(host, ".aliyuncs.com")
+}
+
+// normalizeAliyunOSSRegion converts "oss-cn-shanghai" to "cn-shanghai" for native OSS4 signing,
+// falling back to inferring the region from the endpoint hostname when region is empty.
+func normalizeAliyunOSSRegion(endpoint, region string) string {
+	r := strings.TrimSpace(region)
+	if r == "" {
+		if u, err := url.Parse(strings.TrimSpace(endpoint)); err == nil {
+			host := strings.ToLower(u.Hostname())
+			if first, _, ok := strings.Cut(host, "."); ok {
+				r = first
+			}
+		}
+	}
+	r = strings.TrimPrefix(strings.ToLower(r), "oss-")
+	r = strings.TrimSuffix(r, "-internal")
+	if r == "" {
+		return "cn-hangzhou"
+	}
+	return r
+}
+
+// signAliyunOSSV4 signs an Aliyun OSS REST request using native OSS4-HMAC-SHA256 so that
+// ListObjectsV2 returns accurate Aliyun StorageClass values (Archive, ColdArchive, DeepColdArchive)
+// instead of S3-compatibility mode omitting them.
+func signAliyunOSSV4(req *http.Request, bucket, region, accessKey, secretKey string, now time.Time) {
+	ossDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+	payloadHash := "UNSIGNED-PAYLOAD"
+
+	req.Header.Set("x-oss-date", ossDate)
+	req.Header.Set("x-oss-content-sha256", payloadHash)
+
+	uriPath := req.URL.EscapedPath()
+	if uriPath == "" {
+		uriPath = "/"
+	}
+	canonicalURI := "/" + bucket + uriPath
+	canonicalQuery := canonicalizeQuery(req.URL.Query())
+	canonicalHeaders := fmt.Sprintf("x-oss-content-sha256:%s\nx-oss-date:%s\n", payloadHash, ossDate)
+	additionalHeaders := ""
+	canonicalReq := strings.Join([]string{
+		req.Method,
+		canonicalURI,
+		canonicalQuery,
+		canonicalHeaders,
+		additionalHeaders,
+		payloadHash,
+	}, "\n")
+
+	scope := fmt.Sprintf("%s/%s/oss/aliyun_v4_request", dateStamp, region)
+	stringToSign := strings.Join([]string{
+		"OSS4-HMAC-SHA256",
+		ossDate,
+		scope,
+		sha256Hex(canonicalReq),
+	}, "\n")
+
+	kDate := hmacSHA256([]byte("aliyun_v4"+secretKey), dateStamp)
+	kRegion := hmacSHA256(kDate, region)
+	kService := hmacSHA256(kRegion, "oss")
+	kSigning := hmacSHA256(kService, "aliyun_v4_request")
+	signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+
+	auth := fmt.Sprintf("OSS4-HMAC-SHA256 Credential=%s/%s,Signature=%s",
+		accessKey, scope, signature)
+	req.Header.Set("Authorization", auth)
 }
 
 func signS3V4(req *http.Request, region, accessKey, secretKey string, now time.Time) {

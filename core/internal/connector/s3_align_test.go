@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -358,5 +359,80 @@ func TestScanS3LazyLocalMD5DeduplicationAndStorageClass(t *testing.T) {
 	}
 	if !foundArchive {
 		t.Fatalf("expected S3 replica with StorageClass=Archive and RestoreStatus, got %+v", repsByAsset[assets[0].ID])
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAliyunOSSV4SigningAndDeepColdArchiveParsing(t *testing.T) {
+	db, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	var capturedAuth, capturedOSSDate, capturedHost string
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			capturedAuth = r.Header.Get("Authorization")
+			capturedOSSDate = r.Header.Get("x-oss-date")
+			capturedHost = r.URL.Host
+			body := `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <IsTruncated>false</IsTruncated>
+  <Contents>
+    <Key>cold/IMG_0001.arw</Key>
+    <LastModified>2026-06-10T16:12:22.000Z</LastModified>
+    <ETag>"99970EB061D00D9AD6DD53DC44112422"</ETag>
+    <Size>25001984</Size>
+    <StorageClass>DeepColdArchive</StorageClass>
+    <TransitionTime>2026-09-30T00:38:58.000Z</TransitionTime>
+  </Contents>
+  <Contents>
+    <Key>cold/IMG_0002.jpg</Key>
+    <LastModified>2026-06-10T16:12:22.000Z</LastModified>
+    <ETag>"3F1AE605BE01FC6F34A76B7325EEA321"</ETag>
+    <Size>5472256</Size>
+    <StorageClass></StorageClass>
+    <TransitionTime>2026-09-30T00:38:58.000Z</TransitionTime>
+  </Contents>
+</ListBucketResult>`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/xml"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+
+	report, _, err := connector.PreviewS3ArchiveAlignment(context.Background(), db, connector.S3AlignConfig{
+		CloudSyncConfig: connector.CloudSyncConfig{
+			Endpoint:        "https://oss-cn-shanghai.aliyuncs.com",
+			Region:          "oss-cn-shanghai",
+			Bucket:          "demo-archive-bucket",
+			AccessKeyID:     "LTAI5tDemoKey",
+			SecretAccessKey: "DemoSecretKey",
+			HTTPClient:      client,
+		},
+	})
+	if err != nil {
+		t.Fatalf("PreviewS3ArchiveAlignment: %v", err)
+	}
+	if capturedHost != "demo-archive-bucket.oss-cn-shanghai.aliyuncs.com" {
+		t.Fatalf("unexpected host: %s", capturedHost)
+	}
+	if !strings.HasPrefix(capturedAuth, "OSS4-HMAC-SHA256 Credential=LTAI5tDemoKey/") || !strings.Contains(capturedAuth, "/cn-shanghai/oss/aliyun_v4_request,Signature=") {
+		t.Fatalf("expected OSS4-HMAC-SHA256 signing for Aliyun OSS, got %q", capturedAuth)
+	}
+	if capturedOSSDate == "" {
+		t.Fatalf("expected x-oss-date header for OSS4 signing")
+	}
+	if report.StorageClasses["DeepColdArchive"] != 1 || report.StorageClasses["Archive"] != 1 {
+		t.Fatalf("expected DeepColdArchive=1 and Archive(TransitionTime fallback)=1, got %+v", report.StorageClasses)
+	}
+	if report.ColdArchiveObjects != 2 {
+		t.Fatalf("expected ColdArchiveObjects=2, got %d", report.ColdArchiveObjects)
 	}
 }
