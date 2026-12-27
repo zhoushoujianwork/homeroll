@@ -215,6 +215,49 @@ function canRenderImage(name?: string, uri?: string): boolean {
 }
 
 const appleThumbCache = new Map<string, string>();
+const appleThumbQueue: Array<() => void> = [];
+let appleThumbInFlight = 0;
+const APPLE_THUMB_MAX_CONCURRENCY = 4;
+
+function enqueueAppleThumb(localId: string, onDone: (dataUrl: string) => void): () => void {
+  let cancelled = false;
+  const runNext = () => {
+    while (appleThumbInFlight < APPLE_THUMB_MAX_CONCURRENCY && appleThumbQueue.length > 0) {
+      const job = appleThumbQueue.shift();
+      job?.();
+    }
+  };
+  const task = () => {
+    if (cancelled) {
+      runNext();
+      return;
+    }
+    const cached = appleThumbCache.get(localId);
+    if (cached) {
+      onDone(cached);
+      runNext();
+      return;
+    }
+    appleThumbInFlight++;
+    void invoke<string>("apple_photos_thumbnail", { localIdentifier: localId })
+      .then((dataUrl) => {
+        if (dataUrl) {
+          appleThumbCache.set(localId, dataUrl);
+          if (!cancelled) onDone(dataUrl);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        appleThumbInFlight = Math.max(0, appleThumbInFlight - 1);
+        runNext();
+      });
+  };
+  appleThumbQueue.push(task);
+  runNext();
+  return () => {
+    cancelled = true;
+  };
+}
 
 function MediaThumb({
   replicaId,
@@ -227,31 +270,48 @@ function MediaThumb({
   uri?: string;
   mediaType?: string;
 }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const [appleDataUrl, setAppleDataUrl] = useState<string>("");
+  const [visible, setVisible] = useState(false);
+  const [appleDataUrl, setAppleDataUrl] = useState<string>(() => {
+    if (uri && uri.startsWith("apple-photos://")) {
+      return appleThumbCache.get(uri.slice("apple-photos://".length)) ?? "";
+    }
+    return "";
+  });
   const isAppleURI = Boolean(uri && uri.startsWith("apple-photos://"));
 
   useEffect(() => {
-    if (!isAppleURI || !uri || !isTauriRuntime()) return;
+    if (!isAppleURI || appleDataUrl || !hostRef.current) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "220px" }
+    );
+    observer.observe(hostRef.current);
+    return () => observer.disconnect();
+  }, [isAppleURI, appleDataUrl]);
+
+  useEffect(() => {
+    if (!isAppleURI || !uri || !visible || !isTauriRuntime()) return;
     const localId = uri.slice("apple-photos://".length);
     const cached = appleThumbCache.get(localId);
     if (cached) {
       setAppleDataUrl(cached);
       return;
     }
-    let cancelled = false;
-    void invoke<string>("apple_photos_thumbnail", { localIdentifier: localId })
-      .then((dataUrl) => {
-        if (!cancelled && dataUrl) {
-          appleThumbCache.set(localId, dataUrl);
-          setAppleDataUrl(dataUrl);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isAppleURI, uri]);
+    return enqueueAppleThumb(localId, (dataUrl) => {
+      setAppleDataUrl(dataUrl);
+    });
+  }, [isAppleURI, uri, visible]);
 
   if (appleDataUrl && !failed) {
     return (
@@ -286,7 +346,7 @@ function MediaThumb({
       ? "360°"
       : "MEDIA";
   return (
-    <div className="thumb-placeholder">
+    <div ref={hostRef} className="thumb-placeholder">
       <span className="thumb-kind">{badge}</span>
       <span className="thumb-ext">{name ? name.split(".").pop()?.toUpperCase() : "FILE"}</span>
     </div>

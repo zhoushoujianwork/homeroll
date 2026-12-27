@@ -151,21 +151,27 @@ void homeroll_photos_thumbnail_b64(const char *local_id_cstr, int max_px, void *
                                               contentMode:PHImageContentModeAspectFill
                                                   options:opts
                                             resultHandler:^(NSImage * _Nullable image, NSDictionary * _Nullable info) {
+        (void)info;
         if (done) return;
         done = YES;
         if (image == nil) {
             cb(ctx, 0, "no local thumbnail available");
             return;
         }
-        NSData *tiff = [image TIFFRepresentation];
-        NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
-        NSData *jpeg = rep ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @(0.78)}] : nil;
-        if (jpeg == nil) {
-            cb(ctx, 0, "failed to encode jpeg");
-            return;
-        }
-        NSString *b64 = [jpeg base64EncodedStringWithOptions:0];
-        cb(ctx, 1, [b64 UTF8String]);
+        // Encode JPEG on a background worker queue so WKWebView main thread never stalls.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                NSData *tiff = [image TIFFRepresentation];
+                NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+                NSData *jpeg = rep ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @(0.76)}] : nil;
+                if (jpeg == nil) {
+                    cb(ctx, 0, "failed to encode jpeg");
+                    return;
+                }
+                NSString *b64 = [jpeg base64EncodedStringWithOptions:0];
+                cb(ctx, 1, [b64 UTF8String]);
+            }
+        });
     }];
 }
 
