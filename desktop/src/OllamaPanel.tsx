@@ -162,9 +162,10 @@ export function useOllama(
   };
 }
 
-export function OllamaPanel({ state, advising, openDownload, advise }: {
+export function OllamaPanel({ state, advising, showDuplicateAdvisor, openDownload, advise }: {
   state: ReturnType<typeof useOllama>;
   advising: boolean;
+  showDuplicateAdvisor: boolean;
   openDownload: () => void;
   advise: (scope: "all" | "bursts") => void;
 }) {
@@ -264,9 +265,11 @@ export function OllamaPanel({ state, advising, openDownload, advise }: {
           {online && (
             <div className="provider-action-row">
               <span className="ollama-feedback" role="status">{!ready && state.notice ? `${state.notice} · ` : ""}{hint}</span>
-              <button type="button" className="apple-btn secondary" disabled={!ready || advising} onClick={() => advise("all")}>
-                {tr("AI 审重复与相似")}
-              </button>
+              {showDuplicateAdvisor && (
+                <button type="button" className="apple-btn secondary" disabled={!ready || advising} onClick={() => advise("all")}>
+                  {tr("AI 审重复与相似")}
+                </button>
+              )}
               <button type="button" className="apple-btn secondary" disabled={!ready || advising} onClick={() => advise("bursts")}>
                 {tr("AI 选连拍最佳")}
               </button>

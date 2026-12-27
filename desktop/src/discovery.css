@@ -19,7 +19,7 @@
 }
 .ai-disclosure:hover { background: var(--hover); color: var(--text); }
 .ai-disclosure[aria-expanded=true] svg { transform: rotate(90deg); }
-.nav-item.ai-search-link { padding-left: 29px; gap: 7px; }
+.nav-item.ai-feature-link { padding-left: 29px; gap: 7px; }
 .ai-beta-badge {
   color: var(--accent);
   background: var(--accent-soft);
@@ -30,7 +30,7 @@
   line-height: 1.25;
 }
 @media (max-height: 610px) {
-  .mac-sidebar:has(.ai-search-link) .sidebar-section { margin-bottom: 7px; }
+  .mac-sidebar:has(.ai-feature-link) .sidebar-section { margin-bottom: 7px; }
 }
 .discovery .apple-input { min-width: 0; height: 28px; font-size: 12px; }
 .discovery .apple-input:not(.grow):is(input) { width: 148px; }

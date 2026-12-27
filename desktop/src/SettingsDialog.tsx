@@ -499,6 +499,7 @@ function ShortcutsPane({
   isEn,
   isMac,
   singleKeyEnabled,
+  showBetaShortcuts,
   onToggleSingleKey,
   onRunSuggestedAction,
   onSection,
@@ -507,6 +508,7 @@ function ShortcutsPane({
   isEn: boolean;
   isMac: boolean;
   singleKeyEnabled: boolean;
+  showBetaShortcuts: boolean;
   onToggleSingleKey: () => void;
   onRunSuggestedAction?: (actionId: SuggestedShortcutActionId) => void;
   onSection: (section: SettingsSection) => void;
@@ -571,7 +573,7 @@ function ShortcutsPane({
           </span>
         </div>
         <div className="suggested-actions-grid">
-          {SUGGESTED_SHORTCUT_ACTIONS.map((action) => {
+          {SUGGESTED_SHORTCUT_ACTIONS.filter(action => showBetaShortcuts || !action.beta).map((action) => {
             const dimmed = Boolean(action.singleKey && !singleKeyEnabled);
             return (
               <button
@@ -597,7 +599,7 @@ function ShortcutsPane({
 
       <div className="shortcuts-groups-grid">
         {SHORTCUT_GROUPS.map((group) => {
-          const items = CHROME_SHORTCUT_DOCS.filter((doc) => doc.group === group);
+          const items = CHROME_SHORTCUT_DOCS.filter(doc => doc.group === group && (showBetaShortcuts || !doc.beta));
           if (items.length === 0) return null;
           return (
             <div className="shortcuts-group-card" key={group}>
@@ -639,6 +641,7 @@ interface Props {
   children?: ReactNode;
   toast?: ReactNode;
   singleKeyEnabled?: boolean;
+  showBetaShortcuts?: boolean;
   onToggleSingleKey?: (next: boolean) => void;
   onRunSuggestedAction?: (actionId: SuggestedShortcutActionId) => void;
 }
@@ -650,6 +653,7 @@ export function SettingsDialog({
   children,
   toast,
   singleKeyEnabled,
+  showBetaShortcuts = false,
   onToggleSingleKey,
   onRunSuggestedAction,
 }: Props) {
@@ -962,6 +966,7 @@ export function SettingsDialog({
             isEn={isEn}
             isMac={isMac}
             singleKeyEnabled={effectiveSingleKey}
+            showBetaShortcuts={showBetaShortcuts}
             onToggleSingleKey={handleToggleSingleKey}
             onRunSuggestedAction={onRunSuggestedAction}
             onSection={onSection}

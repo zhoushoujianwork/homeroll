@@ -201,6 +201,7 @@ export const library: Record<string, string> = {
   "{0} 个位置 · {1} 条归档记录": "Locations · {0}   Archives · {1}",
   "移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。": "HomeRoll skips files if either SHA-256 hash differs from the scan. Check that no project still needs the paths being moved.",
   "清空废纸篓前，可在「精确重复」底部恢复。": "Restore from the bottom of Exact before emptying the Trash.",
+  "清空废纸篓前，可在「归档同步」底部恢复。": "Restore from the bottom of Archive & Sync before emptying the Trash.",
   "没有发现视觉相似照片": "No similar photos",
   "预计可省": "Est. savings",
   "最近移入废纸篓 (": "Recently Trashed (",
