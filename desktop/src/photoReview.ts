@@ -12,11 +12,27 @@ export interface ReviewItem {
   reason: string;
   scene_tags: string[];
   model_used: boolean;
+  tag_conflict?: boolean;
 }
 
 export type ReviewProgress = { stage: "start"; total: number } | { stage: "item"; item: ReviewItem };
-export type ReviewDone = { stage: "done"; preview_id: string; model_calls: number; warning?: string };
+export type ReviewDone = { stage: "done"; preview_id: string; model_calls: number; warning?: string; ranked_ids?: string[] };
 type ReviewEvent = ReviewProgress | ReviewDone | { stage: "error"; message: string };
+
+// Ordering is advisory. Only the completed preview can supply selectable
+// photos, and every unscored or skipped row stays visible in its original order.
+export function orderReview(items: ReviewItem[], rankedIDs?: string[]) {
+  if (!Array.isArray(rankedIDs) || !rankedIDs.length) return { rows: items, ranked: 0 };
+  const remaining = new Map(items.map(item => [item.asset_id, item]));
+  const rows: ReviewItem[] = [];
+  for (const id of rankedIDs) {
+    const item = remaining.get(id);
+    if (!item || item.quality === "skipped") continue;
+    rows.push(item);
+    remaining.delete(id);
+  }
+  return { rows: [...rows, ...remaining.values()], ranked: rows.length };
+}
 
 // A partial or canceled stream must never produce an applicable preview.
 export async function readPhotoReview(response: Response, onProgress: (event: ReviewProgress) => void) {

@@ -1097,6 +1097,7 @@ export function App() {
   const aiProvidersRef = useRef<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
   aiProvidersRef.current = aiProviders;
   const [harnessReport, setHarnessReport] = useState<HarnessReport | null>(null);
+  const mcpToolCount = harnessReport?.mcp_tool_count ?? 35;
   const [harnessBusyId, setHarnessBusyId] = useState<string | null>(null);
   const [showManualMcpCode, setShowManualMcpCode] = useState(false);
   const [mcpFormat, setMcpFormat] = useState<"toml" | "json">("toml");
@@ -2294,12 +2295,11 @@ export function App() {
     setHarnessBusyId(`launch:${harnessId}`);
     try {
       const res = await api.launchHarnessTerminal({ harness_id: harnessId });
-      const toolCount = harnessReport?.mcp_tool_count || 34;
       if (harnessId === "shell") {
         showToast(tr("已在 {0}打开 HomeRoll 工作终端", res.terminal || tr("macOS 终端")));
       } else {
         showToast(
-          tr("已在 macOS 终端启动 {0}（HomeRoll {1} 个 MCP 工具已就绪）", name || harnessId, toolCount)
+          tr("已在 macOS 终端启动 {0}（HomeRoll {1} 个 MCP 工具已就绪）", name || harnessId, mcpToolCount)
         );
       }
     } catch (err) {
@@ -3736,7 +3736,7 @@ export function App() {
     2
   );
   const aiOrganizePrompt =
-    tr("请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 和 homeroll_list_bursts 检查重复项、相似图与连拍组，逐组给出推荐保留的原片理由，等我确认后再移入废纸篓；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。");
+    tr("请使用 HomeRoll MCP 只读检查家庭照片库。先用 homeroll_get_summary 看统计，再用 homeroll_review_photos 预审最近 12 张本地照片，说明人物、截图、画质和旧标签冲突。用 homeroll_preview_cleanup 和 homeroll_list_bursts 核对重复项与连拍并说明保留理由。用 homeroll_search_assets 查找证件和票据，用 homeroll_list_storage_volumes 与 homeroll_preview_plan 估算归档空间。只给建议，不修改标签、不清理或归档。");
 
   async function handleSubmitSource(e: React.FormEvent) {
     e.preventDefault();
@@ -7060,7 +7060,7 @@ export function App() {
                   }}
                   title={tr("原生 MCP 工具")}
                 >
-                  <div className="metric-num">{harnessReport?.mcp_tool_count || 34}</div>
+                  <div className="metric-num">{mcpToolCount}</div>
                   <div className="metric-label">{tr("原生 MCP 工具")}</div>
                 </button>
                 {detectedHarnesses.length > 0 && (
@@ -7320,7 +7320,7 @@ export function App() {
                   <div className="inset-panel harness-manual-panel">
                     <div className="harness-manual-header">
                       <span className="panel-hint" style={{ margin: 0 }}>
-                        {tr("支持手动写入配置文件，已暴露")} {harnessReport?.mcp_tool_count || 34} {tr("个原生 MCP 工具")}
+                        {tr("支持手动写入配置文件，已暴露")} {mcpToolCount} {tr("个原生 MCP 工具")}
                       </span>
                       <div className="header-actions">
                         <button
@@ -8006,7 +8006,7 @@ export function App() {
                   <div className="row-main">
                     <div className="row-title">{tr("HomeRoll 本地核心引擎与 AI MCP 服务")}</div>
                     <div className="row-sub mono">
-                      {tr("http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（34 个 MCP 工具）")}
+                      {tr("http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（{0} 个 MCP 工具）", mcpToolCount)}
                     </div>
                   </div>
                   <div className="row-meta">

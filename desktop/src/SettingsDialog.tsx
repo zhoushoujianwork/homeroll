@@ -313,8 +313,8 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     section: "permissions",
     titleZh: "本地核心引擎与 AI MCP 桥接状态",
     titleEn: "Local Core Engine & AI MCP Bridge",
-    subZh: "检查本地引擎健康状态与 34 个原生 AI MCP 工具连接",
-    subEn: "Check local engine health and 34 native AI MCP tools",
+    subZh: "检查本地引擎健康状态与 MCP 工具连接",
+    subEn: "Check local engine health and MCP tool connectivity",
     keywords: ["ai", "mcp", "核心", "引擎", "自愈", "桥接", "core", "bridge", "health"],
   },
   {
