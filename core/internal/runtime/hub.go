@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
 type CaptureResult struct {
@@ -20,14 +22,20 @@ type CaptureResult struct {
 }
 
 type UIState struct {
-	ActiveTab       string    `json:"active_tab"`
-	SelectedAssetID string    `json:"selected_asset_id,omitempty"`
-	LastAction      string    `json:"last_action,omitempty"`
-	LastActionBy    string    `json:"last_action_by,omitempty"`
-	LastPlanID      string    `json:"last_plan_id,omitempty"`
-	WindowTitle     string    `json:"window_title"`
-	ConnectedUI     int       `json:"connected_ui"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ActiveTab         string    `json:"active_tab"`
+	SelectedAssetID   string    `json:"selected_asset_id,omitempty"`
+	LastAction        string    `json:"last_action,omitempty"`
+	LastActionBy      string    `json:"last_action_by,omitempty"`
+	LastPlanID        string    `json:"last_plan_id,omitempty"`
+	WindowTitle       string    `json:"window_title"`
+	ConnectedUI       int       `json:"connected_ui"`
+	AppVersion        string    `json:"app_version,omitempty"`
+	AppBuild          int       `json:"app_build,omitempty"`
+	AppChannel        string    `json:"app_channel,omitempty"`
+	BundleID          string    `json:"bundle_id,omitempty"`
+	UpdatePopoverOpen bool      `json:"update_popover_open"`
+	Updater           any       `json:"updater,omitempty"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 type Event struct {
@@ -39,13 +47,18 @@ type Event struct {
 
 // AllowedAppActions defines the DeskLoop allowlisted UI actions callable by AI via MCP.
 var AllowedAppActions = map[string]string{
-	"navigate_overview": "Switch desktop shell to Family Overview & Sources tab",
-	"navigate_timeline": "Switch desktop shell to Unified Timeline tab",
-	"navigate_dedupe":   "Switch desktop shell to Dedupe Review tab",
-	"navigate_plan":     "Switch desktop shell to Plan & Archive tab",
-	"navigate_settings": "Switch desktop shell to Global Settings & Permissions tab",
-	"navigate_ai":       "Switch desktop shell to AI Assistant & MCP Hub tab",
-	"refresh_ledger":    "Force desktop shell to reload summary, timeline, and duplicate clusters",
+	"navigate_overview":    "Switch desktop shell to Family Overview & Sources tab",
+	"navigate_timeline":    "Switch desktop shell to Unified Timeline tab",
+	"navigate_dedupe":      "Switch desktop shell to Dedupe Review tab",
+	"navigate_plan":        "Switch desktop shell to Plan & Archive tab",
+	"navigate_family":      "Switch desktop shell to Family Space tab",
+	"navigate_settings":    "Switch desktop shell to Global Settings & Permissions tab",
+	"navigate_ai":          "Switch desktop shell to AI Assistant & MCP Hub tab",
+	"refresh_ledger":       "Force desktop shell to reload summary, timeline, and duplicate clusters",
+	"check_updates":        "Trigger in-app update check through the shared updater controller",
+	"open_update_popover":  "Open the toolbar version badge and update popover",
+	"close_update_popover": "Close the toolbar version badge and update popover",
+	"set_update_preview":   "(Dev QA only) Apply or clear a deterministic updater UI preview state",
 }
 
 type Hub struct {
@@ -61,6 +74,9 @@ func NewHub() *Hub {
 		state: UIState{
 			ActiveTab:   "timeline",
 			WindowTitle: "HomeRoll",
+			AppVersion:  version.Version,
+			AppBuild:    version.BuildNumber(),
+			AppChannel:  version.Channel,
 			UpdatedAt:   time.Now().UTC(),
 		},
 		subs:            make(map[chan Event]struct{}),
@@ -180,6 +196,52 @@ func (h *Hub) UpdateUIState(activeTab, selectedAssetID, actor string) UIState {
 	return st
 }
 
+func (h *Hub) SetAppMetadata(ver string, build int, channel, bundleID string) UIState {
+	h.mu.Lock()
+	if ver != "" {
+		h.state.AppVersion = ver
+	}
+	if build > 0 {
+		h.state.AppBuild = build
+	}
+	if channel != "" {
+		h.state.AppChannel = channel
+	}
+	if bundleID != "" {
+		h.state.BundleID = bundleID
+	}
+	h.state.UpdatedAt = time.Now().UTC()
+	st := h.state
+	st.ConnectedUI = len(h.subs)
+	h.mu.Unlock()
+	return st
+}
+
+func (h *Hub) SetUpdatePopoverOpen(open bool) UIState {
+	h.mu.Lock()
+	h.state.UpdatePopoverOpen = open
+	h.state.UpdatedAt = time.Now().UTC()
+	st := h.state
+	st.ConnectedUI = len(h.subs)
+	h.mu.Unlock()
+	return st
+}
+
+func (h *Hub) SetUpdaterState(st any) UIState {
+	h.mu.Lock()
+	h.state.Updater = st
+	h.state.UpdatedAt = time.Now().UTC()
+	snap := h.state
+	snap.ConnectedUI = len(h.subs)
+	h.mu.Unlock()
+	h.Broadcast(Event{
+		Type:    "update_state",
+		Actor:   "updater",
+		Payload: map[string]any{"updater": st},
+	})
+	return snap
+}
+
 func (h *Hub) RecordPlan(planID, actor string) {
 	h.mu.Lock()
 	h.state.LastPlanID = planID
@@ -221,10 +283,16 @@ func (h *Hub) TriggerAppAction(action, actor string, params map[string]any) (UIS
 		h.state.ActiveTab = "dedupe"
 	case "navigate_plan":
 		h.state.ActiveTab = "plan"
+	case "navigate_family":
+		h.state.ActiveTab = "family"
 	case "navigate_settings":
 		h.state.ActiveTab = "settings"
 	case "navigate_ai":
 		h.state.ActiveTab = "ai"
+	case "open_update_popover":
+		h.state.UpdatePopoverOpen = true
+	case "close_update_popover":
+		h.state.UpdatePopoverOpen = false
 	}
 	if sel, ok := params["asset_id"].(string); ok && sel != "" {
 		h.state.SelectedAssetID = sel

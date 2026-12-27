@@ -14,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
-const harnessPluginVersion = "0.8.0"
+var harnessPluginVersion = version.Version
 
 // HarnessStatus describes detection, installation, and runtime health for a local AI harness.
 type HarnessStatus struct {
@@ -1250,7 +1252,7 @@ func buildUnixLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) stri
 
 	var lines []string
 	lines = append(lines, fmt.Sprintf("export PATH=%s:\"$PATH\"", shellSingleQuote(localBinDir)))
-	lines = append(lines, `printf '\n\033[1;36mHomeRoll AI 助手 · 30 个 MCP 工具已就绪\033[0m\n'`)
+	lines = append(lines, `printf '\n\033[1;36mHomeRoll AI 助手 · 34 个 MCP 工具已就绪\033[0m\n'`)
 	lines = append(lines, `printf '示例指令: 帮我汇总 HomeRoll 照片账本并找出可释放空间的重复原图\n\n'`)
 
 	if harnessID == "shell" {
@@ -1290,7 +1292,7 @@ func quoteWindowsCmdArg(s string) string {
 }
 
 func buildWindowsLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) string {
-	banner := `echo HomeRoll AI 助手 · 30 个 MCP 工具已就绪 & echo 示例: 帮我检查 HomeRoll 重复照片并生成归档预览`
+	banner := `echo HomeRoll AI 助手 · 34 个 MCP 工具已就绪 & echo 示例: 帮我检查 HomeRoll 重复照片并生成归档预览`
 	if harnessID == "shell" {
 		return banner
 	}
@@ -1392,7 +1394,7 @@ func LaunchHarnessTerminal(ctx context.Context, env HarnessEnv, harnessID, promp
 const embeddedPluginJSON = `{
   "name": "homeroll",
   "displayName": "HomeRoll",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "AI-Native family photo aggregation & deduplication plugin powered by HomeRoll MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
   "logo": "assets/logo.svg",
   "author": {
@@ -1421,7 +1423,7 @@ const embeddedSkillMD = `---
 name: homeroll
 description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
 # HomeRoll AI-Native Workflow
@@ -1435,7 +1437,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 - **Always Plan before Apply**: Generate a Dry-Run archive plan via ` + "`homeroll_preview_plan`" + ` or cleanup preview via ` + "`homeroll_preview_cleanup`" + ` and wait for explicit user approval (` + "`confirm: true`" + `) before copying, uploading, or moving redundant files to Trash.
 - **Drive the live UI via typed App Actions**: Use ` + "`homeroll_trigger_app_action`" + ` (` + "`navigate_overview`" + `, ` + "`navigate_timeline`" + `, ` + "`navigate_dedupe`" + `, ` + "`navigate_plan`" + `, ` + "`navigate_settings`" + `, ` + "`navigate_ai`" + `, ` + "`refresh_ledger`" + `).
 
-## Available MCP Tools (30)
+## Available MCP Tools (34)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -1469,4 +1471,8 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 | ` + "`homeroll_get_ui_state`" + ` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |
 | ` + "`homeroll_trigger_app_action`" + ` | DeskLoop UI control | Drive the live desktop UI via allowlisted App Actions |
 | ` + "`homeroll_capture_window`" + ` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live HomeRoll window |
+| ` + "`homeroll_get_update_state`" + ` | Read-only | Inspect installed version/build, release channel, updater phase, progress, and preferences |
+| ` + "`homeroll_check_updates`" + ` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
+| ` + "`homeroll_configure_updater`" + ` | Updater config | Persist updater preferences (` + "`auto_check`" + `, ` + "`auto_download`" + `, ` + "`feed_url`" + `) and test metadata |
+| ` + "`homeroll_download_update`" + ` | Verified staging | Download and verify (SHA-256 + Ed25519) an available update (` + "`confirm: true`" + `) |
 `

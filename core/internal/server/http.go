@@ -18,11 +18,14 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
 type Server struct {
 	db                 *ledger.DB
 	hub                *hruntime.Hub
+	updater            *updater.Manager
 	mux                *http.ServeMux
 	harnessEnvOverride *ai.HarnessEnv
 }
@@ -41,16 +44,39 @@ func (s *Server) harnessEnv() ai.HarnessEnv {
 }
 
 func New(db *ledger.DB, hub *hruntime.Hub) *Server {
+	return NewWithUpdater(db, hub, nil)
+}
+
+// NewWithUpdater constructs an HTTP server sharing an existing updater.Manager (e.g. with MCP Router).
+func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Server {
 	if hub == nil {
 		hub = hruntime.NewHub()
 	}
+	if upd == nil {
+		upd = updater.NewManager(db, updater.Options{})
+	}
+	syncToHub := func(st updater.State) {
+		hub.SetAppMetadata(st.InstalledVersion, st.InstalledBuild, st.Channel, st.BundleID)
+		hub.SetUpdaterState(st)
+	}
+	upd.SetOnChange(syncToHub)
+	initState := upd.State()
+	hub.SetAppMetadata(initState.InstalledVersion, initState.InstalledBuild, initState.Channel, initState.BundleID)
+	hub.SetUpdaterState(initState)
+
 	s := &Server{
-		db:  db,
-		hub: hub,
-		mux: http.NewServeMux(),
+		db:      db,
+		hub:     hub,
+		updater: upd,
+		mux:     http.NewServeMux(),
 	}
 	s.routes()
 	return s
+}
+
+// Updater returns the shared updater.Manager attached to this server.
+func (s *Server) Updater() *updater.Manager {
+	return s.updater
 }
 
 func (s *Server) Handler() http.Handler {
@@ -97,10 +123,98 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
 			"service":     "homeroll-core",
-			"version":     "0.8.0",
+			"version":     version.Version,
+			"build":       version.BuildNumber(),
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
 		})
+	})
+
+	// In-app updater control plane (single-source state shared with MCP and SSE)
+	s.mux.HandleFunc("GET /api/updater/state", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.updater.State())
+	})
+
+	s.mux.HandleFunc("POST /api/updater/config", func(w http.ResponseWriter, r *http.Request) {
+		var req updater.ConfigPatch
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		st, err := s.updater.Configure(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/updater/check", func(w http.ResponseWriter, r *http.Request) {
+		var req updater.CheckOptions
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		st := s.updater.Check(r.Context(), req)
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/updater/download", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Wait bool `json:"wait"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		if req.Wait {
+			st, err := s.updater.Download(r.Context())
+			if err != nil && st.Phase != updater.PhaseError {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, st)
+			return
+		}
+		st, err := s.updater.StartDownload()
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/updater/defer", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		st := s.updater.Defer(req.Version)
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/updater/install-on-quit", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		st, err := s.updater.SetInstallOnQuit(req.Enabled)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	s.mux.HandleFunc("POST /api/updater/reset-error", func(w http.ResponseWriter, r *http.Request) {
+		st := s.updater.ResetError()
+		writeJSON(w, http.StatusOK, st)
 	})
 
 	s.mux.HandleFunc("GET /api/storage/volumes", func(w http.ResponseWriter, r *http.Request) {
@@ -1326,14 +1440,25 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/ui/state", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ActiveTab       string `json:"active_tab"`
-			SelectedAssetID string `json:"selected_asset_id"`
+			ActiveTab         string `json:"active_tab"`
+			SelectedAssetID   string `json:"selected_asset_id"`
+			UpdatePopoverOpen *bool  `json:"update_popover_open"`
+			AppVersion        string `json:"app_version"`
+			AppBuild          int    `json:"app_build"`
+			AppChannel        string `json:"app_channel"`
+			BundleID          string `json:"bundle_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 			return
 		}
 		st := s.hub.UpdateUIState(req.ActiveTab, req.SelectedAssetID, "ui")
+		if req.AppVersion != "" || req.AppBuild > 0 || req.AppChannel != "" || req.BundleID != "" {
+			st = s.hub.SetAppMetadata(req.AppVersion, req.AppBuild, req.AppChannel, req.BundleID)
+		}
+		if req.UpdatePopoverOpen != nil {
+			st = s.hub.SetUpdatePopoverOpen(*req.UpdatePopoverOpen)
+		}
 		writeJSON(w, http.StatusOK, st)
 	})
 

@@ -2,6 +2,8 @@ package mcp_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +11,8 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/homeroll/core/internal/version"
 )
 
 func callRPC(t *testing.T, r *mcp.Router, payload map[string]any) map[string]any {
@@ -50,6 +54,10 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	if resMap["protocolVersion"] != "2025-03-26" {
 		t.Fatalf("unexpected protocolVersion: %v", resMap["protocolVersion"])
 	}
+	serverInfo := resMap["serverInfo"].(map[string]any)
+	if serverInfo["version"] != version.Version {
+		t.Fatalf("expected serverInfo.version=%q, got %v", version.Version, serverInfo["version"])
+	}
 
 	// 2. Notification produces nil reply
 	if notif := router.HandleLine([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); notif != nil {
@@ -63,8 +71,8 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 30 {
-		t.Fatalf("expected 30 built-in MCP tools, got %d", len(tools))
+	if len(tools) != 34 {
+		t.Fatalf("expected 34 built-in MCP tools, got %d", len(tools))
 	}
 
 	// 3b. Verify new storage volume & archive config MCP tools
@@ -241,6 +249,135 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	}
 	if got := hub.State().ActiveTab; got != "dedupe" {
 		t.Fatalf("expected hub active_tab=dedupe, got %q", got)
+	}
+
+	// 5b. Test new DeskLoop popover & family app actions + updater MCP tools
+	popRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      41,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_trigger_app_action",
+			"arguments": map[string]any{"action": "open_update_popover"},
+		},
+	})
+	if popRes["error"] != nil || !hub.State().UpdatePopoverOpen {
+		t.Fatalf("expected open_update_popover to set update_popover_open=true, res=%v", popRes)
+	}
+
+	platform := "darwin-aarch64"
+	payload := []byte("mcp-signed-update-payload")
+	kp, err := updater.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	artPath := filepath.Join(tmp, "HomeRoll-mcp.dmg")
+	_ = os.WriteFile(artPath, payload, 0o644)
+	sha, sz, sig, err := updater.SignArtifact(kp.PrivateKey, artPath, "0.9.2", 11, "release", platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var feedSrv *httptest.Server
+	feedSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(updater.UpdateFeed{
+				Version: "0.9.2",
+				Build:   11,
+				Channel: "release",
+				MinOS:   "13.0",
+				Notes:   []string{"MCP update note"},
+				Platforms: map[string]updater.FeedPlatform{
+					platform: {URL: feedSrv.URL + "/HomeRoll.dmg", Size: sz, SHA256: sha, Signature: sig},
+				},
+			})
+		case "/HomeRoll.dmg":
+			_, _ = w.Write(payload)
+		}
+	}))
+	defer feedSrv.Close()
+
+	router.SetUpdater(updater.NewManager(db, updater.Options{StagingDir: filepath.Join(tmp, "upd-stage")}))
+	cfgUpdRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      42,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_configure_updater",
+			"arguments": map[string]any{
+				"installed_version": "0.9.0",
+				"installed_build":   9,
+				"channel":           "release",
+				"os_version":        "14.5",
+				"platform":          platform,
+				"feed_url":          feedSrv.URL + "/latest.json",
+				"public_key":        kp.PublicKey,
+			},
+		},
+	})
+	if cfgUpdRes["error"] != nil {
+		t.Fatalf("homeroll_configure_updater error: %v", cfgUpdRes["error"])
+	}
+
+	chkUpdRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      43,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_check_updates",
+			"arguments": map[string]any{"manual": true},
+		},
+	})
+	chkText := chkUpdRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var mcpUpdState updater.State
+	if err := json.Unmarshal([]byte(chkText), &mcpUpdState); err != nil || mcpUpdState.Phase != updater.PhaseAvailable {
+		t.Fatalf("expected available state from homeroll_check_updates, err=%v st=%+v", err, mcpUpdState)
+	}
+
+	// confirm=false must fail with isError=true
+	dlDenyRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      44,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_download_update",
+			"arguments": map[string]any{"confirm": false},
+		},
+	})
+	if dlDenyRes["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected isError=true when confirm=false, got %v", dlDenyRes)
+	}
+
+	// confirm=true downloads and verifies cleanly
+	dlOkRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      45,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_download_update",
+			"arguments": map[string]any{"confirm": true},
+		},
+	})
+	dlText := dlOkRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var dlUpdState updater.State
+	if err := json.Unmarshal([]byte(dlText), &dlUpdState); err != nil || dlUpdState.Phase != updater.PhaseReady {
+		t.Fatalf("expected ready state from homeroll_download_update, err=%v st=%+v", err, dlUpdState)
+	}
+
+	getUpdRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      46,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_get_update_state",
+			"arguments": map[string]any{},
+		},
+	})
+	getText := getUpdRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var getUpdState updater.State
+	if err := json.Unmarshal([]byte(getText), &getUpdState); err != nil || getUpdState.Phase != updater.PhaseReady {
+		t.Fatalf("expected ready state from homeroll_get_update_state, err=%v st=%+v", err, getUpdState)
 	}
 
 	// 6. Verify Unix Socket bridge forwarding (DeskLoop bridge contract)
