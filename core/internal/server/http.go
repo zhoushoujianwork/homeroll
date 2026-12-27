@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -20,9 +21,23 @@ import (
 )
 
 type Server struct {
-	db  *ledger.DB
-	hub *hruntime.Hub
-	mux *http.ServeMux
+	db                 *ledger.DB
+	hub                *hruntime.Hub
+	mux                *http.ServeMux
+	harnessEnvOverride *ai.HarnessEnv
+}
+
+// SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
+func (s *Server) SetHarnessEnv(env ai.HarnessEnv) {
+	cp := env
+	s.harnessEnvOverride = &cp
+}
+
+func (s *Server) harnessEnv() ai.HarnessEnv {
+	if s.harnessEnvOverride != nil {
+		return *s.harnessEnvOverride
+	}
+	return ai.DefaultHarnessEnv()
 }
 
 func New(db *ledger.DB, hub *hruntime.Hub) *Server {
@@ -1226,6 +1241,79 @@ func (s *Server) routes() {
 		res, err := ai.AdviseCleanup(r.Context(), s.db, req.BYOKConfig, req.Scope, req.MaxDistance)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	// AI Harness auto-discovery, 1-click plugin & MCP installer, live verifier, and Terminal launcher
+	s.mux.HandleFunc("GET /api/ai/harnesses", func(w http.ResponseWriter, r *http.Request) {
+		v := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("verify")))
+		verify := v == "1" || v == "true"
+		report := ai.InspectHarnesses(r.Context(), s.harnessEnv(), verify)
+		writeJSON(w, http.StatusOK, report)
+	})
+
+	s.mux.HandleFunc("POST /api/ai/harnesses/install", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			HarnessID string `json:"harness_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		harnessID := strings.TrimSpace(req.HarnessID)
+		if harnessID == "" {
+			harnessID = "all"
+		}
+		report, installed, err := ai.InstallHarness(r.Context(), s.harnessEnv(), harnessID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("harnesses_updated", "ui", map[string]any{
+			"installed":       installed,
+			"detected_count":  report.DetectedCount,
+			"installed_count": report.InstalledCount,
+			"healthy_count":   report.HealthyCount,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"installed": installed,
+			"report":    report,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/ai/harnesses/verify", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			HarnessID string `json:"harness_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		report := ai.InspectHarnesses(r.Context(), s.harnessEnv(), true)
+		writeJSON(w, http.StatusOK, report)
+	})
+
+	s.mux.HandleFunc("POST /api/ai/harnesses/launch-terminal", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			HarnessID string `json:"harness_id"`
+			Prompt    string `json:"prompt"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.HarnessID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "harness_id is required"})
+			return
+		}
+		res, err := ai.LaunchHarnessTerminal(r.Context(), s.harnessEnv(), req.HarnessID, req.Prompt)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"ok":         false,
+				"harness_id": res.HarnessID,
+				"terminal":   res.Terminal,
+				"command":    res.Command,
+				"error":      err.Error(),
+			})
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
