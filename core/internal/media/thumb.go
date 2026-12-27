@@ -55,12 +55,19 @@ func VideoContentType(path string) string {
 // On macOS, Apple HEIC/HEIF/TIFF/RAW files are lazily rendered once to a cached JPEG via built-in `sips`.
 // Video files lazily extract a cached JPEG poster frame via `ffmpeg` (or macOS `qlmanage` + `sips` fallback).
 func ResolveDisplayMedia(uri, sha256 string) (servePath string, contentType string, err error) {
+	return ResolveDisplayMediaContext(context.Background(), uri, sha256)
+}
+
+func ResolveDisplayMediaContext(ctx context.Context, uri, sha256 string) (servePath string, contentType string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	if uri == "" || strings.Contains(uri, "://") {
 		return "", "", fmt.Errorf("non-local media uri")
 	}
 	ext := strings.ToLower(filepath.Ext(uri))
 	if IsVideoExt(ext) {
-		return resolveVideoPoster(uri, sha256)
+		return resolveVideoPoster(ctx, uri, sha256)
 	}
 	switch ext {
 	case ".jpg", ".jpeg":
@@ -94,7 +101,7 @@ func ResolveDisplayMedia(uri, sha256 string) (servePath string, contentType stri
 			return outPath, "image/jpeg", nil
 		}
 		tmpPath := outPath + ".tmp.jpg"
-		cmd := exec.Command("sips", "-s", "format", "jpeg", "-s", "formatOptions", "82", "-Z", "960", uri, "--out", tmpPath)
+		cmd := exec.CommandContext(ctx, "sips", "-s", "format", "jpeg", "-s", "formatOptions", "82", "-Z", "960", uri, "--out", tmpPath)
 		if out, runErr := cmd.CombinedOutput(); runErr != nil {
 			_ = os.Remove(tmpPath)
 			return "", "", fmt.Errorf("sips convert failed: %v (%s)", runErr, strings.TrimSpace(string(out)))
@@ -109,7 +116,7 @@ func ResolveDisplayMedia(uri, sha256 string) (servePath string, contentType stri
 	}
 }
 
-func resolveVideoPoster(uri, sha256Hash string) (string, string, error) {
+func resolveVideoPoster(ctx context.Context, uri, sha256Hash string) (string, string, error) {
 	st, statErr := os.Stat(uri)
 	if statErr != nil {
 		return "", "", fmt.Errorf("stat video: %w", statErr)
@@ -146,7 +153,11 @@ func resolveVideoPoster(uri, sha256Hash string) (string, string, error) {
 		return outPath, "image/jpeg", nil
 	}
 
-	videoThumbSem <- struct{}{}
+	select {
+	case videoThumbSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
 	defer func() { <-videoThumbSem }()
 
 	tmpPath := outPath + ".tmp.jpg"
@@ -154,12 +165,12 @@ func resolveVideoPoster(uri, sha256Hash string) (string, string, error) {
 
 	var lastErr error
 	if ffmpegBin := resolveFFmpegPath(); ffmpegBin != "" {
-		if err := extractVideoPosterFFmpeg(ffmpegBin, uri, tmpPath, "00:00:00.5"); err == nil {
+		if err := extractVideoPosterFFmpeg(ctx, ffmpegBin, uri, tmpPath, "00:00:00.5"); err == nil {
 			lastErr = nil
 		} else {
 			lastErr = err
 			_ = os.Remove(tmpPath)
-			if retryErr := extractVideoPosterFFmpeg(ffmpegBin, uri, tmpPath, "0"); retryErr == nil {
+			if retryErr := extractVideoPosterFFmpeg(ctx, ffmpegBin, uri, tmpPath, "0"); retryErr == nil {
 				lastErr = nil
 			} else {
 				lastErr = retryErr
@@ -170,9 +181,9 @@ func resolveVideoPoster(uri, sha256Hash string) (string, string, error) {
 		lastErr = fmt.Errorf("ffmpeg not found in PATH")
 	}
 
-	if lastErr != nil && runtime.GOOS == "darwin" {
+	if ctx.Err() == nil && lastErr != nil && runtime.GOOS == "darwin" {
 		_ = os.Remove(tmpPath)
-		if qlErr := extractVideoPosterQLManage(cacheDir, uri, tmpPath); qlErr == nil {
+		if qlErr := extractVideoPosterQLManage(ctx, cacheDir, uri, tmpPath); qlErr == nil {
 			lastErr = nil
 		} else {
 			lastErr = fmt.Errorf("%v; qlmanage fallback failed: %w", lastErr, qlErr)
@@ -209,8 +220,8 @@ func resolveFFmpegPath() string {
 	return ""
 }
 
-func extractVideoPosterFFmpeg(ffmpegBin, srcPath, dstPath, seek string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+func extractVideoPosterFFmpeg(parent context.Context, ffmpegBin, srcPath, dstPath, seek string) error {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(
@@ -237,14 +248,14 @@ func extractVideoPosterFFmpeg(ffmpegBin, srcPath, dstPath, seek string) error {
 	return nil
 }
 
-func extractVideoPosterQLManage(cacheDir, srcPath, dstPath string) error {
+func extractVideoPosterQLManage(parent context.Context, cacheDir, srcPath, dstPath string) error {
 	tmpDir, err := os.MkdirTemp(cacheDir, "ql-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmpDir)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 
 	qlOut, qlErr := exec.CommandContext(ctx, "qlmanage", "-t", "-s", "960", "-o", tmpDir, srcPath).CombinedOutput()
@@ -273,7 +284,7 @@ func extractVideoPosterQLManage(cacheDir, srcPath, dstPath string) error {
 		return fmt.Errorf("qlmanage produced no png thumbnail")
 	}
 
-	sipsCtx, sipsCancel := context.WithTimeout(context.Background(), 8*time.Second)
+	sipsCtx, sipsCancel := context.WithTimeout(parent, 8*time.Second)
 	defer sipsCancel()
 	sipsOut, sipsErr := exec.CommandContext(
 		sipsCtx,

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"math"
@@ -22,13 +23,17 @@ type visualPhoto struct {
 // Each member must match every other member directly. The highest-resolution
 // member is a fixed comparison reference, never a cleanup recommendation.
 func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, error) {
+	return db.ListSimilarClustersContext(context.Background(), maxDistance)
+}
+
+func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) ([]domain.SimilarCluster, error) {
 	if maxDistance <= 0 {
 		maxDistance = 8
 	}
 
 	// Require both sides of the canonical link. An overwritten file may leave
 	// its former asset pointing at a replica that now belongs to a new asset.
-	rows, err := db.sql.Query(`
+	rows, err := db.sql.QueryContext(ctx, `
 		SELECT r.id, r.asset_id, r.perceptual_hash, r.width, r.height, a.category = 'screenshot'
 		FROM assets a
 		JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id = a.id AND r.sha256 = a.primary_sha256
@@ -66,11 +71,17 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 	used := make([]bool, len(hashes))
 	var group []int
 	for i, refHash := range hashes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if used[i] {
 			continue
 		}
 		group = append(group[:0], i)
 		for j := i + 1; j < len(hashes); j++ {
+			if j%1024 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			d := bits.OnesCount64(refHash ^ hashes[j])
 			if d > maxDistance || used[j] {
 				continue
@@ -87,12 +98,12 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 			group = nil
 		}
 	}
-	return db.visualDetails(photos, groups)
+	return db.visualDetails(ctx, photos, groups)
 }
 
 // Only load paths, timestamps and copy counts for actual matches. One batched
 // lookup avoids per-member queries and releases SQLite during group formation.
-func (db *DB) visualDetails(photos []visualPhoto, groups [][]int) ([]domain.SimilarCluster, error) {
+func (db *DB) visualDetails(ctx context.Context, photos []visualPhoto, groups [][]int) ([]domain.SimilarCluster, error) {
 	clusters := []domain.SimilarCluster{}
 	if len(groups) == 0 {
 		return clusters, nil
@@ -107,7 +118,7 @@ func (db *DB) visualDetails(photos []visualPhoto, groups [][]int) ([]domain.Simi
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.sql.Query(`
+	rows, err := db.sql.QueryContext(ctx, `
 		SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
 		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at,
 		       a.capture_time, a.date_source, a.date_reliable, a.category = 'screenshot',
@@ -158,6 +169,9 @@ func (db *DB) visualDetails(photos []visualPhoto, groups [][]int) ([]domain.Simi
 
 nextGroup:
 	for _, group := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ref := photos[group[0]]
 		cluster := domain.SimilarCluster{
 			ClusterID:          "sim_" + ref.assetID,

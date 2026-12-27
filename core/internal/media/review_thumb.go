@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -16,6 +17,13 @@ import (
 // ReviewThumbnail always re-encodes pixels in memory. Archive compression can
 // return an unmodified original, which must never be used as a model preview.
 func ReviewThumbnail(path string) ([]byte, error) {
+	return ReviewThumbnailContext(context.Background(), path)
+}
+
+func ReviewThumbnailContext(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 96<<20 {
 		return nil, errors.New("unavailable thumbnail source")
@@ -32,7 +40,7 @@ func ReviewThumbnail(path string) ([]byte, error) {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 50_000_000/cfg.Height {
 		return nil, errors.New("invalid or oversized thumbnail source")
 	}
-	src, _, err := image.Decode(io.NewSectionReader(f, 0, info.Size()))
+	src, _, err := image.Decode(thumbnailReader{ctx, io.NewSectionReader(f, 0, info.Size())})
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +56,9 @@ func ReviewThumbnail(path string) ([]byte, error) {
 			},
 			Warnf: func(string, ...any) {},
 		})
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	w, h := cfg.Width, cfg.Height
 	if edge := max(w, h); edge > 560 {
@@ -85,4 +96,16 @@ func ReviewThumbnail(path string) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+type thumbnailReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r thumbnailReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(buf)
 }

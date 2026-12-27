@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"database/sql"
 	"math/bits"
 	"path/filepath"
@@ -71,6 +72,10 @@ func (a *burstKey) matches(b *burstKey, distance int) bool {
 // 2. Rapid capture sequences (within windowSeconds) with visual similarity (dHash) or consecutive camera sequence numbers
 // 3. Same-folder, same-day visually similar takes (dHash <= 10) for exported camera/library photos
 func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.BurstStack, error) {
+	return db.ListBurstStacksContext(context.Background(), windowSeconds, maxDistance)
+}
+
+func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, maxDistance int) ([]domain.BurstStack, error) {
 	if windowSeconds <= 0 {
 		windowSeconds = 8
 	}
@@ -78,7 +83,7 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 		maxDistance = 14
 	}
 
-	rows, err := db.sql.Query(`
+	rows, err := db.sql.QueryContext(ctx, `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
 		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
 		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
@@ -154,6 +159,9 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 	keys := make([]burstKey, n)
 	byBurstID := map[string]int{}
 	for i := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		it := &items[i]
 		keys[i] = comparisonKey(it)
 		if it.asset.BurstID == "" {
@@ -173,11 +181,17 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 		seqDur = winDur
 	}
 	for i := 0; i < n; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ti := items[i].asset.CaptureTime
 		if ti == nil {
 			continue
 		}
 		for j := i + 1; j < n; j++ {
+			if j%1024 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			tj := items[j].asset.CaptureTime
 			if tj == nil {
 				continue
@@ -203,6 +217,9 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 	// Signal 3: Same-folder + same-day visually similar takes (dHash <= 10) for local exported libraries
 	folderBuckets := map[string][]int{}
 	for i := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		it := &items[i]
 		// Preserve the original 400-row bucket cutoff, including malformed
 		// 16-byte fingerprints that never produce a visual match.
@@ -217,6 +234,9 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 		folderBuckets[key] = append(folderBuckets[key], i)
 	}
 	for _, idxs := range folderBuckets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(idxs) < 2 || len(idxs) > 400 {
 			continue
 		}
@@ -236,12 +256,18 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 
 	groups := map[int][]burstRow{}
 	for i := 0; i < n; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r := find(i)
 		groups[r] = append(groups[r], items[i])
 	}
 
 	stacks := []domain.BurstStack{}
 	for rootIdx, list := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(list) < 2 {
 			continue
 		}

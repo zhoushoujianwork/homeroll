@@ -184,7 +184,7 @@ func TestSimilaritySkipsReplacedReplica(t *testing.T) {
 	// details. A replacement with even the same dHash is a different asset.
 	putPhoto(t, db, IngestItem{SourceID: src, URI: "/test/right", SHA256: "replacement",
 		MediaType: domain.MediaPhoto, PerceptualHash: "5a2d49381e04bfde"})
-	if groups, err := db.visualDetails(photos, [][]int{{0, 1}}); err != nil || len(groups) != 0 {
+	if groups, err := db.visualDetails(t.Context(), photos, [][]int{{0, 1}}); err != nil || len(groups) != 0 {
 		t.Fatalf("stale comparison: %+v %v", groups, err)
 	}
 	if groups, err := db.ListSimilarClusters(8); err != nil || len(groups) != 1 || len(groups[0].Members) != 2 {
