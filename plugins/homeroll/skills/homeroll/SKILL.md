@@ -9,7 +9,7 @@ metadata:
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (25)
+## Available MCP Tools (27)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -32,7 +32,9 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_set_asset_category` | Ledger tag update | Classify an asset as `family`, `non_photo`, `screenshot`, or `unclassified` |
 | `homeroll_preview_cleanup` | Dry-Run cleanup | Preview exact + visually similar duplicate groups with recommended masters and local trashable redundant files |
 | `homeroll_trash_duplicates` | Reversible Trash | Safely move approved redundant local copies to macOS Trash / `.HomeRoll-Trash` (requires `confirm: true`; verifies kept master exists; 1-click undoable) |
-| `homeroll_preview_plan` | Dry-Run | Build a `SyncPlan` showing canonical copies, skipped duplicates, and quarantined non-photos |
+| `homeroll_preview_plan` | Dry-Run | Build a `SyncPlan` showing canonical copies, compressed screenshots, skipped duplicates/bursts, and quarantined non-photos |
+| `homeroll_list_storage_volumes` | Read-only | Detect mounted external disks with free/total capacity and suggested aligned archive paths |
+| `homeroll_configure_archive_storage` | Storage config | Inspect or save persistent aligned archive storage target (external disk path, screenshot compression quality/max-edge, burst best-only policy) |
 | `homeroll_apply_plan` | Confirmed copy | Execute an approved Dry-Run archive plan locally (`confirm: true`; sources remain read-only) |
 | `homeroll_sync_google_photos` | Confirmed upload | Upload approved canonical family assets via official `photoslibrary.appendonly` API (`confirm: true`, idempotent) |
 | `homeroll_get_ui_state` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |

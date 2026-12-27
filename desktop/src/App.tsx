@@ -3636,7 +3636,7 @@ export function App() {
                   }}
                   title="定位到外部 AI MCP 接入配置"
                 >
-                  <div className="metric-num">25</div>
+                  <div className="metric-num">27</div>
                   <div className="metric-label">原生 MCP 工具</div>
                 </button>
                 <div className="metric-divider" />
@@ -3706,7 +3706,7 @@ export function App() {
                 </div>
                 <div className="inset-panel">
                   <p className="panel-hint">
-                    面向 Codex CLI / Claude Code / Antigravity，已暴露 25 个原生 MCP 工具（含{" "}
+                    面向 Codex CLI / Claude Code / Antigravity，已暴露 27 个原生 MCP 工具（含{" "}
                     <code>homeroll_preview_cleanup</code> 与可撤销的 <code>homeroll_trash_duplicates</code>）。
                   </p>
                   <pre className="code-snippet">
@@ -3959,7 +3959,7 @@ export function App() {
                     <div className="row-main">
                       <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
                       <div className="row-sub mono">
-                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（25 个 MCP 工具）
+                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（27 个 MCP 工具）
                       </div>
                     </div>
                     <div className="row-meta">

@@ -221,21 +221,83 @@ def main() -> int:
             code, imp = http_json(base, "POST", "/api/sync/snapshot", {"mode": "import", "file_path": snap_file})
             assert code == 200 and imp["cross_device_duplicates"] == 4 and imp["new_family_assets"] == 0, imp
 
-            # 8. Live DeskLoop MCP Unix socket + incremental rescan & local discovery verification
+            # 8. Live DeskLoop MCP Unix socket + aligned storage compression + burst cleanup + volume detection
             code, rescan = http_json(base, "POST", "/api/sources/rescan", {})
             assert code == 200 and rescan["sources_rescanned"] == 3 and rescan["skipped_unchanged"] == 3 and rescan["new_assets"] == 0, rescan
 
+            # 8a. Aligned storage config + screenshot compression plan + background apply job
+            aligned_out = tmp / "aligned_external"
+            code, vols = http_json(base, "GET", "/api/storage/volumes")
+            assert code == 200 and "volumes" in vols, vols
+
+            code, cfg = http_json(base, "POST", "/api/archive/config", {
+                "target_kind": "local",
+                "target_location": str(aligned_out),
+                "volume_name": "MockExternal",
+                "screenshot_mode": "compress",
+                "screenshot_quality": 78,
+                "screenshot_max_edge": 1920,
+                "burst_mode": "best_only",
+            })
+            assert code == 200 and cfg["configured"] is True and cfg["screenshot_mode"] == "compress", cfg
+
+            code, comp_plan = http_json(base, "POST", "/api/plans/preview", {
+                "target_kind": "local",
+                "target_location": str(aligned_out),
+                "persist": True,
+                "screenshot_mode": "compress",
+                "screenshot_quality": 78,
+                "screenshot_max_edge": 1920,
+                "burst_mode": "best_only",
+            })
+            assert code == 200 and comp_plan.get("compress_count") == 1, comp_plan
+
+            code, align_job = http_json(base, "POST", "/api/jobs/apply-plan", {
+                "plan_id": comp_plan["id"],
+                "confirm": True,
+            })
+            assert code == 202 and align_job.get("kind") == "archive_align", align_job
+
+            # Wait for background alignment job to finish
+            finished_job = None
+            for _ in range(50):
+                _, jlist = http_json(base, "GET", "/api/jobs")
+                match = next((j for j in jlist.get("jobs", []) if j["id"] == align_job["id"]), None)
+                if match and match["status"] != "running":
+                    finished_job = match
+                    break
+                time.sleep(0.1)
+            assert finished_job and finished_job["status"] == "completed" and finished_job.get("compressed_count") == 1, finished_job
+            compressed_jpg = aligned_out / "Screenshots" / "2025" / "06" / "Screenshot_20250602.jpg"
+            assert compressed_jpg.exists() and compressed_jpg.read_bytes().startswith(b"\xff\xd8\xff"), f"missing compressed JPEG: {compressed_jpg}"
+
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 25, f"expected 25 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 27, f"expected 27 MCP tools, got {tools_cnt}"
 
             r_cln = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",
                 "id": 16,
                 "method": "tools/call",
-                "params": {"name": "homeroll_preview_cleanup", "arguments": {"scope": "all"}},
+                "params": {"name": "homeroll_preview_cleanup", "arguments": {"scope": "bursts"}},
             })
             assert "error" not in r_cln, r_cln
+
+            r_vol = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 17,
+                "method": "tools/call",
+                "params": {"name": "homeroll_list_storage_volumes", "arguments": {}},
+            })
+            assert "error" not in r_vol, r_vol
+
+            r_cfg = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 18,
+                "method": "tools/call",
+                "params": {"name": "homeroll_configure_archive_storage", "arguments": {}},
+            })
+            assert "error" not in r_cfg, r_cfg
 
             r_disc = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",
