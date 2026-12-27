@@ -31,12 +31,6 @@ var ruleTagMatchers = []keywordTagRule{
 		},
 	},
 	{
-		tag: "聊天截图",
-		keywords: []string{
-			"微信", "wechat", "wx_camera", "mmexport", "聊天", "chat", "qq_",
-		},
-	},
-	{
 		tag: "快递物流",
 		keywords: []string{
 			"快递", "运单", "取件码", "顺丰", "菜鸟",
@@ -95,6 +89,14 @@ func InferRuleTags(originalName, uri string, mediaType domain.MediaType, categor
 		strings.Contains(lowerName, "屏幕快照") ||
 		strings.Contains(lowerName, "截图") {
 		add("截图")
+		// A messaging app can also export camera photos. Require screenshot
+		// evidence before using its folder as a chat hint.
+		for _, kw := range []string{"微信", "wechat", "聊天", "chat_", "qq_"} {
+			if strings.Contains(combined, kw) {
+				add("聊天截图")
+				break
+			}
+		}
 	}
 
 	switch mediaType {

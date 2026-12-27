@@ -12,16 +12,25 @@ import (
 	"strings"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
 type VisionInputItem = ledger.VisionInputItem
 
 type VisionTagResult struct {
-	AssetID      string   `json:"asset_id"`
-	Tags         []string `json:"tags"`
-	OCRSnippet   string   `json:"ocr_snippet"`
-	VisionLabels []string `json:"vision_labels,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	AssetID        string   `json:"asset_id"`
+	Tags           []string `json:"tags"`
+	OCRSnippet     string   `json:"ocr_snippet"`
+	VisionLabels   []string `json:"vision_labels,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	FaceCount      int      `json:"face_count"`
+	HumanCount     int      `json:"human_count"`
+	HasCamera      bool     `json:"has_camera"`
+	Brightness     *float64 `json:"brightness"`
+	Detail         *float64 `json:"detail"`
+	AestheticScore *float64 `json:"aesthetic_score"`
+	IsUtility      bool     `json:"is_utility"`
+	Thumbnail      []byte   `json:"thumbnail,omitempty"`
 }
 
 // ResolveVisionTaggerHelper locates the macOS Vision helper binary using explicit path,
@@ -107,4 +116,30 @@ func RunVisionTaggerBatch(ctx context.Context, helperPath string, items []Vision
 		return nil, fmt.Errorf("parse vision tagger json: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
 	}
 	return results, nil
+}
+
+// Check the source boundary again at review time. Never hydrate cloud
+// placeholders or open a library package via a local directory alias.
+func ReviewFileCurrent(c ledger.PhotoCandidate) bool {
+	if !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Path) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(c.Root)
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(c.Path)
+	if err != nil || strings.Contains(strings.ToLower(filepath.ToSlash(real)), ".photoslibrary/") {
+		return false
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	info, err := os.Lstat(c.Path)
+	if err != nil || !info.Mode().IsRegular() || dataless(info) || info.Size() != c.Size {
+		return false
+	}
+	sum, err := media.HashFileSHA256(c.Path)
+	return err == nil && sum == c.SHA256
 }

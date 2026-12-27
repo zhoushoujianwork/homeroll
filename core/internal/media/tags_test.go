@@ -41,12 +41,19 @@ func TestInferRuleTags(t *testing.T) {
 			want:      []string{"截图", "票据账单"},
 		},
 		{
-			name:      "wechat chat screenshot",
+			name:      "exported wechat photo is not necessarily a chat screenshot",
 			file:      "mmexport1712345678.jpg",
 			uri:       "/WeChat/mmexport1712345678.jpg",
 			mediaType: domain.MediaPhoto,
 			category:  domain.CategoryUnclassified,
-			want:      []string{"聊天截图"},
+			want:      nil,
+		},
+		{
+			name:      "chat screenshot with evidence",
+			file:      "微信截图20260101.png",
+			mediaType: domain.MediaPhoto,
+			category:  domain.CategoryUnclassified,
+			want:      []string{"截图", "聊天截图"},
 		},
 		{
 			name:      "courier express",

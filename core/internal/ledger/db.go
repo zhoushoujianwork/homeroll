@@ -250,6 +250,9 @@ CREATE INDEX IF NOT EXISTS idx_archived_records_sha ON archived_records(primary_
 	if err := db.ensureColumn("assets", "ocr_text", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := db.ensureColumn("assets", "vision_indexed", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	return db.migratePhotoMetadata()
 }
 

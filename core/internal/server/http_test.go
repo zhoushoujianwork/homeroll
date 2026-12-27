@@ -457,8 +457,17 @@ print(json.dumps(out, ensure_ascii=False))
 		assetsResp.Assets = nil
 		_ = json.NewDecoder(resp.Body).Decode(&assetsResp)
 		_ = resp.Body.Close()
-		if len(assetsResp.Assets) != 3 {
-			t.Fatalf("expected 3 vision-tagged assets matching OCR+tag, got %d", len(assetsResp.Assets))
+		if len(assetsResp.Assets) != 2 {
+			t.Fatalf("only the two non-screenshots should have scene tags, got %d", len(assetsResp.Assets))
+		}
+		for _, a := range assetsResp.Assets {
+			if a.Category == domain.CategoryScreenshot {
+				t.Fatal("scene tag leaked to a screenshot")
+			}
+		}
+		matches, err := db.SearchAssets(ledger.AssetQuery{Query: "三亚海滩"})
+		if err != nil || len(matches) != 3 {
+			t.Fatalf("OCR should remain searchable on all three photos, got %d, %v", len(matches), err)
 		}
 	}
 }

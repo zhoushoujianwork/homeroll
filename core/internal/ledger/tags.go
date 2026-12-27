@@ -26,8 +26,11 @@ type AssetQuery struct {
 }
 
 type VisionInputItem struct {
-	AssetID string `json:"asset_id"`
-	Path    string `json:"path"`
+	AssetID  string               `json:"asset_id"`
+	Path     string               `json:"path"`
+	Review   bool                 `json:"review,omitempty"`
+	Category domain.AssetCategory `json:"-"`
+	Camera   bool                 `json:"-"`
 }
 
 // TagGroupFor maps canonical Chinese App-Level tags into UI grouping buckets.
@@ -35,7 +38,8 @@ func TagGroupFor(tag string) string {
 	switch strings.TrimSpace(tag) {
 	case "证件", "票据账单", "聊天截图", "文档白板", "快递物流":
 		return "document"
-	case "人像", "美食", "风景", "宠物动物", "交通出行", "花草自然", "建筑城市", "运动休闲":
+	case "人像", "多人", "美食", "风景", "宠物动物", "花草自然", "交通出行", "建筑城市", "运动休闲",
+		"室内", "户外", "旅行", "聚会", "生日", "婚礼", "露营", "海边", "雪景", "夜景", "电子设备", "生活用品":
 		return "scene"
 	case "截图", "视频", "RAW 原片", "全景":
 		return "media"
@@ -295,6 +299,7 @@ func (db *DB) ListTagSummaries(excludeClutter bool) (tags []domain.TagSummary, t
 		SELECT COUNT(*)
 		FROM assets a
 		WHERE a.media_type IN ('photo', 'raw')
+		  AND a.vision_indexed=0
 		  AND COALESCE(a.ocr_text, '') = ''
 		  AND EXISTS (
 		      SELECT 1 FROM replicas r
@@ -458,7 +463,7 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 }
 
 // ListLocalPhotosForVision returns local photo/raw assets with active non-"://" replicas ordered newest-first,
-// skipping assets that already have a 'vision' tag or non-empty ocr_text unless reprocess is true.
+// skipping successful analyses (even with no recognized tags) unless reprocess is true.
 func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInputItem, error) {
 	if limit <= 0 {
 		limit = 300
@@ -478,7 +483,7 @@ func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInput
 		               ORDER BY r.quality_score DESC, r.size_bytes DESC
 		               LIMIT 1
 		           )
-		       ) AS local_uri
+		       ) AS local_uri, a.category, COALESCE(json_extract(a.photo_metadata, '$.camera'), '') <> ''
 		FROM assets a
 		LEFT JOIN replicas cr ON cr.id = a.canonical_replica_id
 		WHERE a.media_type IN ('photo', 'raw')
@@ -487,6 +492,7 @@ func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInput
 		      WHERE r.asset_id = a.id AND r.status = 'active' AND r.uri != '' AND instr(r.uri, '://') = 0
 		  )
 		  AND (? = 1 OR (
+		      a.vision_indexed=0 AND
 		      COALESCE(a.ocr_text, '') = ''
 		      AND NOT EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.source = 'vision')
 		  ))
@@ -501,7 +507,7 @@ func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInput
 	items := []VisionInputItem{}
 	for rows.Next() {
 		var it VisionInputItem
-		if err := rows.Scan(&it.AssetID, &it.Path); err != nil {
+		if err := rows.Scan(&it.AssetID, &it.Path, &it.Category, &it.Camera); err != nil {
 			return nil, err
 		}
 		if it.Path != "" {
@@ -509,6 +515,13 @@ func (db *DB) ListLocalPhotosForVision(limit int, reprocess bool) ([]VisionInput
 		}
 	}
 	return items, rows.Err()
+}
+
+// MarkVisionIndexed is called only on successful background analyses. A
+// preview, skipped file or failed helper must not advance the queue.
+func (db *DB) MarkVisionIndexed(assetID string) error {
+	_, err := db.sql.Exec("UPDATE assets SET vision_indexed=1 WHERE id=?", assetID)
+	return err
 }
 
 type ruleTagCandidate struct {

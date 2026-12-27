@@ -126,8 +126,12 @@ func (db *DB) saveAIConfig(ctx context.Context, cfg domain.SavedAIConfig, reply 
 			api_key = excluded.api_key,
 			model = excluded.model,
 			send_thumbnails = excluded.send_thumbnails,
-			verified_at = COALESCE(excluded.verified_at, verified_at),
-			last_test_reply = COALESCE(NULLIF(excluded.last_test_reply, ''), last_test_reply),
+			verified_at = CASE WHEN (provider_id,base_url,model,api_key) =
+			   (excluded.provider_id,excluded.base_url,excluded.model,excluded.api_key)
+			   THEN COALESCE(excluded.verified_at,verified_at) ELSE excluded.verified_at END,
+			last_test_reply = CASE WHEN (provider_id,base_url,model,api_key) =
+			   (excluded.provider_id,excluded.base_url,excluded.model,excluded.api_key)
+			   THEN COALESCE(NULLIF(excluded.last_test_reply,''),last_test_reply) ELSE excluded.last_test_reply END,
 			updated_at = excluded.updated_at
 		RETURNING provider_id, base_url, api_key, model, send_thumbnails, verified_at, last_test_reply, updated_at
 	`, defaultAIConfigID, cfg.ProviderID, cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.SendThumbnails, verifiedAt, reply, now))

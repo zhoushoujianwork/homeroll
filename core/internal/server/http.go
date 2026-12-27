@@ -164,6 +164,7 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 }
 
 func (s *Server) routes() {
+	s.photoReviewRoutes()
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
@@ -921,12 +922,20 @@ func (s *Server) routes() {
 								break
 							}
 
+							// Only persist results for items in this batch, using the same
+							// screenshot and people rules as the interactive preview.
+							inputs := make(map[string]ledger.VisionInputItem, len(chunk))
+							for _, it := range chunk {
+								inputs[it.AssetID] = it
+							}
 							chunkTagged := 0
 							writeErr := s.db.WithBatchTx(func() error {
 								for _, res := range results {
-									if res.AssetID == "" || res.Error != "" {
+									it, ok := inputs[res.AssetID]
+									if !ok || res.Error != "" {
 										continue
 									}
+									res.Tags = assessPhoto(it, res).Tags
 									wrote := false
 									if len(res.Tags) > 0 {
 										if err := s.db.AddVisionTags(res.AssetID, res.Tags, 0.85); err != nil {
@@ -942,6 +951,9 @@ func (s *Server) routes() {
 									}
 									if wrote {
 										chunkTagged++
+									}
+									if err := s.db.MarkVisionIndexed(res.AssetID); err != nil {
+										return err
 									}
 								}
 								return nil
@@ -1679,18 +1691,16 @@ func (s *Server) routes() {
 			cur.APIKey = req.APIKey
 			cur.Model = req.Model
 			cur.SendThumbnails = sendThumbs
-			if _, saveErr := s.db.SaveAIConfig(cur); saveErr == nil {
-				_ = s.db.MarkAIConfigVerified(reply)
-				if saved, getErr := s.db.GetAIConfig(); getErr == nil {
-					respPayload["saved"] = true
-					respPayload["config"] = saved
-					s.hub.RecordLedgerMutation("ai_config_updated", "ui", map[string]any{
-						"provider_id": saved.ProviderID,
-						"model":       saved.Model,
-						"configured":  saved.Configured,
-						"has_api_key": saved.HasAPIKey,
-					})
-				}
+			cur.LastTestReply = reply
+			if saved, saveErr := s.db.SaveVerifiedAIConfig(r.Context(), cur); saveErr == nil {
+				respPayload["saved"] = true
+				respPayload["config"] = saved
+				s.hub.RecordLedgerMutation("ai_config_updated", "ui", map[string]any{
+					"provider_id": saved.ProviderID,
+					"model":       saved.Model,
+					"configured":  saved.Configured,
+					"has_api_key": saved.HasAPIKey,
+				})
 			}
 		}
 		writeJSON(w, http.StatusOK, respPayload)
