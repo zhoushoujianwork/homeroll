@@ -10,7 +10,7 @@ Spins up an isolated homeroll-core HTTP + DeskLoop MCP Unix socket daemon in /tm
   5. Asset category toggle (screenshot <-> family)
   6. Dry-Run Plan preview + confirmed idempotent Apply to disk + double-apply zero rewrite
   7. Family member creation + BYOS cross-device snapshot export & re-import
-  8. Live DeskLoop MCP Unix socket bridge (18 tools + navigate App Action + UI state readback)
+  8. Live DeskLoop MCP Unix socket bridge (34+ tools incl. updater + navigate App Action + UI state readback)
 """
 
 from __future__ import annotations
@@ -291,8 +291,11 @@ def main() -> int:
             assert code == 200 and any(a["id"] == target_asset_id for a in tag_search.get("assets", [])), tag_search
 
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-            tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 30, f"expected 30 MCP tools, got {tools_cnt}"
+            tool_names = {t["name"] for t in r_list["result"]["tools"]}
+            tools_cnt = len(tool_names)
+            assert tools_cnt >= 34, f"expected >= 34 MCP tools, got {tools_cnt}"
+            for req_tool in ("homeroll_get_update_state", "homeroll_check_updates", "homeroll_get_ui_state"):
+                assert req_tool in tool_names, f"missing required MCP tool {req_tool} in {sorted(tool_names)}"
 
             r_tags = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

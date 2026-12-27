@@ -1,17 +1,28 @@
-.PHONY: test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri install-plugin verify
+.PHONY: check-version sync-version test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop e2e-functional e2e-updater build-swift check-tauri install-plugin build-dev-app install-dev-app verify
 
 CARGO_ENV := RUSTUP_HOME=$${RUSTUP_HOME:-/Volumes/1TB/dev-tools/rustup} CARGO_HOME=$${CARGO_HOME:-/Volumes/1TB/dev-tools/cargo} PATH="$$HOME/.cargo/bin:/Volumes/1TB/dev-tools/cargo/bin:$$PATH"
+VERSION_PKG := github.com/zhoushoujianwork/homeroll/core/internal/version
+
+check-version:
+	python3 scripts/sync_version.py --check
+
+sync-version:
+	python3 scripts/sync_version.py --write
 
 test-core:
 	cd core && go test -v ./...
 
 build-core:
 	mkdir -p core/bin
-	cd core && go build -o bin/homeroll-core ./cmd/homeroll-core
+	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
+	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
+	cd core && go build -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core ./cmd/homeroll-core
 
 cross-win:
 	mkdir -p core/bin
-	cd core && GOOS=windows GOARCH=amd64 go build -o bin/homeroll-core-windows-amd64.exe ./cmd/homeroll-core
+	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
+	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
+	cd core && GOOS=windows GOARCH=amd64 go build -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core-windows-amd64.exe ./cmd/homeroll-core
 
 serve-core: build-core
 	./core/bin/homeroll-core serve --addr 127.0.0.1:47891
@@ -41,10 +52,13 @@ install-plugin:
 	./install-plugin.sh
 
 test-desktop:
-	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && pnpm typecheck && pnpm build
+	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && node --experimental-strip-types src/updater.test.mjs && pnpm typecheck && pnpm build
 
 e2e-functional: build-core
 	python3 tests/e2e_functional.py
+
+e2e-updater: build-core
+	python3 tests/test_updater_upgrade.py $(UPDATER_E2E_ARGS)
 
 build-swift:
 	mkdir -p helpers/apple-photos/.build helpers/vision-tagger/.build
@@ -65,6 +79,12 @@ install-dev-app: install-plugin build-dev-app
 	cp "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
+	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
+	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
+	PLIST="/Applications/HomeRoll Dev.app/Contents/Info.plist"; \
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$APP_VERSION" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $$APP_VERSION" "$$PLIST"; \
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$APP_BUILD" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $$APP_BUILD" "$$PLIST"; \
+	/usr/libexec/PlistBuddy -c "Set :HomeRollChannel dev" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string dev" "$$PLIST"
 	@xattr -cr "/Applications/HomeRoll Dev.app" 2>/dev/null || true
 	@SIGN_ID="$${DEV_SIGN_IDENTITY:-}"; \
 	if [ -z "$$SIGN_ID" ]; then \
@@ -82,4 +102,4 @@ install-dev-app: install-plugin build-dev-app
 	fi
 	@echo "installed /Applications/HomeRoll Dev.app"
 
-verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri
+verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri

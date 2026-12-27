@@ -37,6 +37,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check single-source version alignment
+        run: make check-version
+
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
@@ -62,13 +65,16 @@ jobs:
         working-directory: desktop
         run: pnpm install --frozen-lockfile
 
-      - name: Run frontend shortcuts tests, typecheck, and build
+      - name: Run frontend shortcuts & updater tests, typecheck, and build
         run: make test-desktop
 
       - name: Run 8-stage functional E2E suite
         run: make e2e-functional
 
-      - name: Compile macOS Swift PhotoKit helper
+      - name: Run controlled updater feed verification
+        run: python3 tests/test_updater_upgrade.py --feed-only
+
+      - name: Compile macOS Swift helpers
         run: make build-swift
 
       - name: Check Tauri 2 Rust shell
