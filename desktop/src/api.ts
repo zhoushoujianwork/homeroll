@@ -1,4 +1,8 @@
 import { readPhotoReview, type ReviewProgress } from "./photoReview";
+import {
+  confirmedIndex, readIndexBuild, type DiscoveryStatus, type IndexEdit, type IndexPreview,
+  type IndexProgress, type Search, type Results,
+} from "./discovery";
 import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
 
@@ -586,6 +590,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+function discoveryRequest<T>(action: string, data: object, signal?: AbortSignal) {
+  return request<T>(`/api/ai/discovery/${action}`, { method: "POST", body: JSON.stringify(data), signal });
+}
+
 export const api = {
   health: () => request<{ status: string; version: string; mcp_enabled?: boolean }>("/health"),
   connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
@@ -652,6 +660,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ log_id: logId }),
     }),
+  discovery: {
+    status: (signal: AbortSignal) => discoveryRequest<DiscoveryStatus>("status", {}, signal),
+    preview: (limit: number) => discoveryRequest<IndexPreview>("preview", { limit }),
+    build: async (preview: IndexPreview, signal: AbortSignal, update: (p: IndexProgress) => void) => {
+      const response = await fetch(`${getCoreBase()}/api/ai/discovery/build`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(confirmedIndex(preview)),
+        signal,
+      });
+      return readIndexBuild(response, preview.total, update);
+    },
+    search: (search: Search, limit: number, signal: AbortSignal) =>
+      discoveryRequest<Results>("search", { ...search, limit }, signal),
+    edit: (edit: IndexEdit) => discoveryRequest<{ preview_id: string; count: number }>("edit", edit),
+    apply: (preview: { preview_id: string }) =>
+      discoveryRequest<{ ok: true }>("apply", confirmedIndex(preview)),
+  },
   reviewPhotos: async (
     limit: number, useOllama: boolean, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
   ) => {
