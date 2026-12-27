@@ -25,6 +25,7 @@ import {
 } from "./api";
 import {
   BrandLogo,
+  IconArchiveCheck,
   IconCopy,
   IconDrive,
   IconPhotos,
@@ -61,6 +62,7 @@ interface GlobalSettings {
   autoScanMinutes: number;
   autoDiscoverOnLaunch: boolean;
   collapseBursts: boolean;
+  hideArchived: boolean;
   appleAutoConnectOptOut: boolean;
   applePhotosLimit: number;
   deviceName: string;
@@ -80,6 +82,7 @@ function loadGlobalSettings(): GlobalSettings {
     autoScanMinutes: 10,
     autoDiscoverOnLaunch: true,
     collapseBursts: true,
+    hideArchived: false,
     appleAutoConnectOptOut: false,
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
@@ -292,6 +295,8 @@ function planItemActionMeta(
       return { label: "跳过重复", tone: "subtle" };
     case "skip_screenshot":
       return { label: "跳过截图", tone: "subtle" };
+    case "skip_archived":
+      return { label: "已归档跳过", tone: "ok" };
     case "quarantine_nonphoto":
       return { label: "隔离杂图", tone: "warn" };
     default:
@@ -563,6 +568,8 @@ export function App() {
 
   const autoScanEnabled = globalSettings.autoScanEnabled;
   const collapseBursts = globalSettings.collapseBursts;
+  const hideArchivedRef = useRef(globalSettings.hideArchived);
+  hideArchivedRef.current = globalSettings.hideArchived;
 
   function updateGlobalSettings(patch: Partial<GlobalSettings>) {
     setGlobalSettings((prev) => {
@@ -570,6 +577,26 @@ export function App() {
       saveGlobalSettings(next);
       return next;
     });
+  }
+
+  function handleToggleHideArchived(nextOverride?: boolean) {
+    const target =
+      typeof nextOverride === "boolean" ? nextOverride : !globalSettings.hideArchived;
+    hideArchivedRef.current = target;
+    updateGlobalSettings({ hideArchived: target });
+    const archivedCount = summary?.archived_assets_count ?? 0;
+    if (target) {
+      showToast(
+        archivedCount > 0
+          ? `已隐藏 ${archivedCount} 张已归档照片，仅展示待归档内容`
+          : "已开启「隐藏已归档」：完成归档对齐的照片将自动从全局照片流中隐去"
+      );
+    } else {
+      showToast("已恢复展示全部照片（含已归档项）");
+    }
+    if (coreOnline) {
+      void refreshAll(false, target);
+    }
   }
 
   const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
@@ -667,10 +694,11 @@ export function App() {
     }
   }
 
-  async function refreshAll(announce = false) {
+  async function refreshAll(announce = false, hideArchivedOverride?: boolean) {
     try {
       await api.health();
       setCoreOnline(true);
+      const excludeArchived = hideArchivedOverride ?? hideArchivedRef.current;
       const [
         sum,
         normalAssetRes,
@@ -687,9 +715,13 @@ export function App() {
         harnessRes,
       ] = await Promise.all([
         api.summary(),
-        api.assets({ limit: 300, exclude_clutter: true }),
-        api.assets({ limit: 200, category: "screenshot" }).catch(() => ({ assets: [] })),
-        api.assets({ limit: 100, category: "non_photo" }).catch(() => ({ assets: [] })),
+        api.assets({ limit: 300, exclude_clutter: true, exclude_archived: excludeArchived }),
+        api
+          .assets({ limit: 200, category: "screenshot", exclude_archived: excludeArchived })
+          .catch(() => ({ assets: [] })),
+        api
+          .assets({ limit: 100, category: "non_photo", exclude_archived: excludeArchived })
+          .catch(() => ({ assets: [] })),
         api.tags(false).catch(() => null),
         api.duplicates(),
         api.similar(8),
@@ -1643,6 +1675,7 @@ export function App() {
           q: trimmedQ || undefined,
           tag: activeTag || undefined,
           exclude_clutter: timelineFilter === "all" && !activeTag,
+          exclude_archived: globalSettings.hideArchived || undefined,
         })
         .then((res) => {
           if (searchReqIdRef.current === reqId) {
@@ -1662,7 +1695,15 @@ export function App() {
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [coreOnline, tab, searchQuery, activeTag, timelineFilter, queryRefreshTick]);
+  }, [
+    coreOnline,
+    tab,
+    searchQuery,
+    activeTag,
+    timelineFilter,
+    globalSettings.hideArchived,
+    queryRefreshTick,
+  ]);
 
   useEffect(() => {
     setCustomTagInput("");
@@ -1690,6 +1731,9 @@ export function App() {
     const q = searchQuery.trim().toLowerCase();
     if (queryAssets !== null) {
       return queryAssets.filter((a) => {
+        if (globalSettings.hideArchived && a.archived) {
+          return false;
+        }
         if (timelineFilter === "clutter" && !isClutterCategory(a.category)) {
           return false;
         }
@@ -1700,6 +1744,9 @@ export function App() {
       });
     }
     return assets.filter((a) => {
+      if (globalSettings.hideArchived && a.archived) {
+        return false;
+      }
       if (timelineFilter === "clutter" && !isClutterCategory(a.category)) {
         return false;
       }
@@ -1710,7 +1757,7 @@ export function App() {
       const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, queryAssets, timelineFilter, activeTag, searchQuery]);
+  }, [assets, queryAssets, timelineFilter, activeTag, searchQuery, globalSettings.hideArchived]);
 
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1723,13 +1770,21 @@ export function App() {
     const clutterIds = new Set(
       assets.filter((a) => isClutterCategory(a.category)).map((a) => a.id)
     );
+    const archivedIds = new Set(assets.filter((a) => a.archived).map((a) => a.id));
     return burstStacks.filter((st) => {
       const cover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
       if (!cover) return false;
       if (isClutterCategory(cover.category) || clutterIds.has(cover.id)) return false;
+      if (globalSettings.hideArchived) {
+        const coverArchived = Boolean(cover.archived) || archivedIds.has(cover.id);
+        const allArchived = st.assets.every(
+          (m) => Boolean(m.archived) || archivedIds.has(m.id)
+        );
+        if (coverArchived || allArchived) return false;
+      }
       return true;
     });
-  }, [burstStacks, assets]);
+  }, [burstStacks, assets, globalSettings.hideArchived]);
 
   const burstByAssetId = useMemo(() => {
     const map = new Map<string, BurstStack>();
@@ -2671,6 +2726,24 @@ export function App() {
               </div>
             )}
 
+            {tab === "timeline" && timelineFilter !== "tags" && (
+              <button
+                type="button"
+                className={`toolbar-toggle-pill no-drag ${globalSettings.hideArchived ? "active" : ""}`}
+                aria-pressed={globalSettings.hideArchived}
+                onClick={() => handleToggleHideArchived()}
+                title={
+                  globalSettings.hideArchived
+                    ? "已隐藏已归档照片（点击恢复显示全部）"
+                    : "一键隐藏已归档到外接盘的照片，仅观察未归档新照片"
+                }
+              >
+                <IconArchiveCheck />
+                <span className="toggle-label-full">隐藏已归档</span>
+                <span className="toggle-label-compact">隐归档</span>
+              </button>
+            )}
+
             {tab === "dedupe" && (
               <div className="segmented no-drag">
                 <button
@@ -2863,6 +2936,14 @@ export function App() {
                       <span className="tile-date">
                         {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
                       </span>
+                      {!burst && a.archived && (
+                        <span
+                          className="tile-archived-badge"
+                          title={a.archived_path ? `已归档至：${a.archived_path}` : "已归档"}
+                        >
+                          已归档
+                        </span>
+                      )}
                     </div>
                   );
                   return (
@@ -3006,8 +3087,19 @@ export function App() {
                             <p className="empty-desc">
                               {searchQuery.trim()
                                 ? "可清除顶部搜索词查看该标签下的全部照片。"
+                                : globalSettings.hideArchived
+                                ? "当前已开启「隐藏已归档」，该标签下的照片可能均已归档至外接盘。"
                                 : "在任意照片灯箱中均可随时添加或移除标签。"}
                             </p>
+                            {globalSettings.hideArchived && !queryLoading && (
+                              <button
+                                className="apple-btn secondary"
+                                type="button"
+                                onClick={() => handleToggleHideArchived(false)}
+                              >
+                                显示已归档照片
+                              </button>
+                            )}
                           </div>
                         ) : (
                           renderPhotoGrid(displayTimelineEntries)
@@ -3182,39 +3274,64 @@ export function App() {
                       </div>
                     )}
 
-                    {displayTimelineEntries.length === 0 ? (
-                      <div className="empty-card hero-empty">
-                        <div className="empty-icon"><IconPhotos /></div>
-                        <div className="empty-title">
-                          {timelineFilter === "bursts"
-                            ? "暂未检测到连拍组图"
-                            : timelineFilter === "clutter"
-                            ? "杂图收纳区是空的"
-                            : searchQuery
-                            ? "没有匹配搜索条件的照片"
-                            : "所有分散的照片，聚合在这里"}
+                    {displayTimelineEntries.length === 0 ? (() => {
+                      const allHiddenByArchive =
+                        globalSettings.hideArchived &&
+                        !searchQuery &&
+                        timelineFilter !== "clutter" &&
+                        ((summary?.archived_assets_count ?? 0) > 0 ||
+                          (summary?.assets_count ?? 0) > 0);
+                      return (
+                        <div className="empty-card hero-empty">
+                          <div className="empty-icon">
+                            {allHiddenByArchive ? <IconArchiveCheck /> : <IconPhotos />}
+                          </div>
+                          <div className="empty-title">
+                            {allHiddenByArchive
+                              ? "所有照片均已归档对齐"
+                              : timelineFilter === "bursts"
+                              ? "暂未检测到连拍组图"
+                              : timelineFilter === "clutter"
+                              ? "杂图收纳区是空的"
+                              : searchQuery
+                              ? "没有匹配搜索条件的照片"
+                              : "所有分散的照片，聚合在这里"}
+                          </div>
+                          <p className="empty-desc">
+                            {allHiddenByArchive
+                              ? "当前已开启「隐藏已归档」，已归档至外接盘的照片已从全局照片流中隐去；新拍摄或新接入的待归档照片会自动出现在此处。"
+                              : timelineFilter === "bursts"
+                              ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
+                              : timelineFilter === "clutter"
+                              ? "在「全部」中把截图或杂图点击「标为杂图」后，会移入此处统一管理，随时可一键移回照片。"
+                              : searchQuery
+                              ? "按 Esc 清空搜索词，或尝试搜索年份（如 2025）、标签（如 证件/票据账单）或文件名关键词。"
+                              : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
+                          </p>
+                          {allHiddenByArchive ? (
+                            <button
+                              className="apple-btn primary"
+                              type="button"
+                              onClick={() => handleToggleHideArchived(false)}
+                            >
+                              显示已归档照片
+                            </button>
+                          ) : (
+                            !searchQuery &&
+                            timelineFilter === "all" && (
+                              <button
+                                className="apple-btn primary"
+                                onClick={() => navigateTab("overview")}
+                                disabled={!coreOnline}
+                              >
+                                <IconPlus />
+                                <span>配置输入源</span>
+                              </button>
+                            )
+                          )}
                         </div>
-                        <p className="empty-desc">
-                          {timelineFilter === "bursts"
-                            ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
-                            : timelineFilter === "clutter"
-                            ? "在「全部」中把截图或杂图点击「标为杂图」后，会移入此处统一管理，随时可一键移回照片。"
-                            : searchQuery
-                            ? "按 Esc 清空搜索词，或尝试搜索年份（如 2025）、标签（如 证件/票据账单）或文件名关键词。"
-                            : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
-                        </p>
-                        {!searchQuery && timelineFilter === "all" && (
-                          <button
-                            className="apple-btn primary"
-                            onClick={() => navigateTab("overview")}
-                            disabled={!coreOnline}
-                          >
-                            <IconPlus />
-                            <span>配置输入源</span>
-                          </button>
-                        )}
-                      </div>
-                    ) : (
+                      );
+                    })() : (
                       renderPhotoGrid(displayTimelineEntries)
                     )}
                   </>
@@ -3950,6 +4067,19 @@ export function App() {
                       </button>
                     </div>
                   )}
+
+                  {(() => {
+                    const archivedCount = summary?.archived_assets_count ?? 0;
+                    const pendingCount = Math.max(0, (summary?.assets_count ?? 0) - archivedCount);
+                    return (
+                      <div className="align-status-line archive-index-strip">
+                        <span className={`status-dot ${archivedCount > 0 ? "online" : "idle"}`} />
+                        <span className="align-status-text">
+                          归档索引台账：已归档 {archivedCount} 张 · 待归档 {pendingCount} 张（再次对齐将自动毫秒级跳过已归档项，不重复处理）
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -4139,7 +4269,11 @@ export function App() {
 
               {plan && (() => {
                 const compressCount = plan.compress_count ?? plan.quarantine_count;
-                const skippedTotal = (plan.skip_count ?? 0) + (plan.burst_skipped_count ?? 0);
+                const alreadyArchivedCount = plan.already_archived_count ?? 0;
+                const skippedTotal =
+                  alreadyArchivedCount +
+                  (plan.skip_count ?? 0) +
+                  (plan.burst_skipped_count ?? 0);
                 const writeBytes = plan.estimated_write_bytes ?? plan.total_copy_bytes;
                 const hasFreeInfo = targetKind === "local" && effectiveFreeBytes > 0;
                 const enoughSpace = !hasFreeInfo || writeBytes <= effectiveFreeBytes;
@@ -4163,7 +4297,12 @@ export function App() {
                       <div className="metric-divider" />
                       <div className="metric-cell">
                         <div className="metric-num">{skippedTotal}</div>
-                        <div className="metric-label">跳过重复/连拍</div>
+                        <div className="metric-label">跳过冗余与已归档</div>
+                        {alreadyArchivedCount > 0 && (
+                          <div className="metric-sub ok">
+                            含已归档跳过 {alreadyArchivedCount}
+                          </div>
+                        )}
                       </div>
                       <div className="metric-divider" />
                       <div className="metric-cell">
@@ -4200,7 +4339,11 @@ export function App() {
                         <div className="result-pill">
                           已安全写入 {applyRes.copied_count} 项、压缩{" "}
                           {applyRes.compressed_count ?? applyRes.quarantined_count} 项、幂等跳过{" "}
-                          {applyRes.skipped_existing} 项（共 {formatBytes(applyRes.bytes_written)}）
+                          {applyRes.skipped_existing} 项
+                          {(applyRes.skipped_archived ?? 0) > 0
+                            ? `、已归档跳过 ${applyRes.skipped_archived} 项`
+                            : ""}
+                          （共 {formatBytes(applyRes.bytes_written)}）
                         </div>
                       )}
 
@@ -5016,6 +5159,27 @@ export function App() {
 
                   <div className="list-row">
                     <div className="row-main">
+                      <div className="row-title">全局照片流默认隐藏已归档照片</div>
+                      <div className="row-sub">
+                        {`开启后在「照片」页自动隐藏已归档至外接盘的照片，仅展示待归档新照片${
+                          (summary?.archived_assets_count ?? 0) > 0
+                            ? `（当前已归档 ${summary?.archived_assets_count} 张）`
+                            : ""
+                        }。`}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        className={`mini-btn ${globalSettings.hideArchived ? "active-toggle" : ""}`}
+                        onClick={() => handleToggleHideArchived()}
+                      >
+                        {globalSettings.hideArchived ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
                       <div className="row-title">Mac 苹果相册单次索引数量上限</div>
                       <div className="row-sub">大型系统图库可按需调大，配合 SQLite 批量事务秒级写入。</div>
                     </div>
@@ -5493,7 +5657,10 @@ export function App() {
 
               <div className="lightbox-bar">
                 <div className="row-main">
-                  <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                  <div className="lightbox-title-row">
+                    <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                    {lightboxAsset.archived && <span className="pill ok">已归档</span>}
+                  </div>
                   <div className="row-sub mono">
                     {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : "未知日期"}
                     {lightboxAsset.width && lightboxAsset.height
@@ -5502,6 +5669,14 @@ export function App() {
                     {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
                     {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
                   </div>
+                  {lightboxAsset.archived && lightboxAsset.archived_path && (
+                    <div
+                      className="lightbox-archived-line mono"
+                      title={lightboxAsset.archived_path}
+                    >
+                      已归档至：{lightboxAsset.archived_path}
+                    </div>
+                  )}
                 </div>
                 <div className="row-meta">
                   <button

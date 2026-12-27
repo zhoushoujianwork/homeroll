@@ -23,6 +23,7 @@ export interface LedgerSummary {
   members_count: number;
   sources_count: number;
   assets_count: number;
+  archived_assets_count?: number;
   replicas_count: number;
   duplicate_groups: number;
   reclaimable_bytes: number;
@@ -59,6 +60,9 @@ export interface Asset {
   height?: number;
   tags?: string[];
   ocr_snippet?: string;
+  archived?: boolean;
+  archived_at?: string;
+  archived_path?: string;
 }
 
 export interface TagSummary {
@@ -144,6 +148,7 @@ export interface ApplyResult {
   compressed_count?: number;
   bytes_saved?: number;
   skipped_burst?: number;
+  skipped_archived?: number;
   skipped_non_local?: number;
   errors?: string[];
 }
@@ -157,6 +162,7 @@ export interface SyncPlanItem {
     | "skip_duplicate"
     | "skip_burst"
     | "skip_screenshot"
+    | "skip_archived"
     | "quarantine_nonphoto";
   source_uri: string;
   target_rel_path: string;
@@ -182,10 +188,28 @@ export interface SyncPlan {
   items: SyncPlanItem[];
   compress_count?: number;
   burst_skipped_count?: number;
+  already_archived_count?: number;
   estimated_saved_bytes?: number;
   estimated_write_bytes?: number;
   screenshot_mode?: string;
   burst_mode?: string;
+}
+
+export interface ArchivedRecord {
+  id: string;
+  asset_id: string;
+  replica_id: string;
+  primary_sha256: string;
+  target_kind: string;
+  target_location: string;
+  dest_rel_path: string;
+  dest_abs_path: string;
+  compressed: boolean;
+  source_bytes: number;
+  written_bytes: number;
+  saved_bytes: number;
+  plan_id?: string;
+  archived_at: string;
 }
 
 export interface StorageVolume {
@@ -513,6 +537,8 @@ export const api = {
           tag?: string;
           q?: string;
           exclude_clutter?: boolean;
+          exclude_archived?: boolean;
+          only_archived?: boolean;
         } = 100
   ) => {
     const params = new URLSearchParams();
@@ -525,6 +551,8 @@ export const api = {
       if (limitOrOpts.tag) params.set("tag", limitOrOpts.tag);
       if (limitOrOpts.q) params.set("q", limitOrOpts.q);
       if (limitOrOpts.exclude_clutter) params.set("exclude_clutter", "1");
+      if (limitOrOpts.exclude_archived) params.set("exclude_archived", "1");
+      if (limitOrOpts.only_archived) params.set("only_archived", "1");
     }
     return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`);
   },
@@ -605,6 +633,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  archiveRecords: (targetLocation = "", limit = 100) => {
+    const params = new URLSearchParams();
+    if (targetLocation) params.set("target_location", targetLocation);
+    params.set("limit", String(limit));
+    return request<{ count: number; archived_assets_count: number; records: ArchivedRecord[] }>(
+      `/api/archive/records?${params.toString()}`
+    );
+  },
   previewCleanup: (payload: {
     scope: string;
     window?: number;
