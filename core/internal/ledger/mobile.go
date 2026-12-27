@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,11 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+)
+
+var (
+	ErrMobileDeviceActive   = errors.New("cannot remove an active mobile device; revoke it first")
+	ErrMobileDeviceNotFound = errors.New("mobile device not found")
 )
 
 // MobileDevice represents a paired mobile companion device stored in SQLite.
@@ -355,6 +361,45 @@ func (db *DB) RevokeMobileDevice(id string) error {
 		return fmt.Errorf("mobile device not found: %s", id)
 	}
 	return nil
+}
+
+// DeleteRevokedMobileDevice permanently removes an already-revoked mobile device history record
+// from mobile_devices without touching any ingested assets, replicas, or sources.
+func (db *DB) DeleteRevokedMobileDevice(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("device_id is required")
+	}
+	var revokedAt string
+	err := db.sql.QueryRow(`SELECT revoked_at FROM mobile_devices WHERE id = ?`, id).Scan(&revokedAt)
+	if err == sql.ErrNoRows {
+		return ErrMobileDeviceNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if revokedAt == "" {
+		return ErrMobileDeviceActive
+	}
+	res, err := db.sql.Exec(`DELETE FROM mobile_devices WHERE id = ? AND revoked_at != ''`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrMobileDeviceNotFound
+	}
+	return nil
+}
+
+// DeleteAllRevokedMobileDevices removes all revoked mobile device history records
+// while leaving active devices and all ingested assets, replicas, and sources untouched.
+func (db *DB) DeleteAllRevokedMobileDevices() (int64, error) {
+	res, err := db.sql.Exec(`DELETE FROM mobile_devices WHERE revoked_at != ''`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // TouchMobileDeviceUpload increments uploaded_count by delta and updates last_seen_at.
