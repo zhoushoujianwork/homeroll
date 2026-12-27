@@ -611,4 +611,111 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 			t.Fatalf("expected 200 non-empty for %s, got status=%d len=%d", rel, mResp.StatusCode, len(data))
 		}
 	}
+
+	// 5. Test reversible triage (favorite -> discard -> restore) and /similar endpoint
+	triageCall := func(action string) (bool, bool) {
+		body, _ := json.Marshal(map[string]string{"action": action})
+		tReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/photos/"+url.PathEscape(p.ID)+"/triage", bytes.NewReader(body))
+		tReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+		tReq.Header.Set("Content-Type", "application/json")
+		tResp, err := http.DefaultClient.Do(tReq)
+		if err != nil || tResp.StatusCode != http.StatusOK {
+			t.Fatalf("triage %s failed: err=%v resp=%v", action, err, tResp)
+		}
+		var out struct {
+			Favorite  bool `json:"favorite"`
+			Discarded bool `json:"discarded"`
+		}
+		_ = json.NewDecoder(tResp.Body).Decode(&out)
+		tResp.Body.Close()
+		return out.Favorite, out.Discarded
+	}
+
+	if fav, disc := triageCall("favorite"); !fav || disc {
+		t.Fatalf("expected favorite=true discarded=false, got fav=%v disc=%v", fav, disc)
+	}
+	if fav, disc := triageCall("discard"); fav || !disc {
+		t.Fatalf("expected favorite=false discarded=true, got fav=%v disc=%v", fav, disc)
+	}
+	if fav, disc := triageCall("restore"); fav || disc {
+		t.Fatalf("expected favorite=false discarded=false, got fav=%v disc=%v", fav, disc)
+	}
+
+	simReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/similar?max_distance=8&limit=20", nil)
+	simReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	simResp, err := http.DefaultClient.Do(simReq)
+	if err != nil || simResp.StatusCode != http.StatusOK {
+		t.Fatalf("similar endpoint failed: err=%v resp=%v", err, simResp)
+	}
+	simResp.Body.Close()
+
+	// 6. Test video ingest + media_type filtering (photo vs video) + /video/{asset_id} streaming
+	fakeMP4 := []byte("00000018ftypmp4200000000mp42isom_test_video_payload")
+	vSum := sha256.Sum256(fakeMP4)
+	vReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(fakeMP4))
+	vReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	vReq.Header.Set("X-HomeRoll-Filename", "CLIP_001.mp4")
+	vReq.Header.Set("X-HomeRoll-SHA256", hex.EncodeToString(vSum[:]))
+	vResp, err := http.DefaultClient.Do(vReq)
+	if err != nil || vResp.StatusCode != http.StatusCreated {
+		t.Fatalf("video ingest failed: err=%v resp=%v", err, vResp)
+	}
+	vResp.Body.Close()
+
+	// Filter media_type=photo should return only the JPEG (1)
+	onlyPhotoReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/photos?media_type=photo", nil)
+	onlyPhotoReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	onlyPhotoResp, err := http.DefaultClient.Do(onlyPhotoReq)
+	if err != nil || onlyPhotoResp.StatusCode != http.StatusOK {
+		t.Fatalf("filter photo failed: err=%v resp=%v", err, onlyPhotoResp)
+	}
+	var onlyPhotoBody struct {
+		Total  int                `json:"total"`
+		Photos []mobilePhotoEntry `json:"photos"`
+	}
+	_ = json.NewDecoder(onlyPhotoResp.Body).Decode(&onlyPhotoBody)
+	onlyPhotoResp.Body.Close()
+	if onlyPhotoBody.Total != 1 || len(onlyPhotoBody.Photos) != 1 || onlyPhotoBody.Photos[0].MediaType != "photo" {
+		t.Fatalf("expected 1 photo for media_type=photo, got %+v", onlyPhotoBody)
+	}
+
+	// Filter media_type=video should return only the MP4 (1) with video_url populated
+	onlyVideoReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/photos?media_type=video", nil)
+	onlyVideoReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	onlyVideoResp, err := http.DefaultClient.Do(onlyVideoReq)
+	if err != nil || onlyVideoResp.StatusCode != http.StatusOK {
+		t.Fatalf("filter video failed: err=%v resp=%v", err, onlyVideoResp)
+	}
+	var onlyVideoBody struct {
+		Total  int                `json:"total"`
+		Photos []mobilePhotoEntry `json:"photos"`
+	}
+	_ = json.NewDecoder(onlyVideoResp.Body).Decode(&onlyVideoBody)
+	onlyVideoResp.Body.Close()
+	if onlyVideoBody.Total != 1 || len(onlyVideoBody.Photos) != 1 || onlyVideoBody.Photos[0].VideoURL == "" {
+		t.Fatalf("expected 1 video with video_url for media_type=video, got %+v", onlyVideoBody)
+	}
+
+	// Unauthenticated /video must return 401
+	unauthVidResp, err := http.Get(mobileBase + onlyVideoBody.Photos[0].VideoURL)
+	if err != nil {
+		t.Fatalf("unauth video: %v", err)
+	}
+	unauthVidResp.Body.Close()
+	if unauthVidResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth video, got %d", unauthVidResp.StatusCode)
+	}
+
+	// Authenticated /video must return 200 + video/mp4 + payload bytes
+	vidReq, _ := http.NewRequest(http.MethodGet, mobileBase+onlyVideoBody.Photos[0].VideoURL, nil)
+	vidReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	vidResp, err := http.DefaultClient.Do(vidReq)
+	if err != nil {
+		t.Fatalf("fetch video: %v", err)
+	}
+	vidBytes, _ := io.ReadAll(vidResp.Body)
+	vidResp.Body.Close()
+	if vidResp.StatusCode != http.StatusOK || !bytes.Equal(vidBytes, fakeMP4) {
+		t.Fatalf("expected 200 matching mp4 bytes, got status=%d len=%d", vidResp.StatusCode, len(vidBytes))
+	}
 }
