@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -377,14 +379,21 @@ func (db *DB) TouchMobileDeviceUpload(id string, delta int) error {
 	return nil
 }
 
-// ListActiveAssetSHA256s returns sorted distinct SHA-256 digests of all active assets in the family ledger.
+// ListActiveAssetSHA256s returns sorted distinct SHA-256 digests of all active assets
+// and archived records in the family ledger so mobile clients never re-upload released staging files.
 func (db *DB) ListActiveAssetSHA256s() ([]string, error) {
 	rows, err := db.sql.Query(`
-		SELECT DISTINCT LOWER(a.primary_sha256)
-		FROM assets a
-		WHERE a.primary_sha256 <> ''
-		  AND EXISTS (SELECT 1 FROM replicas r WHERE r.asset_id = a.id AND r.status = 'active')
-		ORDER BY LOWER(a.primary_sha256) ASC
+		SELECT sha FROM (
+			SELECT LOWER(a.primary_sha256) AS sha
+			FROM assets a
+			WHERE a.primary_sha256 <> ''
+			  AND EXISTS (SELECT 1 FROM replicas r WHERE r.asset_id = a.id AND r.status = 'active')
+			UNION
+			SELECT LOWER(primary_sha256) AS sha
+			FROM archived_records
+			WHERE primary_sha256 <> ''
+		)
+		ORDER BY sha ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -404,7 +413,7 @@ func (db *DB) ListActiveAssetSHA256s() ([]string, error) {
 	return out, rows.Err()
 }
 
-// FindAssetBySHA256 looks up an active family asset matching the given SHA-256 digest.
+// FindAssetBySHA256 looks up an active or archived family asset matching the given SHA-256 digest.
 func (db *DB) FindAssetBySHA256(sha string) (string, bool, error) {
 	sha = strings.ToLower(strings.TrimSpace(sha))
 	if sha == "" {
@@ -419,7 +428,16 @@ func (db *DB) FindAssetBySHA256(sha string) (string, bool, error) {
 		LIMIT 1
 	`, sha).Scan(&assetID)
 	if err == sql.ErrNoRows {
-		return "", false, nil
+		err = db.sql.QueryRow(`
+			SELECT asset_id
+			FROM archived_records
+			WHERE LOWER(primary_sha256) = ?
+			ORDER BY archived_at DESC, rowid DESC
+			LIMIT 1
+		`, sha).Scan(&assetID)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
 	}
 	if err != nil {
 		return "", false, err
@@ -474,6 +492,8 @@ func (db *DB) GetSourceNamesForAssets(assetIDs []string) (map[string]string, err
 }
 
 // ResolveLocalReplicaForAsset returns the best active local (non-"://") replica for an asset.
+// If no active local replica exists (e.g. after mobile inbox staging release), it falls back to
+// the latest local archived_records entry whose file still exists as a regular file on disk.
 func (db *DB) ResolveLocalReplicaForAsset(assetID string) (domain.Replica, error) {
 	assetID = strings.TrimSpace(assetID)
 	if assetID == "" {
@@ -498,6 +518,135 @@ func (db *DB) ResolveLocalReplicaForAsset(assetID string) (domain.Replica, error
 	)
 	if err == nil {
 		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+		return rep, nil
 	}
-	return rep, err
+	if err != sql.ErrNoRows {
+		return domain.Replica{}, err
+	}
+
+	var arcID, recAssetID, recReplicaID, recSHA, destAbsPath, archivedStr string
+	var writtenBytes, sourceBytes int64
+	err = db.sql.QueryRow(`
+		SELECT id, asset_id, replica_id, primary_sha256, dest_abs_path, written_bytes, source_bytes, archived_at
+		FROM archived_records
+		WHERE asset_id = ?
+		  AND target_kind = 'local'
+		  AND dest_abs_path <> ''
+		ORDER BY archived_at DESC, rowid DESC
+		LIMIT 1
+	`, assetID).Scan(&arcID, &recAssetID, &recReplicaID, &recSHA, &destAbsPath, &writtenBytes, &sourceBytes, &archivedStr)
+	if err != nil {
+		return domain.Replica{}, err
+	}
+	if strings.Contains(destAbsPath, "://") {
+		return domain.Replica{}, sql.ErrNoRows
+	}
+	st, statErr := os.Stat(destAbsPath)
+	if statErr != nil || !st.Mode().IsRegular() {
+		return domain.Replica{}, sql.ErrNoRows
+	}
+	id := recReplicaID
+	if id == "" {
+		id = arcID
+	}
+	size := st.Size()
+	if size <= 0 {
+		if writtenBytes > 0 {
+			size = writtenBytes
+		} else {
+			size = sourceBytes
+		}
+	}
+	discoveredAt, _ := time.Parse(time.RFC3339, archivedStr)
+	return domain.Replica{
+		ID:           id,
+		AssetID:      recAssetID,
+		URI:          destAbsPath,
+		OriginalName: filepath.Base(destAbsPath),
+		SizeBytes:    size,
+		SHA256:       recSHA,
+		Status:       "archived",
+		DiscoveredAt: discoveredAt,
+	}, nil
+}
+
+func isLocalPathInsideDir(path, dir string) bool {
+	path = strings.TrimSpace(path)
+	dir = strings.TrimSpace(dir)
+	if path == "" || dir == "" || strings.Contains(path, "://") || strings.Contains(dir, "://") {
+		return false
+	}
+	check := func(p, d string) bool {
+		cleanP := filepath.Clean(p)
+		cleanD := filepath.Clean(d)
+		if absP, err := filepath.Abs(cleanP); err == nil {
+			cleanP = absP
+		}
+		if absD, err := filepath.Abs(cleanD); err == nil {
+			cleanD = absD
+		}
+		rel, err := filepath.Rel(cleanD, cleanP)
+		if err != nil {
+			return false
+		}
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return false
+		}
+		return true
+	}
+	if check(path, dir) {
+		return true
+	}
+	realP, errP := filepath.EvalSymlinks(path)
+	realD, errD := filepath.EvalSymlinks(dir)
+	if errP == nil && errD == nil {
+		return check(realP, realD)
+	}
+	return false
+}
+
+// ListActiveMobileInboxReplicas returns active local replicas belonging to paired mobile device sources
+// (optionally filtered by deviceID) whose URI is a local path inside inboxDir.
+func (db *DB) ListActiveMobileInboxReplicas(inboxDir, deviceID string) ([]domain.Replica, error) {
+	inboxDir = strings.TrimSpace(inboxDir)
+	deviceID = strings.TrimSpace(deviceID)
+	if inboxDir == "" {
+		return []domain.Replica{}, nil
+	}
+
+	rows, err := db.sql.Query(`
+		SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes,
+		       r.sha256, r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
+		FROM replicas r
+		JOIN sources s ON s.id = r.source_id
+		WHERE r.status = 'active'
+		  AND r.uri <> ''
+		  AND instr(r.uri, '://') = 0
+		  AND s.kind = ?
+		  AND COALESCE(json_extract(s.config_json, '$.mobile_device_id'), '') <> ''
+		  AND (? = '' OR json_extract(s.config_json, '$.mobile_device_id') = ?)
+		ORDER BY r.discovered_at ASC, r.id ASC
+	`, string(domain.SourceLocal), deviceID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]domain.Replica, 0)
+	for rows.Next() {
+		var rep domain.Replica
+		var discStr string
+		if err := rows.Scan(
+			&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes,
+			&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+		); err != nil {
+			return nil, err
+		}
+		if !isLocalPathInsideDir(rep.URI, inboxDir) {
+			continue
+		}
+		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+		out = append(out, rep)
+	}
+	return out, rows.Err()
 }

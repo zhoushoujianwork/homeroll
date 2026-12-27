@@ -11,13 +11,29 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
+func waitAutoArchiveCooldown(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	case <-wake:
+		return ctx.Err() == nil
+	}
+}
+
 // A single worker owns the retry cursor for this authorization. A replaced
 // authorization can never inherit a stale worker's status or current job ID.
-func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization) {
+func (s *Server) runAutoArchive(ctx context.Context, grant *autoAuthorization, wake <-chan struct{}) {
 	a := &s.autoArchive
 	delay, backoff := a.first, a.retry
 	offset := 0
-	for waitBackgroundCooldown(ctx, delay) {
+	for waitAutoArchiveCooldown(ctx, delay, wake) {
 		a.mu.Lock()
 		if ctx.Err() != nil || a.grant != grant {
 			a.mu.Unlock()

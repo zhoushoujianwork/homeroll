@@ -110,6 +110,218 @@ type CleanupProgress struct {
 	CurrentFile    string `json:"current_file,omitempty"`
 }
 
+// MobileInboxStats summarizes active staging replicas in the per-device mobile inbox
+// and how many of them have verified copies in the unified local archive and can be safely released.
+type MobileInboxStats struct {
+	StagingCount    int   `json:"staging_count"`
+	StagingBytes    int64 `json:"staging_bytes"`
+	ReleasableCount int   `json:"releasable_count"`
+	ReleasableBytes int64 `json:"releasable_bytes"`
+}
+
+func resolveLocalArchiveTargetForMobileInbox(cfg domain.ArchiveConfig) (normTarget string, ok bool) {
+	if cfg.TargetKind != domain.SourceLocal && cfg.TargetKind != domain.ArchiveBoth {
+		return "", false
+	}
+	target := strings.TrimSpace(cfg.TargetLocation)
+	if !isLocalTrashableURI(target) {
+		return "", false
+	}
+	return filepath.Clean(target), true
+}
+
+// ComputeMobileInboxStats reports total staged mobile inbox files and the subset
+// whose unified local archive copies are verified on disk and safe to release to Trash.
+func ComputeMobileInboxStats(db *ledger.DB, inboxDir, deviceID string) (MobileInboxStats, error) {
+	replicas, err := db.ListActiveMobileInboxReplicas(inboxDir, deviceID)
+	if err != nil {
+		return MobileInboxStats{}, err
+	}
+	if len(replicas) == 0 {
+		return MobileInboxStats{}, nil
+	}
+
+	var stats MobileInboxStats
+	cfg, cfgErr := db.GetArchiveConfig()
+	normTarget := ""
+	hasLocalTarget := false
+	archiveOnline := false
+	var archivedByAsset map[string]domain.ArchivedRecord
+	dirs := cleanupDirs{}
+
+	if cfgErr == nil {
+		if t, ok := resolveLocalArchiveTargetForMobileInbox(cfg); ok {
+			normTarget = t
+			hasLocalTarget = true
+			if dirs.checkDir(normTarget) == nil {
+				if st, statErr := os.Stat(normTarget); statErr == nil && st.IsDir() {
+					archiveOnline = true
+				}
+			}
+			if archiveOnline {
+				archivedByAsset, _, _ = db.ListArchivedAssetIDsForTarget(normTarget)
+			}
+		}
+	}
+
+	for _, r := range replicas {
+		if hasLocalTarget && isPathInsideTarget(r.URI, normTarget) {
+			continue
+		}
+		stats.StagingCount++
+		stats.StagingBytes += r.SizeBytes
+		if !archiveOnline || len(archivedByAsset) == 0 {
+			continue
+		}
+		rec, ok := archivedByAsset[r.AssetID]
+		if !ok {
+			continue
+		}
+		if isLocalTrashableURI(rec.DestAbsPath) && filepath.Clean(r.URI) == filepath.Clean(rec.DestAbsPath) {
+			continue
+		}
+		if !dirs.verifyArchivedFileOnDisk(rec) {
+			continue
+		}
+		if _, err := dirs.indexedLocalFile(r); err != nil {
+			continue
+		}
+		stats.ReleasableCount++
+		stats.ReleasableBytes += r.SizeBytes
+	}
+
+	return stats, nil
+}
+
+// BuildMobileInboxReleasePlan computes a strictly read-only Dry-Run cleanup plan for releasing
+// per-device mobile inbox staging files that are already verified in the unified local family archive.
+func BuildMobileInboxReleasePlan(db *ledger.DB, inboxDir, deviceID string) (CleanupPlan, error) {
+	cfg, err := db.GetArchiveConfig()
+	if err != nil {
+		return CleanupPlan{}, err
+	}
+
+	normTarget, hasLocalTarget := resolveLocalArchiveTargetForMobileInbox(cfg)
+	dirs := cleanupDirs{}
+	archiveOnline := false
+	if hasLocalTarget && dirs.checkDir(normTarget) == nil {
+		if st, statErr := os.Stat(normTarget); statErr == nil && st.IsDir() {
+			archiveOnline = true
+		}
+	}
+
+	archiveOnlineVal := archiveOnline
+	plan := CleanupPlan{
+		Scope:          "mobile_inbox",
+		TargetLocation: normTarget,
+		ArchiveOnline:  &archiveOnlineVal,
+		Groups:         []CleanupGroup{},
+	}
+
+	replicas, err := db.ListActiveMobileInboxReplicas(inboxDir, deviceID)
+	if err != nil {
+		return plan, err
+	}
+	if len(replicas) == 0 {
+		return plan, nil
+	}
+
+	var archivedByAsset map[string]domain.ArchivedRecord
+	if hasLocalTarget {
+		archivedByAsset, _, err = db.ListArchivedAssetIDsForTarget(normTarget)
+		if err != nil {
+			return plan, err
+		}
+	}
+
+	groupOrder := make([]string, 0)
+	groupByAsset := make(map[string]*CleanupGroup)
+	for _, r := range replicas {
+		if hasLocalTarget && isPathInsideTarget(r.URI, normTarget) {
+			continue
+		}
+		rec, hasArchived := archivedByAsset[r.AssetID]
+		if hasArchived && isLocalTrashableURI(rec.DestAbsPath) && filepath.Clean(r.URI) == filepath.Clean(rec.DestAbsPath) {
+			continue
+		}
+
+		grp, exists := groupByAsset[r.AssetID]
+		if !exists {
+			keepOrig := r.OriginalName
+			keepURI := ""
+			keepPath := ""
+			keepSize := r.SizeBytes
+			if hasArchived {
+				keepPath = rec.DestAbsPath
+				keepURI = rec.DestAbsPath
+				if rec.DestAbsPath != "" {
+					keepOrig = filepath.Base(rec.DestAbsPath)
+				}
+				if rec.WrittenBytes > 0 {
+					keepSize = rec.WrittenBytes
+				} else if rec.SourceBytes > 0 {
+					keepSize = rec.SourceBytes
+				}
+			}
+			grp = &CleanupGroup{
+				ClusterID:        r.AssetID,
+				ClusterKind:      "mobile_inbox",
+				KeepArchivePath:  keepPath,
+				KeepOriginalName: keepOrig,
+				KeepURI:          keepURI,
+				KeepSizeBytes:    keepSize,
+				Redundant:        []CleanupCandidate{},
+			}
+			groupByAsset[r.AssetID] = grp
+			groupOrder = append(groupOrder, r.AssetID)
+		}
+
+		cand := CleanupCandidate{
+			ClusterID:    r.AssetID,
+			ClusterKind:  "mobile_inbox",
+			ReplicaID:    r.ID,
+			OriginalName: r.OriginalName,
+			URI:          r.URI,
+			Width:        r.Width,
+			Height:       r.Height,
+			SizeBytes:    r.SizeBytes,
+		}
+		if hasArchived {
+			cand.KeepArchivePath = rec.DestAbsPath
+		}
+
+		if !hasLocalTarget || !archiveOnline || !hasArchived || !dirs.verifyArchivedFileOnDisk(rec) {
+			cand.Action = "skip_unverified"
+			cand.Reason = "尚未归档完成或归档盘离线，暂保留收件暂存"
+			plan.SkippedOfflineCount++
+		} else if _, err := dirs.indexedLocalFile(r); err != nil {
+			cand.Action = "skip_unverified"
+			cand.Reason = "无法核实本地暂存文件"
+			if err == errPhotoLibrary || err == errSequenceFrame {
+				cand.Reason = err.Error()
+			}
+			plan.SkippedOfflineCount++
+		} else {
+			cand.Action = "move_to_trash"
+			cand.KeepArchivePath = rec.DestAbsPath
+			cand.Reason = "已确认归档至统一目录，可安全释放手机暂存"
+			grp.ReclaimableBytes += r.SizeBytes
+			plan.TrashableCount++
+			plan.ReclaimableBytes += r.SizeBytes
+		}
+		grp.Redundant = append(grp.Redundant, cand)
+	}
+
+	for _, assetID := range groupOrder {
+		grp := groupByAsset[assetID]
+		if len(grp.Redundant) > 0 {
+			plan.Groups = append(plan.Groups, *grp)
+		}
+	}
+	plan.GroupCount = len(plan.Groups)
+	return plan, nil
+}
+
 func isLocalTrashableURI(uri string) bool {
 	return uri != "" && !strings.Contains(uri, "://")
 }

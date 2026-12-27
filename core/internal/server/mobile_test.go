@@ -20,10 +20,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"context"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
@@ -733,5 +737,507 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 	vidResp.Body.Close()
 	if vidResp.StatusCode != http.StatusOK || !bytes.Equal(vidBytes, fakeMP4) {
 		t.Fatalf("expected 200 matching mp4 bytes, got status=%d len=%d", vidResp.StatusCode, len(vidBytes))
+	}
+}
+
+func TestMobileStagedInboxArchiveReleaseAndContinuity(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	eventsCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	inboxDir := filepath.Join(tmp, "MobileInbox")
+	archiveDir := filepath.Join(tmp, "UnifiedArchive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := db.SaveArchiveConfig(domain.ArchiveConfig{
+		TargetKind:     domain.SourceLocal,
+		TargetLocation: archiveDir,
+		VolumeName:     "FamilySSD",
+		ScreenshotMode: "original",
+		BurstMode:      "all",
+		KeepOneSource:  true,
+	})
+	if err != nil {
+		t.Fatalf("SaveArchiveConfig: %v", err)
+	}
+
+	srv := New(db, hub)
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(inboxDir)
+	defer srv.Close()
+
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	// 1. Pair mobile device via QR flow -> verify v1.2 sync_config & immediate source registration.
+	startResp, err := http.Post(desktopTS.URL+"/api/mobile/pairing/start", "application/json", nil)
+	if err != nil || startResp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/start: err=%v resp=%v", err, startResp)
+	}
+	var started mobile.StartPairingResult
+	_ = json.NewDecoder(startResp.Body).Decode(&started)
+	startResp.Body.Close()
+
+	payload, err := mobile.ParsePairingURI(started.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mobileBase := fmt.Sprintf("http://%s:%d", payload.Host, payload.Port)
+
+	mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeBody, _ := json.Marshal(map[string]string{
+		"session_id":    payload.SessionID,
+		"mobile_pubkey": base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+		"device_name":   "小红的 iPhone",
+		"device_model":  "iPhone 17 Pro",
+		"platform":      "ios",
+		"app_version":   "0.2.0",
+	})
+	compResp, err := http.Post(mobileBase+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+	if err != nil || compResp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/complete: err=%v resp=%v", err, compResp)
+	}
+	var encResp mobile.EncryptedPairingResponse
+	_ = json.NewDecoder(compResp.Body).Decode(&encResp)
+	compResp.Body.Close()
+
+	grant, err := mobile.DecryptPairingGrant(mobilePriv, payload, encResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant.SyncConfig == nil ||
+		grant.SyncConfig.StoragePipeline != "staged_inbox_then_archive" ||
+		grant.SyncConfig.InboxDeviceSubdir != "小红的 iPhone" ||
+		grant.SyncConfig.AutoArchiveState != "off" {
+		t.Fatalf("unexpected v1.2 grant.SyncConfig: %+v", grant.SyncConfig)
+	}
+	sources, err := db.ListSources()
+	if err != nil || len(sources) != 1 || !strings.Contains(sources[0].ConfigJSON, grant.DeviceID) {
+		t.Fatalf("expected mobile device source registered at pairing time, got %+v err=%v", sources, err)
+	}
+
+	// 2. Isolation check: inbox release endpoints MUST NOT be exposed on :47892.
+	for _, p := range []string{"/api/mobile/inbox/release/preview", "/api/mobile/inbox/release/apply"} {
+		r, err := http.Post(mobileBase+p, "application/json", strings.NewReader(`{"confirm":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 on isolated LAN listener for %s, got %d", p, r.StatusCode)
+		}
+	}
+
+	// Untrusted origin & remote caller rejected on desktop loopback API.
+	for _, p := range []string{"/api/mobile/inbox/release/preview", "/api/mobile/inbox/release/apply"} {
+		req := httptest.NewRequest(http.MethodPost, p, strings.NewReader(`{"confirm":true}`))
+		req.RemoteAddr = "192.0.2.25:45678"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for remote caller on %s, got %d", p, rec.Code)
+		}
+	}
+
+	// 3. Ingest a JPEG photo and an MP4 video from mobile.
+	ingestMedia := func(filename string, data []byte) (assetID, storedPath, sha string) {
+		sha = sha256Hex(data)
+		req, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+		req.Header.Set("X-HomeRoll-Filename", url.PathEscape(filename))
+		req.Header.Set("X-HomeRoll-SHA256", sha)
+		req.Header.Set("X-HomeRoll-Capture-Time", "2026-12-20T12:00:00+08:00")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusCreated {
+			t.Fatalf("ingest %s failed: err=%v resp=%v", filename, err, resp)
+		}
+		var out struct {
+			AssetID    string `json:"asset_id"`
+			StoredPath string `json:"stored_path"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return out.AssetID, out.StoredPath, sha
+	}
+
+	photoBytes := makeTestJPEG(t, 120)
+	photoAssetID, photoInboxPath, photoSHA := ingestMedia("IMG_1001.jpg", photoBytes)
+	videoBytes := []byte("00000018ftypmp4200000000mp42isom_staged_video_payload")
+	videoAssetID, videoInboxPath, videoSHA := ingestMedia("VID_1002.mp4", videoBytes)
+
+	// 4. Archive both files into unified local archive directory.
+	plans, err := planner.BuildArchiveTargets(db, cfg)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("BuildArchiveTargets: err=%v plans=%+v", err, plans)
+	}
+	applyArchiveRes, err := planner.ApplyLocalTarget(context.Background(), db, plans[0], true, nil)
+	if err != nil || applyArchiveRes.CopiedCount != 2 {
+		t.Fatalf("ApplyLocalTarget: err=%v res=%+v", err, applyArchiveRes)
+	}
+
+	// Ingest a 3rd unarchived photo so we verify unarchived files are NOT released.
+	unarchivedBytes := makeTestJPEG(t, 45)
+	_, unarchivedInboxPath, unarchivedSHA := ingestMedia("IMG_1003_unarchived.jpg", unarchivedBytes)
+
+	// 5. Verify GET /api/mobile/status reports v1.2 pipeline & inbox stats.
+	stResp, err := http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil || stResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/mobile/status: err=%v resp=%v", err, stResp)
+	}
+	var stBody struct {
+		StoragePipeline      string `json:"storage_pipeline"`
+		ArchiveConfigured    bool   `json:"archive_configured"`
+		ArchiveTargetLabel   string `json:"archive_target_label"`
+		AutoArchiveEnabled   bool   `json:"auto_archive_enabled"`
+		AutoArchiveState     string `json:"auto_archive_state"`
+		InboxStagingCount    int    `json:"inbox_staging_count"`
+		InboxStagingBytes    int64  `json:"inbox_staging_bytes"`
+		InboxReleasableCount int    `json:"inbox_releasable_count"`
+		InboxReleasableBytes int64  `json:"inbox_releasable_bytes"`
+	}
+	_ = json.NewDecoder(stResp.Body).Decode(&stBody)
+	stResp.Body.Close()
+	if stBody.StoragePipeline != "staged_inbox_then_archive" ||
+		!stBody.ArchiveConfigured ||
+		stBody.ArchiveTargetLabel != archiveDir ||
+		stBody.AutoArchiveEnabled ||
+		stBody.AutoArchiveState != "off" ||
+		stBody.InboxStagingCount != 3 ||
+		stBody.InboxReleasableCount != 2 ||
+		stBody.InboxStagingBytes <= 0 ||
+		stBody.InboxReleasableBytes != int64(len(photoBytes)+len(videoBytes)) {
+		t.Fatalf("unexpected /api/mobile/status v1.2 fields: %+v", stBody)
+	}
+
+	// 6. Preview release (empty body allowed gracefully).
+	prevResp, err := http.Post(desktopTS.URL+"/api/mobile/inbox/release/preview", "application/json", nil)
+	if err != nil || prevResp.StatusCode != http.StatusOK {
+		t.Fatalf("release/preview: err=%v resp=%v", err, prevResp)
+	}
+	var prevPlan planner.CleanupPlan
+	_ = json.NewDecoder(prevResp.Body).Decode(&prevPlan)
+	prevResp.Body.Close()
+	if prevPlan.Scope != "mobile_inbox" || prevPlan.TrashableCount != 2 || prevPlan.SkippedOfflineCount != 1 {
+		t.Fatalf("unexpected release preview plan: %+v", prevPlan)
+	}
+
+	// 7. Apply without confirm=true MUST fail with 400.
+	badApplyResp, err := http.Post(desktopTS.URL+"/api/mobile/inbox/release/apply", "application/json", strings.NewReader(`{"confirm":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badApplyResp.Body.Close()
+	if badApplyResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirm=true, got %d", badApplyResp.StatusCode)
+	}
+
+	// Drain prior events before apply.
+	for len(eventsCh) > 0 {
+		<-eventsCh
+	}
+
+	// 8. Apply with confirm=true -> moves archived staging copies to Trash, preserves archive copies & unarchived photo.
+	applyResp, err := http.Post(desktopTS.URL+"/api/mobile/inbox/release/apply", "application/json", strings.NewReader(`{"confirm":true}`))
+	if err != nil || applyResp.StatusCode != http.StatusOK {
+		t.Fatalf("release/apply: err=%v resp=%v", err, applyResp)
+	}
+	var releaseRes planner.CleanupResult
+	_ = json.NewDecoder(applyResp.Body).Decode(&releaseRes)
+	applyResp.Body.Close()
+	if releaseRes.TrashedCount != 2 || len(releaseRes.Logs) != 2 {
+		t.Fatalf("expected 2 trashed staging files, got %+v", releaseRes)
+	}
+	if _, err := os.Stat(photoInboxPath); !os.IsNotExist(err) {
+		t.Fatalf("expected photo staging copy moved to trash")
+	}
+	if _, err := os.Stat(videoInboxPath); !os.IsNotExist(err) {
+		t.Fatalf("expected video staging copy moved to trash")
+	}
+	if _, err := os.Stat(unarchivedInboxPath); err != nil {
+		t.Fatalf("unarchived staging copy must remain in inbox: %v", err)
+	}
+	sawReleaseEvent := false
+	for len(eventsCh) > 0 {
+		ev := <-eventsCh
+		if ev.Type == "mobile_inbox_released" {
+			sawReleaseEvent = true
+		}
+	}
+	if !sawReleaseEvent {
+		t.Fatalf("expected mobile_inbox_released SSE event")
+	}
+
+	// Second apply with 0 releasable items returns 200 OK with empty result cleanly.
+	noopResp, err := http.Post(desktopTS.URL+"/api/mobile/inbox/release/apply", "application/json", strings.NewReader(`{"confirm":true}`))
+	if err != nil || noopResp.StatusCode != http.StatusOK {
+		t.Fatalf("noop release/apply: err=%v resp=%v", err, noopResp)
+	}
+	var noopRes planner.CleanupResult
+	_ = json.NewDecoder(noopResp.Body).Decode(&noopRes)
+	noopResp.Body.Close()
+	if noopRes.TrashedCount != 0 {
+		t.Fatalf("expected 0 trashed on noop apply, got %+v", noopRes)
+	}
+
+	// 9. Post-release continuity:
+	// 9a. /api/v1/mobile/manifest STILL includes all 3 SHA-256 digests (zero phone re-upload!).
+	manReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/manifest", nil)
+	manReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	manResp, err := http.DefaultClient.Do(manReq)
+	if err != nil || manResp.StatusCode != http.StatusOK {
+		t.Fatalf("manifest post-release: err=%v resp=%v", err, manResp)
+	}
+	var manifest MobileManifestResponse
+	_ = json.NewDecoder(manResp.Body).Decode(&manifest)
+	manResp.Body.Close()
+	shaSet := make(map[string]bool, len(manifest.SHA256Hashes))
+	for _, h := range manifest.SHA256Hashes {
+		shaSet[h] = true
+	}
+	for _, want := range []string{photoSHA, videoSHA, unarchivedSHA} {
+		if !shaSet[want] {
+			t.Fatalf("expected released/archived hash %s still in manifest, got %v", want, manifest.SHA256Hashes)
+		}
+	}
+	if manifest.SyncConfig == nil || manifest.SyncConfig.InboxStagingCount != 1 || manifest.SyncConfig.InboxReleasableCount != 0 {
+		t.Fatalf("unexpected post-release manifest sync_config: %+v", manifest.SyncConfig)
+	}
+
+	// 9b. Re-ingesting the released photo bytes returns 200 duplicate_skipped!
+	reupReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	reupReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	reupReq.Header.Set("X-HomeRoll-Filename", "IMG_1001.jpg")
+	reupReq.Header.Set("X-HomeRoll-SHA256", photoSHA)
+	reupResp, err := http.DefaultClient.Do(reupReq)
+	if err != nil || reupResp.StatusCode != http.StatusOK {
+		t.Fatalf("re-upload after release: err=%v resp=%v", err, reupResp)
+	}
+	var reupBody struct {
+		Status  string `json:"status"`
+		AssetID string `json:"asset_id"`
+	}
+	_ = json.NewDecoder(reupResp.Body).Decode(&reupBody)
+	reupResp.Body.Close()
+	if reupBody.Status != "duplicate_skipped" || reupBody.AssetID != photoAssetID {
+		t.Fatalf("expected duplicate_skipped for released archived asset, got %+v", reupBody)
+	}
+
+	// 9c. Thumb, full photo, and video endpoints STILL serve transparently from unified archive!
+	for _, rel := range []string{
+		"/api/v1/mobile/thumb/" + url.PathEscape(photoAssetID),
+		"/api/v1/mobile/photo/" + url.PathEscape(photoAssetID),
+		"/api/v1/mobile/video/" + url.PathEscape(videoAssetID),
+	} {
+		mReq, _ := http.NewRequest(http.MethodGet, mobileBase+rel, nil)
+		mReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+		mResp, err := http.DefaultClient.Do(mReq)
+		if err != nil {
+			t.Fatalf("fetch %s post-release: %v", rel, err)
+		}
+		data, _ := io.ReadAll(mResp.Body)
+		mResp.Body.Close()
+		if mResp.StatusCode != http.StatusOK || len(data) == 0 {
+			t.Fatalf("expected 200 non-empty post-release for %s, got status=%d len=%d", rel, mResp.StatusCode, len(data))
+		}
+		if strings.Contains(rel, "/video/") && !bytes.Equal(data, videoBytes) {
+			t.Fatalf("video bytes mismatch post-release: got %d bytes", len(data))
+		}
+	}
+
+	// 10. Undo restores released staging file back to original inbox path.
+	if _, err := planner.RestoreTrashedItem(db, releaseRes.Logs[0].ID); err != nil {
+		t.Fatalf("RestoreTrashedItem: %v", err)
+	}
+	if _, err := os.Stat(releaseRes.Logs[0].OriginalURI); err != nil {
+		t.Fatalf("expected restored staging file at %s: %v", releaseRes.Logs[0].OriginalURI, err)
+	}
+}
+
+func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	inboxDir := filepath.Join(tmp, "MobileInbox")
+	archiveDir := filepath.Join(tmp, "UnifiedArchive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(db, hruntime.NewHub())
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(inboxDir)
+	defer srv.Close()
+
+	// Configure very long idle interval (1 hour) so only wakeAutoArchive() can trigger prompt archiving!
+	srv.autoArchive.first = time.Millisecond
+	srv.autoArchive.batch = 10 * time.Millisecond
+	srv.autoArchive.idle = time.Hour
+	srv.autoArchive.retry = 50 * time.Millisecond
+	srv.autoArchive.space = func(string) (bool, int64, int64) {
+		return true, 100_000_000_000, 100_000_000_000
+	}
+
+	host, port, err := srv.EnsureMobileListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mobileBase := fmt.Sprintf("http://%s:%d", host, port)
+
+	callDesktop := func(method, path string, body any, want int, out any) {
+		t.Helper()
+		var reader io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "tauri://localhost")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d want %d: %s", method, path, rec.Code, want, rec.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// 1. Pair device via LAN discovery approval -> registers device source BEFORE auto-archive is enabled.
+	mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discReqBody, _ := json.Marshal(mobile.DiscoveryPairingRequest{
+		MobilePubKey: base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+		DeviceName:   "WakePhone",
+		DeviceModel:  "iPhone 17",
+		Platform:     "ios",
+		AppVersion:   "0.2.0",
+	})
+	discResp, err := http.Post(mobileBase+"/api/v1/mobile/discovery/request", "application/json", bytes.NewReader(discReqBody))
+	if err != nil || discResp.StatusCode != http.StatusCreated {
+		t.Fatalf("discovery/request: err=%v resp=%v", err, discResp)
+	}
+	var discRes mobile.DiscoveryRequestResult
+	_ = json.NewDecoder(discResp.Body).Decode(&discRes)
+	discResp.Body.Close()
+
+	callDesktop(http.MethodPost, "/api/mobile/discovery/approve", map[string]string{"request_id": discRes.RequestID}, http.StatusOK, nil)
+
+	pollResp, err := http.Get(mobileBase + "/api/v1/mobile/discovery/status?request_id=" + url.QueryEscape(discRes.RequestID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pollRes mobile.DiscoveryStatusResponse
+	_ = json.NewDecoder(pollResp.Body).Decode(&pollRes)
+	pollResp.Body.Close()
+	grant, err := mobile.DecryptDiscoveryGrant(mobilePriv, discRes, pollRes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Save local archive config, preview, and enable auto-archive.
+	var cfg domain.ArchiveConfig
+	callDesktop(http.MethodPost, "/api/archive/config", map[string]any{
+		"target_kind":     "local",
+		"target_location": archiveDir,
+		"burst_mode":      "all",
+		"screenshot_mode": "original",
+	}, http.StatusOK, &cfg)
+
+	var preview archivePreview
+	callDesktop(http.MethodPost, "/api/archive/preview", map[string]any{"config": cfg}, http.StatusOK, &preview)
+	callDesktop(http.MethodPost, "/api/archive/auto", map[string]any{
+		"preview_id": preview.AutoID,
+		"enabled":    true,
+		"confirm":    true,
+	}, http.StatusOK, nil)
+
+	// Wait until auto-archive settles into idle (now sleeping on the 1-hour timer).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st := srv.autoArchiveStatus()
+		if st.Enabled && st.State == "idle" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("auto-archive never entered idle: %+v", st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 3. Ingest a mobile photo -> must wake auto-archive immediately instead of waiting 1 hour!
+	photoBytes := makeTestJPEG(t, 210)
+	photoSHA := sha256Hex(photoBytes)
+	ingReq, _ := http.NewRequest(http.MethodPost, mobileBase+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	ingReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	ingReq.Header.Set("X-HomeRoll-Filename", "IMG_WAKE.jpg")
+	ingReq.Header.Set("X-HomeRoll-SHA256", photoSHA)
+	ingResp, err := http.DefaultClient.Do(ingReq)
+	if err != nil || ingResp.StatusCode != http.StatusCreated {
+		t.Fatalf("ingest wake photo: err=%v resp=%v", err, ingResp)
+	}
+	ingResp.Body.Close()
+
+	// Verify auto-archive wakes and archives the photo within 3 seconds (much less than 1 hour idle).
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		curCfg, err := db.GetArchiveConfig()
+		st := srv.autoArchiveStatus()
+		if err == nil && curCfg.LocalArchivedCount == 1 && st.State == "idle" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("auto-archive did not wake promptly on mobile ingest: count=%d status=%+v", curCfg.LocalArchivedCount, st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Verify manifest now reports auto_archive_enabled=true, state=idle, 1 staged, 1 releasable.
+	manReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/manifest", nil)
+	manReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	manResp, err := http.DefaultClient.Do(manReq)
+	if err != nil || manResp.StatusCode != http.StatusOK {
+		t.Fatalf("manifest after auto-archive: err=%v resp=%v", err, manResp)
+	}
+	var manifest MobileManifestResponse
+	_ = json.NewDecoder(manResp.Body).Decode(&manifest)
+	manResp.Body.Close()
+	if manifest.SyncConfig == nil ||
+		!manifest.SyncConfig.AutoArchiveEnabled ||
+		manifest.SyncConfig.AutoArchiveState != "idle" ||
+		manifest.SyncConfig.InboxStagingCount != 1 ||
+		manifest.SyncConfig.InboxReleasableCount != 1 {
+		t.Fatalf("unexpected sync_config after auto-archive wake: %+v", manifest.SyncConfig)
 	}
 }

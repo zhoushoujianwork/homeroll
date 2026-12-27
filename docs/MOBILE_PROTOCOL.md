@@ -271,3 +271,37 @@ All extensions below are strictly backward-compatible with v1 clients:
    - `GET /api/v1/mobile/video/{asset_id}` — HTTP Range-capable video stream for native mobile playback.
    - `GET /api/v1/mobile/similar?max_distance=8&limit=40&offset=0` — visual perceptual-hash similar clusters (`cluster_id`, `reclaimable_bytes`, `members` with `hamming_distance` & `relation`).
    - `POST /api/v1/mobile/photos/{asset_id}/triage` — body `{"action":"favorite"|"unfavorite"|"discard"|"restore"}` updates reversible ledger tags (`favorite` / `discard`) without ever mutating or deleting source files.
+
+---
+
+## 7. v1.2 Additive Extensions (Staged Mobile Inbox -> Unified Archive -> Safe Reversible Staging Release)
+
+All v1.2 extensions are strictly additive (`omitempty`) and 100% backward-compatible with v1 and v1.1 clients:
+
+1. **Two-Stage Mobile Storage Pipeline (`staged_inbox_then_archive`)**:
+   - **Stage 1 (Per-Device Mobile Inbox Staging)**: Paired devices register their local mobile source (`手机直传 · <device_name>`) immediately at pairing completion (`POST /api/v1/mobile/pairing/complete` and `POST /api/mobile/discovery/approve`) and stream incoming media into `<inbox>/<safe_device_name>/<YYYY-MM>/`.
+   - **Stage 2 (Unified Family Archive Aggregation)**: Newly ingested mobile photos immediately wake an enabled background auto-archive worker (instead of waiting for the 5-minute idle timer), deduplicating and writing verified copies into the configured unified family archive directory.
+   - **Stage 3 (Post-Archive Reversible Staging Release & Zero-Reupload Continuity)**:
+     - Once a staged inbox file is verified on disk inside the unified local archive, desktop users can preview and release the redundant staging copy to reversible OS Trash / `.HomeRoll-Trash` (never permanent `os.Remove`, fully undoable via `cleanup_logs`).
+     - `GET /api/v1/mobile/manifest` and `POST /api/v1/mobile/ingest` deduplication union active replicas with `archived_records.primary_sha256`, so phones **never re-upload** photos after their inbox staging copy is released.
+     - `/api/v1/mobile/thumb/{asset_id}`, `/api/v1/mobile/photo/{asset_id}`, and `/api/v1/mobile/video/{asset_id}` fall back transparently to verified local `archived_records` files when the inbox staging replica has been released.
+
+2. **Additive `MobileSyncConfig` Fields (`PairingGrant.sync_config` & `GET /api/v1/mobile/manifest`)**:
+
+```json
+{
+  "storage_pipeline": "staged_inbox_then_archive",
+  "inbox_device_subdir": "Alex's iPhone 16 Pro",
+  "auto_archive_enabled": true,
+  "auto_archive_state": "idle",
+  "inbox_staging_count": 12,
+  "inbox_staging_bytes": 48234496,
+  "inbox_releasable_count": 10,
+  "inbox_releasable_bytes": 41943040
+}
+```
+
+3. **Loopback-Only Desktop Staging Release Endpoints (`127.0.0.1:47891`, NEVER mounted on `:47892`)**:
+   - `GET /api/mobile/status` additionally reports `storage_pipeline`, `archive_configured`, `archive_target_label`, `auto_archive_enabled`, `auto_archive_state`, `inbox_staging_count`, `inbox_staging_bytes`, `inbox_releasable_count`, and `inbox_releasable_bytes`.
+   - `POST /api/mobile/inbox/release/preview`: Loopback + trusted-origin JSON endpoint accepting optional `{"device_id":"mob_..."}` (or empty body) and returning a strictly read-only Dry-Run `CleanupPlan` (`scope: "mobile_inbox"`). Unarchived files or files whose local archive volume is offline/missing are always marked `skip_unverified`.
+   - `POST /api/mobile/inbox/release/apply`: Loopback + trusted-origin JSON endpoint requiring `{"confirm":true,"device_id":"..."}` (`400 Bad Request` if `confirm != true`). Builds a fresh verified release plan, moves only verified archived staging files to reversible OS Trash / `.HomeRoll-Trash` via `ExecuteTrashCleanup`, emits `mobile_inbox_released` SSE when `trashed_count > 0`, and returns `CleanupResult`.
