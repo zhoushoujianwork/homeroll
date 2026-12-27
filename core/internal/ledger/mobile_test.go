@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -137,5 +139,136 @@ func TestMobileDevicesLifecycleAndQueries(t *testing.T) {
 	}
 	if _, found, err := db.FindAssetBySHA256("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"); err != nil || found {
 		t.Fatalf("expected not found for unknown sha, found=%v err=%v", found, err)
+	}
+}
+
+func TestMobileArchivedContinuityAndInboxReplicaListing(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	inboxDir := filepath.Join(tmp, "inbox")
+	archiveDir := filepath.Join(tmp, "archive")
+	devDir := filepath.Join(inboxDir, "DevA", "2026-12")
+	otherDir := filepath.Join(tmp, "other")
+	for _, d := range []string{devDir, archiveDir, otherDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dev, err := db.CreateMobileDevice("DevA", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.2.0", "token-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mobSrc, err := db.UpsertMobileDeviceSource(dev, filepath.Join(inboxDir, "DevA"), 65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSrc, err := db.UpsertSource("OtherLocal", domain.SourceLocal, otherDir, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stagedPath := filepath.Join(devDir, "IMG_1.jpg")
+	archivedPath := filepath.Join(archiveDir, "IMG_1.jpg")
+	otherPath := filepath.Join(otherDir, "IMG_2.jpg")
+	for _, p := range []string{stagedPath, archivedPath, otherPath} {
+		if err := os.WriteFile(p, []byte("payload-bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sha1 := "1111111111111111111111111111111111111111111111111111111111111111"
+	sha2 := "2222222222222222222222222222222222222222222222222222222222222222"
+	asset1, rep1, _, err := db.UpsertAssetReplica(IngestItem{
+		SourceID:     mobSrc.ID,
+		URI:          stagedPath,
+		OriginalName: "IMG_1.jpg",
+		SizeBytes:    13,
+		SHA256:       sha1,
+		MediaType:    domain.MediaPhoto,
+		CaptureTime:  time.Now().UTC(),
+		DateSource:   domain.DateSourceEXIF,
+		DateReliable: true,
+		Category:     domain.CategoryFamily,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.UpsertAssetReplica(IngestItem{
+		SourceID:     otherSrc.ID,
+		URI:          otherPath,
+		OriginalName: "IMG_2.jpg",
+		SizeBytes:    13,
+		SHA256:       sha2,
+		MediaType:    domain.MediaPhoto,
+		CaptureTime:  time.Now().UTC(),
+		DateSource:   domain.DateSourceEXIF,
+		DateReliable: true,
+		Category:     domain.CategoryFamily,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// ListActiveMobileInboxReplicas returns ONLY mobile inbox replicas, never non-mobile sources.
+	inboxReps, err := db.ListActiveMobileInboxReplicas(inboxDir, "")
+	if err != nil || len(inboxReps) != 1 || inboxReps[0].ID != rep1 {
+		t.Fatalf("unexpected ListActiveMobileInboxReplicas: %+v err=%v", inboxReps, err)
+	}
+	if filtered, err := db.ListActiveMobileInboxReplicas(inboxDir, "mob_other"); err != nil || len(filtered) != 0 {
+		t.Fatalf("expected 0 replicas for non-matching deviceID, got %+v err=%v", filtered, err)
+	}
+
+	// Record local archive and then mark the staging replica trashed.
+	if err := db.UpsertArchivedRecord(domain.ArchivedRecord{
+		AssetID:        asset1,
+		ReplicaID:      rep1,
+		PrimarySHA256:  sha1,
+		TargetKind:     domain.SourceLocal,
+		TargetLocation: archiveDir,
+		DestRelPath:    "IMG_1.jpg",
+		DestAbsPath:    archivedPath,
+		SourceBytes:    13,
+		WrittenBytes:   13,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	repObj, err := db.GetReplicaByID(rep1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.MarkReplicaTrashed(repObj, filepath.Join(tmp, "trash_IMG_1.jpg"), "released"); err != nil {
+		t.Fatal(err)
+	}
+
+	// After trashing the staging replica:
+	// 1. ListActiveMobileInboxReplicas returns 0.
+	if inboxReps, err := db.ListActiveMobileInboxReplicas(inboxDir, dev.ID); err != nil || len(inboxReps) != 0 {
+		t.Fatalf("expected 0 active inbox replicas after trash, got %+v err=%v", inboxReps, err)
+	}
+	// 2. ListActiveAssetSHA256s STILL contains sha1 (from archived_records) AND sha2, sorted ASC.
+	shas, err := db.ListActiveAssetSHA256s()
+	if err != nil || len(shas) != 2 || shas[0] != sha1 || shas[1] != sha2 {
+		t.Fatalf("expected [sha1, sha2] after staging release, got %v err=%v", shas, err)
+	}
+	// 3. FindAssetBySHA256 STILL finds asset1.
+	if foundID, ok, err := db.FindAssetBySHA256(sha1); err != nil || !ok || foundID != asset1 {
+		t.Fatalf("expected FindAssetBySHA256 fallback to return %s, got id=%q ok=%v err=%v", asset1, foundID, ok, err)
+	}
+	// 4. ResolveLocalReplicaForAsset falls back to archivedPath when present on disk.
+	resolved, err := db.ResolveLocalReplicaForAsset(asset1)
+	if err != nil || resolved.URI != archivedPath {
+		t.Fatalf("expected ResolveLocalReplicaForAsset fallback to %s, got %+v err=%v", archivedPath, resolved, err)
+	}
+	// 5. If archived file is missing on disk, ResolveLocalReplicaForAsset returns error cleanly.
+	if err := os.Remove(archivedPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ResolveLocalReplicaForAsset(asset1); err == nil {
+		t.Fatalf("expected error when archived fallback file is missing on disk")
 	}
 }

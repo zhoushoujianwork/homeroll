@@ -67,17 +67,25 @@ type PairingQRPayload struct {
 // MobileSyncConfig exposes non-secret desktop archive & inbox settings to paired mobile clients
 // so scanning the QR code automatically mirrors the family's archival configuration without leaking credentials.
 type MobileSyncConfig struct {
-	ArchiveMode        string `json:"archive_mode"` // "local" | "s3-oss" | "both"
-	ArchiveConfigured  bool   `json:"archive_configured"`
-	ArchiveTargetLabel string `json:"archive_target_label"` // TargetLocation or CloudLocation
-	ScreenshotMode     string `json:"screenshot_mode"`      // "compress" | "original" | "skip"
-	BurstMode          string `json:"burst_mode"`           // "best_only" | "all"
-	InboxDir           string `json:"inbox_dir"`
-	CloudConfigured    bool   `json:"cloud_configured"`
-	CloudEndpoint      string `json:"cloud_endpoint,omitempty"`
-	CloudRegion        string `json:"cloud_region,omitempty"`
-	CloudBucket        string `json:"cloud_bucket,omitempty"`
-	CloudPrefix        string `json:"cloud_prefix,omitempty"`
+	ArchiveMode          string `json:"archive_mode"` // "local" | "s3-oss" | "both"
+	ArchiveConfigured    bool   `json:"archive_configured"`
+	ArchiveTargetLabel   string `json:"archive_target_label"` // TargetLocation or CloudLocation
+	ScreenshotMode       string `json:"screenshot_mode"`      // "compress" | "original" | "skip"
+	BurstMode            string `json:"burst_mode"`           // "best_only" | "all"
+	InboxDir             string `json:"inbox_dir"`
+	CloudConfigured      bool   `json:"cloud_configured"`
+	CloudEndpoint        string `json:"cloud_endpoint,omitempty"`
+	CloudRegion          string `json:"cloud_region,omitempty"`
+	CloudBucket          string `json:"cloud_bucket,omitempty"`
+	CloudPrefix          string `json:"cloud_prefix,omitempty"`
+	StoragePipeline      string `json:"storage_pipeline,omitempty"`
+	InboxDeviceSubdir    string `json:"inbox_device_subdir,omitempty"`
+	AutoArchiveEnabled   bool   `json:"auto_archive_enabled,omitempty"`
+	AutoArchiveState     string `json:"auto_archive_state,omitempty"`
+	InboxStagingCount    int    `json:"inbox_staging_count,omitempty"`
+	InboxStagingBytes    int64  `json:"inbox_staging_bytes,omitempty"`
+	InboxReleasableCount int    `json:"inbox_releasable_count,omitempty"`
+	InboxReleasableBytes int64  `json:"inbox_releasable_bytes,omitempty"`
 }
 
 // PairingGrant is the sensitive credential bundle encrypted inside the X25519+AES-256-GCM response.

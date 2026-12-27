@@ -61,6 +61,7 @@ type archiveScheduler struct {
 	status   autoStatus
 	grant    *autoAuthorization
 	cancel   context.CancelFunc
+	wake     chan struct{}
 
 	// Fixed before starting the worker. Tests use a short clock and simulated volume.
 	first, batch, idle, retry time.Duration
@@ -109,6 +110,7 @@ func (s *Server) restoreAutoArchive() {
 	a := &s.autoArchive
 	a.first, a.batch, a.idle, a.retry = 2*time.Second, 10*time.Second, 5*time.Minute, time.Minute
 	a.space = connector.VolumeSpaceForPath
+	a.wake = make(chan struct{}, 1)
 	a.status = autoStatus{State: "off", Reserve: defaultReserve}
 	raw, ok, err := s.db.GetSetting(autoSetting)
 	if err != nil {
@@ -133,11 +135,42 @@ func (s *Server) restoreAutoArchive() {
 
 func (a *archiveScheduler) startLocked(s *Server, grant *autoAuthorization, pending int) {
 	ctx, cancel := context.WithCancel(context.Background())
+	if a.wake == nil {
+		a.wake = make(chan struct{}, 1)
+	} else {
+		select {
+		case <-a.wake:
+		default:
+		}
+	}
+	wake := a.wake
 	a.grant, a.cancel = grant, cancel
 	next := time.Now().UTC().Add(a.first)
 	a.status = autoStatus{Enabled: true, State: "waiting", Pending: pending, Reserve: grant.Reserve, Next: &next}
 	a.workers.Add(1)
-	go func() { defer a.workers.Done(); s.runAutoArchive(ctx, grant) }()
+	go func() { defer a.workers.Done(); s.runAutoArchive(ctx, grant, wake) }()
+}
+
+func (s *Server) autoArchiveStatus() autoStatus {
+	a := &s.autoArchive
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.status
+}
+
+func (s *Server) wakeAutoArchive() {
+	a := &s.autoArchive
+	a.mu.Lock()
+	wake := a.wake
+	active := a.grant != nil && !a.closed
+	a.mu.Unlock()
+	if !active || wake == nil {
+		return
+	}
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 }
 
 // Always cancel in memory first, including when the ledger has become

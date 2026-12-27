@@ -197,7 +197,7 @@ func (g *cleanupGuard) verify(ctx context.Context, db *ledger.DB, it CleanupActi
 		return "", errors.New("a kept replica is also scheduled for removal")
 	}
 	switch it.ClusterKind {
-	case "", "exact", "post_align":
+	case "", "exact", "post_align", "mobile_inbox":
 		if it.ClusterID != "" && it.ClusterID != rep.AssetID {
 			return "", errors.New("mismatched asset")
 		}
@@ -239,15 +239,23 @@ func (g *cleanupGuard) verify(ctx context.Context, db *ledger.DB, it CleanupActi
 	}
 
 	var rec domain.ArchivedRecord
-	if it.ClusterKind == "post_align" || it.KeepArchivePath != "" {
+	if it.ClusterKind == "post_align" || it.ClusterKind == "mobile_inbox" || it.KeepArchivePath != "" {
 		var err error
 		rec, err = db.GetArchivedRecordForAssetAndPath(rep.AssetID, it.KeepArchivePath)
 		if err != nil || !dirs.verifyArchivedFileOnDisk(rec) || isPathInsideTarget(rep.URI, rec.TargetLocation) {
 			return "", errors.New("unverified archive or candidate inside archive target")
 		}
-		ok, err := db.IsCurrentLocalArchive(rec.TargetLocation)
-		if err != nil || !ok {
-			return "", errors.New("archive destination changed, preview cleanup again")
+		if it.ClusterKind == "mobile_inbox" {
+			cfg, cfgErr := db.GetArchiveConfig()
+			normTarget, hasLocalTarget := resolveLocalArchiveTargetForMobileInbox(cfg)
+			if cfgErr != nil || !hasLocalTarget || filepath.Clean(rec.TargetLocation) != normTarget {
+				return "", errors.New("archive destination changed, preview cleanup again")
+			}
+		} else {
+			ok, err := db.IsCurrentLocalArchive(rec.TargetLocation)
+			if err != nil || !ok {
+				return "", errors.New("archive destination changed, preview cleanup again")
+			}
 		}
 	}
 	var reason string

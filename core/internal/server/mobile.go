@@ -23,12 +23,14 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
 	"github.com/zhoushoujianwork/homeroll/core/internal/places"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 )
 
 const (
-	defaultMobileAddr    = "0.0.0.0:47892"
-	defaultMobilePortNum = 47892
-	maxMobileIngestBytes = int64(4) << 30 // 4 GiB safety cap per single media file
+	defaultMobileAddr           = "0.0.0.0:47892"
+	defaultMobilePortNum        = 47892
+	maxMobileIngestBytes        = int64(4) << 30 // 4 GiB safety cap per single media file
+	mobileStoragePipelineStaged = "staged_inbox_then_archive"
 )
 
 var mobileAutoStartRetryDelays = []time.Duration{
@@ -426,15 +428,32 @@ type MobileManifestResponse struct {
 	SyncConfig          *mobile.MobileSyncConfig `json:"sync_config,omitempty"`
 }
 
-func (s *Server) buildMobileSyncConfig() *mobile.MobileSyncConfig {
+func (s *Server) buildMobileSyncConfig(dev *ledger.MobileDevice) *mobile.MobileSyncConfig {
 	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+	autoSt := s.autoArchiveStatus()
+	deviceID := ""
+	deviceSubdir := ""
+	if dev != nil {
+		deviceID = dev.ID
+		deviceSubdir = sanitizePathComponent(dev.Name, "Mobile")
+	}
+	inboxStats, _ := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
+
 	cfg, err := s.db.GetArchiveConfig()
 	if err != nil {
 		return &mobile.MobileSyncConfig{
-			ArchiveMode:    string(domain.SourceLocal),
-			ScreenshotMode: "compress",
-			BurstMode:      "best_only",
-			InboxDir:       inboxDir,
+			ArchiveMode:          string(domain.SourceLocal),
+			ScreenshotMode:       "compress",
+			BurstMode:            "best_only",
+			InboxDir:             inboxDir,
+			StoragePipeline:      mobileStoragePipelineStaged,
+			InboxDeviceSubdir:    deviceSubdir,
+			AutoArchiveEnabled:   autoSt.Enabled,
+			AutoArchiveState:     autoSt.State,
+			InboxStagingCount:    inboxStats.StagingCount,
+			InboxStagingBytes:    inboxStats.StagingBytes,
+			InboxReleasableCount: inboxStats.ReleasableCount,
+			InboxReleasableBytes: inboxStats.ReleasableBytes,
 		}
 	}
 
@@ -468,12 +487,20 @@ func (s *Server) buildMobileSyncConfig() *mobile.MobileSyncConfig {
 	}
 
 	out := &mobile.MobileSyncConfig{
-		ArchiveMode:        mode,
-		ArchiveConfigured:  cfg.Configured,
-		ArchiveTargetLabel: targetLabel,
-		ScreenshotMode:     cfg.ScreenshotMode,
-		BurstMode:          cfg.BurstMode,
-		InboxDir:           inboxDir,
+		ArchiveMode:          mode,
+		ArchiveConfigured:    cfg.Configured,
+		ArchiveTargetLabel:   targetLabel,
+		ScreenshotMode:       cfg.ScreenshotMode,
+		BurstMode:            cfg.BurstMode,
+		InboxDir:             inboxDir,
+		StoragePipeline:      mobileStoragePipelineStaged,
+		InboxDeviceSubdir:    deviceSubdir,
+		AutoArchiveEnabled:   autoSt.Enabled,
+		AutoArchiveState:     autoSt.State,
+		InboxStagingCount:    inboxStats.StagingCount,
+		InboxStagingBytes:    inboxStats.StagingBytes,
+		InboxReleasableCount: inboxStats.ReleasableCount,
+		InboxReleasableBytes: inboxStats.ReleasableBytes,
 	}
 	if cfg.Cloud != nil {
 		out.CloudEndpoint = strings.TrimSpace(cfg.Cloud.Endpoint)
@@ -502,6 +529,8 @@ func (s *Server) mobileRoutes() {
 	s.mux.HandleFunc("GET /api/mobile/status", s.handleMobileStatus)
 	s.mux.HandleFunc("POST /api/mobile/listener", s.handleMobileListenerSetting)
 	s.mux.HandleFunc("POST /api/mobile/pairing/start", s.handleMobilePairingStart)
+	s.mux.HandleFunc("POST /api/mobile/inbox/release/preview", s.handleMobileInboxReleasePreview)
+	s.mux.HandleFunc("POST /api/mobile/inbox/release/apply", s.handleMobileInboxReleaseApply)
 
 	s.mux.HandleFunc("POST /api/mobile/discovery/approve", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -530,6 +559,11 @@ func (s *Server) mobileRoutes() {
 			if err != nil {
 				return mobile.PairingGrant{}, err
 			}
+			_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+			deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+			if _, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); srcErr != nil {
+				return mobile.PairingGrant{}, srcErr
+			}
 			pairedDev = dev
 			famID, famName, err := s.db.DefaultFamilyInfo()
 			if err != nil {
@@ -546,7 +580,7 @@ func (s *Server) mobileRoutes() {
 				Port:            port,
 				ProtocolVersion: mobile.ProtocolVersion,
 				PairedAt:        dev.CreatedAt,
-				SyncConfig:      s.buildMobileSyncConfig(),
+				SyncConfig:      s.buildMobileSyncConfig(&dev),
 			}, nil
 		})
 		if err != nil {
@@ -730,6 +764,11 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
+		_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+		if _, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); srcErr != nil {
+			return mobile.PairingGrant{}, srcErr
+		}
 		pairedDev = dev
 		famID, famName, err := s.db.DefaultFamilyInfo()
 		if err != nil {
@@ -746,7 +785,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 			Port:            port,
 			ProtocolVersion: mobile.ProtocolVersion,
 			PairedAt:        dev.CreatedAt,
-			SyncConfig:      s.buildMobileSyncConfig(),
+			SyncConfig:      s.buildMobileSyncConfig(&dev),
 		}, nil
 	})
 	if err != nil {
@@ -838,7 +877,7 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		DeviceUploadedCount: dev.UploadedCount,
 		SHA256Hashes:        shas,
 		GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
-		SyncConfig:          s.buildMobileSyncConfig(),
+		SyncConfig:          s.buildMobileSyncConfig(&dev),
 	})
 }
 
@@ -1471,6 +1510,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		"size_bytes":  written,
 		"pair_group":  pairGroup,
 	})
+	s.wakeAutoArchive()
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":      "ingested",

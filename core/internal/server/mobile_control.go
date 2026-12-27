@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
@@ -66,18 +69,28 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 	if !configured {
 		enabled = running || activeDevices
 	}
+	syncCfg := s.buildMobileSyncConfig(nil)
 	response := map[string]any{
-		"enabled":          available && enabled,
-		"available":        available,
-		"running":          running,
-		"host":             host,
-		"port":             port,
-		"listen_addr":      listenAddr,
-		"inbox_dir":        inboxDir,
-		"protocol_version": mobile.ProtocolVersion,
-		"total_ingested":   totalIngested,
-		"devices":          devices,
-		"pending_requests": s.mobilePairing.ListPendingDiscovery(),
+		"enabled":                available && enabled,
+		"available":              available,
+		"running":                running,
+		"host":                   host,
+		"port":                   port,
+		"listen_addr":            listenAddr,
+		"inbox_dir":              inboxDir,
+		"protocol_version":       mobile.ProtocolVersion,
+		"total_ingested":         totalIngested,
+		"devices":                devices,
+		"pending_requests":       s.mobilePairing.ListPendingDiscovery(),
+		"storage_pipeline":       mobileStoragePipelineStaged,
+		"archive_configured":     syncCfg.ArchiveConfigured,
+		"archive_target_label":   syncCfg.ArchiveTargetLabel,
+		"auto_archive_enabled":   syncCfg.AutoArchiveEnabled,
+		"auto_archive_state":     syncCfg.AutoArchiveState,
+		"inbox_staging_count":    syncCfg.InboxStagingCount,
+		"inbox_staging_bytes":    syncCfg.InboxStagingBytes,
+		"inbox_releasable_count": syncCfg.InboxReleasableCount,
+		"inbox_releasable_bytes": syncCfg.InboxReleasableBytes,
 	}
 	if !running && lastErr != "" {
 		response["last_error"] = lastErr
@@ -212,4 +225,93 @@ func (s *Server) mobilePairedDeviceName(sessionID string) string {
 		return ""
 	}
 	return result.deviceName
+}
+
+func (s *Server) handleMobileInboxReleasePreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !localAutoRequest(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile inbox release requires a trusted local request"})
+		return
+	}
+	var req struct {
+		DeviceID string `json:"device_id"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+	}
+	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+	plan, err := planner.BuildMobileInboxReleasePlan(s.db, inboxDir, strings.TrimSpace(req.DeviceID))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, plan)
+}
+
+func (s *Server) handleMobileInboxReleaseApply(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !localAutoRequest(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile inbox release requires a trusted local request"})
+		return
+	}
+	var req struct {
+		Confirm  bool   `json:"confirm"`
+		DeviceID string `json:"device_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+		return
+	}
+	if !req.Confirm {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "confirm=true is required to release mobile inbox staging files"})
+		return
+	}
+	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+	deviceID := strings.TrimSpace(req.DeviceID)
+	plan, err := planner.BuildMobileInboxReleasePlan(s.db, inboxDir, deviceID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	items := make([]planner.CleanupActionItem, 0, plan.TrashableCount)
+	for _, grp := range plan.Groups {
+		for _, cand := range grp.Redundant {
+			if cand.Action != "move_to_trash" {
+				continue
+			}
+			items = append(items, planner.CleanupActionItem{
+				ClusterKind:     cand.ClusterKind,
+				ClusterID:       cand.ClusterID,
+				ReplicaID:       cand.ReplicaID,
+				KeepArchivePath: cand.KeepArchivePath,
+				Reason:          cand.Reason,
+			})
+		}
+	}
+	if len(items) == 0 {
+		writeJSON(w, http.StatusOK, planner.CleanupResult{Logs: []ledger.CleanupLog{}})
+		return
+	}
+
+	res, err := planner.ExecuteTrashCleanup(s.db, items, true)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "another cleanup is already running") {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if res.TrashedCount > 0 {
+		payload := res.EventPayload(s.db)
+		if deviceID != "" {
+			payload["device_id"] = deviceID
+		}
+		s.hub.RecordLedgerMutation("mobile_inbox_released", "ui", payload)
+	}
+	writeJSON(w, http.StatusOK, res)
 }

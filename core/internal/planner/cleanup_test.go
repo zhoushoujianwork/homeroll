@@ -608,3 +608,209 @@ func TestExecuteTrashCleanupWithProgressAndCancel(t *testing.T) {
 		t.Fatalf("RestoreTrashedItem after cancel: %v", err)
 	}
 }
+
+func TestMobileInboxReleasePlanAndArchiveBothSafety(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	inboxDir := filepath.Join(tmp, "MobileInbox")
+	archiveDir := filepath.Join(tmp, "UnifiedArchive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	devA, err := db.CreateMobileDevice("Alice iPhone", "iPhone 17", "iPhone18,3", "iOS 26.3", "ios", "0.1.0", "token-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devB, err := db.CreateMobileDevice("Bob iPhone", "iPhone 16", "iPhone17,3", "iOS 26.3", "ios", "0.1.0", "token-bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	devADir := filepath.Join(inboxDir, "Alice iPhone", "2026-12")
+	devBDir := filepath.Join(inboxDir, "Bob iPhone", "2026-12")
+	if err := os.MkdirAll(devADir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(devBDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srcA, err := db.UpsertMobileDeviceSource(devA, filepath.Join(inboxDir, "Alice iPhone"), 65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcB, err := db.UpsertMobileDeviceSource(devB, filepath.Join(inboxDir, "Bob iPhone"), 65)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeStaged := func(srcID, dir, name string, data []byte) (string, string, string) {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sha, err := media.HashFileSHA256(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetID, repID, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+			SourceID:     srcID,
+			URI:          p,
+			OriginalName: name,
+			SizeBytes:    int64(len(data)),
+			SHA256:       sha,
+			MediaType:    domain.MediaPhoto,
+			CaptureTime:  time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC),
+			DateSource:   domain.DateSourceEXIF,
+			DateReliable: true,
+			Category:     domain.CategoryFamily,
+			QualityScore: 80,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, assetID, repID
+	}
+
+	pathA1, _, _ := writeStaged(srcA.ID, devADir, "IMG_A1.jpg", []byte("alice-photo-one-payload"))
+	pathB1, _, _ := writeStaged(srcB.ID, devBDir, "IMG_B1.jpg", []byte("bob-photo-one-payload-longer"))
+
+	// 1. Before archive is configured, nothing is releasable; all staged files are skipped safely.
+	statsBefore, err := planner.ComputeMobileInboxStats(db, inboxDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statsBefore.StagingCount != 2 || statsBefore.ReleasableCount != 0 {
+		t.Fatalf("unexpected stats before archive config: %+v", statsBefore)
+	}
+	planBefore, err := planner.BuildMobileInboxReleasePlan(db, inboxDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planBefore.Scope != "mobile_inbox" || planBefore.TrashableCount != 0 || planBefore.SkippedOfflineCount != 2 {
+		t.Fatalf("unexpected plan before archive config: %+v", planBefore)
+	}
+
+	// 2. Configure ArchiveBoth (local + cloud) and archive local target.
+	cfg, err := db.SaveArchiveConfig(domain.ArchiveConfig{
+		TargetKind:     domain.ArchiveBoth,
+		TargetLocation: archiveDir,
+		CloudLocation:  "s3+https://example.org/virtual/family/homeroll-archive",
+		Cloud: &domain.ArchiveCloud{
+			Endpoint: "https://example.org",
+			Bucket:   "family",
+		},
+		ScreenshotMode: "original",
+		BurstMode:      "all",
+		KeepOneSource:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := planner.BuildArchiveTargets(db, cfg)
+	if err != nil || len(plans) != 2 {
+		t.Fatalf("BuildArchiveTargets: err=%v plans=%+v", err, plans)
+	}
+	applyRes, err := planner.ApplyLocalTarget(context.Background(), db, plans[0], true, nil)
+	if err != nil || applyRes.CopiedCount != 2 {
+		t.Fatalf("ApplyLocalTarget: err=%v res=%+v", err, applyRes)
+	}
+
+	// Add a 3rd unarchived staging file for Alice after archive ran.
+	pathA2, _, _ := writeStaged(srcA.ID, devADir, "IMG_A2_unarchived.jpg", []byte("alice-unarchived-photo"))
+
+	// 3. Stats & device-scoped preview:
+	// All devices: 3 staged, 2 releasable. Alice only: 2 staged, 1 releasable.
+	statsAll, err := planner.ComputeMobileInboxStats(db, inboxDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statsAll.StagingCount != 3 || statsAll.ReleasableCount != 2 {
+		t.Fatalf("expected 3 staged & 2 releasable across all devices, got %+v", statsAll)
+	}
+	statsAlice, err := planner.ComputeMobileInboxStats(db, inboxDir, devA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statsAlice.StagingCount != 2 || statsAlice.ReleasableCount != 1 {
+		t.Fatalf("expected 2 staged & 1 releasable for Alice, got %+v", statsAlice)
+	}
+
+	planAlice, err := planner.BuildMobileInboxReleasePlan(db, inboxDir, devA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planAlice.TrashableCount != 1 || planAlice.SkippedOfflineCount != 1 || planAlice.ArchiveOnline == nil || !*planAlice.ArchiveOnline {
+		t.Fatalf("unexpected Alice release plan: %+v", planAlice)
+	}
+
+	// 4. Execute release for Alice in ArchiveBoth mode -> moves ONLY archived pathA1 to Trash;
+	// pathA2 (unarchived) and pathB1 (Bob) remain intact; archive copy remains intact; Undo restores pathA1!
+	var items []planner.CleanupActionItem
+	var keepArchivePath string
+	for _, g := range planAlice.Groups {
+		for _, c := range g.Redundant {
+			if c.Action == "move_to_trash" {
+				keepArchivePath = c.KeepArchivePath
+				items = append(items, planner.CleanupActionItem{
+					ClusterKind:     c.ClusterKind,
+					ClusterID:       c.ClusterID,
+					ReplicaID:       c.ReplicaID,
+					KeepArchivePath: c.KeepArchivePath,
+					Reason:          c.Reason,
+				})
+			}
+		}
+	}
+	execRes, err := planner.ExecuteTrashCleanup(db, items, true)
+	if err != nil || execRes.TrashedCount != 1 || len(execRes.Logs) != 1 {
+		t.Fatalf("ExecuteTrashCleanup(mobile_inbox, ArchiveBoth): err=%v res=%+v", err, execRes)
+	}
+	if _, err := os.Stat(pathA1); !os.IsNotExist(err) {
+		t.Fatalf("expected archived staging file %s moved to trash", pathA1)
+	}
+	if _, err := os.Stat(pathA2); err != nil {
+		t.Fatalf("unarchived staging file %s must stay untouched: %v", pathA2, err)
+	}
+	if _, err := os.Stat(pathB1); err != nil {
+		t.Fatalf("other device staging file %s must stay untouched: %v", pathB1, err)
+	}
+	if _, err := os.Stat(keepArchivePath); err != nil {
+		t.Fatalf("unified archive file %s must stay intact: %v", keepArchivePath, err)
+	}
+
+	// Undo restores pathA1 back to inbox
+	if _, err := planner.RestoreTrashedItem(db, execRes.Logs[0].ID); err != nil {
+		t.Fatalf("RestoreTrashedItem: %v", err)
+	}
+	if _, err := os.Stat(pathA1); err != nil {
+		t.Fatalf("expected restored staging file %s: %v", pathA1, err)
+	}
+
+	// 5. Simulate offline archive drive -> plan must mark 0 trashable and refuse execution.
+	if err := os.RemoveAll(archiveDir); err != nil {
+		t.Fatal(err)
+	}
+	offlinePlan, err := planner.BuildMobileInboxReleasePlan(db, inboxDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offlinePlan.ArchiveOnline == nil || *offlinePlan.ArchiveOnline {
+		t.Fatalf("expected archive_online=false when archive dir missing")
+	}
+	if offlinePlan.TrashableCount != 0 || offlinePlan.SkippedOfflineCount != 3 {
+		t.Fatalf("expected 0 trashable & 3 skipped when archive offline, got %+v", offlinePlan)
+	}
+	offlineExec, err := planner.ExecuteTrashCleanup(db, items, true)
+	if err != nil || offlineExec.TrashedCount != 0 || offlineExec.SkippedCount != 1 {
+		t.Fatalf("offline archive must refuse mobile_inbox release: err=%v res=%+v", err, offlineExec)
+	}
+}
