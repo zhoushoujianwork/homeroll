@@ -57,6 +57,26 @@ export interface Asset {
   size_bytes?: number;
   width?: number;
   height?: number;
+  tags?: string[];
+  ocr_snippet?: string;
+}
+
+export interface TagSummary {
+  tag: string;
+  group: "document" | "scene" | "media" | "custom" | string;
+  count: number;
+  cover_asset_id?: string;
+  cover_replica_id?: string;
+  cover_uri?: string;
+  cover_name?: string;
+  cover_media_type?: string;
+}
+
+export interface TagListResponse {
+  total_tagged_assets: number;
+  untagged_local_assets: number;
+  vision_available: boolean;
+  tags: TagSummary[];
 }
 
 export interface Replica {
@@ -287,6 +307,7 @@ export interface ScanJob {
   skipped_non_local?: number;
   bytes_written?: number;
   bytes_saved?: number;
+  tagged_count?: number;
 }
 
 export interface CleanupLog {
@@ -424,7 +445,48 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   summary: () => request<LedgerSummary>("/api/summary"),
-  assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
+  assets: (
+    limitOrOpts:
+      | number
+      | {
+          limit?: number;
+          media_type?: string;
+          category?: string;
+          tag?: string;
+          q?: string;
+          exclude_clutter?: boolean;
+        } = 100
+  ) => {
+    const params = new URLSearchParams();
+    if (typeof limitOrOpts === "number") {
+      params.set("limit", String(limitOrOpts));
+    } else {
+      params.set("limit", String(limitOrOpts.limit ?? 100));
+      if (limitOrOpts.media_type) params.set("media_type", limitOrOpts.media_type);
+      if (limitOrOpts.category) params.set("category", limitOrOpts.category);
+      if (limitOrOpts.tag) params.set("tag", limitOrOpts.tag);
+      if (limitOrOpts.q) params.set("q", limitOrOpts.q);
+      if (limitOrOpts.exclude_clutter) params.set("exclude_clutter", "1");
+    }
+    return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`);
+  },
+  tags: (excludeClutter = false) =>
+    request<TagListResponse>(`/api/tags?exclude_clutter=${excludeClutter ? "1" : "0"}`),
+  setAssetTags: (payload: {
+    asset_id: string;
+    add?: string[];
+    remove?: string[];
+    source?: string;
+  }) =>
+    request<{ ok: boolean; asset_id: string; tags: string[] }>("/api/assets/tags", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startTagIndexJob: (payload?: { mode?: string; limit?: number; reprocess?: boolean }) =>
+    request<ScanJob>("/api/jobs/tag-index", {
+      method: "POST",
+      body: JSON.stringify(payload ?? { mode: "smart", limit: 300 }),
+    }),
   duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),
   similar: (maxDistance = 8) =>
     request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`),
