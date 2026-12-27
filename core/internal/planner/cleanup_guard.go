@@ -193,6 +193,18 @@ func (g *cleanupGuard) verify(ctx context.Context, db *ledger.DB, it CleanupActi
 		return "", errors.New("visual similarity is review-only or cleanup type is unsupported")
 	}
 
+	var rec domain.ArchivedRecord
+	if it.ClusterKind == "post_align" || it.KeepArchivePath != "" {
+		var err error
+		rec, err = db.GetArchivedRecordForAssetAndPath(rep.AssetID, it.KeepArchivePath)
+		if err != nil || !dirs.verifyArchivedFileOnDisk(rec) || isPathInsideTarget(rep.URI, rec.TargetLocation) {
+			return "", errors.New("unverified archive or candidate inside archive target")
+		}
+		ok, err := db.IsCurrentLocalArchive(rec.TargetLocation)
+		if err != nil || !ok {
+			return "", errors.New("archive destination changed, preview cleanup again")
+		}
+	}
 	var reason string
 	var kept os.FileInfo
 	var path string
@@ -218,11 +230,8 @@ func (g *cleanupGuard) verify(ctx context.Context, db *ledger.DB, it CleanupActi
 		if _, err := dirs.indexedLocalFile(rep); err != nil {
 			return "", err
 		}
-		rec, err := db.GetArchivedRecordForAssetAndPath(rep.AssetID, it.KeepArchivePath)
-		if err != nil || !dirs.verifyArchivedFileOnDisk(rec) || isPathInsideTarget(rep.URI, rec.TargetLocation) {
-			return "", errors.New("unverified archive or candidate inside archive target")
-		}
 		path = rec.DestAbsPath
+		var err error
 		if rec.Compressed {
 			// Compressed screenshots have different bytes. Preserve the
 			// archive-only policy with the recorded output size check.

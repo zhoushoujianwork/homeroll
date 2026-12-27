@@ -2,6 +2,8 @@ package planner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -67,7 +69,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 	if err != nil {
 		return domain.ApplyResult{}, err
 	}
-	if err := os.MkdirAll(absTarget, 0o755); err != nil {
+	if err := ensureCleanupDir(absTarget); err != nil {
 		return domain.ApplyResult{}, fmt.Errorf("create target root: %w", err)
 	}
 
@@ -91,7 +93,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		onProgress(ApplyProgress{
 			TotalItems:      total,
 			ProcessedItems:  processed,
-			CopiedCount:     res.CopiedCount,
+			CopiedCount:     res.CopiedCount + res.QuarantinedCount,
 			CompressedCount: res.CompressedCount,
 			SkippedExisting: res.SkippedExisting,
 			SkippedArchived: res.SkippedArchived,
@@ -104,14 +106,6 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 
 	recordTargetLoc := plan.TargetLocation
 	recordArchived := func(item domain.SyncPlanItem, primarySHA, destRelPath, destAbsPath string, compressed bool, writtenBytes, savedBytes int64) {
-		if primarySHA == "" && item.ReplicaID != "" {
-			if rep, rErr := db.GetReplicaByID(item.ReplicaID); rErr == nil {
-				primarySHA = rep.SHA256
-			}
-		}
-		if savedBytes < 0 {
-			savedBytes = 0
-		}
 		if err := db.UpsertArchivedRecord(domain.ArchivedRecord{
 			AssetID:        item.AssetID,
 			ReplicaID:      item.ReplicaID,
@@ -174,121 +168,45 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		if !filepath.IsLocal(filepath.FromSlash(item.TargetRelPath)) {
 			return res, fmt.Errorf("invalid archive path")
 		}
-		var expected string
-		if !persisted {
-			rep, err := db.GetReplicaByID(item.ReplicaID)
-			if err != nil || rep.Status != "active" || rep.URI != item.SourceURI || rep.AssetID != item.AssetID || !filepath.IsAbs(rep.URI) {
-				return res, fmt.Errorf("archive source changed, rescan before continuing")
-			}
-			expected = rep.SHA256
-			info, err := os.Lstat(rep.URI)
-			if err != nil || !info.Mode().IsRegular() || info.Size() != item.SizeBytes {
-				return res, fmt.Errorf("source missing or changed: %s", currentName)
-			}
-			if item.Action == domain.ActionArchiveCompress {
-				hash, err := media.HashFileSHA256(rep.URI)
-				if err != nil || hash != rep.SHA256 {
-					return res, fmt.Errorf("source changed: %s", currentName)
-				}
-			}
+		rep, err := db.GetReplicaByID(item.ReplicaID)
+		if err != nil || rep.Status != "active" || rep.URI != item.SourceURI || rep.AssetID != item.AssetID || !filepath.IsAbs(rep.URI) {
+			return res, fmt.Errorf("archive source changed, rescan before continuing")
 		}
 		destPath := filepath.Join(absTarget, filepath.FromSlash(item.TargetRelPath))
-		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("mkdir %s: %v", filepath.Dir(destPath), err))
-			emitProgress(idx+1, currentName, false)
-			continue
-		}
-
-		if item.Action == domain.ActionArchiveCompress {
-			// Idempotent check: if compressed output already exists and is non-empty, skip cleanly.
-			if st, statErr := os.Stat(destPath); statErr == nil && st.Size() > 0 {
-				res.SkippedExisting++
-				recordArchived(item, "", item.TargetRelPath, destPath, true, st.Size(), item.SizeBytes-st.Size())
-				emitProgress(idx+1, currentName, false)
-				continue
-			}
-
-			n, _, compErr := media.CompressImageToJPEG(item.SourceURI, destPath, item.Quality, item.MaxEdge)
-			if compErr != nil {
-				res.Errors = append(res.Errors, fmt.Sprintf("compress %s -> %s: %v", item.SourceURI, destPath, compErr))
-				emitProgress(idx+1, currentName, false)
-				continue
-			}
-			res.CompressedCount++
-			res.BytesWritten += n
-			var saved int64
-			if item.SizeBytes > n {
-				saved = item.SizeBytes - n
-				res.BytesSaved += saved
-			}
-			recordArchived(item, "", item.TargetRelPath, destPath, true, n, saved)
-			emitProgress(idx+1, currentName, false)
-			writtenOps++
-			if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
+		output, err := writeLocalArchive(ctx, absTarget, destPath, item, rep)
+		if err != nil {
+			if ctx.Err() != nil {
 				res.Status = "cancelled"
 				if persisted {
 					_ = db.UpdatePlanStatus(plan.ID, res.Status)
 				}
 				return res, ctx.Err()
 			}
-			continue
-		}
-
-		srcHash, err := media.HashFileSHA256(item.SourceURI)
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("hash source %s: %v", item.SourceURI, err))
+			res.Errors = append(res.Errors, fmt.Sprintf("archive %s: %v", currentName, err))
 			emitProgress(idx+1, currentName, false)
 			continue
 		}
-
-		if expected != "" && expected != srcHash {
-			return res, fmt.Errorf("source changed: %s", currentName)
-		}
-
-		// Idempotency & collision safety check: never overwrite a different file.
-		if st, statErr := os.Stat(destPath); statErr == nil {
-			existingHash, hErr := media.HashFileSHA256(destPath)
-			if hErr == nil && existingHash == srcHash {
-				res.SkippedExisting++
-				recordArchived(item, srcHash, item.TargetRelPath, destPath, false, st.Size(), 0)
-				emitProgress(idx+1, currentName, false)
-				continue
-			}
-			ext := filepath.Ext(destPath)
-			stem := strings.TrimSuffix(destPath, ext)
-			destPath = fmt.Sprintf("%s_%s%s", stem, srcHash[:8], ext)
-			if st2, statErr2 := os.Stat(destPath); statErr2 == nil {
-				existingHash2, hErr2 := media.HashFileSHA256(destPath)
-				if hErr2 == nil && existingHash2 == srcHash {
-					res.SkippedExisting++
-					actualRel := item.TargetRelPath
-					if rel, rErr := filepath.Rel(absTarget, destPath); rErr == nil {
-						actualRel = filepath.ToSlash(rel)
-					}
-					recordArchived(item, srcHash, actualRel, destPath, false, st2.Size(), 0)
-					emitProgress(idx+1, currentName, false)
-					continue
-				}
-			}
-		}
-
-		n, err := copyFileAtomic(item.SourceURI, destPath)
+		saved := max(int64(0), item.SizeBytes-output.bytes)
+		rel, err := filepath.Rel(absTarget, output.path)
 		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("copy %s -> %s: %v", item.SourceURI, destPath, err))
+			return res, err
+		}
+		recordArchived(item, rep.SHA256, filepath.ToSlash(rel), output.path, output.compressed, output.bytes, saved)
+		if output.existing {
+			res.SkippedExisting++
 			emitProgress(idx+1, currentName, false)
 			continue
 		}
-		res.BytesWritten += n
-		if item.Action == domain.ActionQuarantine {
+		res.BytesWritten += output.bytes
+		res.BytesSaved += saved
+		switch {
+		case output.compressed:
+			res.CompressedCount++
+		case item.Action == domain.ActionQuarantine:
 			res.QuarantinedCount++
-		} else {
+		default:
 			res.CopiedCount++
 		}
-		actualRel := item.TargetRelPath
-		if rel, rErr := filepath.Rel(absTarget, destPath); rErr == nil {
-			actualRel = filepath.ToSlash(rel)
-		}
-		recordArchived(item, srcHash, actualRel, destPath, false, n, 0)
 		emitProgress(idx+1, currentName, false)
 		writtenOps++
 		if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
@@ -307,38 +225,119 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 	}
 	if persisted {
 		_ = db.UpdatePlanStatus(plan.ID, res.Status)
-		if len(res.Errors) == 0 {
+		if current, err := db.IsCurrentLocalArchive(plan.TargetLocation); len(res.Errors) == 0 && current && err == nil && plan.TargetKind == domain.SourceLocal {
 			_ = db.MarkArchiveAligned(plan.ID)
 		}
 	}
 	return res, nil
 }
 
-func copyFileAtomic(srcPath, dstPath string) (int64, error) {
-	in, err := os.Open(srcPath)
+type localOutput struct {
+	path                 string
+	bytes                int64
+	compressed, existing bool
+}
+
+// Compare the actual encoded bytes, including for JPEG screenshots. Publishing
+// via a no-replace rename protects files created after the preview or stat.
+func writeLocalArchive(ctx context.Context, root, dest string, item domain.SyncPlanItem, rep domain.Replica) (localOutput, error) {
+	var out localOutput
+	var dirs cleanupDirs
+	before, err := dirs.indexedLocalFile(rep)
+	if err != nil || rep.SizeBytes != item.SizeBytes {
+		return out, media.ErrCopyChanged
+	}
+	parent := filepath.Dir(dest)
+	// A pre-existing symlink inside an archive must not redirect the write.
+	rel, err := filepath.Rel(root, parent)
+	if err != nil || !filepath.IsLocal(rel) {
+		return out, fmt.Errorf("invalid archive directory")
+	}
+	dir := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
+			return out, err
+		}
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			return out, fmt.Errorf("unsafe archive directory")
+		}
+	}
+	tmp, err := os.MkdirTemp(parent, ".homeroll-archive-*")
+	if err != nil {
+		return out, err
+	}
+	defer os.RemoveAll(tmp) // Private staging directory only.
+	staged := filepath.Join(tmp, "file")
+	digest := rep.SHA256
+	if item.Action == domain.ActionArchiveCompress {
+		if _, err := media.VerifyLocalCopy(ctx, rep.URI, rep.SizeBytes, rep.SHA256); err != nil {
+			return out, err
+		}
+		out.bytes, out.compressed, err = media.CompressImageToJPEG(rep.URI, staged, item.Quality, item.MaxEdge)
+		if err == nil {
+			digest, err = media.HashFileSHA256(staged)
+		}
+	} else {
+		out.bytes, err = stageOriginal(ctx, rep, staged)
+	}
+	if err != nil {
+		return out, err
+	}
+	if !stillVerified(rep.URI, before) || out.bytes <= 0 {
+		return out, media.ErrCopyChanged
+	}
+	ext := filepath.Ext(dest)
+	alternate := strings.TrimSuffix(dest, ext) + "_" + digest[:8] + ext
+	for _, path := range []string{dest, alternate} {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		out.path = path
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return out, moveChecked(staged, path)
+		}
+		if info, err := media.VerifyLocalCopy(ctx, path, out.bytes, digest); err == nil && !os.SameFile(before, info) {
+			out.existing = true
+			return out, nil
+		}
+	}
+	return out, fmt.Errorf("both archive filenames are occupied by other files")
+}
+
+func stageOriginal(ctx context.Context, rep domain.Replica, path string) (int64, error) {
+	in, err := os.Open(rep.URI)
 	if err != nil {
 		return 0, err
 	}
 	defer in.Close()
-
-	tmpPath := dstPath + ".homeroll.tmp"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(out, in)
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, hash), cancellableReader{ctx, in})
 	closeErr := out.Close()
 	if err != nil {
-		_ = os.Remove(tmpPath)
 		return 0, err
 	}
 	if closeErr != nil {
-		_ = os.Remove(tmpPath)
 		return 0, closeErr
 	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return 0, err
+	if n != rep.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != rep.SHA256 {
+		return 0, media.ErrCopyChanged
 	}
 	return n, nil
+}
+
+type cancellableReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r cancellableReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(b)
 }

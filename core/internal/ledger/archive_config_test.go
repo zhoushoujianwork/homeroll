@@ -100,3 +100,90 @@ func TestArchiveConfigPersistenceAndStats(t *testing.T) {
 		t.Fatalf("unexpected updated config: %+v", updated)
 	}
 }
+
+func TestArchiveFiltersFollowSelectedDestinations(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "ledger.db")
+	db, err := ledger.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	src, err := db.UpsertSource("Mac", domain.SourceLocal, dir, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := db.SaveArchiveConfig(domain.ArchiveConfig{
+		TargetKind: domain.ArchiveBoth, TargetLocation: filepath.Join(dir, "local"),
+		Cloud:         &domain.ArchiveCloud{Endpoint: "https://example.org", Bucket: "a-bucket", Prefix: "family"},
+		CloudLocation: "s3+https://example.org/virtual/a-bucket/family/homeroll-archive",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"both", "local", "cloud"} {
+		id, rep, _, err := db.UpsertAssetReplica(ledger.IngestItem{SourceID: src.ID, URI: filepath.Join(dir, name), OriginalName: name, SizeBytes: 42, SHA256: name, MediaType: domain.MediaPhoto, Category: domain.CategoryFamily})
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := domain.ArchivedRecord{AssetID: id, ReplicaID: rep, PrimarySHA256: name, TargetLocation: cfg.TargetLocation, TargetKind: domain.SourceLocal}
+		if i != 2 {
+			if err := db.UpsertArchivedRecord(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i != 1 {
+			record.TargetKind = domain.SourceS3OSS
+			record.TargetLocation = cfg.CloudLocation
+			if err := db.UpsertArchivedRecord(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	db.Close()
+	reopened, err := ledger.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db = reopened
+	cur, err := db.GetArchiveConfig()
+	if err != nil || !cur.Configured || cur.Cloud == nil || *cur.Cloud != *cfg.Cloud || cur.CloudLocation != cfg.CloudLocation ||
+		cur.CloudArchivedCount != 2 || cur.LocalArchivedCount != 2 || cur.BothArchivedCount != 1 {
+		t.Fatal(cur, err)
+	}
+	for _, mode := range []domain.SourceKind{domain.ArchiveBoth, domain.SourceS3OSS, domain.SourceLocal} {
+		cur.TargetKind = mode
+		if _, err := db.SaveArchiveConfig(cur); err != nil {
+			t.Fatal(err)
+		}
+		n := 2
+		if mode == domain.ArchiveBoth {
+			n = 1
+		}
+		archived, err := db.SearchAssets(ledger.AssetQuery{OnlyArchived: true})
+		if err != nil || len(archived) != n {
+			t.Fatal(mode, archived, err)
+		}
+		for _, a := range archived {
+			if !a.Archived || (mode == domain.ArchiveBoth && a.OriginalName != "both") {
+				t.Fatal(mode, a)
+			}
+		}
+		pending, err := db.SearchAssets(ledger.AssetQuery{ExcludeArchived: true})
+		if err != nil || len(pending) != 3-n {
+			t.Fatal(mode, pending, err)
+		}
+		for _, a := range pending {
+			if a.Archived {
+				t.Fatal(mode, a)
+			}
+		}
+	}
+	if err := db.MarkTargetsAligned(cfg, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	cur, err = db.GetArchiveConfig()
+	if err != nil || cur.LastAlignedAt != nil || cur.LastPlanID != "" {
+		t.Fatal(cur, err)
+	}
+}

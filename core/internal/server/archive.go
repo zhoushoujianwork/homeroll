@@ -114,11 +114,21 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	var eligible int
+	for _, plan := range plans {
+		eligible += plan.CopyCount + plan.CompressCount + plan.QuarantineCount
+	}
 	if r.Context().Err() != nil {
 		return
 	}
 	preview := &archivePreview{ID: plans[0].ID, Plans: plans, settings: cfg}
-	s.archivePreview.Store(preview)
+	if eligible == 0 {
+		// An empty or fully skipped preview has no write authorization.
+		preview.ID = ""
+		s.archivePreview.Store(nil)
+	} else {
+		s.archivePreview.Store(preview)
+	}
 	// Bound JSON size and show actual transfers before skipped items.
 	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans)}
 	for i, plan := range plans {

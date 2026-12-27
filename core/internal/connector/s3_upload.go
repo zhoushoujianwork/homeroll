@@ -22,7 +22,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
-// ArchiveToS3 runs only the writes authorized by a persisted preview. Each
+// ArchiveToS3 runs only the writes authorized by a confirmed preview. Each
 // successful object is indexed immediately, so an interrupted plan can be
 // previewed again without transferring already verified files.
 func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg CloudSyncConfig, confirm bool, progress func(processed int, filename string, result domain.ApplyResult)) (domain.ApplyResult, error) {
@@ -73,6 +73,9 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 		}
 		if err != nil {
 			res.Status = "failed"
+			if progress != nil {
+				progress(i, path.Base(item.TargetRelPath), res)
+			}
 			res.Errors = append(res.Errors, err.Error())
 			return res, fmt.Errorf("S3 archive item %d: %w", i+1, err)
 		}

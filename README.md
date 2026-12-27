@@ -12,8 +12,8 @@ Family photos are fragmented across devices and clouds — Mac/iPhone Apple Phot
 - **5 Built-in Storage Connectors** (and open Go Connector SDK for community extensions):
   - **Mac Apple Photos** (native in-app macOS `PhotoKit` authorization & thumbnails, never touches `.photoslibrary` internals)
   - **Local Folders & External Drives** (read-only streaming SHA-256 + 64-bit perceptual dHash)
-  - **Aliyun OSS / Tencent COS / Cloudflare R2 / AWS S3** (pure-Go SigV4 read-only scan + bidirectional cloud ledger sync)
-  - **Google Photos** (compliant dual-channel: Takeout sidecar alignment + official `photoslibrary.appendonly` archive upload)
+  - **Aliyun OSS / Tencent COS / Cloudflare R2 / AWS S3** (read-only scans, confirmed S3-compatible archive uploads and family ledger sync)
+  - **Google Photos** (Takeout import and sidecar alignment. Local staging does not upload to Google Photos)
   - **YiKe (一刻相册)** (export directory importer with compressed-copy downranking & date recovery)
 - **Two-Stage Deduplication**: Byte-exact SHA-256 + visual 64-bit dHash clustering (catches high-res originals vs compressed copies) with automatic canonical master selection.
 - **Safe Plan → Review → Apply**: Dry-run archive plans with explicit confirmation and idempotent resume; source files are strictly read-only.
@@ -57,6 +57,16 @@ Open **Settings** (设置) with ⌘, on macOS or Ctrl+, on Windows. Under
 language, then select Light, Dark or System. Changes take effect immediately
 and stay on this device. Press Esc to return to the same view and scroll position.
 The first launch uses Simplified Chinese and follows the system theme.
+
+### 归档同步与家庭空间
+
+在 **归档同步** 选择 **本地**、**云端** 或 **双备份**，设置截图与连拍规则后先预览，再确认写入。双备份会向本地目录和 S3 兼容存储各写一份，两个目标都已记账的照片才会标为已归档。中断后重新预览即可补齐未完成的项目。切换目标会保留旧副本，源文件保持不变。仅有云端或系统图库索引、缺少可读本地副本的照片会列为跳过。
+
+**家庭空间** 共用归档同步中保存的云端设置。即使照片只归档到本地，也可以单独同步家庭台账。台账包含设备、照片和副本信息，不传原片。密钥仅在本次应用运行中使用。
+
+**Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside HomeRoll does not invalidate that index.
+
+**Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Enter credentials once per app session. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
 
 ### Explore your library
 

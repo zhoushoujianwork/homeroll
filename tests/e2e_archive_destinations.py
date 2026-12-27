@@ -174,11 +174,22 @@ def exercise(tmp: Path, base: str, store: Bucket):
     configure("local", local, "unused")
     plan = preview()
     assert not files(local)
+    cfg = api("archive/config")
+    api("archive/config", {"target_location": str(tmp / "other")})
+    api("archive/preview", {"config": cfg}, 409)
+    api("jobs/archive", {"preview_id": plan["preview_id"], "confirm": True}, 409)
+    assert not files(local) and not files(tmp / "other")
+    configure("local", local, "unused")
+    plan = preview()
     assert apply(plan) == {"local": "completed"}
+    api("jobs/archive", {"preview_id": plan["preview_id"], "confirm": True}, 409)
     assert files(local) == originals and not store.puts and counts() == (2, 0, 0)
 
     configure("s3-oss", tmp / "inactive", "cloud")
-    assert apply(preview()) == {"s3-oss": "completed"}
+    plan = preview()
+    api("jobs/archive", {"preview_id": plan["preview_id"], "confirm": True}, 400)
+    assert not store.puts
+    assert apply(plan) == {"s3-oss": "completed"}
     assert not files(tmp / "inactive") and store.media("cloud") == originals
     assert counts() == (0, 2, 0)
 
@@ -193,6 +204,8 @@ def exercise(tmp: Path, base: str, store: Bucket):
     assert apply(plan, "failed") == {"local": "completed", "s3-oss": "failed"}
     assert files(dual) == originals and len(store.media("shared")) == 1
     assert counts() == (2, 1, 1)
+    assert api("summary")["archived_assets_count"] == 1
+    assert not api("archive/config").get("last_aligned_at")
     mtimes = {p: p.stat().st_mtime_ns for p in dual.rglob("*") if p.is_file()}
     store.fail_after = None
     before = len(store.puts)
@@ -202,6 +215,9 @@ def exercise(tmp: Path, base: str, store: Bucket):
     assert counts() == (2, 2, 2) and len(store.puts) == before + 1
     assert all(p.stat().st_mtime_ns == m for p, m in mtimes.items())
     assert files(dual) == store.media("shared") == originals
+    assert api("summary")["archived_assets_count"] == 2
+    assert api("archive/config")["last_plan_id"] == retry["preview_id"]
+    assert not preview()["preview_id"]
 
     # The same cloud connection carries a separate JSON ledger, never another media copy.
     previous = dict(store.objects)

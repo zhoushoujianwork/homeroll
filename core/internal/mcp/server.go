@@ -850,9 +850,9 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_configure_archive_storage",
-		Description: "Read or persist the aligned archive storage target (e.g. external drive path), screenshot compression policy (compress/original/skip, quality, max_edge), burst archive mode (best_only/all), and post-archive keep_one_source policy. Call with no arguments to read the current enriched configuration.",
+		Description: "Select local, s3-oss, or both using the cloud connection saved in Archive Sync. target_location is the local folder. Read or persist the screenshot compression policy (compress/original/skip, quality, max_edge), burst archive mode (best_only/all), and post-archive keep_one_source policy. Call with no arguments to read the current enriched configuration.",
 		Properties: map[string]any{
-			"target_kind":         map[string]any{"type": "string", "enum": []string{"local", "google-photos", "s3-oss"}},
+			"target_kind":         map[string]any{"type": "string", "enum": []string{"local", "s3-oss", "both"}},
 			"target_location":     map[string]any{"type": "string"},
 			"volume_name":         map[string]any{"type": "string"},
 			"screenshot_mode":     map[string]any{"type": "string", "enum": []string{"compress", "original", "skip"}},
@@ -903,6 +903,18 @@ func (r *Router) registerBuiltins() {
 
 			out := cur
 			if hasWrite {
+				switch cur.TargetKind {
+				case domain.SourceS3OSS, domain.ArchiveBoth:
+					if cur.Cloud == nil || cur.CloudLocation == "" || (cur.TargetKind == domain.ArchiveBoth && cur.TargetLocation == "") {
+						return nil, fmt.Errorf("configure the selected destinations in Archive Sync first")
+					}
+				case domain.SourceLocal:
+				default:
+					return nil, fmt.Errorf("unsupported archive destination")
+				}
+				if cur.TargetLocation != "" && !filepath.IsAbs(cur.TargetLocation) {
+					return nil, fmt.Errorf("target_location must be an absolute local directory")
+				}
 				saved, err := r.db.SaveArchiveConfig(cur)
 				if err != nil {
 					return nil, err

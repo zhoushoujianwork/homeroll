@@ -17,7 +17,7 @@ func normalizeArchiveConfig(cfg domain.ArchiveConfig) domain.ArchiveConfig {
 		cfg.TargetKind = domain.SourceLocal
 	}
 	cfg.TargetLocation = strings.TrimSpace(cfg.TargetLocation)
-	if cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth {
+	if cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth || cfg.TargetKind == domain.SourceS3OSS {
 		cfg.TargetLocation = normalizeTargetLocation(cfg.TargetLocation)
 	}
 	cfg.VolumeName = strings.TrimSpace(cfg.VolumeName)
@@ -151,12 +151,12 @@ func (db *DB) SaveArchiveConfig(cfg domain.ArchiveConfig) (domain.ArchiveConfig,
 			target_kind = excluded.target_kind,
 			target_location = excluded.target_location,
 			volume_name = excluded.volume_name,
-            cloud_json = excluded.cloud_json,
-            cloud_location = excluded.cloud_location,
-            last_aligned_at = CASE WHEN target_kind = excluded.target_kind AND target_location = excluded.target_location
-                AND cloud_location = excluded.cloud_location THEN last_aligned_at END,
-            last_plan_id = CASE WHEN target_kind = excluded.target_kind AND target_location = excluded.target_location
-                AND cloud_location = excluded.cloud_location THEN last_plan_id ELSE '' END,
+			cloud_json = excluded.cloud_json,
+			cloud_location = excluded.cloud_location,
+			last_aligned_at = CASE WHEN target_kind = excluded.target_kind AND (target_kind = 's3-oss' OR target_location = excluded.target_location)
+				AND (target_kind = 'local' OR cloud_location = excluded.cloud_location) THEN last_aligned_at END,
+			last_plan_id = CASE WHEN target_kind = excluded.target_kind AND (target_kind = 's3-oss' OR target_location = excluded.target_location)
+				AND (target_kind = 'local' OR cloud_location = excluded.cloud_location) THEN last_plan_id ELSE '' END,
 			screenshot_mode = excluded.screenshot_mode,
 			screenshot_quality = excluded.screenshot_quality,
 			screenshot_max_edge = excluded.screenshot_max_edge,
@@ -177,7 +177,7 @@ func (db *DB) MarkArchiveAligned(planID string) error {
 	_, err := db.sql.Exec(`
 		UPDATE archive_configs
 		SET last_aligned_at = ?, last_plan_id = ?, updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND target_kind = 'local'
 	`, now, planID, now, defaultArchiveConfigID)
 	return err
 }
@@ -192,28 +192,28 @@ func (db *DB) migrateArchiveTargets() error {
 		}
 	}
 	_, err := db.sql.Exec(`
-        CREATE VIEW IF NOT EXISTS completed_archive_records AS
-        SELECT ar.rowid AS rowid, ar.* FROM archived_records ar
-        LEFT JOIN archive_configs cfg ON cfg.id='default'
-        WHERE cfg.id IS NULL OR (cfg.target_kind='local' AND cfg.target_location='')
-           OR (cfg.target_kind='local' AND ar.target_kind='local' AND ar.target_location=cfg.target_location)
-           OR (cfg.target_kind='s3-oss' AND ar.target_kind='s3-oss' AND ar.target_location=cfg.cloud_location)
-           OR (cfg.target_kind='both' AND ar.target_kind='local' AND ar.target_location=cfg.target_location
-               AND EXISTS (SELECT 1 FROM archived_records cloud
-                   WHERE cloud.asset_id=ar.asset_id AND cloud.target_kind='s3-oss' AND cloud.target_location=cfg.cloud_location))
-           OR (cfg.target_kind='google-photos' AND ar.target_location=cfg.target_location)
-    `)
+		CREATE VIEW IF NOT EXISTS completed_archive_records AS
+		SELECT ar.rowid AS rowid, ar.* FROM archived_records ar
+		LEFT JOIN archive_configs cfg ON cfg.id='default'
+		WHERE cfg.id IS NULL OR (cfg.target_kind='local' AND cfg.target_location='')
+		   OR (cfg.target_kind='local' AND ar.target_kind='local' AND ar.target_location=cfg.target_location)
+		   OR (cfg.target_kind='s3-oss' AND ar.target_kind='s3-oss' AND ar.target_location=cfg.cloud_location)
+		   OR (cfg.target_kind='both' AND ar.target_kind='local' AND ar.target_location=cfg.target_location
+			   AND EXISTS (SELECT 1 FROM archived_records cloud
+				   WHERE cloud.asset_id=ar.asset_id AND cloud.target_kind='s3-oss' AND cloud.target_location=cfg.cloud_location))
+		   OR (cfg.target_kind='google-photos' AND ar.target_location=cfg.target_location)
+	`)
 	return err
 }
 
 func (db *DB) archiveCounts(cfg *domain.ArchiveConfig) error {
 	return db.sql.QueryRow(`
-        SELECT
-            (SELECT COUNT(*) FROM archived_records WHERE target_location=?1 AND target_kind='local'),
-            (SELECT COUNT(*) FROM archived_records WHERE target_location=?2 AND target_kind='s3-oss'),
-            (SELECT COUNT(*) FROM archived_records a JOIN archived_records b ON a.asset_id=b.asset_id
-             WHERE a.target_location=?1 AND a.target_kind='local' AND b.target_location=?2 AND b.target_kind='s3-oss')
-    `, cfg.TargetLocation, cfg.CloudLocation).Scan(&cfg.LocalArchivedCount, &cfg.CloudArchivedCount, &cfg.BothArchivedCount)
+		SELECT
+			(SELECT COUNT(*) FROM archived_records WHERE target_location=?1 AND target_kind='local'),
+			(SELECT COUNT(*) FROM archived_records WHERE target_location=?2 AND target_kind='s3-oss'),
+			(SELECT COUNT(*) FROM archived_records a JOIN archived_records b ON a.asset_id=b.asset_id
+			 WHERE a.target_location=?1 AND a.target_kind='local' AND b.target_location=?2 AND b.target_kind='s3-oss')
+	`, cfg.TargetLocation, cfg.CloudLocation).Scan(&cfg.LocalArchivedCount, &cfg.CloudArchivedCount, &cfg.BothArchivedCount)
 }
 
 // MarkTargetsAligned leaves a newly edited configuration untouched if its
@@ -221,9 +221,18 @@ func (db *DB) archiveCounts(cfg *domain.ArchiveConfig) error {
 func (db *DB) MarkTargetsAligned(cfg domain.ArchiveConfig, batchID string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := db.sql.Exec(`UPDATE archive_configs SET last_aligned_at=?, last_plan_id=?, updated_at=?
-        WHERE id=? AND target_kind=? AND target_location=? AND cloud_location=?
-          AND screenshot_mode=? AND screenshot_quality=? AND screenshot_max_edge=? AND burst_mode=?`,
+		WHERE id=? AND target_kind=? AND target_location=? AND cloud_location=?
+		  AND screenshot_mode=? AND screenshot_quality=? AND screenshot_max_edge=? AND burst_mode=?`,
 		now, batchID, now, defaultArchiveConfigID, string(cfg.TargetKind), cfg.TargetLocation, cfg.CloudLocation,
 		cfg.ScreenshotMode, cfg.ScreenshotQuality, cfg.ScreenshotMaxEdge, cfg.BurstMode)
 	return err
+}
+
+// IsCurrentLocalArchive checks the destination again on confirmed cleanup.
+// Older ledgers with explicit local plans may have no saved configuration.
+func (db *DB) IsCurrentLocalArchive(target string) (bool, error) {
+	var ok bool
+	err := db.sql.QueryRow("SELECT NOT EXISTS (SELECT 1 FROM archive_configs WHERE id=? AND (target_kind!='local' OR target_location NOT IN ('',?)))",
+		defaultArchiveConfigID, normalizeTargetLocation(target)).Scan(&ok)
+	return ok, err
 }

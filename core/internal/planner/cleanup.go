@@ -139,7 +139,7 @@ func isPathInsideTarget(uri, normTarget string) bool {
 }
 
 func (dirs cleanupDirs) verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
-	if dirs.checkPath(rec.DestAbsPath) != nil {
+	if rec.TargetKind != domain.SourceLocal || !isPathInsideTarget(rec.DestAbsPath, rec.TargetLocation) || dirs.checkPath(rec.DestAbsPath) != nil {
 		return false
 	}
 	st, err := os.Lstat(rec.DestAbsPath)
@@ -185,6 +185,9 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 		normTarget = filepath.Clean(normTarget)
 	}
 
+	if cfg.TargetKind != domain.SourceLocal || (cfg.Configured && normTarget != cfg.TargetLocation) || strings.Contains(normTarget, "://") {
+		return CleanupPlan{}, fmt.Errorf("post-alignment cleanup requires the current local archive destination")
+	}
 	dirs := cleanupDirs{}
 	archiveOnline := false
 	if isLocalTrashableURI(normTarget) && dirs.checkDir(normTarget) == nil {

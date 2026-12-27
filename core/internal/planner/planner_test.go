@@ -15,6 +15,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 )
 
@@ -251,13 +252,21 @@ func TestAlignedPlanCompressScreenshotAndBestOnlyBurst(t *testing.T) {
 	}
 
 	capTime := time.Date(2025, 9, 1, 12, 0, 0, 0, time.UTC)
+	digest := func(path string) string {
+		t.Helper()
+		hash, err := media.HashFileSHA256(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
 	ssInfo, _ := os.Stat(ssPath)
 	_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{
 		SourceID:     srcLocal.ID,
 		URI:          ssPath,
 		OriginalName: filepath.Base(ssPath),
 		SizeBytes:    ssInfo.Size(),
-		SHA256:       "aaaa000000000000000000000000000000000000000000000000000000000001",
+		SHA256:       digest(ssPath),
 		Width:        2400,
 		Height:       1400,
 		MediaType:    domain.MediaPhoto,
@@ -277,9 +286,9 @@ func TestAlignedPlanCompressScreenshotAndBestOnlyBurst(t *testing.T) {
 		w, h int
 		qual int
 	}{
-		{b1, "bbbb000000000000000000000000000000000000000000000000000000000001", 400, 300, 70},
-		{b2, "bbbb000000000000000000000000000000000000000000000000000000000002", 800, 600, 95},
-		{b3, "bbbb000000000000000000000000000000000000000000000000000000000003", 400, 300, 75},
+		{b1, digest(b1), 400, 300, 70},
+		{b2, digest(b2), 800, 600, 95},
+		{b3, digest(b3), 400, 300, 75},
 	} {
 		st, _ := os.Stat(spec.path)
 		_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{

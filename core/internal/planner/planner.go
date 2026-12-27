@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 	if in.familyID, _, err = db.EnsureDefaultFamily(); err != nil {
 		return in, err
 	}
-	if in.assets, err = db.ListAssets(int(^uint(0) >> 1)); err != nil {
+	if in.assets, err = db.ListAssets(math.MaxInt); err != nil {
 		return in, err
 	}
 	if in.clusters, err = db.ListDuplicateClusters(); err != nil {
@@ -132,23 +133,38 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 	if localFiles {
 		// An exact local copy is usable even when the canonical URI belongs
 		// to a read-only account or a different family device.
-		byID := make(map[string]*domain.Asset, len(in.assets))
-		for i := range in.assets {
-			byID[in.assets[i].ID] = &in.assets[i]
-		}
-		for i, c := range in.clusters {
-			a := byID[c.AssetID]
-			if a == nil || !strings.Contains(a.CanonicalURI, "://") {
-				continue
+		var ids []string
+		for _, a := range in.assets {
+			if strings.Contains(a.CanonicalURI, "://") {
+				ids = append(ids, a.ID)
 			}
-			for _, rep := range c.Replicas {
-				if !filepath.IsAbs(rep.URI) || rep.SHA256 != a.PrimarySHA256 {
+		}
+		// Duplicate clusters list only assets with two or more local paths.
+		// A single matching file is sufficient to archive a remote master.
+		replicas, _, err := db.ListActiveReplicasForAssets(ids)
+		if err != nil {
+			return in, err
+		}
+		selected := make(map[string]string)
+		dirs := cleanupDirs{}
+		for i := range in.assets {
+			a := &in.assets[i]
+			for _, rep := range replicas[a.ID] {
+				if rep.SHA256 != a.PrimarySHA256 || !filepath.IsAbs(rep.URI) {
+					continue
+				}
+				if _, err := dirs.indexedLocalFile(rep); err != nil {
 					continue
 				}
 				a.CanonicalReplicaID, a.CanonicalURI = rep.ID, rep.URI
 				a.OriginalName, a.SizeBytes = rep.OriginalName, rep.SizeBytes
-				in.clusters[i].CanonicalID = rep.ID
+				selected[a.ID] = rep.ID
 				break
+			}
+		}
+		for i, c := range in.clusters {
+			if id := selected[c.AssetID]; id != "" {
+				in.clusters[i].CanonicalID = id
 			}
 		}
 	}
@@ -174,7 +190,7 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 		} else if ssQuality > 95 {
 			ssQuality = 95
 		}
-		if ssMaxEdge <= 0 {
+		if ssMaxEdge < 0 || (!in.localFiles && ssMaxEdge == 0) {
 			ssMaxEdge = 1920
 		}
 		if burstMode == "" {
@@ -201,6 +217,7 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 		plan.BurstMode = burstMode
 	}
 
+	dirs := cleanupDirs{}
 	for _, a := range in.assets {
 		if a.CanonicalReplicaID == "" {
 			continue
@@ -212,7 +229,7 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 			existingRec, alreadyArchived = archivedBySHA[a.PrimarySHA256]
 		}
 		if alreadyArchived && in.localFiles && targetKind == domain.SourceLocal {
-			alreadyArchived = verifyArchivedFileOnDisk(existingRec)
+			alreadyArchived = existingRec.TargetKind == targetKind && dirs.verifyArchivedFileOnDisk(existingRec)
 		}
 		if alreadyArchived {
 			plan.AlreadyArchivedCount++
