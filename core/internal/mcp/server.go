@@ -903,14 +903,16 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_search_assets",
-		Description: "Search across all deduplicated photos in SQLite by query (matches tags, OCR text, filename, path, and capture date), exact tag, category, media_type, or clutter filter.",
+		Description: "Search across all deduplicated photos in SQLite by query (matches tags, OCR text, filename, path, and capture date), exact tag, category, media_type, clutter filter, or archive status.",
 		Properties: map[string]any{
-			"query":           map[string]any{"type": "string", "description": "Case-insensitive substring matching tags, OCR text, filename, path, or capture date."},
-			"tag":             map[string]any{"type": "string", "description": "Exact tag filter (e.g. 证件, 票据账单, 人像)."},
-			"category":        map[string]any{"type": "string", "enum": []string{"family", "non_photo", "screenshot", "unclassified"}},
-			"media_type":      map[string]any{"type": "string", "enum": []string{"photo", "raw", "video", "panorama360"}},
-			"exclude_clutter": map[string]any{"type": "boolean", "description": "When true, exclude screenshot and non_photo assets."},
-			"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
+			"query":            map[string]any{"type": "string", "description": "Case-insensitive substring matching tags, OCR text, filename, path, or capture date."},
+			"tag":              map[string]any{"type": "string", "description": "Exact tag filter (e.g. 证件, 票据账单, 人像)."},
+			"category":         map[string]any{"type": "string", "enum": []string{"family", "non_photo", "screenshot", "unclassified"}},
+			"media_type":       map[string]any{"type": "string", "enum": []string{"photo", "raw", "video", "panorama360"}},
+			"exclude_clutter":  map[string]any{"type": "boolean", "description": "When true, exclude screenshot and non_photo assets."},
+			"exclude_archived": map[string]any{"type": "boolean", "description": "When true, exclude assets already recorded in the archive index."},
+			"only_archived":    map[string]any{"type": "boolean", "description": "When true, return only assets recorded in the archive index."},
+			"limit":            map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
 		},
 		ReadOnly: true,
 		Handler: func(args map[string]any) (any, error) {
@@ -919,13 +921,17 @@ func (r *Router) registerBuiltins() {
 				limit = int(v)
 			}
 			excludeClutter, _ := args["exclude_clutter"].(bool)
+			excludeArchived, _ := args["exclude_archived"].(bool)
+			onlyArchived, _ := args["only_archived"].(bool)
 			assets, err := r.db.SearchAssets(ledger.AssetQuery{
-				MediaType:      strArg(args, "media_type"),
-				Category:       strArg(args, "category"),
-				Tag:            strArg(args, "tag"),
-				Query:          strArg(args, "query"),
-				ExcludeClutter: excludeClutter,
-				Limit:          limit,
+				MediaType:       strArg(args, "media_type"),
+				Category:        strArg(args, "category"),
+				Tag:             strArg(args, "tag"),
+				Query:           strArg(args, "query"),
+				ExcludeClutter:  excludeClutter,
+				ExcludeArchived: excludeArchived,
+				OnlyArchived:    onlyArchived,
+				Limit:           limit,
 			})
 			if err != nil {
 				return nil, err

@@ -226,6 +226,37 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		t.Fatalf("unexpected homeroll_search_assets payload: %+v", searchPayload)
 	}
 
+	searchUnarchRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      34,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_search_assets",
+			"arguments": map[string]any{
+				"exclude_archived": true,
+				"limit":            10,
+			},
+		},
+	})
+	if searchUnarchRes["error"] != nil {
+		t.Fatalf("homeroll_search_assets(exclude_archived) error: %v", searchUnarchRes["error"])
+	}
+	searchOnlyArchRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      35,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_search_assets",
+			"arguments": map[string]any{
+				"only_archived": true,
+				"limit":         10,
+			},
+		},
+	})
+	if searchOnlyArchRes["error"] != nil {
+		t.Fatalf("homeroll_search_assets(only_archived) error: %v", searchOnlyArchRes["error"])
+	}
+
 	// 5. Trigger DeskLoop allowlisted App Action
 	actionRes := callRPC(t, router, map[string]any{
 		"jsonrpc": "2.0",

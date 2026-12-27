@@ -89,6 +89,9 @@ type Asset struct {
 	Height             int           `json:"height,omitempty"`
 	Tags               []string      `json:"tags,omitempty"`
 	OCRSnippet         string        `json:"ocr_snippet,omitempty"`
+	Archived           bool          `json:"archived,omitempty"`
+	ArchivedAt         *time.Time    `json:"archived_at,omitempty"`
+	ArchivedPath       string        `json:"archived_path,omitempty"`
 	CreatedAt          time.Time     `json:"created_at"`
 }
 
@@ -199,6 +202,7 @@ type ApplyResult struct {
 	SkippedExisting   int      `json:"skipped_existing"`
 	SkippedDuplicates int      `json:"skipped_duplicates"`
 	SkippedBurst      int      `json:"skipped_burst,omitempty"`
+	SkippedArchived   int      `json:"skipped_archived,omitempty"`
 	SkippedNonLocal   int      `json:"skipped_non_local,omitempty"`
 	BytesWritten      int64    `json:"bytes_written"`
 	BytesSaved        int64    `json:"bytes_saved,omitempty"`
@@ -213,6 +217,7 @@ const (
 	ActionSkipDuplicate   PlanActionKind = "skip_duplicate"
 	ActionSkipBurst       PlanActionKind = "skip_burst"
 	ActionSkipScreenshot  PlanActionKind = "skip_screenshot"
+	ActionSkipArchived    PlanActionKind = "skip_archived"
 	ActionQuarantine      PlanActionKind = "quarantine_nonphoto"
 )
 
@@ -237,11 +242,12 @@ type SyncPlan struct {
 	TargetLocation      string         `json:"target_location"`
 	Status              string         `json:"status"`
 	TotalItems          int            `json:"total_items"`
-	CopyCount           int            `json:"copy_count"`
-	CompressCount       int            `json:"compress_count,omitempty"`
-	SkipCount           int            `json:"skip_count"`
-	BurstSkippedCount   int            `json:"burst_skipped_count,omitempty"`
-	QuarantineCount     int            `json:"quarantine_count"`
+	CopyCount            int            `json:"copy_count"`
+	CompressCount        int            `json:"compress_count,omitempty"`
+	SkipCount            int            `json:"skip_count"`
+	BurstSkippedCount    int            `json:"burst_skipped_count,omitempty"`
+	AlreadyArchivedCount int            `json:"already_archived_count,omitempty"`
+	QuarantineCount      int            `json:"quarantine_count"`
 	TotalCopyBytes      int64          `json:"total_copy_bytes"`
 	EstimatedSavedBytes int64          `json:"estimated_saved_bytes,omitempty"`
 	EstimatedWriteBytes int64          `json:"estimated_write_bytes,omitempty"`
@@ -251,18 +257,36 @@ type SyncPlan struct {
 	Items               []SyncPlanItem `json:"items"`
 }
 
+type ArchivedRecord struct {
+	ID             string     `json:"id"`
+	AssetID        string     `json:"asset_id"`
+	ReplicaID      string     `json:"replica_id"`
+	PrimarySHA256  string     `json:"primary_sha256"`
+	TargetKind     SourceKind `json:"target_kind"`
+	TargetLocation string     `json:"target_location"`
+	DestRelPath    string     `json:"dest_rel_path"`
+	DestAbsPath    string     `json:"dest_abs_path"`
+	Compressed     bool       `json:"compressed"`
+	SourceBytes    int64      `json:"source_bytes"`
+	WrittenBytes   int64      `json:"written_bytes"`
+	SavedBytes     int64      `json:"saved_bytes"`
+	PlanID         string     `json:"plan_id,omitempty"`
+	ArchivedAt     time.Time  `json:"archived_at"`
+}
+
 type LedgerSummary struct {
-	FamilyName      string             `json:"family_name"`
-	MembersCount    int                `json:"members_count"`
-	SourcesCount    int                `json:"sources_count"`
-	AssetsCount     int                `json:"assets_count"`
-	ReplicasCount   int                `json:"replicas_count"`
-	DuplicateGroups int                `json:"duplicate_groups"`
-	ReclaimableByte int64              `json:"reclaimable_bytes"`
-	ByMediaType     map[string]int     `json:"by_media_type"`
-	BySourceKind    map[string]int     `json:"by_source_kind"`
-	Members         []Member           `json:"members"`
-	Sources         []Source           `json:"sources"`
+	FamilyName          string         `json:"family_name"`
+	MembersCount        int            `json:"members_count"`
+	SourcesCount        int            `json:"sources_count"`
+	AssetsCount         int            `json:"assets_count"`
+	ArchivedAssetsCount int            `json:"archived_assets_count"`
+	ReplicasCount       int            `json:"replicas_count"`
+	DuplicateGroups     int            `json:"duplicate_groups"`
+	ReclaimableByte     int64          `json:"reclaimable_bytes"`
+	ByMediaType         map[string]int `json:"by_media_type"`
+	BySourceKind        map[string]int `json:"by_source_kind"`
+	Members             []Member       `json:"members"`
+	Sources             []Source       `json:"sources"`
 }
 
 type LedgerSnapshot struct {

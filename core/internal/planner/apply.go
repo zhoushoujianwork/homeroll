@@ -20,6 +20,7 @@ type ApplyProgress struct {
 	CopiedCount     int    `json:"copied_count"`
 	CompressedCount int    `json:"compressed_count"`
 	SkippedExisting int    `json:"skipped_existing"`
+	SkippedArchived int    `json:"skipped_archived,omitempty"`
 	SkippedNonLocal int    `json:"skipped_non_local"`
 	BytesWritten    int64  `json:"bytes_written"`
 	BytesSaved      int64  `json:"bytes_saved"`
@@ -80,10 +81,38 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			CopiedCount:     res.CopiedCount,
 			CompressedCount: res.CompressedCount,
 			SkippedExisting: res.SkippedExisting,
+			SkippedArchived: res.SkippedArchived,
 			SkippedNonLocal: res.SkippedNonLocal,
 			BytesWritten:    res.BytesWritten,
 			BytesSaved:      res.BytesSaved,
 			CurrentFile:     currentFile,
+		})
+	}
+
+	recordTargetLoc := plan.TargetLocation
+	recordArchived := func(item domain.SyncPlanItem, primarySHA, destRelPath, destAbsPath string, compressed bool, writtenBytes, savedBytes int64) {
+		if primarySHA == "" && item.ReplicaID != "" {
+			if rep, rErr := db.GetReplicaByID(item.ReplicaID); rErr == nil {
+				primarySHA = rep.SHA256
+			}
+		}
+		if savedBytes < 0 {
+			savedBytes = 0
+		}
+		_ = db.UpsertArchivedRecord(domain.ArchivedRecord{
+			AssetID:        item.AssetID,
+			ReplicaID:      item.ReplicaID,
+			PrimarySHA256:  primarySHA,
+			TargetKind:     plan.TargetKind,
+			TargetLocation: recordTargetLoc,
+			DestRelPath:    destRelPath,
+			DestAbsPath:    destAbsPath,
+			Compressed:     compressed,
+			SourceBytes:    item.SizeBytes,
+			WrittenBytes:   writtenBytes,
+			SavedBytes:     savedBytes,
+			PlanID:         plan.ID,
+			ArchivedAt:     time.Now().UTC(),
 		})
 	}
 
@@ -111,6 +140,10 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		case domain.ActionSkipScreenshot:
 			emitProgress(idx+1, currentName, false)
 			continue
+		case domain.ActionSkipArchived:
+			res.SkippedArchived++
+			emitProgress(idx+1, currentName, false)
+			continue
 		}
 
 		if item.TargetRelPath == "" {
@@ -136,6 +169,7 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			// Idempotent check: if compressed output already exists and is non-empty, skip cleanly.
 			if st, statErr := os.Stat(destPath); statErr == nil && st.Size() > 0 {
 				res.SkippedExisting++
+				recordArchived(item, "", item.TargetRelPath, destPath, true, st.Size(), item.SizeBytes-st.Size())
 				emitProgress(idx+1, currentName, false)
 				continue
 			}
@@ -148,9 +182,12 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			}
 			res.CompressedCount++
 			res.BytesWritten += n
+			var saved int64
 			if item.SizeBytes > n {
-				res.BytesSaved += item.SizeBytes - n
+				saved = item.SizeBytes - n
+				res.BytesSaved += saved
 			}
+			recordArchived(item, "", item.TargetRelPath, destPath, true, n, saved)
 			emitProgress(idx+1, currentName, false)
 			continue
 		}
@@ -163,20 +200,26 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		}
 
 		// Idempotency & collision safety check: never overwrite a different file.
-		if _, statErr := os.Stat(destPath); statErr == nil {
+		if st, statErr := os.Stat(destPath); statErr == nil {
 			existingHash, hErr := media.HashFileSHA256(destPath)
 			if hErr == nil && existingHash == srcHash {
 				res.SkippedExisting++
+				recordArchived(item, srcHash, item.TargetRelPath, destPath, false, st.Size(), 0)
 				emitProgress(idx+1, currentName, false)
 				continue
 			}
 			ext := filepath.Ext(destPath)
 			stem := strings.TrimSuffix(destPath, ext)
 			destPath = fmt.Sprintf("%s_%s%s", stem, srcHash[:8], ext)
-			if _, statErr2 := os.Stat(destPath); statErr2 == nil {
+			if st2, statErr2 := os.Stat(destPath); statErr2 == nil {
 				existingHash2, hErr2 := media.HashFileSHA256(destPath)
 				if hErr2 == nil && existingHash2 == srcHash {
 					res.SkippedExisting++
+					actualRel := item.TargetRelPath
+					if rel, rErr := filepath.Rel(absTarget, destPath); rErr == nil {
+						actualRel = filepath.ToSlash(rel)
+					}
+					recordArchived(item, srcHash, actualRel, destPath, false, st2.Size(), 0)
 					emitProgress(idx+1, currentName, false)
 					continue
 				}
@@ -195,6 +238,11 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		} else {
 			res.CopiedCount++
 		}
+		actualRel := item.TargetRelPath
+		if rel, rErr := filepath.Rel(absTarget, destPath); rErr == nil {
+			actualRel = filepath.ToSlash(rel)
+		}
+		recordArchived(item, srcHash, actualRel, destPath, false, n, 0)
 		emitProgress(idx+1, currentName, false)
 	}
 

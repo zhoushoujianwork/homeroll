@@ -11,12 +11,14 @@ import (
 )
 
 type AssetQuery struct {
-	MediaType      string
-	Category       string
-	Tag            string
-	Query          string
-	ExcludeClutter bool
-	Limit          int
+	MediaType       string
+	Category        string
+	Tag             string
+	Query           string
+	ExcludeClutter  bool
+	ExcludeArchived bool
+	OnlyArchived    bool
+	Limit           int
 }
 
 type VisionInputItem struct {
@@ -329,6 +331,12 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 	if opts.ExcludeClutter {
 		conds = append(conds, `a.category NOT IN ('screenshot', 'non_photo')`)
 	}
+	if opts.ExcludeArchived {
+		conds = append(conds, `NOT EXISTS (SELECT 1 FROM archived_records ar WHERE ar.asset_id = a.id)`)
+	}
+	if opts.OnlyArchived {
+		conds = append(conds, `EXISTS (SELECT 1 FROM archived_records ar WHERE ar.asset_id = a.id)`)
+	}
 	if tag := strings.TrimSpace(opts.Tag); tag != "" {
 		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)
 		args = append(args, tag)
@@ -397,9 +405,23 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		if err != nil {
 			return nil, err
 		}
+		archivedMap, err := db.GetArchivedInfoForAssets(assetIDs)
+		if err != nil {
+			return nil, err
+		}
 		for i := range assets {
 			if tags := tagsMap[assets[i].ID]; len(tags) > 0 {
 				assets[i].Tags = tags
+			}
+			if rec, ok := archivedMap[assets[i].ID]; ok {
+				assets[i].Archived = true
+				archivedAt := rec.ArchivedAt
+				assets[i].ArchivedAt = &archivedAt
+				if rec.DestAbsPath != "" {
+					assets[i].ArchivedPath = rec.DestAbsPath
+				} else {
+					assets[i].ArchivedPath = rec.DestRelPath
+				}
 			}
 		}
 	}

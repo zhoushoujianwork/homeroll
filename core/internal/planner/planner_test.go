@@ -399,3 +399,136 @@ func TestAlignedPlanCompressScreenshotAndBestOnlyBurst(t *testing.T) {
 		t.Fatalf("expected cancelled context error")
 	}
 }
+
+func TestArchiveIndexSkipsAlreadyArchivedOnSecondPlan(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	srcDir := filepath.Join(tmp, "camera")
+	archiveDir := filepath.Join(tmp, "archive_target")
+	_ = os.MkdirAll(srcDir, 0o755)
+
+	// Create 2 initial photos
+	f1, _ := os.Create(filepath.Join(srcDir, "IMG_20260401_100000.png"))
+	_ = png.Encode(f1, makeTestImage(320, 240))
+	_ = f1.Close()
+	f2, _ := os.Create(filepath.Join(srcDir, "Screenshot_20260401_110000.png"))
+	_ = png.Encode(f2, makeTestImage(400, 300))
+	_ = f2.Close()
+
+	if _, err := connector.ScanLocalDirectory(db, "Camera", domain.SourceLocal, srcDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// First plan + apply -> archives both (1 copy + 1 compress)
+	plan1, err := planner.BuildArchivePlanWithOptions(db, domain.SourceLocal, archiveDir, true, planner.PlanOptions{
+		ScreenshotMode:    "compress",
+		ScreenshotQuality: 78,
+		ScreenshotMaxEdge: 1920,
+		BurstMode:         "all",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan1.CopyCount != 1 || plan1.CompressCount != 1 || plan1.AlreadyArchivedCount != 0 {
+		t.Fatalf("unexpected plan1 counts: %+v", plan1)
+	}
+
+	res1, err := planner.ApplyLocalPlan(db, plan1.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.CopiedCount != 1 || res1.CompressedCount != 1 || res1.SkippedArchived != 0 {
+		t.Fatalf("unexpected res1: %+v", res1)
+	}
+
+	// Summary should report 2 archived assets
+	sum, err := db.Summary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ArchivedAssetsCount != 2 {
+		t.Fatalf("expected archived_assets_count=2, got %d", sum.ArchivedAssetsCount)
+	}
+
+	// Previewing a SECOND plan to the same target marks both as ActionSkipArchived with CopyCount==0
+	plan2, err := planner.BuildArchivePlanWithOptions(db, domain.SourceLocal, archiveDir, true, planner.PlanOptions{
+		ScreenshotMode:    "compress",
+		ScreenshotQuality: 78,
+		ScreenshotMaxEdge: 1920,
+		BurstMode:         "all",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan2.AlreadyArchivedCount != 2 || plan2.CopyCount != 0 || plan2.CompressCount != 0 {
+		t.Fatalf("expected plan2 to skip 2 already archived assets with 0 copy/compress, got copy=%d compress=%d alreadyArchived=%d",
+			plan2.CopyCount, plan2.CompressCount, plan2.AlreadyArchivedCount)
+	}
+	for _, it := range plan2.Items {
+		if it.Action != domain.ActionSkipArchived || it.Reason != "already_archived_in_index" || it.TargetRelPath == "" {
+			t.Fatalf("unexpected plan2 item: %+v", it)
+		}
+	}
+
+	// Applying plan2 skips both at index level without copying or touching disk
+	res2, err := planner.ApplyLocalPlan(db, plan2.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.SkippedArchived != 2 || res2.CopiedCount != 0 || res2.CompressedCount != 0 || res2.SkippedExisting != 0 {
+		t.Fatalf("unexpected res2: %+v", res2)
+	}
+
+	// Add a 3rd new photo and rescan; plan3 should skip the 2 archived and copy only the 1 new photo
+	f3, _ := os.Create(filepath.Join(srcDir, "IMG_20260402_120000.jpg"))
+	_ = jpeg.Encode(f3, makeTestImage(500, 360), &jpeg.Options{Quality: 85})
+	_ = f3.Close()
+	if _, err := connector.ScanLocalDirectory(db, "Camera", domain.SourceLocal, srcDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify SearchAssets with ExcludeArchived / OnlyArchived
+	unarchived, err := db.SearchAssets(ledger.AssetQuery{ExcludeArchived: true, Limit: 50})
+	if err != nil || len(unarchived) != 1 || unarchived[0].OriginalName != "IMG_20260402_120000.jpg" {
+		t.Fatalf("expected 1 unarchived asset, got err=%v assets=%+v", err, unarchived)
+	}
+	onlyArchived, err := db.SearchAssets(ledger.AssetQuery{OnlyArchived: true, Limit: 50})
+	if err != nil || len(onlyArchived) != 2 {
+		t.Fatalf("expected 2 archived assets, got err=%v len=%d", err, len(onlyArchived))
+	}
+	for _, a := range onlyArchived {
+		if !a.Archived || a.ArchivedPath == "" || a.ArchivedAt == nil {
+			t.Fatalf("expected archived metadata populated on %+v", a)
+		}
+	}
+
+	plan3, err := planner.BuildArchivePlanWithOptions(db, domain.SourceLocal, archiveDir, true, planner.PlanOptions{
+		ScreenshotMode:    "compress",
+		ScreenshotQuality: 78,
+		ScreenshotMaxEdge: 1920,
+		BurstMode:         "all",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan3.AlreadyArchivedCount != 2 || plan3.CopyCount != 1 || plan3.CompressCount != 0 {
+		t.Fatalf("unexpected plan3 counts: copy=%d compress=%d alreadyArchived=%d",
+			plan3.CopyCount, plan3.CompressCount, plan3.AlreadyArchivedCount)
+	}
+	res3, err := planner.ApplyLocalPlan(db, plan3.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res3.SkippedArchived != 2 || res3.CopiedCount != 1 {
+		t.Fatalf("unexpected res3: %+v", res3)
+	}
+	sumAfter, err := db.Summary()
+	if err != nil || sumAfter.ArchivedAssetsCount != 3 {
+		t.Fatalf("expected archived_assets_count=3 after plan3, got err=%v cnt=%d", err, sumAfter.ArchivedAssetsCount)
+	}
+}

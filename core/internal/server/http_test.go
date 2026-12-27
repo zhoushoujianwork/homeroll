@@ -194,6 +194,64 @@ func TestAlignedStorageHTTPWorkflow(t *testing.T) {
 		t.Fatalf("POST /api/cleanup/preview status=%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
+
+	// 9. Verify Archive Index HTTP endpoints: GET /api/archive/records, GET /api/summary, GET /api/assets?exclude_archived=1 & only_archived=1
+	resp, err = http.Get(ts.URL + "/api/archive/records")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/archive/records status=%d", resp.StatusCode)
+	}
+	var recordsResp struct {
+		Count               int                     `json:"count"`
+		ArchivedAssetsCount int                     `json:"archived_assets_count"`
+		Records             []domain.ArchivedRecord `json:"records"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&recordsResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if recordsResp.Count != 1 || recordsResp.ArchivedAssetsCount != 1 || len(recordsResp.Records) != 1 || !recordsResp.Records[0].Compressed {
+		t.Fatalf("unexpected GET /api/archive/records response: %+v", recordsResp)
+	}
+
+	resp, err = http.Get(ts.URL + "/api/summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sumResp domain.LedgerSummary
+	_ = json.NewDecoder(resp.Body).Decode(&sumResp)
+	_ = resp.Body.Close()
+	if sumResp.ArchivedAssetsCount != 1 {
+		t.Fatalf("expected summary.archived_assets_count=1, got %d", sumResp.ArchivedAssetsCount)
+	}
+
+	resp, err = http.Get(ts.URL + "/api/assets?exclude_archived=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exclArchResp struct {
+		Assets []domain.Asset `json:"assets"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&exclArchResp)
+	_ = resp.Body.Close()
+	if len(exclArchResp.Assets) != 0 {
+		t.Fatalf("expected 0 unarchived assets with exclude_archived=1, got %+v", exclArchResp.Assets)
+	}
+
+	resp, err = http.Get(ts.URL + "/api/assets?only_archived=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onlyArchResp struct {
+		Assets []domain.Asset `json:"assets"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&onlyArchResp)
+	_ = resp.Body.Close()
+	if len(onlyArchResp.Assets) != 1 || !onlyArchResp.Assets[0].Archived || onlyArchResp.Assets[0].ArchivedPath == "" {
+		t.Fatalf("expected 1 archived asset with only_archived=true, got %+v", onlyArchResp.Assets)
+	}
 }
 
 func TestSmartTagsSearchAndBackgroundIndexHTTP(t *testing.T) {
