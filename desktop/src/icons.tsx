@@ -1,3 +1,136 @@
+import { useId } from "react";
+
+const SQUIRCLE_128 =
+  "M 64 6 C 118 6 122 10 122 64 C 122 118 118 122 64 122 C 10 122 6 118 6 64 C 6 10 10 6 64 6 Z";
+const SQUIRCLE_128_INNER =
+  "M 64 7.5 C 116.5 7.5 120.5 11.5 120.5 64 C 120.5 116.5 116.5 120.5 64 120.5 C 11.5 120.5 7.5 116.5 7.5 64 C 7.5 11.5 11.5 7.5 64 7.5 Z";
+
+export function BrandLogo({
+  size = 28,
+  className,
+}: {
+  size?: number;
+  className?: string;
+}) {
+  const uid = useId().replace(/:/g, "");
+  const clipId = `hr-sq-${uid}`;
+  const bgId = `hr-bg-${uid}`;
+  const haloId = `hr-halo-${uid}`;
+  const rimId = `hr-rim-${uid}`;
+  const creamId = `hr-cream-${uid}`;
+  const terraId = `hr-terra-${uid}`;
+  const roofId = `hr-roof-${uid}`;
+  const glassId = `hr-glass-${uid}`;
+  const amberId = `hr-amber-${uid}`;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 128 128"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <path d={SQUIRCLE_128} />
+        </clipPath>
+        <linearGradient id={bgId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#2D2724" />
+          <stop offset="52%" stopColor="#1E1B19" />
+          <stop offset="100%" stopColor="#131110" />
+        </linearGradient>
+        <radialGradient id={haloId} cx="52%" cy="46%" r="54%">
+          <stop offset="0%" stopColor="#E87A4F" stopOpacity="0.24" />
+          <stop offset="58%" stopColor="#C96442" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#131110" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.26" />
+          <stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.38" />
+        </linearGradient>
+        <linearGradient id={creamId} x1="0" y1="0" x2="0.2" y2="1">
+          <stop offset="0%" stopColor="#FFFDF9" />
+          <stop offset="55%" stopColor="#F5EFE6" />
+          <stop offset="100%" stopColor="#DFD5C7" />
+        </linearGradient>
+        <linearGradient id={terraId} x1="0" y1="0" x2="0.3" y2="1">
+          <stop offset="0%" stopColor="#F48A5E" />
+          <stop offset="48%" stopColor="#DA683F" />
+          <stop offset="100%" stopColor="#B54925" />
+        </linearGradient>
+        <linearGradient id={roofId} x1="0" y1="0" x2="1" y2="0.8">
+          <stop offset="0%" stopColor="#F6A274" />
+          <stop offset="50%" stopColor="#DF6D43" />
+          <stop offset="100%" stopColor="#BD4F29" />
+        </linearGradient>
+        <radialGradient id={glassId} cx="38%" cy="34%" r="68%">
+          <stop offset="0%" stopColor="#3F3834" />
+          <stop offset="45%" stopColor="#1A1716" />
+          <stop offset="100%" stopColor="#0B0A09" />
+        </radialGradient>
+        <radialGradient id={amberId} cx="42%" cy="38%" r="60%">
+          <stop offset="0%" stopColor="#FFE29E" />
+          <stop offset="48%" stopColor="#F29549" />
+          <stop offset="100%" stopColor="#C25128" />
+        </radialGradient>
+      </defs>
+
+      <path d={SQUIRCLE_128} fill={`url(#${bgId})`} />
+      <g clipPath={`url(#${clipId})`}>
+        <path d={SQUIRCLE_128} fill={`url(#${haloId})`} />
+        <g transform="translate(-8.0777 -8.0777) scale(0.140777)">
+          <path
+            d="M 244 358 L 512 198 L 780 358"
+            fill="none"
+            stroke={`url(#${roofId})`}
+            strokeWidth="50"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect x="254" y="396" width="76" height="360" rx="38" fill={`url(#${creamId})`} />
+          <rect x="292" y="540" width="220" height="72" rx="36" fill={`url(#${creamId})`} />
+          <path
+            d="M 634 610 L 748 726"
+            fill="none"
+            stroke={`url(#${terraId})`}
+            strokeWidth="76"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 514 396 L 650 396 C 742 396 798 448 798 518 C 798 588 742 640 650 640 L 514 640 Z"
+            fill={`url(#${terraId})`}
+          />
+          <rect x="472" y="396" width="76" height="360" rx="38" fill={`url(#${creamId})`} />
+          <circle cx="654" cy="518" r="72" fill={`url(#${glassId})`} />
+          <circle
+            cx="654"
+            cy="518"
+            r="46"
+            fill="none"
+            stroke="#F49A6E"
+            strokeOpacity="0.52"
+            strokeWidth="6"
+          />
+          <circle cx="654" cy="518" r="28" fill={`url(#${amberId})`} />
+          <ellipse
+            cx="637"
+            cy="496"
+            rx="14"
+            ry="8"
+            transform="rotate(-32 637 496)"
+            fill="#FFFFFF"
+            opacity="0.68"
+          />
+        </g>
+        <path d={SQUIRCLE_128_INNER} fill="none" stroke={`url(#${rimId})`} strokeWidth="1.5" />
+      </g>
+    </svg>
+  );
+}
+
 export function IconPhotos() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

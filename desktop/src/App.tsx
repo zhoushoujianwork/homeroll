@@ -22,6 +22,7 @@ import {
   TagSummary,
 } from "./api";
 import {
+  BrandLogo,
   IconCopy,
   IconDrive,
   IconPhotos,
@@ -455,6 +456,21 @@ export function App() {
   const [tab, setTab] = useState<Tab>("timeline");
   const historyRef = useRef<Tab[]>(["timeline"]);
   const historyIdxRef = useRef<number>(0);
+  const [isDevBuild, setIsDevBuild] = useState<boolean>(
+    () => document.title.includes("Dev") || Boolean(import.meta.env.DEV)
+  );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void getCurrentWindow()
+      .title()
+      .then((winTitle) => {
+        if (winTitle.includes("Dev")) {
+          setIsDevBuild(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
@@ -2322,6 +2338,17 @@ export function App() {
           onMouseDown={handleWindowDragMouseDown}
           onDoubleClick={handleWindowDragDoubleClick}
         />
+
+        <div
+          className="sidebar-brand"
+          data-tauri-drag-region
+          onMouseDown={handleWindowDragMouseDown}
+          onDoubleClick={handleWindowDragDoubleClick}
+        >
+          <BrandLogo size={26} className="sidebar-brand-logo" />
+          <span className="sidebar-brand-name">HomeRoll</span>
+          {isDevBuild && <span className="sidebar-dev-badge">DEV</span>}
+        </div>
 
         <div className="sidebar-section">
           <button
@@ -5205,7 +5232,7 @@ export function App() {
           <div className="apple-sheet onboarding-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
               <div className="onboarding-title-wrap">
-                <span className="onboarding-badge"><IconShield /></span>
+                <span className="onboarding-badge"><BrandLogo size={32} /></span>
                 <h2>欢迎使用 HomeRoll · 权限检查与全局配置</h2>
               </div>
               <button className="sheet-close" onClick={finishOnboarding}>
