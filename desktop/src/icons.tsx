@@ -13,15 +13,11 @@ export function BrandLogo({
   className?: string;
 }) {
   const uid = useId().replace(/:/g, "");
-  const clipId = `hr-sq-${uid}`;
-  const bgId = `hr-bg-${uid}`;
-  const haloId = `hr-halo-${uid}`;
-  const rimId = `hr-rim-${uid}`;
-  const creamId = `hr-cream-${uid}`;
-  const terraId = `hr-terra-${uid}`;
-  const roofId = `hr-roof-${uid}`;
-  const glassId = `hr-glass-${uid}`;
-  const amberId = `hr-amber-${uid}`;
+  const clipId = `hr-m2-sq-${uid}`;
+  const bgId = `hr-m2-bg-${uid}`;
+  const bloomId = `hr-m2-bloom-${uid}`;
+  const glassId = `hr-m2-glass-${uid}`;
+  const rimId = `hr-m2-rim-${uid}`;
 
   return (
     <svg
@@ -36,94 +32,47 @@ export function BrandLogo({
         <clipPath id={clipId}>
           <path d={SQUIRCLE_128} />
         </clipPath>
-        <linearGradient id={bgId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#2D2724" />
-          <stop offset="52%" stopColor="#1E1B19" />
-          <stop offset="100%" stopColor="#131110" />
+        <linearGradient id={bgId} x1="0.1" y1="0" x2="0.9" y2="1">
+          <stop offset="0%" stopColor="#FF8A50" />
+          <stop offset="48%" stopColor="#EA4C56" />
+          <stop offset="100%" stopColor="#9A265E" />
         </linearGradient>
-        <radialGradient id={haloId} cx="52%" cy="46%" r="54%">
-          <stop offset="0%" stopColor="#E87A4F" stopOpacity="0.24" />
-          <stop offset="58%" stopColor="#C96442" stopOpacity="0.06" />
-          <stop offset="100%" stopColor="#131110" stopOpacity="0" />
+        <radialGradient id={bloomId} cx="25%" cy="15%" r="65%">
+          <stop offset="0%" stopColor="#FFD48A" stopOpacity="0.45" />
+          <stop offset="55%" stopColor="#FF7849" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#9A265E" stopOpacity="0" />
         </radialGradient>
+        <linearGradient id={glassId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
+          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.90" />
+        </linearGradient>
         <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.26" />
-          <stop offset="35%" stopColor="#FFFFFF" stopOpacity="0.06" />
-          <stop offset="100%" stopColor="#000000" stopOpacity="0.38" />
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.44" />
+          <stop offset="40%" stopColor="#FFFFFF" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="#4A0922" stopOpacity="0.26" />
         </linearGradient>
-        <linearGradient id={creamId} x1="0" y1="0" x2="0.2" y2="1">
-          <stop offset="0%" stopColor="#FFFDF9" />
-          <stop offset="55%" stopColor="#F5EFE6" />
-          <stop offset="100%" stopColor="#DFD5C7" />
-        </linearGradient>
-        <linearGradient id={terraId} x1="0" y1="0" x2="0.3" y2="1">
-          <stop offset="0%" stopColor="#F48A5E" />
-          <stop offset="48%" stopColor="#DA683F" />
-          <stop offset="100%" stopColor="#B54925" />
-        </linearGradient>
-        <linearGradient id={roofId} x1="0" y1="0" x2="1" y2="0.8">
-          <stop offset="0%" stopColor="#F6A274" />
-          <stop offset="50%" stopColor="#DF6D43" />
-          <stop offset="100%" stopColor="#BD4F29" />
-        </linearGradient>
-        <radialGradient id={glassId} cx="38%" cy="34%" r="68%">
-          <stop offset="0%" stopColor="#3F3834" />
-          <stop offset="45%" stopColor="#1A1716" />
-          <stop offset="100%" stopColor="#0B0A09" />
-        </radialGradient>
-        <radialGradient id={amberId} cx="42%" cy="38%" r="60%">
-          <stop offset="0%" stopColor="#FFE29E" />
-          <stop offset="48%" stopColor="#F29549" />
-          <stop offset="100%" stopColor="#C25128" />
-        </radialGradient>
       </defs>
 
       <path d={SQUIRCLE_128} fill={`url(#${bgId})`} />
       <g clipPath={`url(#${clipId})`}>
-        <path d={SQUIRCLE_128} fill={`url(#${haloId})`} />
+        <path d={SQUIRCLE_128} fill={`url(#${bloomId})`} />
         <g transform="translate(-8.0777 -8.0777) scale(0.140777)">
+          <rect x="240" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
+          <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.82" />
+          <rect x="458" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
           <path
-            d="M 244 358 L 512 198 L 780 358"
-            fill="none"
-            stroke={`url(#${roofId})`}
-            strokeWidth="50"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            fillRule="evenodd"
+            fill={`url(#${glassId})`}
+            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"
           />
-          <rect x="254" y="396" width="76" height="360" rx="38" fill={`url(#${creamId})`} />
-          <rect x="292" y="540" width="220" height="72" rx="36" fill={`url(#${creamId})`} />
+          <rect x="560" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
           <path
-            d="M 634 610 L 748 726"
-            fill="none"
-            stroke={`url(#${terraId})`}
-            strokeWidth="76"
+            d="M 672 524 L 758 661"
+            stroke={`url(#${glassId})`}
+            strokeWidth="66"
             strokeLinecap="round"
           />
-          <path
-            d="M 514 396 L 650 396 C 742 396 798 448 798 518 C 798 588 742 640 650 640 L 514 640 Z"
-            fill={`url(#${terraId})`}
-          />
-          <rect x="472" y="396" width="76" height="360" rx="38" fill={`url(#${creamId})`} />
-          <circle cx="654" cy="518" r="72" fill={`url(#${glassId})`} />
-          <circle
-            cx="654"
-            cy="518"
-            r="46"
-            fill="none"
-            stroke="#F49A6E"
-            strokeOpacity="0.52"
-            strokeWidth="6"
-          />
-          <circle cx="654" cy="518" r="28" fill={`url(#${amberId})`} />
-          <ellipse
-            cx="637"
-            cy="496"
-            rx="14"
-            ry="8"
-            transform="rotate(-32 637 496)"
-            fill="#FFFFFF"
-            opacity="0.68"
-          />
+          <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94" />
         </g>
         <path d={SQUIRCLE_128_INNER} fill="none" stroke={`url(#${rimId})`} strokeWidth="1.5" />
       </g>

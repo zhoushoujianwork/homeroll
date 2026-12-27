@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate HomeRoll Scheme A (Warm Film Monogram 'HR') app icons and favicon.
+"""Generate HomeRoll Minimal Scheme 2 (Golden-Hour Gradient 'HR') app icons and favicon.
 
 Produces:
   - Release icon set: desktop/src-tauri/icons/
@@ -39,7 +39,7 @@ ICONSET_SPECS = [
 ]
 
 
-def squircle_path(x: float, y: float, w: float, h: float, n: float = 5.0, steps: int = 160) -> str:
+def squircle_path(x: float, y: float, w: float, h: float, n: float = 5.0, steps: int = 180) -> str:
     """Generate Apple-style continuous superellipse (squircle) SVG path."""
     cx = x + w / 2.0
     cy = y + h / 2.0
@@ -56,182 +56,110 @@ def squircle_path(x: float, y: float, w: float, h: float, n: float = 5.0, steps:
     return "M " + " L ".join(pts) + " Z"
 
 
-SQ_ICON = squircle_path(100, 100, 824, 824, n=5.0)
-SQ_INNER = squircle_path(106, 106, 812, 812, n=5.0)
-SQ_CLIP = SQ_ICON
+SQ_ICON = squircle_path(100, 100, 824, 824, n=5.0, steps=180)
+SQ_INNER = squircle_path(104, 104, 816, 816, n=5.0, steps=180)
 SQ_FAVICON = squircle_path(6, 6, 116, 116, n=5.0, steps=120)
 SQ_FAVICON_INNER = squircle_path(7.5, 7.5, 113, 113, n=5.0, steps=120)
 
 
-def build_scheme_a_svg(*, dev_badge: bool = False) -> str:
-    """Scheme A: Warm Film Monogram 'HR' — obsidian + terracotta + cream + camera lens R."""
+def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
+    """Minimal Scheme 2: Golden-Hour Modern Gradient 'HR' — sleek Swiss geometric white HR on editorial sunset gradient."""
     dev_defs = ""
     dev_layer = ""
     if dev_badge:
         dev_defs = """
-    <filter id="devBadgeShadowA" x="-25%" y="-25%" width="150%" height="170%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.54"/>
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#001A40" flood-opacity="0.35"/>
+    <filter id="devBadgeShadowM2" x="-25%" y="-25%" width="150%" height="175%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#280614" flood-opacity="0.46"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.28"/>
     </filter>
-    <linearGradient id="devBadgeGradA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#289BFF"/>
-      <stop offset="52%" stop-color="#0A7BFF"/>
-      <stop offset="100%" stop-color="#0058CC"/>
+    <linearGradient id="devBadgeGradM2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#232329"/>
+      <stop offset="100%" stop-color="#0E0E12"/>
     </linearGradient>
-    <linearGradient id="devRimGradA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#002A66" stop-opacity="0.45"/>
+    <linearGradient id="devRimGradM2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.24"/>
     </linearGradient>"""
         dev_layer = """
-    <!-- High-contrast macOS DEV Capsule Badge (bottom-right, clear of H and R lens) -->
-    <g filter="url(#devBadgeShadowA)">
-      <rect x="554" y="734" width="324" height="134" rx="52" fill="url(#devBadgeGradA)"/>
-      <rect x="557" y="737" width="318" height="128" rx="49" fill="none" stroke="url(#devRimGradA)" stroke-width="5"/>
-      <text x="719" y="802"
+    <!-- Matte-Obsidian DEV Capsule Pill (x=572..876, y=738..864, rx=48; clear of y=330..694 HR monogram) -->
+    <g filter="url(#devBadgeShadowM2)">
+      <rect x="572" y="738" width="304" height="126" rx="48" fill="url(#devBadgeGradM2)"/>
+      <rect x="574.5" y="740.5" width="299" height="121" rx="45.5" fill="none" stroke="url(#devRimGradM2)" stroke-width="4.5"/>
+      <text x="727" y="802"
             text-anchor="middle"
             dominant-baseline="central"
             fill="#FFFFFF"
             font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Rounded', 'Helvetica Neue', Arial, sans-serif"
-            font-size="84"
+            font-size="78"
             font-weight="800"
             letter-spacing="6">DEV</text>
     </g>"""
 
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <clipPath id="sqClipA">
-      <path d="{SQ_CLIP}"/>
-    </clipPath>
-    <filter id="dockShadowA" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000000" flood-opacity="0.34"/>
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.18"/>
+    <clipPath id="clipM2"><path d="{SQ_ICON}"/></clipPath>
+    <filter id="dockM2" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#7A1D2B" flood-opacity="0.28"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.14"/>
     </filter>
-    <filter id="markShadowA" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0A0807" flood-opacity="0.48"/>
+    <filter id="glyphShadowM2" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#6B1420" flood-opacity="0.26"/>
     </filter>
-    <filter id="lensGlowA" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
-    </filter>
-
-    <linearGradient id="bgGradA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2D2724"/>
-      <stop offset="52%" stop-color="#1E1B19"/>
-      <stop offset="100%" stop-color="#131110"/>
+    <!-- Lush golden-hour coral -> sunset rose -> deep plum-amber editorial gradient -->
+    <linearGradient id="bgM2" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#FF8A50"/>
+      <stop offset="48%" stop-color="#EA4C56"/>
+      <stop offset="100%" stop-color="#9A265E"/>
     </linearGradient>
-    <radialGradient id="warmHaloA" cx="52%" cy="46%" r="54%">
-      <stop offset="0%" stop-color="#E87A4F" stop-opacity="0.22"/>
-      <stop offset="58%" stop-color="#C96442" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#131110" stop-opacity="0"/>
+    <radialGradient id="topBloomM2" cx="25%" cy="15%" r="65%">
+      <stop offset="0%" stop-color="#FFD48A" stop-opacity="0.45"/>
+      <stop offset="55%" stop-color="#FF7849" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#9A265E" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="rimGradA" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="30%" stop-color="#FFFFFF" stop-opacity="0.05"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    <linearGradient id="glassM2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.88"/>
     </linearGradient>
-
-    <linearGradient id="creamGradA" x1="0" y1="0" x2="0.2" y2="1">
-      <stop offset="0%" stop-color="#FFFDF9"/>
-      <stop offset="55%" stop-color="#F5EFE6"/>
-      <stop offset="100%" stop-color="#DFD5C7"/>
-    </linearGradient>
-    <linearGradient id="terraGradA" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0%" stop-color="#F48A5E"/>
-      <stop offset="48%" stop-color="#DA683F"/>
-      <stop offset="100%" stop-color="#B54925"/>
-    </linearGradient>
-    <linearGradient id="roofGradA" x1="0" y1="0" x2="1" y2="0.8">
-      <stop offset="0%" stop-color="#F6A274"/>
-      <stop offset="50%" stop-color="#DF6D43"/>
-      <stop offset="100%" stop-color="#BD4F29"/>
-    </linearGradient>
-    <radialGradient id="lensGlassA" cx="38%" cy="34%" r="68%">
-      <stop offset="0%" stop-color="#3F3834"/>
-      <stop offset="45%" stop-color="#1A1716"/>
-      <stop offset="100%" stop-color="#0B0A09"/>
-    </radialGradient>
-    <radialGradient id="amberCoreA" cx="42%" cy="38%" r="60%">
-      <stop offset="0%" stop-color="#FFE29E"/>
-      <stop offset="48%" stop-color="#F29549"/>
-      <stop offset="100%" stop-color="#C25128"/>
-    </radialGradient>{dev_defs}
+    <linearGradient id="rimM2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#4A0922" stop-opacity="0.25"/>
+    </linearGradient>{dev_defs}
   </defs>
 
-  <!-- Base Squircle with macOS Dock Shadow -->
-  <g filter="url(#dockShadowA)">
-    <path d="{SQ_ICON}" fill="url(#bgGradA)"/>
+  <g filter="url(#dockM2)">
+    <path d="{SQ_ICON}" fill="url(#bgM2)"/>
   </g>
+  <g clip-path="url(#clipM2)">
+    <path d="{SQ_ICON}" fill="url(#topBloomM2)"/>
 
-  <g clip-path="url(#sqClipA)">
-    <path d="{SQ_ICON}" fill="url(#warmHaloA)"/>
+    <!-- Airy, ultra-crisp Swiss Geometric 'HR' Monogram (aligned baseline y=330..694) -->
+    <g filter="url(#glyphShadowM2)">
+      <!-- H: left stem, crossbar, center stem -->
+      <rect x="240" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
+      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.80"/>
+      <rect x="458" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
 
-    <!-- Subtle 35mm Film Sprocket Holes on Left & Right Edges -->
-    <g fill="#F6EFE6" opacity="0.11">
-      <rect x="138" y="218" width="22" height="38" rx="6"/>
-      <rect x="138" y="302" width="22" height="38" rx="6"/>
-      <rect x="138" y="386" width="22" height="38" rx="6"/>
-      <rect x="138" y="470" width="22" height="38" rx="6"/>
-      <rect x="138" y="554" width="22" height="38" rx="6"/>
-      <rect x="138" y="638" width="22" height="38" rx="6"/>
-      <rect x="138" y="722" width="22" height="38" rx="6"/>
+      <!-- R: sleek geometric ring + baseline-aligned diagonal leg -->
+      <path fill-rule="evenodd" fill="url(#glassM2)"
+            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z
+               M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"/>
+      <rect x="560" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
+      <path d="M 672 524 L 758 661" stroke="url(#glassM2)" stroke-width="66" stroke-linecap="round"/>
 
-      <rect x="864" y="218" width="22" height="38" rx="6"/>
-      <rect x="864" y="302" width="22" height="38" rx="6"/>
-      <rect x="864" y="386" width="22" height="38" rx="6"/>
-      <rect x="864" y="470" width="22" height="38" rx="6"/>
-      <rect x="864" y="554" width="22" height="38" rx="6"/>
-      <rect x="864" y="638" width="22" height="38" rx="6"/>
-      <rect x="864" y="722" width="22" height="38" rx="6"/>
-    </g>
-
-    <!-- Main Sculpted Roof + HR Monogram -->
-    <g filter="url(#markShadowA)">
-      <!-- Subtle Architectural Home Roofline crowning the HR monogram -->
-      <path d="M 244 358 L 512 198 L 780 358"
-            fill="none" stroke="url(#roofGradA)" stroke-width="44"
-            stroke-linecap="round" stroke-linejoin="round"/>
-      <!-- Soft top highlight on roof -->
-      <path d="M 248 352 L 512 194 L 776 352"
-            fill="none" stroke="#FFD6BE" stroke-opacity="0.35" stroke-width="6"
-            stroke-linecap="round" stroke-linejoin="round"/>
-
-      <!-- Letter H (Warm Cream): left stem x=254..330, shared center stem x=472..548 -->
-      <rect x="254" y="396" width="76" height="360" rx="38" fill="url(#creamGradA)"/>
-      <rect x="292" y="540" width="220" height="72" rx="36" fill="url(#creamGradA)"/>
-
-      <!-- Letter R (Warm Terracotta) seamlessly joined to center spine -->
-      <!-- R diagonal leg drawn behind bowl/lens for clean overlap -->
-      <path d="M 634 610 L 748 726"
-            fill="none" stroke="url(#terraGradA)" stroke-width="76" stroke-linecap="round"/>
-      <!-- R bowl outer shape with generous even bezel around lens -->
-      <path d="M 514 396 L 650 396 C 742 396 798 448 798 518 C 798 588 742 640 650 640 L 514 640 Z"
-            fill="url(#terraGradA)"/>
-
-      <!-- Shared center pillar on top so H reads razor-sharp over R join -->
-      <rect x="472" y="396" width="76" height="360" rx="38" fill="url(#creamGradA)"/>
-
-      <!-- Camera Lens Aperture centered cleanly inside the R bowl -->
-      <g filter="url(#lensGlowA)">
-        <circle cx="654" cy="518" r="72" fill="url(#lensGlassA)"/>
-        <circle cx="654" cy="518" r="68" fill="none" stroke="#FFD9C2" stroke-opacity="0.30" stroke-width="4"/>
-        <circle cx="654" cy="518" r="44" fill="none" stroke="#F49A6E" stroke-opacity="0.48" stroke-width="5"/>
-        <circle cx="654" cy="518" r="26" fill="url(#amberCoreA)"/>
-        <ellipse cx="637" cy="496" rx="13" ry="7.5" transform="rotate(-32 637 496)" fill="#FFFFFF" opacity="0.64"/>
-        <circle cx="673" cy="538" r="4.5" fill="#FFE8C2" opacity="0.58"/>
-      </g>
+      <!-- Tiny pure-white luminous dot inside R aperture -->
+      <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94"/>
     </g>{dev_layer}
 
-    <!-- Inner Glass Bevel Rim -->
-    <path d="{SQ_INNER}" fill="none" stroke="url(#rimGradA)" stroke-width="8"/>
+    <path d="{SQ_INNER}" fill="none" stroke="url(#rimM2)" stroke-width="5"/>
   </g>
 </svg>
 '''
 
 
 def build_favicon_svg() -> str:
-    """Crisp full-bleed squircle favicon (128x128 viewBox, tight 6..122 padding, no shadow filters)."""
-    # Map 824x824 inner squircle (100..924) cleanly into 116x116 (6..122):
-    # scale = 116 / 824 = 0.1407767, tx = 6 - 100 * scale = -8.0777
+    """Crisp full-bleed Minimal Scheme 2 squircle favicon (128x128 viewBox, tight 6..122 padding, no drop shadows)."""
     scale = 116.0 / 824.0
     tx = 6.0 - 100.0 * scale
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
@@ -239,66 +167,40 @@ def build_favicon_svg() -> str:
     <clipPath id="favSqClip">
       <path d="{SQ_FAVICON}"/>
     </clipPath>
-    <linearGradient id="favBg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2D2724"/>
-      <stop offset="52%" stop-color="#1E1B19"/>
-      <stop offset="100%" stop-color="#131110"/>
+    <linearGradient id="favBg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#FF8A50"/>
+      <stop offset="48%" stop-color="#EA4C56"/>
+      <stop offset="100%" stop-color="#9A265E"/>
     </linearGradient>
-    <radialGradient id="favHalo" cx="52%" cy="46%" r="54%">
-      <stop offset="0%" stop-color="#E87A4F" stop-opacity="0.24"/>
-      <stop offset="58%" stop-color="#C96442" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#131110" stop-opacity="0"/>
+    <radialGradient id="favBloom" cx="25%" cy="15%" r="65%">
+      <stop offset="0%" stop-color="#FFD48A" stop-opacity="0.45"/>
+      <stop offset="55%" stop-color="#FF7849" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#9A265E" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="favGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+    </linearGradient>
     <linearGradient id="favRim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.05"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.44"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#4A0922" stop-opacity="0.26"/>
     </linearGradient>
-    <linearGradient id="favCream" x1="0" y1="0" x2="0.2" y2="1">
-      <stop offset="0%" stop-color="#FFFDF9"/>
-      <stop offset="55%" stop-color="#F5EFE6"/>
-      <stop offset="100%" stop-color="#DFD5C7"/>
-    </linearGradient>
-    <linearGradient id="favTerra" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0%" stop-color="#F48A5E"/>
-      <stop offset="48%" stop-color="#DA683F"/>
-      <stop offset="100%" stop-color="#B54925"/>
-    </linearGradient>
-    <linearGradient id="favRoof" x1="0" y1="0" x2="1" y2="0.8">
-      <stop offset="0%" stop-color="#F6A274"/>
-      <stop offset="50%" stop-color="#DF6D43"/>
-      <stop offset="100%" stop-color="#BD4F29"/>
-    </linearGradient>
-    <radialGradient id="favLensGlass" cx="38%" cy="34%" r="68%">
-      <stop offset="0%" stop-color="#3F3834"/>
-      <stop offset="45%" stop-color="#1A1716"/>
-      <stop offset="100%" stop-color="#0B0A09"/>
-    </radialGradient>
-    <radialGradient id="favAmberCore" cx="42%" cy="38%" r="60%">
-      <stop offset="0%" stop-color="#FFE29E"/>
-      <stop offset="48%" stop-color="#F29549"/>
-      <stop offset="100%" stop-color="#C25128"/>
-    </radialGradient>
   </defs>
 
   <path d="{SQ_FAVICON}" fill="url(#favBg)"/>
   <g clip-path="url(#favSqClip)">
-    <path d="{SQ_FAVICON}" fill="url(#favHalo)"/>
+    <path d="{SQ_FAVICON}" fill="url(#favBloom)"/>
     <g transform="translate({tx:.4f} {tx:.4f}) scale({scale:.6f})">
-      <path d="M 244 358 L 512 198 L 780 358"
-            fill="none" stroke="url(#favRoof)" stroke-width="50"
-            stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="254" y="396" width="76" height="360" rx="38" fill="url(#favCream)"/>
-      <rect x="292" y="540" width="220" height="72" rx="36" fill="url(#favCream)"/>
-      <path d="M 634 610 L 748 726"
-            fill="none" stroke="url(#favTerra)" stroke-width="76" stroke-linecap="round"/>
-      <path d="M 514 396 L 650 396 C 742 396 798 448 798 518 C 798 588 742 640 650 640 L 514 640 Z"
-            fill="url(#favTerra)"/>
-      <rect x="472" y="396" width="76" height="360" rx="38" fill="url(#favCream)"/>
-      <circle cx="654" cy="518" r="72" fill="url(#favLensGlass)"/>
-      <circle cx="654" cy="518" r="46" fill="none" stroke="#F49A6E" stroke-opacity="0.52" stroke-width="6"/>
-      <circle cx="654" cy="518" r="28" fill="url(#favAmberCore)"/>
-      <ellipse cx="637" cy="496" rx="14" ry="8" transform="rotate(-32 637 496)" fill="#FFFFFF" opacity="0.68"/>
+      <rect x="240" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
+      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.82"/>
+      <rect x="458" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
+      <path fill-rule="evenodd" fill="url(#favGlass)"
+            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z
+               M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"/>
+      <rect x="560" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
+      <path d="M 672 524 L 758 661" stroke="url(#favGlass)" stroke-width="66" stroke-linecap="round"/>
+      <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94"/>
     </g>
     <path d="{SQ_FAVICON_INNER}" fill="none" stroke="url(#favRim)" stroke-width="1.5"/>
   </g>
@@ -382,11 +284,11 @@ def build_icon_bundle(out_dir: Path, svg_content: str) -> None:
 
 
 def main() -> None:
-    print("Generating Release icon set ->", ICONS_DIR)
-    build_icon_bundle(ICONS_DIR, build_scheme_a_svg(dev_badge=False))
+    print("Generating Release icon set (Minimal Scheme 2) ->", ICONS_DIR)
+    build_icon_bundle(ICONS_DIR, build_minimal_2_svg(dev_badge=False))
 
-    print("Generating Dev icon set     ->", DEV_ICONS_DIR)
-    build_icon_bundle(DEV_ICONS_DIR, build_scheme_a_svg(dev_badge=True))
+    print("Generating Dev icon set     (Minimal Scheme 2) ->", DEV_ICONS_DIR)
+    build_icon_bundle(DEV_ICONS_DIR, build_minimal_2_svg(dev_badge=True))
 
     FAVICON_PATH.parent.mkdir(parents=True, exist_ok=True)
     FAVICON_PATH.write_text(build_favicon_svg(), encoding="utf-8")
