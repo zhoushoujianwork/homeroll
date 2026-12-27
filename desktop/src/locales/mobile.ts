@@ -12,6 +12,11 @@ export const mobile: Record<string, string> = {
   "已配对的手机可以通过局域网传送原片。": "Paired phones can send originals over your local network.",
   "开启后可扫码配对并接收原片。关闭时保留已配对设备。": "Turn on to pair and receive originals. Paired devices are retained when this is off.",
   "无法切换局域网接收：{0}": "Couldn’t change the LAN receiver: {0}",
+  "局域网端口（{0}）被占用，未能自动启动。请关闭冲突进程后重试。": "LAN port ({0}) is already in use, so the receiver could not start automatically. Close the conflicting process and retry.",
+  "局域网接收未能启动：{0}": "LAN receiver failed to start: {0}",
+  "局域网接收当前未监听，可尝试重新启动。": "LAN receiver is not listening right now. Try starting it again.",
+  "重试监听": "Retry Listener",
+  "启动中…": "Starting…",
 
   "连接手机 · 局域网原片直传": "Connect Phone · LAN Direct Sync",
   "核心服务离线": "Core Offline",

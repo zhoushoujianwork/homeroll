@@ -676,6 +676,7 @@ export interface MobileStatus {
   running: boolean;
   enabled: boolean;
   available: boolean;
+  last_error?: string;
   paired_device_name?: string;
   host: string;
   port: number;
