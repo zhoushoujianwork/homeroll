@@ -1,4 +1,4 @@
-import type { ArchiveCloud, ArchiveConfig, ArchiveKeys, ArchiveMode, StorageVolume, SyncPlan } from "./api";
+import type { ArchiveAuto, ArchiveAutoRequest, ArchiveCloud, ArchiveConfig, ArchiveKeys, ArchiveMode, ArchivePreview, ArchiveReserve, StorageVolume, SyncPlan } from "./api";
 import { tr } from "./i18n.ts";
 
 export type ArchiveDraft = Pick<ArchiveConfig, "target_location" | "volume_name" | "screenshot_mode"
@@ -102,6 +102,28 @@ export function archiveRequest(previewId: string, mode: ArchiveMode, keys: Archi
   return { ...request, access_key_id: keys.access_key_id.trim(), secret_access_key: keys.secret_access_key.trim() };
 }
 
+// Ongoing permission is bound to a separate token, including for empty previews.
+export function archiveAutoRequest(preview: ArchivePreview | null, mode: ArchiveMode, reserve: ArchiveReserve): ArchiveAutoRequest | null {
+  if (mode !== "local" || !preview?.auto_preview_id?.trim() || preview.trial ||
+      preview.plans.some(plan => plan.target_kind !== "local")) return null;
+  return { enabled: true, preview_id: preview.auto_preview_id, confirm: true, reserve_bytes: reserve };
+}
+
+export function archiveAutoLabel(state: ArchiveAuto["state"]) {
+  switch (state) {
+    case "off": return tr("未开启");
+    case "waiting": return tr("等待中");
+    case "checking": return tr("检查中…");
+    case "running": return tr("归档中");
+    case "idle": return tr("等待新照片");
+    case "offline": return tr("等待磁盘连接");
+    case "low_space": return tr("等待可用空间");
+    case "retry": return tr("等待重试");
+    case "changed": return tr("设置已变更，需重新确认");
+    case "paused": return tr("已暂停，需重新确认");
+  }
+}
+
 export function cloudPath(cloud: ArchiveCloud, ledger = false) {
   return [cloud.bucket, cloud.prefix, ledger ? "homeroll-sync/devices" : "homeroll-archive"].filter(Boolean).join("/") + "/";
 }
@@ -152,6 +174,13 @@ export function archiveMessage(error: unknown) {
     return tr("无法连接云端，请检查服务地址和网络。");
   }
   switch (text) {
+    case "automatic archive settings changed; preview again":
+    case "automatic archive preview expired or settings changed; preview again":
+      return tr("自动归档预览已过期或范围有变，请重新预览并确认。");
+    case "automatic archive is already enabled": return tr("自动归档已开启");
+    case "could not save automatic archive authorization": return tr("未能保存自动归档授权，请重试。");
+    case "insufficient space for automatic archive": return tr("归档盘可用空间不足，释放空间后自动继续。");
+    case "automatic archive failed; retrying": return tr("本批写入未完成，将自动重试。");
     case "local: local archive volume is offline": return tr("请检查目录或磁盘连接");
     case "invalid S3 endpoint: use the service origin without credentials or path":
       return tr("请填写服务地址，不含密钥、路径或参数。");

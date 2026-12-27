@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArchiveConfig, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
-import { cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
+import { archiveAutoLabel, archiveMessage, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
@@ -253,6 +253,66 @@ function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }
   );
 }
 
+function AutoArchiveStatus({ state, online, waiting }: { state: ArchiveState; online: boolean; waiting: boolean }) {
+  const { auto, autoBusy, autoStale, current, draft, saved, phase } = state;
+  if (!auto) return null;
+  const next = Date.parse(auto.next_check_at ?? "");
+  const stale = !online || autoStale;
+  const label = stale ? tr("等待连接") : archiveAutoLabel(auto.state);
+  const status = phase === "preview" || phase === "trial" ? tr("正在计算预览，尚未写入")
+    : phase === "saving" ? tr("正在保存设置…") : phase === "starting" ? tr("正在启动归档…")
+    : tr("预览并确认一次，今后新入库的照片也会自动归档。");
+  const pending = auto.enabled && auto.pending > 0 ? tr("待归档 {0} 项", auto.pending) : "";
+  const schedule = auto.enabled && Number.isFinite(next) ? tr("下次检查 {0}", new Date(next).toLocaleTimeString()) : "";
+  const reserve = auto.enabled && auto.reserve_bytes > 0 ? tr("预留 {0} GB", auto.reserve_bytes / 1e9) : "";
+  const details = [pending, reserve, schedule].filter(Boolean).join(" · ");
+  return (
+    <div className="archive-ready" data-busy={autoBusy || phase !== "idle" || (!stale && auto.state === "checking")}>
+      <IconRefresh />
+      <div className="row-main">
+        <strong role="status">{tr("自动归档")} · {label}</strong>
+        {stale ? <div className="row-sub">{tr("连接恢复后更新任务状态")}</div> : <>
+          <div className="row-sub">{auto.enabled ? details || tr("在后台分批校验并归档，保留源文件。") : status}</div>
+          {auto.last_error && auto.last_error !== "automatic archive settings changed; preview again" &&
+            <div className="archive-warning">{archiveMessage(auto.last_error)}</div>}
+        </>}
+        {auto.enabled && !current && <div className="row-sub">{tr("仍按已保存设置运行 · {0}", saved?.target_location ?? "")}</div>}
+      </div>
+      {state.canStopAuto ? (
+        <button type="button" className="mini-btn" disabled={!online || autoBusy}
+          onClick={() => void state.setAutoEnabled(false)}>{autoBusy ? tr("正在停止") : tr("停用自动归档")}</button>
+      ) : (
+        <button type="button" className="mini-btn" disabled={waiting || stale || !draft.target_location.trim()}
+          onClick={() => void state.save(true)}>{current ? tr("预览自动归档") : tr("保存并预览")}</button>
+      )}
+    </div>
+  );
+}
+
+function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: boolean }) {
+  const lowSpace = state.saved?.volume_online && state.saved.free_bytes <= state.reserve;
+  return (
+    <section className="archive-consent inset-list">
+      <strong>{tr("自动归档")}</strong>
+      <div className="row-sub">{tr("包含当前来源中已入库和今后新入库的可读本地文件。HomeRoll 运行时按上述规则分批校验并归档，保留源文件。")}</div>
+      <div className="row-sub">{tr("磁盘离线或可用空间低于预留值时自动等待。更改目录、来源或归档规则后需重新确认。")}</div>
+      {state.autoStale ? <div className="archive-warning">{tr("连接恢复后更新任务状态")}</div>
+        : lowSpace && <div className="archive-warning">{tr("当前可用空间不超过 {0} GB，开启后将等待空间释放。", state.reserve / 1e9)}</div>}
+      <div className="archive-actions">
+        <label>{tr("磁盘预留空间")}
+          <select className="apple-input" disabled={waiting} value={state.reserve}
+            onChange={e => state.setReserve(Number(e.target.value) === 50_000_000_000 ? 50_000_000_000 : 10_000_000_000)}>
+            <option value={10_000_000_000}>10 GB</option>
+            <option value={50_000_000_000}>50 GB</option>
+          </select>
+        </label>
+        <button type="button" className="apple-btn primary" disabled={waiting || state.autoStale}
+          onClick={() => void state.setAutoEnabled(true)}>{state.autoBusy ? tr("正在启动归档…") : tr("开启自动归档")}</button>
+      </div>
+    </section>
+  );
+}
+
 interface ArchivePanelProps extends LocalProps {
   online: boolean;
   busy: boolean;
@@ -265,14 +325,17 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
-  const waiting = busy || !online || !saved || phase !== "idle" || running.length > 0;
+  const waiting = busy || !online || !saved || phase !== "idle" || state.autoBusy || running.length > 0;
   const needsKeys = mode !== "local" && !hasKeys(keys);
   const writable = !!preview?.preview_id && preview.plans.some(plan => previewWrites(plan) > 0);
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
+  const manualId = running.find(job => !job.archive_auto)?.id;
+  const { auto, refreshAuto } = state;
+  const showAuto = auto && (state.canStopAuto || (mode === "local" && !preview && !activeId));
   const canTrial = mode === "local" && current && saved?.configured;
-  const showResult = !activeId && last && !preview && phase === "idle";
+  const showResult = !activeId && last && !last.archive_auto && !preview && phase === "idle";
   const selectedCount = mode === "local" ? saved?.local_archived_count
     : mode === "both" ? saved?.both_archived_count : saved?.cloud_archived_count;
   const taskState = !online ? tr("等待连接")
@@ -305,11 +368,18 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
     if (preview) review.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [preview]);
   useEffect(() => {
-    if (activeId || last?.id) progress.current?.scrollIntoView({ block: "start" });
-  }, [activeId, last?.id]);
+    if (manualId) progress.current?.scrollIntoView({ block: "start" });
+  }, [manualId]);
+  useEffect(() => {
+    if (!online) return;
+    void refreshAuto();
+    const timer = window.setInterval(() => void refreshAuto(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [online, refreshAuto, activeId, last?.id]);
 
   return (
     <>
+      {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (
         <div ref={progress} className="group-section">
           {activeId ? running.map(job =>
@@ -318,7 +388,7 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
             retry={!waiting && current && (!last.archive_trial || canTrial)
               ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
         </div>
-      ) : (
+      ) : showAuto ? null : (
         <div className="archive-ready" data-busy={phase !== "idle"}>
           {phase !== "idle" ? <IconRefresh /> : (
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
@@ -330,7 +400,6 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
             <div className="row-sub">{!online ? tr("连接恢复后更新任务状态") :
               preview ? tr("请在下方核对预览，确认后才会写入。") : tr("保存设置不会启动任务。预览并确认后开始归档。")}</div>
           </div>
-          {trialButton}
         </div>
       )}
       <fieldset className="archive-editor" disabled={waiting}>
@@ -374,7 +443,7 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
             <div className="row-sub">{tr("只归档可读取的本地文件，保留源文件。")}</div>
             {current && saved?.last_aligned_at && <div className="row-sub">{tr("上次归档 {0}", new Date(saved.last_aligned_at).toLocaleString())}</div>}
           </div>
-          {showResult && trialButton}
+          {trialButton}
           <button className="apple-btn secondary" type="button" onClick={() => void save(false)}>
             {phase === "saving" ? tr("保存中...") : tr("保存设置")}
           </button>
@@ -398,11 +467,12 @@ export function ArchivePanel({ state, online, busy, running, last, cancel, ...lo
             <div className="row-sub">{!writable ? (preview.trial ? tr("没有符合试归档条件的本地照片。") : tr("本次没有需要写入的文件")) :
               preview.trial ? tr("最多 10 张，原文件合计不超过 100 MiB。写入归档目录，保留源文件。") :
               needsKeys ? tr("请先填写本次会话的云端密钥") : tr("确认后开始后台归档，源文件保持不变。")}</div>
-            <button type="button" className="apple-btn primary" disabled={waiting || !writable || needsKeys}
+            {(writable || !state.canEnableAuto) && <button type="button" className={state.canEnableAuto ? "apple-btn secondary" : "apple-btn primary"} disabled={waiting || !writable || needsKeys}
               onClick={() => void confirm()}>
-              {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : tr("确认写入本地")}
-            </button>
+              {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : state.canEnableAuto ? tr("仅归档本次") : tr("确认写入本地")}
+            </button>}
           </div>
+          {state.canEnableAuto && <AutoArchiveConsent state={state} waiting={waiting} />}
         </div>
       )}
     </>

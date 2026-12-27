@@ -222,7 +222,23 @@ export interface ArchiveKeys {
 export interface ArchivePreview {
   trial?: boolean;
   preview_id: string;
+  auto_preview_id?: string;
   plans: SyncPlan[];
+}
+
+export type ArchiveReserve = 10_000_000_000 | 50_000_000_000;
+export type ArchiveAutoRequest =
+  | { enabled: true; preview_id: string; confirm: true; reserve_bytes: ArchiveReserve }
+  | { enabled: false; confirm: true };
+
+export interface ArchiveAuto {
+  enabled: boolean;
+  state: "off" | "waiting" | "checking" | "running" | "idle" | "offline" | "low_space" | "retry" | "changed" | "paused";
+  reserve_bytes: number;
+  pending: number;
+  next_check_at?: string;
+  last_error?: string;
+  job_id?: string;
 }
 
 export interface ArchiveTarget {
@@ -386,6 +402,7 @@ export interface RescanReport {
 
 export interface ScanJob {
   archive_trial?: boolean;
+  archive_auto?: boolean;
   archive_targets?: ArchiveTarget[];
   id: string;
   kind: string;
@@ -781,7 +798,8 @@ export const api = {
       discoveryRequest<{ ok: true }>("apply", confirmedIndex(preview)),
   },
   reviewPhotos: async (
-    batch: {limit: number; offset: number; check_chat: boolean}, useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
+    batch: { limit: number; offset: number; check_chat?: boolean; sample_dates?: boolean },
+    useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
   ) => {
     const response = await fetch(`${getCoreBase()}/api/ai/photo-review`, {
       method: "POST",
@@ -981,6 +999,9 @@ export const api = {
     }>("/api/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
   storageVolumes: () => request<{ count: number; volumes: StorageVolume[] }>("/api/storage/volumes"),
   getArchiveConfig: () => request<ArchiveConfig>("/api/archive/config"),
+  getArchiveAuto: () => request<ArchiveAuto>("/api/archive/auto", { cache: "no-store" }),
+  setArchiveAuto: (payload: ArchiveAutoRequest) =>
+    request<ArchiveAuto>("/api/archive/auto", { method: "POST", body: JSON.stringify(payload) }),
   saveArchiveConfig: (payload: Partial<ArchiveConfig>) =>
     request<ArchiveConfig>("/api/archive/config", {
       method: "POST",

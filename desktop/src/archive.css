@@ -196,6 +196,19 @@
   flex: none;
 }
 
+.archive-consent {
+  padding: 12px 14px;
+  background: var(--accent-soft);
+}
+
+.archive-consent .archive-actions { margin-top: 10px; }
+.archive-consent label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
 .archive-page input.grow,
 .family-cloud input.grow {
   min-width: 0;

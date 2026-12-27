@@ -61,6 +61,7 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
+	autoArchive        archiveScheduler
 	archivePreview     atomic.Pointer[archivePreview]
 	db                 *ledger.DB
 	hub                *hruntime.Hub
@@ -139,6 +140,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	}
 	s.routes()
 	s.maybeAutoStartMobileListener()
+	s.restoreAutoArchive()
 	return s
 }
 
@@ -436,6 +438,7 @@ func (s *Server) routes() {
 		if previous := s.archivePreview.Load(); previous != nil && !sameArchiveSettings(previous.settings, saved) {
 			s.archivePreview.CompareAndSwap(previous, nil)
 		}
+		s.archiveSettingsSaved(saved)
 		if saved.TargetLocation != "" {
 			saved.VolumeOnline, saved.FreeBytes, saved.TotalBytes = connector.VolumeSpaceForPath(saved.TargetLocation)
 		}
@@ -606,6 +609,9 @@ func (s *Server) routes() {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.JobID == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "job_id is required"})
+			return
+		}
+		if s.cancelAutoJob(w, r, req.JobID) {
 			return
 		}
 		job, err := s.hub.CancelJob(req.JobID)

@@ -44,19 +44,21 @@ func decodeReview(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 type reviewRequest struct {
-	Limit     int      `json:"limit"`
-	Query     string   `json:"query"`
-	CheckChat bool     `json:"check_chat"`
-	Offset    int      `json:"offset"`
-	AssetIDs  []string `json:"asset_ids"`
-	UseOllama bool     `json:"use_ollama"`
+	Limit       int      `json:"limit"`
+	Query       string   `json:"query"`
+	SampleDates bool     `json:"sample_dates"`
+	CheckChat   bool     `json:"check_chat"`
+	Offset      int      `json:"offset"`
+	AssetIDs    []string `json:"asset_ids"`
+	UseOllama   bool     `json:"use_ollama"`
 }
 
 type reviewPreview struct {
-	id        string
-	expires   time.Time
-	proposals map[string]ledger.ReviewedTags
-	ranked    []string
+	id              string
+	expires         time.Time
+	proposals       map[string]ledger.ReviewedTags
+	ranked, matched []string
+	searchState     string
 }
 
 // Keep one bounded, short-lived preview per local daemon. Never cache OCR,
@@ -74,7 +76,7 @@ func (s *Server) photoReviewRoutes() {
 			return
 		}
 		req.Query = strings.TrimSpace(req.Query)
-		if req.Offset < 0 || (req.AssetIDs != nil && (len(req.AssetIDs) == 0 || req.Offset != 0 || req.CheckChat)) {
+		if req.Offset < 0 || (req.SampleDates && (req.CheckChat || req.AssetIDs != nil)) || (req.AssetIDs != nil && (len(req.AssetIDs) == 0 || req.Offset != 0 || req.CheckChat)) {
 			writeJSON(w, 400, map[string]string{"error": "审阅范围无效"})
 			return
 		}
@@ -98,7 +100,13 @@ func (s *Server) photoReviewRoutes() {
 			return
 		}
 		defer lock.Unlock()
-		candidates, err := s.db.ReviewCandidates(r.Context(), req.AssetIDs, req.Limit+1, req.Offset, req.CheckChat)
+		var candidates []ledger.PhotoCandidate
+		var err error
+		if req.SampleDates {
+			candidates, err = s.db.SampleDateCandidates(r.Context(), req.Limit, req.Offset)
+		} else {
+			candidates, err = s.db.ReviewCandidates(r.Context(), req.AssetIDs, req.Limit+1, req.Offset, req.CheckChat)
+		}
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": "无法读取本地照片列表"})
 			return
@@ -121,7 +129,11 @@ func (s *Server) photoReviewRoutes() {
 			emit(map[string]string{"stage": "error", "message": "无法完成本地照片审阅"})
 			return
 		}
-		if emit(map[string]any{"stage": "done", "preview_id": preview.id, "model_calls": calls, "warning": warning, "ranked_ids": preview.ranked, "has_more": more}) {
+		done := map[string]any{"stage": "done", "preview_id": preview.id, "model_calls": calls, "warning": warning, "ranked_ids": preview.ranked, "has_more": more}
+		if req.Query != "" {
+			done["matched_ids"], done["search_state"] = preview.matched, preview.searchState
+		}
+		if emit(done) {
 			current = preview
 		}
 	})
@@ -234,7 +246,7 @@ func (s *Server) runReview(ctx context.Context, candidates []ledger.PhotoCandida
 	if err != nil {
 		return p, calls, warning, err
 	}
-	p.ranked = results.Ranked
+	p.ranked, p.matched, p.searchState = results.Ranked, results.Matched, results.SearchState()
 	if results.SearchUnavailable {
 		if warning != "" {
 			warning += "\n"

@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import { api, type ArchiveCloud, type ArchiveConfig, type ArchiveKeys, type ArchivePreview, type ScanJob, type StorageVolume } from "./api";
-import { archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, keysFor, settings, settingsKey, type ArchiveDraft } from "./archive";
+import { useCallback, useRef, useState } from "react";
+import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchiveKeys, type ArchivePreview, type ArchiveReserve, type ScanJob, type StorageVolume } from "./api";
+import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, keysFor, settings, settingsKey, type ArchiveDraft } from "./archive";
 import { tr } from "./i18n";
 
 interface Options {
@@ -21,6 +21,12 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "trial" | "starting">("idle");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<(ArchivePreview & { key: string }) | null>(null);
+  const [auto, setAuto] = useState<ArchiveAuto | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoStale, setAutoStale] = useState(false);
+  const [reserve, setReserve] = useState<ArchiveReserve>(10_000_000_000);
+  const autoRead = useRef(0);
+  const autoWriting = useRef(false);
   const savedRef = useRef<ArchiveConfig | null>(null);
   const revision = useRef(0);
   const readId = useRef(0);
@@ -28,9 +34,49 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   const draftKey = settingsKey(draft);
   const savedKey = configKey(saved);
   const current = savedKey === draftKey;
+  const activePreview = current && preview?.key === savedKey ? preview : null;
+  // Core cancels in memory first. If persistence failed, leave Stop available to retry.
+  const canStopAuto = auto?.enabled || auto?.last_error === "could not save automatic archive authorization";
+  const autoRequest = auto && !canStopAuto ? archiveAutoRequest(activePreview, draft.target_kind, reserve) : null;
   const localCleanup = !!saved?.configured && draft.target_kind === "local" && current;
   const localCleanupRef = useRef(false);
   localCleanupRef.current = localCleanup;
+
+  // A transient read failure must not hide the control for stopping an active schedule.
+  const refreshAuto = useCallback(async () => {
+    if (autoWriting.current) return;
+    const id = ++autoRead.current;
+    try {
+      const status = await api.getArchiveAuto();
+      if (id !== autoRead.current) return;
+      setAuto(status);
+      setAutoStale(false);
+    } catch {
+      if (id === autoRead.current) setAutoStale(true);
+    }
+  }, []);
+
+  async function setAutoEnabled(enabled: boolean) {
+    const payload = enabled ? autoRequest : { enabled: false, confirm: true } as const;
+    if (!payload || autoWriting.current || (enabled && (phase !== "idle" || autoStale))) return;
+    autoWriting.current = true;
+    ++autoRead.current;
+    setAutoBusy(true);
+    setError("");
+    try {
+      const status = await api.setArchiveAuto(payload);
+      setAuto(status);
+      setAutoStale(false);
+      notify(status.enabled ? tr("自动归档已开启") : tr("自动归档已停用，已写入的文件会保留。"));
+    } catch (err) {
+      setError(archiveMessage(err));
+    } finally {
+      setPreview(null);
+      autoWriting.current = false;
+      setAutoBusy(false);
+      void refreshAuto();
+    }
+  }
 
   function edit(changes: Partial<ArchiveDraft>) {
     ++revision.current;
@@ -68,11 +114,12 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   }
 
   // Older background GETs cannot replace a freshly saved destination.
-  async function reload() {
+  async function reload(countsOnly = false) {
+    if (countsOnly && !savedRef.current) return;
     const id = ++readId.current;
     const [cfg, detected] = await Promise.all([
       api.getArchiveConfig().catch(() => null),
-      api.storageVolumes().catch(() => null),
+      countsOnly ? null : api.storageVolumes().catch(() => null),
     ]);
     if (id !== readId.current) return null;
     if (cfg) receive(cfg, detected?.volumes ?? []);
@@ -94,6 +141,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
         cfg = await api.saveArchiveConfig(settings(changes));
         ++readId.current;
         receive(cfg, [], true);
+        void refreshAuto();
         onSaved();
         if (cfg.target_location && cfg.target_kind !== "s3-oss") onFolder(cfg.target_location);
       }
@@ -141,7 +189,9 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
     keys, enterKeys, showCloud, setShowCloud, phase, error,
     previewTrial: () => save(true, draft, true),
     closePreview: () => { setPreview(null); setError(""); },
-    preview: current && preview?.key === savedKey ? preview : null,
+    preview: activePreview,
+    auto, autoBusy, autoStale, refreshAuto, setAutoEnabled, canEnableAuto: !!autoRequest, canStopAuto,
+    reserve, setReserve,
     familyKeys: keysFor(saved?.cloud, credentials),
     changeCloud: (change: Partial<ArchiveCloud>) => edit({ cloud: { ...draft.cloud, ...change } }),
   };

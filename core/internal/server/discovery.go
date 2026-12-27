@@ -308,17 +308,21 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 		discoveryError(w, 500, indexError)
 		return
 	}
-	var query []float32
-	var maxHits int
+	var search photoreview.Search
 	if req.Query != "" {
-		query, err = photomodel.Text(ctx, req.Query)
+		model, err := photomodel.Open(ctx)
 		if err != nil {
 			discoveryError(w, 503, photomodel.ErrModel.Error())
 			return
 		}
-		maxHits = 100
+		search, err = photoreview.NewSearch(model, req.Query)
+		model.Close()
+		if err != nil {
+			discoveryError(w, 503, photomodel.ErrModel.Error())
+			return
+		}
 	}
-	hits, err := store.Find(ctx, cat.valid, req.Person, query, maxHits)
+	hits, err := store.Find(ctx, cat.valid, req.Person, search.Vector, 0)
 	if err != nil {
 		discoveryError(w, 500, indexError)
 		return
@@ -330,7 +334,7 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.SortFunc(hits, func(a, b albums.Hit) int { return rank[a.AssetID] - rank[b.AssetID] })
 	} else {
-		hits, err = rankIndexed(ctx, store, req.Query, cat.byID, hits)
+		hits, err = rankIndexed(ctx, store, req.Query, search.Scale, cat.byID, hits)
 		if err != nil {
 			discoveryError(w, 500, indexError)
 			return
@@ -351,13 +355,16 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 
 // Reuse evidence already collected by the private index. Searching never
 // reruns face recognition, reads OCR text, or uses legacy messaging tags.
-func rankIndexed(ctx context.Context, store *albums.Store, query string, candidates map[string]ledger.PhotoCandidate, hits []albums.Hit) ([]albums.Hit, error) {
+func rankIndexed(ctx context.Context, store *albums.Store, query string, scale float64, candidates map[string]ledger.PhotoCandidate, hits []albums.Hit) ([]albums.Hit, error) {
 	var counts map[string]int
 	if photoreview.NeedsFaceCount(query) {
-		var err error
-		counts, err = store.FaceCounts(ctx, hits)
-		if err != nil {
-			return nil, err
+		counts = map[string]int{}
+		for batch := range slices.Chunk(hits, 500) {
+			page, err := store.FaceCounts(ctx, batch)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(counts, page)
 		}
 	}
 	var items []photoreview.Item
@@ -369,10 +376,15 @@ func rankIndexed(ctx context.Context, store *albums.Store, query string, candida
 			item.Tags = []string{"截图"}
 		}
 		items = append(items, item)
-		scores[h.AssetID], byID[h.AssetID] = h.Score, h
+		scores[h.AssetID], byID[h.AssetID] = h.Score*scale, h
 	}
-	ordered := make([]albums.Hit, 0, len(hits))
-	for _, id := range photoreview.Rank(query, items, scores) {
+	// Filter before the result cap. Otherwise a page of irrelevant icons can
+	// hide every specialist match further down the list.
+	ranked := photoreview.Rank(query, items, scores)
+	matches := photoreview.Matches(query, items, scores, ranked)
+	matches = matches[:min(len(matches), 100)]
+	ordered := make([]albums.Hit, 0, len(matches))
+	for _, id := range matches {
 		ordered = append(ordered, byID[id])
 	}
 	return ordered, nil

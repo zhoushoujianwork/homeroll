@@ -78,6 +78,7 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 // The full plans stay here and cannot be edited by a client or individually
 // applied using legacy plan IDs. No credentials are retained with a preview.
 type archivePreview struct {
+	AutoID   string            `json:"auto_preview_id,omitempty"`
 	Trial    bool              `json:"trial,omitempty"`
 	ID       string            `json:"preview_id"`
 	Plans    []domain.SyncPlan `json:"plans"`
@@ -85,6 +86,8 @@ type archivePreview struct {
 }
 
 func (s *Server) archiveRoutes() {
+	s.mux.HandleFunc("GET /api/archive/auto", s.handleArchiveAuto)
+	s.mux.HandleFunc("POST /api/archive/auto", s.handleArchiveAuto)
 	s.mux.HandleFunc("POST /api/archive/preview", s.previewArchive)
 	s.mux.HandleFunc("POST /api/jobs/archive", s.startArchive)
 }
@@ -116,8 +119,13 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	build := planner.BuildArchiveTargets
+	var grant *autoAuthorization
 	if req.Trial {
 		build = planner.BuildLocalArchiveTrial
+	} else if cfg.TargetKind == domain.SourceLocal && localAutoRequest(r) {
+		if scope, err := planner.InspectAutoScope(s.db, cfg); err == nil {
+			grant = &autoAuthorization{Settings: cfg, Scope: scope}
+		}
 	}
 	plans, err := build(s.db, cfg)
 	if err != nil {
@@ -141,6 +149,12 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	// Bound JSON size and show actual transfers before skipped items.
 	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
+	if localAutoRequest(r) {
+		if grant != nil {
+			_, eligible, _ = planner.AutoBatch(plans[0], 0)
+		}
+		summary.AutoID = s.autoArchive.offer(grant, eligible, preview.ID)
+	}
 	for i, plan := range plans {
 		sample := make([]domain.SyncPlanItem, 0, min(100, len(plan.Items)))
 		for _, item := range plan.Items {
@@ -229,13 +243,22 @@ func updateTargets(job *hruntime.ScanJob, targets []hruntime.ArchiveTarget) {
 }
 
 func (s *Server) runArchive(ctx context.Context, id string, preview *archivePreview, targets []hruntime.ArchiveTarget, dest connector.CloudSyncConfig) {
+	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
+		defer func() { <-s.ioSem }()
+	}
+	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial)
+}
+
+// The caller either owns the I/O slot or has already been cancelled. Auto
+// holds the slot across planning and execution to avoid a stale work queue.
+func (s *Server) executeArchive(ctx context.Context, id string, preview *archivePreview, targets []hruntime.ArchiveTarget, dest connector.CloudSyncConfig, markAligned bool) (hruntime.JobStatus, error) {
 	final := hruntime.JobCompleted
+	var cause error
 	var failures []string
 	publish := func(name string) {
 		s.hub.UpdateJob(id, func(j *hruntime.ScanJob) { updateTargets(j, targets); j.CurrentFile = name })
 	}
-	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
-		defer func() { <-s.ioSem }()
+	if ctx.Err() == nil {
 		for i, p := range preview.Plans {
 			if ctx.Err() != nil {
 				break
@@ -277,6 +300,7 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 			case ctx.Err() != nil:
 				target.Status = hruntime.JobCancelled
 			case err != nil:
+				cause = err
 				target.Status = hruntime.JobFailed
 				target.Error = err.Error()
 				failures = append(failures, fmt.Sprintf("%s: %s", p.TargetKind, err))
@@ -296,8 +320,9 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 			}
 		}
 	}
-	if final == hruntime.JobCompleted && !preview.Trial {
+	if final == hruntime.JobCompleted && markAligned {
 		if err := s.db.MarkTargetsAligned(preview.settings, preview.ID); err != nil {
+			cause = err
 			final = hruntime.JobFailed
 			failures = append(failures, err.Error())
 		}
@@ -306,4 +331,5 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 	if final == hruntime.JobCompleted {
 		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{"job_id": id, "plan_id": preview.ID, "status": final, "archive_targets": targets})
 	}
+	return final, cause
 }

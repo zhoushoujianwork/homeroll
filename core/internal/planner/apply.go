@@ -69,6 +69,9 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 	if err != nil {
 		return domain.ApplyResult{}, err
 	}
+	if err := checkReserve(ctx, absTarget, 0); err != nil {
+		return domain.ApplyResult{}, err
+	}
 	if err := ensureCleanupDir(absTarget); err != nil {
 		return domain.ApplyResult{}, fmt.Errorf("create target root: %w", err)
 	}
@@ -178,6 +181,9 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		emitProgress(idx, currentName, !startedWrite || item.SizeBytes >= 32<<20)
 		startedWrite = true
 		destPath := filepath.Join(absTarget, filepath.FromSlash(item.TargetRelPath))
+		if err := checkReserve(ctx, absTarget, item.SizeBytes); err != nil {
+			return res, err
+		}
 		output, err := writeLocalArchive(ctx, absTarget, destPath, item, rep)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -186,6 +192,9 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 					_ = db.UpdatePlanStatus(plan.ID, res.Status)
 				}
 				return res, ctx.Err()
+			}
+			if err == ErrAutoOffline || err == ErrAutoLowSpace {
+				return res, err
 			}
 			res.Errors = append(res.Errors, fmt.Sprintf("archive %s: %v", currentName, err))
 			emitProgress(idx+1, "", false)
@@ -298,6 +307,9 @@ func writeLocalArchive(ctx context.Context, root, dest string, item domain.SyncP
 		}
 		out.path = path
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			if err := checkReserve(ctx, root, 0); err != nil {
+				return out, err
+			}
 			return out, moveChecked(staged, path)
 		}
 		if info, err := media.VerifyLocalCopy(ctx, path, out.bytes, digest); err == nil && !os.SameFile(before, info) {

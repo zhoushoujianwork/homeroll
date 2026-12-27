@@ -61,6 +61,7 @@ test-desktop:
 e2e-functional: build-core
 	python3 tests/e2e_functional.py
 	python3 -B tests/e2e_archive_destinations.py
+	python3 -B tests/e2e_auto_archive.py
 
 e2e-updater: build-core
 	python3 tests/test_updater_upgrade.py $(UPDATER_E2E_ARGS)
