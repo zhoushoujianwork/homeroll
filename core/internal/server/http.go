@@ -66,6 +66,17 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
+	cfg, err := s.db.GetArchiveConfig()
+	if err != nil {
+		return cfg, err
+	}
+	if cfg.TargetLocation != "" {
+		cfg.VolumeOnline, cfg.FreeBytes, cfg.TotalBytes = connector.VolumeSpaceForPath(cfg.TargetLocation)
+	}
+	return cfg, nil
+}
+
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -75,6 +86,162 @@ func (s *Server) routes() {
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
 		})
+	})
+
+	s.mux.HandleFunc("GET /api/storage/volumes", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _ := s.db.GetArchiveConfig()
+		vols := connector.DetectStorageVolumes(cfg.TargetLocation)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":   len(vols),
+			"volumes": vols,
+		})
+	})
+
+	s.mux.HandleFunc("GET /api/archive/config", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := s.enrichedArchiveConfig()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg)
+	})
+
+	s.mux.HandleFunc("POST /api/archive/config", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			TargetKind        *domain.SourceKind `json:"target_kind"`
+			TargetLocation    *string            `json:"target_location"`
+			VolumeName        *string            `json:"volume_name"`
+			ScreenshotMode    *string            `json:"screenshot_mode"`
+			ScreenshotQuality *int               `json:"screenshot_quality"`
+			ScreenshotMaxEdge *int               `json:"screenshot_max_edge"`
+			BurstMode         *string            `json:"burst_mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		cur, err := s.db.GetArchiveConfig()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.TargetKind != nil && *req.TargetKind != "" {
+			cur.TargetKind = *req.TargetKind
+		}
+		if req.TargetLocation != nil {
+			cur.TargetLocation = *req.TargetLocation
+		}
+		if req.VolumeName != nil {
+			cur.VolumeName = *req.VolumeName
+		}
+		if req.ScreenshotMode != nil && *req.ScreenshotMode != "" {
+			cur.ScreenshotMode = *req.ScreenshotMode
+		}
+		if req.ScreenshotQuality != nil {
+			cur.ScreenshotQuality = *req.ScreenshotQuality
+		}
+		if req.ScreenshotMaxEdge != nil {
+			cur.ScreenshotMaxEdge = *req.ScreenshotMaxEdge
+		}
+		if req.BurstMode != nil && *req.BurstMode != "" {
+			cur.BurstMode = *req.BurstMode
+		}
+		saved, err := s.db.SaveArchiveConfig(cur)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if saved.TargetLocation != "" {
+			saved.VolumeOnline, saved.FreeBytes, saved.TotalBytes = connector.VolumeSpaceForPath(saved.TargetLocation)
+		}
+		s.hub.RecordLedgerMutation("archive_config_updated", "ui", map[string]any{
+			"target_location": saved.TargetLocation,
+			"volume_name":     saved.VolumeName,
+			"screenshot_mode": saved.ScreenshotMode,
+			"burst_mode":      saved.BurstMode,
+		})
+		writeJSON(w, http.StatusOK, saved)
+	})
+
+	s.mux.HandleFunc("POST /api/jobs/apply-plan", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PlanID  string `json:"plan_id"`
+			Confirm bool   `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.PlanID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan_id and confirm=true are required"})
+			return
+		}
+		if !req.Confirm {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "explicit confirm=true is required to apply plan"})
+			return
+		}
+		plan, err := s.db.GetPlanByID(req.PlanID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("plan not found: %v", err)})
+			return
+		}
+		label := "归档对齐 · " + filepath.Base(plan.TargetLocation)
+		job, ctx, already := s.hub.StartJob("archive_align", label, plan.TargetLocation)
+		if already {
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
+		s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+			j.PlanID = plan.ID
+			j.TotalItems = len(plan.Items)
+		})
+		job.PlanID = plan.ID
+		job.TotalItems = len(plan.Items)
+
+		go func() {
+			res, applyErr := planner.ApplyLocalPlanWithProgress(ctx, s.db, plan.ID, true, func(p planner.ApplyProgress) {
+				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
+					j.TotalItems = p.TotalItems
+					j.ProcessedItems = p.ProcessedItems
+					j.CopiedCount = p.CopiedCount
+					j.CompressedCount = p.CompressedCount
+					j.SkippedExisting = p.SkippedExisting
+					j.SkippedNonLocal = p.SkippedNonLocal
+					j.BytesWritten = p.BytesWritten
+					j.BytesSaved = p.BytesSaved
+					j.CurrentFile = p.CurrentFile
+				})
+			})
+			finalStatus := hruntime.JobCompleted
+			errMsg := ""
+			if errors.Is(applyErr, context.Canceled) {
+				finalStatus = hruntime.JobCancelled
+			} else if applyErr != nil {
+				finalStatus = hruntime.JobFailed
+				errMsg = applyErr.Error()
+			}
+			s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
+				j.PlanID = plan.ID
+				j.TotalItems = len(plan.Items)
+				j.CopiedCount = res.CopiedCount
+				j.CompressedCount = res.CompressedCount
+				j.SkippedExisting = res.SkippedExisting
+				j.SkippedNonLocal = res.SkippedNonLocal
+				j.BytesWritten = res.BytesWritten
+				j.BytesSaved = res.BytesSaved
+				if finalStatus == hruntime.JobCompleted {
+					j.ProcessedItems = len(plan.Items)
+				}
+			})
+			if finalStatus == hruntime.JobCompleted {
+				s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{
+					"job_id":           job.ID,
+					"plan_id":          res.PlanID,
+					"copied_count":     res.CopiedCount,
+					"compressed_count": res.CompressedCount,
+					"bytes_saved":      res.BytesSaved,
+					"status":           res.Status,
+				})
+			}
+		}()
+
+		writeJSON(w, http.StatusAccepted, job)
 	})
 
 	s.mux.HandleFunc("GET /api/discover/local", func(w http.ResponseWriter, r *http.Request) {
@@ -721,9 +888,13 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/plans/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			TargetKind     domain.SourceKind `json:"target_kind"`
-			TargetLocation string            `json:"target_location"`
-			Persist        bool              `json:"persist"`
+			TargetKind        domain.SourceKind `json:"target_kind"`
+			TargetLocation    string            `json:"target_location"`
+			Persist           bool              `json:"persist"`
+			ScreenshotMode    string            `json:"screenshot_mode"`
+			ScreenshotQuality int               `json:"screenshot_quality"`
+			ScreenshotMaxEdge int               `json:"screenshot_max_edge"`
+			BurstMode         string            `json:"burst_mode"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.TargetKind == "" {
@@ -732,7 +903,12 @@ func (s *Server) routes() {
 		if req.TargetLocation == "" {
 			req.TargetLocation = "/Volumes/FamilyArchive"
 		}
-		plan, err := planner.BuildArchivePlan(s.db, req.TargetKind, req.TargetLocation, req.Persist)
+		plan, err := planner.BuildArchivePlanWithOptions(s.db, req.TargetKind, req.TargetLocation, req.Persist, planner.PlanOptions{
+			ScreenshotMode:    req.ScreenshotMode,
+			ScreenshotQuality: req.ScreenshotQuality,
+			ScreenshotMaxEdge: req.ScreenshotMaxEdge,
+			BurstMode:         req.BurstMode,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -768,10 +944,11 @@ func (s *Server) routes() {
 		var req struct {
 			Scope         string            `json:"scope"`
 			MaxDistance   int               `json:"max_distance"`
+			Window        int               `json:"window"`
 			KeepOverrides map[string]string `json:"keep_overrides"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		plan, err := planner.BuildCleanupPlan(s.db, req.Scope, req.MaxDistance, req.KeepOverrides)
+		plan, err := planner.BuildCleanupPlanWithWindow(s.db, req.Scope, req.MaxDistance, req.Window, req.KeepOverrides)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

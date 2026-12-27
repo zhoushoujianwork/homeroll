@@ -14,7 +14,7 @@ import (
 
 type CleanupCandidate struct {
 	ClusterID     string `json:"cluster_id"`
-	ClusterKind   string `json:"cluster_kind"` // exact | similar
+	ClusterKind   string `json:"cluster_kind"` // exact | similar | burst
 	ReplicaID     string `json:"replica_id"`
 	KeepReplicaID string `json:"keep_replica_id"`
 	OriginalName  string `json:"original_name"`
@@ -68,21 +68,43 @@ func isLocalTrashableURI(uri string) bool {
 	return uri != "" && !strings.Contains(uri, "://")
 }
 
-// BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact and/or visually similar clusters.
+// BuildCleanupPlan computes a strictly read-only Dry-Run cleanup preview across exact, visually similar, and/or burst stacks.
 func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverrides map[string]string) (CleanupPlan, error) {
+	return BuildCleanupPlanWithWindow(db, scope, maxDistance, 8, keepOverrides)
+}
+
+// BuildCleanupPlanWithWindow computes a read-only Dry-Run cleanup preview supporting custom burst window seconds.
+// Supported scopes: "all" (exact + similar), "exact", "similar", "bursts", "everything" (exact + similar + bursts, deduped).
+func BuildCleanupPlanWithWindow(db *ledger.DB, scope string, maxDistance int, windowSeconds int, keepOverrides map[string]string) (CleanupPlan, error) {
 	if scope == "" {
 		scope = "all"
 	}
-	if maxDistance <= 0 {
-		maxDistance = 8
+	simDist := maxDistance
+	if simDist <= 0 {
+		simDist = 8
 	}
+	burstDist := 14
+	if scope == "bursts" && maxDistance > 0 {
+		burstDist = maxDistance
+	}
+	if windowSeconds <= 0 {
+		windowSeconds = 8
+	}
+	planMaxDist := simDist
+	if scope == "bursts" {
+		planMaxDist = burstDist
+	}
+
 	plan := CleanupPlan{
 		Scope:       scope,
-		MaxDistance: maxDistance,
+		MaxDistance: planMaxDist,
 		Groups:      []CleanupGroup{},
 	}
 
-	if scope == "all" || scope == "exact" {
+	dedupeAcrossScopes := scope == "everything"
+	seenRedundant := map[string]bool{}
+
+	if scope == "all" || scope == "exact" || scope == "everything" {
 		exactClusters, err := db.ListDuplicateClusters()
 		if err != nil {
 			return plan, err
@@ -119,6 +141,10 @@ func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverride
 				if r.ID == keepRep.ID {
 					continue
 				}
+				if dedupeAcrossScopes && seenRedundant[r.ID] {
+					continue
+				}
+				seenRedundant[r.ID] = true
 				cand := CleanupCandidate{
 					ClusterID:     c.AssetID,
 					ClusterKind:   "exact",
@@ -149,8 +175,8 @@ func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverride
 		}
 	}
 
-	if scope == "all" || scope == "similar" {
-		simClusters, err := db.ListSimilarClusters(maxDistance)
+	if scope == "all" || scope == "similar" || scope == "everything" {
+		simClusters, err := db.ListSimilarClusters(simDist)
 		if err != nil {
 			return plan, err
 		}
@@ -187,6 +213,10 @@ func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverride
 				if r.ID == keepRep.ID {
 					continue
 				}
+				if dedupeAcrossScopes && seenRedundant[r.ID] {
+					continue
+				}
+				seenRedundant[r.ID] = true
 				cand := CleanupCandidate{
 					ClusterID:     sc.ClusterID,
 					ClusterKind:   "similar",
@@ -208,6 +238,112 @@ func BuildCleanupPlan(db *ledger.DB, scope string, maxDistance int, keepOverride
 				} else {
 					cand.Action = "skip_non_local"
 					cand.Reason = "远程或苹果系统图库副本，不在本地直接移除"
+					plan.SkippedRemoteCount++
+				}
+				grp.Redundant = append(grp.Redundant, cand)
+			}
+			if len(grp.Redundant) > 0 {
+				plan.Groups = append(plan.Groups, grp)
+			}
+		}
+	}
+
+	if scope == "bursts" || scope == "everything" {
+		stacks, err := db.ListBurstStacks(windowSeconds, burstDist)
+		if err != nil {
+			return plan, err
+		}
+		for _, stack := range stacks {
+			keepID := stack.CoverReplicaID
+			if ov, ok := keepOverrides[stack.StackID]; ok && ov != "" {
+				for _, a := range stack.Assets {
+					if a.CanonicalReplicaID == ov {
+						keepID = ov
+						break
+					}
+				}
+			}
+
+			var keepRep domain.Replica
+			if keepID != "" {
+				if rep, err := db.GetReplicaByID(keepID); err == nil {
+					keepRep = rep
+				}
+			}
+			if keepRep.ID == "" {
+				for _, a := range stack.Assets {
+					if a.CanonicalReplicaID == keepID || (keepID == "" && a.ID == stack.CoverAssetID) {
+						keepRep = domain.Replica{
+							ID:           a.CanonicalReplicaID,
+							AssetID:      a.ID,
+							OriginalName: a.OriginalName,
+							URI:          a.CanonicalURI,
+							Width:        a.Width,
+							Height:       a.Height,
+							SizeBytes:    a.SizeBytes,
+						}
+						break
+					}
+				}
+			}
+			if keepRep.ID == "" {
+				continue
+			}
+
+			grp := CleanupGroup{
+				ClusterID:        stack.StackID,
+				ClusterKind:      "burst",
+				KeepReplicaID:    keepRep.ID,
+				KeepOriginalName: keepRep.OriginalName,
+				KeepURI:          keepRep.URI,
+				KeepWidth:        keepRep.Width,
+				KeepHeight:       keepRep.Height,
+				KeepSizeBytes:    keepRep.SizeBytes,
+				Redundant:        []CleanupCandidate{},
+			}
+			for _, a := range stack.Assets {
+				repID := a.CanonicalReplicaID
+				if repID == "" || repID == keepRep.ID {
+					continue
+				}
+				if dedupeAcrossScopes && seenRedundant[repID] {
+					continue
+				}
+				seenRedundant[repID] = true
+
+				candRep := domain.Replica{
+					ID:           repID,
+					AssetID:      a.ID,
+					OriginalName: a.OriginalName,
+					URI:          a.CanonicalURI,
+					Width:        a.Width,
+					Height:       a.Height,
+					SizeBytes:    a.SizeBytes,
+				}
+				if lookedUp, err := db.GetReplicaByID(repID); err == nil {
+					candRep = lookedUp
+				}
+
+				cand := CleanupCandidate{
+					ClusterID:     stack.StackID,
+					ClusterKind:   "burst",
+					ReplicaID:     candRep.ID,
+					KeepReplicaID: keepRep.ID,
+					OriginalName:  candRep.OriginalName,
+					URI:           candRep.URI,
+					Width:         candRep.Width,
+					Height:        candRep.Height,
+					SizeBytes:     candRep.SizeBytes,
+				}
+				if isLocalTrashableURI(candRep.URI) {
+					cand.Action = "move_to_trash"
+					cand.Reason = fmt.Sprintf("连拍非最佳帧（保留最佳封面 %s 后可安全移入废纸篓）", keepRep.OriginalName)
+					grp.ReclaimableBytes += candRep.SizeBytes
+					plan.TrashableCount++
+					plan.ReclaimableBytes += candRep.SizeBytes
+				} else {
+					cand.Action = "skip_non_local"
+					cand.Reason = "远程或苹果系统图库连拍帧，不在本地直接删源文件；可在归档同步时开启「仅归档最佳张」"
 					plan.SkippedRemoteCount++
 				}
 				grp.Redundant = append(grp.Redundant, cand)

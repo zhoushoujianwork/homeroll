@@ -1,20 +1,40 @@
 package planner
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
+type ApplyProgress struct {
+	TotalItems      int    `json:"total_items"`
+	ProcessedItems  int    `json:"processed_items"`
+	CopiedCount     int    `json:"copied_count"`
+	CompressedCount int    `json:"compressed_count"`
+	SkippedExisting int    `json:"skipped_existing"`
+	SkippedNonLocal int    `json:"skipped_non_local"`
+	BytesWritten    int64  `json:"bytes_written"`
+	BytesSaved      int64  `json:"bytes_saved"`
+	CurrentFile     string `json:"current_file,omitempty"`
+}
+
 // ApplyLocalPlan executes a previously generated dry-run plan to a local/external target directory.
 // Source files are strictly read-only and never mutated or deleted. Re-running is idempotent.
 func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyResult, error) {
+	return ApplyLocalPlanWithProgress(context.Background(), db, planID, confirm, nil)
+}
+
+// ApplyLocalPlanWithProgress executes a dry-run plan with cancellable context and live progress reporting.
+// Supports lossless copy, atomic screenshot JPEG compression, best-only burst skip, and clean non-local skip.
+func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID string, confirm bool, onProgress func(ApplyProgress)) (domain.ApplyResult, error) {
 	if !confirm {
 		return domain.ApplyResult{}, fmt.Errorf("explicit confirm=true is required to apply plan %s", planID)
 	}
@@ -43,29 +63,102 @@ func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyRes
 		Status:         "applied",
 	}
 
-	for _, item := range plan.Items {
-		if item.Action == domain.ActionSkipDuplicate {
+	total := len(plan.Items)
+	lastEmit := time.Time{}
+	emitProgress := func(processed int, currentFile string, force bool) {
+		if onProgress == nil {
+			return
+		}
+		now := time.Now()
+		if !force && total > 50 && now.Sub(lastEmit) < 120*time.Millisecond {
+			return
+		}
+		lastEmit = now
+		onProgress(ApplyProgress{
+			TotalItems:      total,
+			ProcessedItems:  processed,
+			CopiedCount:     res.CopiedCount,
+			CompressedCount: res.CompressedCount,
+			SkippedExisting: res.SkippedExisting,
+			SkippedNonLocal: res.SkippedNonLocal,
+			BytesWritten:    res.BytesWritten,
+			BytesSaved:      res.BytesSaved,
+			CurrentFile:     currentFile,
+		})
+	}
+
+	for idx, item := range plan.Items {
+		if ctx != nil && ctx.Err() != nil {
+			res.Status = "cancelled"
+			_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			return res, ctx.Err()
+		}
+
+		currentName := filepath.Base(item.SourceURI)
+		if item.TargetRelPath != "" {
+			currentName = filepath.Base(item.TargetRelPath)
+		}
+
+		switch item.Action {
+		case domain.ActionSkipDuplicate:
 			res.SkippedDuplicates++
+			emitProgress(idx+1, currentName, false)
 			continue
-		}
-		if item.TargetRelPath == "" {
+		case domain.ActionSkipBurst:
+			res.SkippedBurst++
+			emitProgress(idx+1, currentName, false)
 			continue
-		}
-		// Only local filesystem paths can be copied directly in local/staging mode.
-		if strings.Contains(item.SourceURI, "://") {
-			res.Errors = append(res.Errors, fmt.Sprintf("skipped non-local source URI (download connector required): %s", item.SourceURI))
+		case domain.ActionSkipScreenshot:
+			emitProgress(idx+1, currentName, false)
 			continue
 		}
 
-		srcHash, err := media.HashFileSHA256(item.SourceURI)
-		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("hash source %s: %v", item.SourceURI, err))
+		if item.TargetRelPath == "" {
+			emitProgress(idx+1, currentName, false)
+			continue
+		}
+
+		// Non-local URIs (e.g. apple-photos://, s3://) are cleanly skipped rather than polluting Errors.
+		if strings.Contains(item.SourceURI, "://") {
+			res.SkippedNonLocal++
+			emitProgress(idx+1, currentName, false)
 			continue
 		}
 
 		destPath := filepath.Join(absTarget, filepath.FromSlash(item.TargetRelPath))
 		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("mkdir %s: %v", filepath.Dir(destPath), err))
+			emitProgress(idx+1, currentName, false)
+			continue
+		}
+
+		if item.Action == domain.ActionArchiveCompress {
+			// Idempotent check: if compressed output already exists and is non-empty, skip cleanly.
+			if st, statErr := os.Stat(destPath); statErr == nil && st.Size() > 0 {
+				res.SkippedExisting++
+				emitProgress(idx+1, currentName, false)
+				continue
+			}
+
+			n, _, compErr := media.CompressImageToJPEG(item.SourceURI, destPath, item.Quality, item.MaxEdge)
+			if compErr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("compress %s -> %s: %v", item.SourceURI, destPath, compErr))
+				emitProgress(idx+1, currentName, false)
+				continue
+			}
+			res.CompressedCount++
+			res.BytesWritten += n
+			if item.SizeBytes > n {
+				res.BytesSaved += item.SizeBytes - n
+			}
+			emitProgress(idx+1, currentName, false)
+			continue
+		}
+
+		srcHash, err := media.HashFileSHA256(item.SourceURI)
+		if err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("hash source %s: %v", item.SourceURI, err))
+			emitProgress(idx+1, currentName, false)
 			continue
 		}
 
@@ -74,6 +167,7 @@ func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyRes
 			existingHash, hErr := media.HashFileSHA256(destPath)
 			if hErr == nil && existingHash == srcHash {
 				res.SkippedExisting++
+				emitProgress(idx+1, currentName, false)
 				continue
 			}
 			ext := filepath.Ext(destPath)
@@ -83,6 +177,7 @@ func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyRes
 				existingHash2, hErr2 := media.HashFileSHA256(destPath)
 				if hErr2 == nil && existingHash2 == srcHash {
 					res.SkippedExisting++
+					emitProgress(idx+1, currentName, false)
 					continue
 				}
 			}
@@ -91,6 +186,7 @@ func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyRes
 		n, err := copyFileAtomic(item.SourceURI, destPath)
 		if err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("copy %s -> %s: %v", item.SourceURI, destPath, err))
+			emitProgress(idx+1, currentName, false)
 			continue
 		}
 		res.BytesWritten += n
@@ -99,12 +195,16 @@ func ApplyLocalPlan(db *ledger.DB, planID string, confirm bool) (domain.ApplyRes
 		} else {
 			res.CopiedCount++
 		}
+		emitProgress(idx+1, currentName, false)
 	}
+
+	emitProgress(total, "", true)
 
 	if len(res.Errors) > 0 {
 		res.Status = "applied_with_warnings"
 	}
 	_ = db.UpdatePlanStatus(plan.ID, res.Status)
+	_ = db.MarkArchiveAligned(plan.ID)
 	return res, nil
 }
 

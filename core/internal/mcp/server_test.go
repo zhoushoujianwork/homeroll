@@ -63,8 +63,57 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) < 8 {
-		t.Fatalf("expected >= 8 built-in MCP tools, got %d", len(tools))
+	if len(tools) != 27 {
+		t.Fatalf("expected 27 built-in MCP tools, got %d", len(tools))
+	}
+
+	// 3b. Verify new storage volume & archive config MCP tools
+	volRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      21,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_list_storage_volumes",
+			"arguments": map[string]any{},
+		},
+	})
+	if volRes["error"] != nil {
+		t.Fatalf("homeroll_list_storage_volumes error: %v", volRes["error"])
+	}
+
+	cfgRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      22,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_configure_archive_storage",
+			"arguments": map[string]any{
+				"target_location":     filepath.Join(tmp, "MyArchive"),
+				"volume_name":         "TestDrive",
+				"screenshot_mode":     "compress",
+				"screenshot_quality":  80,
+				"screenshot_max_edge": 1920,
+				"burst_mode":          "best_only",
+			},
+		},
+	})
+	if cfgRes["error"] != nil {
+		t.Fatalf("homeroll_configure_archive_storage error: %v", cfgRes["error"])
+	}
+
+	burstCleanRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      23,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_preview_cleanup",
+			"arguments": map[string]any{
+				"scope": "bursts",
+			},
+		},
+	})
+	if burstCleanRes["error"] != nil {
+		t.Fatalf("homeroll_preview_cleanup(bursts) error: %v", burstCleanRes["error"])
 	}
 
 	// 4. Scan local sample folder via MCP tool

@@ -207,11 +207,15 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_preview_plan",
-		Description: "Generate a safe, non-destructive Dry-Run archive/sync plan from canonical masters without modifying any source files.",
+		Description: "Generate a safe, non-destructive Dry-Run archive/sync plan from canonical masters without modifying any source files. Supports optional screenshot compression and best-only burst filtering.",
 		Properties: map[string]any{
-			"target_kind":     map[string]any{"type": "string", "enum": []string{"google-photos", "local", "s3-oss"}},
-			"target_location": map[string]any{"type": "string"},
-			"persist":         map[string]any{"type": "boolean"},
+			"target_kind":         map[string]any{"type": "string", "enum": []string{"google-photos", "local", "s3-oss"}},
+			"target_location":     map[string]any{"type": "string"},
+			"persist":             map[string]any{"type": "boolean"},
+			"screenshot_mode":     map[string]any{"type": "string", "enum": []string{"compress", "original", "skip"}},
+			"screenshot_quality":  map[string]any{"type": "integer", "minimum": 55, "maximum": 95},
+			"screenshot_max_edge": map[string]any{"type": "integer", "minimum": 0, "maximum": 8192},
+			"burst_mode":          map[string]any{"type": "string", "enum": []string{"best_only", "all"}},
 		},
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
@@ -227,7 +231,17 @@ func (r *Router) registerBuiltins() {
 			if v, ok := args["persist"].(bool); ok {
 				persist = v
 			}
-			plan, err := planner.BuildArchivePlan(r.db, tk, tl, persist)
+			opts := planner.PlanOptions{
+				ScreenshotMode: strArg(args, "screenshot_mode"),
+				BurstMode:      strArg(args, "burst_mode"),
+			}
+			if v, ok := args["screenshot_quality"].(float64); ok && v > 0 {
+				opts.ScreenshotQuality = int(v)
+			}
+			if v, ok := args["screenshot_max_edge"].(float64); ok && v > 0 {
+				opts.ScreenshotMaxEdge = int(v)
+			}
+			plan, err := planner.BuildArchivePlanWithOptions(r.db, tk, tl, persist, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -649,10 +663,11 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_preview_cleanup",
-		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256 and/or visually similar (dHash) duplicate groups, listing the recommended master and redundant local copies that can be safely moved to Trash.",
+		Description: "Build a read-only Dry-Run cleanup plan across exact SHA-256, visually similar (dHash), and/or burst photo groups, listing the recommended master and redundant local copies that can be safely moved to Trash.",
 		Properties: map[string]any{
-			"scope":        map[string]any{"type": "string", "enum": []string{"all", "exact", "similar"}},
-			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 16},
+			"scope":        map[string]any{"type": "string", "enum": []string{"all", "exact", "similar", "bursts", "everything"}},
+			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+			"window":       map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
 		},
 		ReadOnly: true,
 		Handler: func(args map[string]any) (any, error) {
@@ -660,11 +675,15 @@ func (r *Router) registerBuiltins() {
 			if scope == "" {
 				scope = "all"
 			}
-			maxDist := 8
+			maxDist := 0
 			if v, ok := args["max_distance"].(float64); ok && v > 0 {
 				maxDist = int(v)
 			}
-			return planner.BuildCleanupPlan(r.db, scope, maxDist, nil)
+			win := 0
+			if v, ok := args["window"].(float64); ok && v > 0 {
+				win = int(v)
+			}
+			return planner.BuildCleanupPlanWithWindow(r.db, scope, maxDist, win, nil)
 		},
 	})
 
@@ -740,6 +759,88 @@ func (r *Router) registerBuiltins() {
 				return nil, err
 			}
 			return map[string]any{"count": len(stacks), "stacks": stacks}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_storage_volumes",
+		Description: "Detect mounted external hard drives and removable storage volumes with free/total capacity, writability, and suggested HomeRoll-Archive path.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			cfg, _ := r.db.GetArchiveConfig()
+			vols := connector.DetectStorageVolumes(cfg.TargetLocation)
+			return map[string]any{"count": len(vols), "volumes": vols}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_configure_archive_storage",
+		Description: "Read or persist the aligned archive storage target (e.g. external drive path), screenshot compression policy (compress/original/skip, quality, max_edge), and burst archive mode (best_only/all). Call with no arguments to read the current enriched configuration.",
+		Properties: map[string]any{
+			"target_kind":         map[string]any{"type": "string", "enum": []string{"local", "google-photos", "s3-oss"}},
+			"target_location":     map[string]any{"type": "string"},
+			"volume_name":         map[string]any{"type": "string"},
+			"screenshot_mode":     map[string]any{"type": "string", "enum": []string{"compress", "original", "skip"}},
+			"screenshot_quality":  map[string]any{"type": "integer", "minimum": 55, "maximum": 95},
+			"screenshot_max_edge": map[string]any{"type": "integer", "minimum": 0, "maximum": 8192},
+			"burst_mode":          map[string]any{"type": "string", "enum": []string{"best_only", "all"}},
+		},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			cur, err := r.db.GetArchiveConfig()
+			if err != nil {
+				return nil, err
+			}
+			hasWrite := false
+			if v, ok := args["target_kind"].(string); ok && v != "" {
+				cur.TargetKind = domain.SourceKind(v)
+				hasWrite = true
+			}
+			if v, ok := args["target_location"].(string); ok {
+				cur.TargetLocation = v
+				hasWrite = true
+			}
+			if v, ok := args["volume_name"].(string); ok {
+				cur.VolumeName = v
+				hasWrite = true
+			}
+			if v, ok := args["screenshot_mode"].(string); ok && v != "" {
+				cur.ScreenshotMode = v
+				hasWrite = true
+			}
+			if v, ok := args["screenshot_quality"].(float64); ok && v > 0 {
+				cur.ScreenshotQuality = int(v)
+				hasWrite = true
+			}
+			if v, ok := args["screenshot_max_edge"].(float64); ok {
+				cur.ScreenshotMaxEdge = int(v)
+				hasWrite = true
+			}
+			if v, ok := args["burst_mode"].(string); ok && v != "" {
+				cur.BurstMode = v
+				hasWrite = true
+			}
+
+			out := cur
+			if hasWrite {
+				saved, err := r.db.SaveArchiveConfig(cur)
+				if err != nil {
+					return nil, err
+				}
+				out = saved
+			}
+			if out.TargetLocation != "" {
+				out.VolumeOnline, out.FreeBytes, out.TotalBytes = connector.VolumeSpaceForPath(out.TargetLocation)
+			}
+			if hasWrite {
+				r.hub.RecordLedgerMutation("archive_config_updated", "mcp", map[string]any{
+					"target_location": out.TargetLocation,
+					"volume_name":     out.VolumeName,
+					"screenshot_mode": out.ScreenshotMode,
+					"burst_mode":      out.BurstMode,
+				})
+			}
+			return out, nil
 		},
 	})
 }
