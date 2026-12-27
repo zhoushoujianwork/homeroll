@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -116,12 +117,35 @@ def assert_private(raw: bytes):
     assert all(v.encode() not in raw for v in CREDENTIALS.values()), "credential leaked"
 
 
+def checked_api(base, path, payload=None, expected=200):
+    code, res = http_json(base, "POST" if payload is not None else "GET", "/api/" + path, payload)
+    assert_private(json.dumps(res).encode())
+    assert code == expected, (path, code, res)
+    return res
+
+
+def run_archive(api, plan, expected="completed"):
+    trial = plan.get("trial", False)
+    payload = {"preview_id": plan["preview_id"], "confirm": True}
+    if trial:
+        payload["trial"] = True
+    if any(p["target_kind"] == "s3-oss" for p in plan["plans"]):
+        payload.update(CREDENTIALS)
+    started = api("jobs/archive", payload, 202)
+    assert started["kind"] == "archive_align" and started.get("archive_trial", False) is trial, started
+    for _ in range(300):
+        jobs = api("jobs")["jobs"]
+        job = next(j for j in jobs if j["id"] == started["id"])
+        assert job.get("archive_trial", False) is trial, job
+        if job["status"] != "running":
+            assert job["status"] == expected, job
+            return job
+        time.sleep(0.05)
+    raise RuntimeError("archive job timed out")
+
+
 def exercise(tmp: Path, base: str, store: Bucket):
-    def api(path, payload=None, expected=200):
-        code, res = http_json(base, "POST" if payload is not None else "GET", "/api/" + path, payload)
-        assert_private(json.dumps(res).encode())
-        assert code == expected, (path, code, res)
-        return res
+    api = partial(checked_api, base)
 
     def configure(kind, directory, prefix):
         cloud = {"endpoint": f"http://127.0.0.1:{store.server_port}", "region": "us-east-1",
@@ -148,19 +172,8 @@ def exercise(tmp: Path, base: str, store: Bucket):
         return result
 
     def apply(plan, expected="completed"):
-        payload = {"preview_id": plan["preview_id"], "confirm": True}
-        if any(p["target_kind"] == "s3-oss" for p in plan["plans"]):
-            payload.update(CREDENTIALS)
-        started = api("jobs/archive", payload, 202)
-        assert started["kind"] == "archive_align", started
-        for _ in range(300):
-            jobs = api("jobs")["jobs"]
-            job = next(j for j in jobs if j["id"] == started["id"])
-            if job["status"] != "running":
-                assert job["status"] == expected, job
-                return {t["target_kind"]: t["status"] for t in job["archive_targets"]}
-            time.sleep(0.05)
-        raise RuntimeError("archive job timed out")
+        job = run_archive(api, plan, expected)
+        return {t["target_kind"]: t["status"] for t in job["archive_targets"]}
 
     def files(directory):
         return sorted(p.read_bytes() for p in directory.rglob("*") if p.is_file())
@@ -240,6 +253,85 @@ def exercise(tmp: Path, base: str, store: Bucket):
         assert_private(db.read_bytes())
 
 
+def exercise_local_trial(tmp: Path, base: str, store: Bucket):
+    api = partial(checked_api, base)
+    source, local = tmp / "source", tmp / "archive"
+    before = list(store.puts)
+    for i in range(12):
+        prefix = "Screenshot" if i % 3 == 0 else "IMG"
+        make_scene_png(source / f"{prefix}_202503{i + 1:02}_100000.png", 80, tint=i)
+    video = source / "VID_20250401_100000.mp4"
+    video.write_bytes(b"fixture video")
+    originals = {p: p.read_bytes() for p in source.iterdir()}
+    assert api("scan/local", {"path": str(source), "source_name": "Trial"})["new_assets"] == 13
+
+    cloud = {"endpoint": f"http://127.0.0.1:{store.server_port}", "region": "us-east-1",
+             "bucket": BUCKET, "prefix": "unused-trial", "path_style": True}
+    for kind in ("both", "s3-oss"):
+        cfg = api("archive/config", {"target_kind": kind, "target_location": str(local), "cloud": cloud})
+        api("archive/preview", {"config": cfg, "trial": True}, 400)
+    cfg = api("archive/config", {"target_kind": "local", "screenshot_mode": "compress", "burst_mode": "all"})
+
+    trial = api("archive/preview", {"config": cfg, "trial": True})
+    plan, = trial["plans"]
+    assert trial["trial"] and trial["preview_id"] and plan["target_kind"] == "local", trial
+    assert plan["total_items"] == len(plan["items"]) == 10, plan
+    assert plan["copy_count"] + plan["compress_count"] == 10 and plan["compress_count"] > 0, plan
+    selected = {Path(item["source_uri"]) for item in plan["items"]}
+    assert len(selected) == 10 and selected <= originals.keys() - {video}, selected
+    request = {"preview_id": trial["preview_id"], "trial": True, "confirm": True}
+    api("jobs/archive", {**request, "confirm": False}, 400)
+    api("jobs/archive", {"preview_id": trial["preview_id"], "confirm": True}, 409)
+    assert not local.exists() and not api("jobs")["jobs"]
+
+    done = run_archive(api, trial)
+    assert done["total_items"] == done["processed_items"] == 10, done
+    assert done["copied_count"] + done["compressed_count"] == 10, done
+    assert done["archive_targets"][0]["status"] == "completed", done
+    api("jobs/archive", request, 409)
+    cfg = api("archive/config")
+    assert cfg["local_archived_count"] == 10 and not cfg.get("last_aligned_at") and not cfg.get("last_plan_id"), cfg
+    assert api("summary")["archived_assets_count"] == 10
+    trial_files = {}
+    for item in plan["items"]:
+        path = local / item["target_rel_path"]
+        data = path.read_bytes()
+        if item["action"] == "archive_compress":
+            assert path.suffix == ".jpg" and data.startswith(b"\xff\xd8"), path
+        else:
+            assert data == originals[Path(item["source_uri"])], path
+        trial_files[path] = path.stat().st_mtime_ns
+    assert len(trial_files) == 10 and sum(p.is_file() for p in local.rglob("*")) == 10
+
+    # Subsequent previews skip the ten indexed files. Full confirmation must
+    # never be accepted with a trial flag, or vice versa.
+    remaining, = api("archive/preview", {"config": cfg, "trial": True})["plans"]
+    assert {Path(i["source_uri"]) for i in remaining["items"]} == originals.keys() - selected - {video}
+    full = api("archive/preview", {"config": cfg})
+    assert not full.get("trial") and full["plans"][0]["already_archived_count"] == 10
+    api("jobs/archive", {**request, "preview_id": full["preview_id"]}, 409)
+    done = run_archive(api, full)
+    assert done["copied_count"] + done.get("compressed_count", 0) == 3 and done["skipped_archived"] == 10, done
+    assert all(path.stat().st_mtime_ns == mtime for path, mtime in trial_files.items())
+    assert {p: p.read_bytes() for p in source.iterdir()} == originals
+    cfg = api("archive/config")
+    assert cfg["local_archived_count"] == 13 and cfg["last_plan_id"] == full["preview_id"], cfg
+    assert not api("archive/preview", {"config": cfg, "trial": True})["preview_id"]
+
+    # Use sparse files only for preview. The two smaller images fit individually
+    # but exceed the combined budget even if their JPEG estimates would fit.
+    big = tmp / "large"
+    for i, size in enumerate((51, 51, 101)):
+        path = big / f"Screenshot_2025050{i + 1}_100000.png"
+        make_scene_png(path, 90, tint=i)
+        with path.open("r+b") as f:
+            f.truncate(size * 1024 * 1024)
+    assert api("scan/local", {"path": str(big), "source_name": "Large"})["new_assets"] == 3
+    bounded, = api("archive/preview", {"config": api("archive/config"), "trial": True})["plans"]
+    assert bounded["total_items"] == 1 and bounded["items"][0]["size_bytes"] == 51 * 1024 * 1024, bounded
+    assert store.puts == before
+
+
 if __name__ == "__main__":
     os.environ["no_proxy"] = "127.0.0.1,localhost"
     with tempfile.TemporaryDirectory(prefix="hr-archive-") as root, Bucket() as bucket:
@@ -248,7 +340,11 @@ if __name__ == "__main__":
         try:
             with isolated_core(Path(root)) as url:
                 exercise(Path(root), url, bucket)
+            with tempfile.TemporaryDirectory(prefix="hr-trial-") as trial_root:
+                with isolated_core(Path(trial_root)) as url:
+                    exercise_local_trial(Path(trial_root), url, bucket)
         finally:
             bucket.shutdown()
             thread.join()
     print("PASS local, cloud, dual, partial retry, confirmation, credential isolation, shared family ledger")
+    print("PASS local trial limits, preview scope, source integrity, indexed resume and full alignment")
