@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -466,6 +467,14 @@ func main() {
 		mcpSocket := fs.String("mcp-socket", defaultMCPSocketPath(), "DeskLoop Unix domain socket path for live MCP control (empty to disable)")
 		_ = fs.Parse(args)
 
+		// Claim the service address before restoring any persistent workers
+		// or replacing the live daemon's MCP socket.
+		listener, err := net.Listen("tcp", *addr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "listen: %v\n", err)
+			os.Exit(1)
+		}
+		defer listener.Close()
 		db, err := ledger.Open(*dbPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
@@ -496,7 +505,8 @@ func main() {
 		srv := server.NewWithUpdater(db, hub, upd)
 		defer srv.Close()
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
-		if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
+		if err := http.Serve(listener, srv.Handler()); err != nil {
+			_ = srv.Close()
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 			os.Exit(1)
 		}
