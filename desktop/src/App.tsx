@@ -11,6 +11,8 @@ import {
   CleanupAdviceResponse,
   CleanupLog,
   DedupeCluster,
+  HarnessReport,
+  HarnessStatus,
   LedgerSummary,
   LocalCandidate,
   ScanJob,
@@ -34,6 +36,7 @@ import {
   IconStack,
   IconSync,
   IconTag,
+  IconTerminal,
   IconUsers,
 } from "./icons";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
@@ -118,6 +121,23 @@ function photosStatusMeta(status: string): { label: string; tone: "ok" | "warn" 
       return { label: "受系统策略限制", tone: "warn" };
     case "unsupported_platform":
       return { label: "当前系统不适用", tone: "subtle" };
+    default:
+      return { label: status || "未知状态", tone: "subtle" };
+  }
+}
+
+function harnessHealthMeta(status: string): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
+  switch (status) {
+    case "healthy":
+      return { label: "运行正常 · 已识别", tone: "ok" };
+    case "configured_only":
+      return { label: "已配置", tone: "info" };
+    case "not_installed":
+      return { label: "未安装插件", tone: "warn" };
+    case "error":
+      return { label: "配置异常", tone: "warn" };
+    case "not_detected":
+      return { label: "未检测到本机安装", tone: "subtle" };
     default:
       return { label: status || "未知状态", tone: "subtle" };
   }
@@ -493,6 +513,10 @@ export function App() {
   } | null>(null);
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [harnessReport, setHarnessReport] = useState<HarnessReport | null>(null);
+  const [harnessBusyId, setHarnessBusyId] = useState<string | null>(null);
+  const [showManualMcpCode, setShowManualMcpCode] = useState(false);
+  const [showUndetectedHarnesses, setShowUndetectedHarnesses] = useState(false);
   const [mcpClientTab, setMcpClientTab] = useState<"codex" | "claude">("codex");
   const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
@@ -660,6 +684,7 @@ export function App() {
         clnRes,
         volRes,
         cfgRes,
+        harnessRes,
       ] = await Promise.all([
         api.summary(),
         api.assets({ limit: 300, exclude_clutter: true }),
@@ -673,6 +698,7 @@ export function App() {
         api.cleanupLogs().catch(() => ({ logs: [] })),
         api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
         api.getArchiveConfig().catch(() => null),
+        api.harnesses(false).catch(() => null),
       ]);
       const vols = volRes.volumes ?? [];
       setSummary(sum);
@@ -694,6 +720,9 @@ export function App() {
       setStorageVolumes(vols);
       if (cfgRes) {
         hydrateArchiveConfig(cfgRes, vols, false);
+      }
+      if (harnessRes) {
+        setHarnessReport(harnessRes);
       }
       setQueryRefreshTick((n) => n + 1);
       if (announce) showToast("已刷新照片台账");
@@ -1037,8 +1066,83 @@ export function App() {
     if (navigator.clipboard) {
       void navigator.clipboard
         .writeText(text)
-        .then(() => showToast(`已复制 ${label} 配置到剪贴板`))
+        .then(() => showToast(`已复制 ${label} 到剪贴板`))
         .catch(() => showToast("复制失败，请手动选中文本复制"));
+    }
+  }
+
+  async function handleVerifyHarnesses(harnessId = "all") {
+    setHarnessBusyId(harnessId === "all" ? "verify" : harnessId);
+    try {
+      const rep = await api.verifyHarnesses(harnessId);
+      setHarnessReport(rep);
+      if (harnessId === "all") {
+        showToast(
+          `运行状态体检完成：${rep.healthy_count} / ${rep.detected_count} 个 Harness 运行正常（MCP 桥接${
+            rep.bridge_live ? "在线" : "未连接"
+          }）`
+        );
+      } else {
+        const target = rep.harnesses.find((h) => h.id === harnessId);
+        showToast(
+          target
+            ? `${target.name}：${target.health_detail || harnessHealthMeta(target.health_status).label}`
+            : "体检完成"
+        );
+      }
+    } catch (err) {
+      showToast(`检测运行状态失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setHarnessBusyId(null);
+    }
+  }
+
+  async function handleInstallHarness(harnessId: string, name?: string) {
+    setHarnessBusyId(harnessId);
+    try {
+      const res = await api.installHarness(harnessId);
+      if (res.report) {
+        setHarnessReport(res.report);
+      }
+      if (harnessId === "all") {
+        const count = res.installed?.length ?? 0;
+        showToast(
+          count > 0
+            ? `已为 ${count} 个本机 Harness 安装 HomeRoll 插件（${res.report.healthy_count} / ${res.report.detected_count} 运行正常）`
+            : `已完成本机 Harness 插件安装校验（${res.report.healthy_count} / ${res.report.detected_count} 运行正常）`
+        );
+      } else {
+        const target = res.report?.harnesses.find((h) => h.id === harnessId);
+        const targetName = name || target?.name || harnessId;
+        showToast(
+          target?.health_status === "healthy"
+            ? `${targetName} 插件安装完成，已识别就绪`
+            : `${targetName} 插件配置已更新`
+        );
+      }
+    } catch (err) {
+      showToast(`安装插件失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setHarnessBusyId(null);
+    }
+  }
+
+  async function handleLaunchHarnessTerminal(harnessId: string, name?: string) {
+    setHarnessBusyId(`launch:${harnessId}`);
+    try {
+      const res = await api.launchHarnessTerminal({ harness_id: harnessId });
+      const toolCount = harnessReport?.mcp_tool_count || 30;
+      if (harnessId === "shell") {
+        showToast(`已在 ${res.terminal || "macOS 终端"}打开 HomeRoll 工作终端`);
+      } else {
+        showToast(
+          `已在 macOS 终端启动 ${name || harnessId}（HomeRoll ${toolCount} 个 MCP 工具已就绪）`
+        );
+      }
+    } catch (err) {
+      showToast(`打开终端失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setHarnessBusyId(null);
     }
   }
 
@@ -1407,6 +1511,12 @@ export function App() {
             if (cfg) hydrateArchiveConfig(cfg, vols, true);
           });
         });
+        es.addEventListener("harnesses_updated", () => {
+          void api
+            .harnesses(false)
+            .then((rep) => setHarnessReport(rep))
+            .catch(() => {});
+        });
         for (const evName of [
           "scan_completed",
           "source_removed",
@@ -1459,6 +1569,21 @@ export function App() {
     if (!coreOnline || !globalSettings.autoDiscoverOnLaunch) return;
     void runDiscoverLocal(true);
   }, [coreOnline, globalSettings.autoDiscoverOnLaunch]);
+
+  // Run a live harness verification pass whenever the user opens the AI Hub tab
+  useEffect(() => {
+    if (tab !== "ai" || !coreOnline) return;
+    let cancelled = false;
+    void api
+      .harnesses(true)
+      .then((rep) => {
+        if (!cancelled) setHarnessReport(rep);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, coreOnline]);
 
   // Auto-connect Mac Apple Photos once authorized and not yet connected (unless user explicitly removed it)
   useEffect(() => {
@@ -1911,6 +2036,30 @@ export function App() {
   }, [activeSheet, activeTag, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
+  const detectedHarnesses: HarnessStatus[] = useMemo(
+    () => (harnessReport?.harnesses ?? []).filter((h) => h.detected),
+    [harnessReport]
+  );
+  const undetectedHarnesses: HarnessStatus[] = useMemo(
+    () => (harnessReport?.harnesses ?? []).filter((h) => !h.detected),
+    [harnessReport]
+  );
+  const pendingInstallCount = useMemo(
+    () =>
+      detectedHarnesses.filter(
+        (h) => h.can_install && (!h.plugin_installed || h.health_status === "error")
+      ).length,
+    [detectedHarnesses]
+  );
+  const coreBinCmd = harnessReport?.core_binary || "homeroll-core";
+  const codexTomlSnippet = `[mcp_servers.homeroll]\ncommand = "${coreBinCmd}"\nargs = ["mcp"]`;
+  const claudeJsonSnippet = JSON.stringify(
+    { mcpServers: { homeroll: { command: coreBinCmd, args: ["mcp"] } } },
+    null,
+    2
+  );
+  const aiOrganizePrompt =
+    "请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 和 homeroll_list_bursts 检查重复项、相似图与连拍组，逐组给出推荐保留的原片理由，等我确认后再移入废纸篓；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。";
 
   async function handleSubmitSource(e: React.FormEvent) {
     e.preventDefault();
@@ -4247,7 +4396,7 @@ export function App() {
             </div>
           )}
 
-          {/* AI 助手：状态概览 + 审图结果 + 模式 A (外部 MCP) + 模式 B (内置 BYOK) */}
+          {/* AI 助手：状态概览 + 审图结果 + 模式 A (本机 AI Harness 插件中心) + 模式 B (内置 BYOK) */}
           {tab === "ai" && (
             <div className="page-stack">
               <div className="metrics-strip">
@@ -4257,10 +4406,25 @@ export function App() {
                   onClick={() => {
                     mcpSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }}
-                  title="定位到外部 AI MCP 接入配置"
+                  title="定位到本机 AI Harness 插件中心"
                 >
-                  <div className="metric-num">30</div>
+                  <div className="metric-num">{harnessReport?.mcp_tool_count || 30}</div>
                   <div className="metric-label">原生 MCP 工具</div>
+                </button>
+                <div className="metric-divider" />
+                <button
+                  type="button"
+                  className="metric-cell clickable"
+                  onClick={() => void handleVerifyHarnesses("all")}
+                  disabled={harnessBusyId !== null || !coreOnline}
+                  title="点击立即实时检测本机 AI Harness 接入与运行状态"
+                >
+                  <div className="metric-num">
+                    {harnessReport
+                      ? `${harnessReport.healthy_count} / ${harnessReport.detected_count}`
+                      : "—"}
+                  </div>
+                  <div className="metric-label">本机已接入 Harness</div>
                 </button>
                 <div className="metric-divider" />
                 <button
@@ -4271,19 +4435,6 @@ export function App() {
                 >
                   <div className="metric-num">{totalDupCount}</div>
                   <div className="metric-label">待审重复与相似</div>
-                </button>
-                <div className="metric-divider" />
-                <button
-                  type="button"
-                  className="metric-cell clickable"
-                  onClick={() => {
-                    navigateTab("timeline", true);
-                    setTimelineFilter("bursts");
-                  }}
-                  title="前往照片墙连拍筛选视图"
-                >
-                  <div className="metric-num">{cleanBurstStacks.length}</div>
-                  <div className="metric-label">连拍组图待精选</div>
                 </button>
               </div>
 
@@ -4308,68 +4459,260 @@ export function App() {
                 </div>
               )}
 
-              {/* 模式 A：外部 AI MCP 接入 */}
+              {/* 模式 A：本机 AI Harness 插件中心 */}
               <div className="group-section" ref={mcpSectionRef}>
                 <div className="group-header-row">
-                  <span className="group-header">模式 A · 外部 AI MCP 接入</span>
+                  <div className="group-header-left">
+                    <span className="group-header">模式 A · 本机 AI Harness 插件中心</span>
+                    <span className={`pill ${harnessReport?.bridge_live ? "ok" : "warn"}`}>
+                      {harnessReport?.bridge_live ? "MCP 桥接在线" : "桥接未连接"}
+                    </span>
+                  </div>
                   <div className="header-actions">
                     <button
-                      className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
-                      onClick={() => setMcpClientTab("codex")}
+                      className="mini-btn"
+                      type="button"
+                      onClick={() => void handleVerifyHarnesses("all")}
+                      disabled={harnessBusyId !== null || !coreOnline}
                     >
-                      Codex CLI
+                      {harnessBusyId === "verify" ? "检测中..." : "检测运行状态"}
                     </button>
-                    <button
-                      className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
-                      onClick={() => setMcpClientTab("claude")}
-                    >
-                      Claude / Antigravity
-                    </button>
+                    {pendingInstallCount > 0 && (
+                      <button
+                        className="mini-btn primary-lite"
+                        type="button"
+                        onClick={() => void handleInstallHarness("all")}
+                        disabled={harnessBusyId !== null || !coreOnline}
+                      >
+                        {harnessBusyId === "all"
+                          ? "安装中..."
+                          : `一键安装全部 (${pendingInstallCount})`}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="inset-panel">
-                  <p className="panel-hint">
-                    面向 Codex CLI / Claude Code / Antigravity，已暴露 30 个原生 MCP 工具（含{" "}
-                    <code>homeroll_preview_cleanup</code> 与可撤销的 <code>homeroll_trash_duplicates</code>）。
-                  </p>
-                  <pre className="code-snippet">
-                    {mcpClientTab === "codex"
-                      ? `[mcp_servers.homeroll]\ncommand = "/Users/${
-                          globalSettings.deviceName ? "你的用户名" : "you"
-                        }/.local/bin/homeroll-core"\nargs = ["mcp"]`
-                      : `{\n  "mcpServers": {\n    "homeroll": {\n      "command": "homeroll-core",\n      "args": ["mcp"]\n    }\n  }\n}`}
-                  </pre>
-                  <div className="form-row" style={{ marginTop: 8 }}>
+
+                <div className="inset-list">
+                  {!harnessReport ? (
+                    <div className="list-row">
+                      <div className="row-main">
+                        <div className="row-title">正在扫描本机已安装的 AI Harness…</div>
+                        <div className="row-sub">
+                          自动检测 Codex CLI、Claude Code、Antigravity、OpenCode 等工具的 MCP 与插件状态
+                        </div>
+                      </div>
+                    </div>
+                  ) : detectedHarnesses.length === 0 ? (
+                    <div className="list-row">
+                      <div className="row-main">
+                        <div className="row-title">暂未检测到本机已安装的 AI CLI / IDE</div>
+                        <div className="row-sub">
+                          安装 Codex CLI、Claude Code、Antigravity 或 OpenCode 后点击「检测运行状态」，或查看下方手动配置代码
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    detectedHarnesses.map((h) => {
+                      const meta = harnessHealthMeta(h.health_status);
+                      const needsInstall = !h.plugin_installed || h.health_status === "error";
+                      const rowTooltip = h.config_path
+                        ? `${h.health_detail} · ${h.config_path}`
+                        : h.health_detail;
+                      const isRowBusy = harnessBusyId === h.id;
+                      const isLaunchBusy = harnessBusyId === `launch:${h.id}`;
+
+                      return (
+                        <div className="list-row harness-row" key={h.id}>
+                          <div className="row-main">
+                            <div className="harness-title-row">
+                              <span className="harness-name">{h.name}</span>
+                              <span className="harness-kind-badge">
+                                {(h.kind || "cli").toUpperCase()}
+                              </span>
+                              <span className={`pill ${meta.tone}`}>{meta.label}</span>
+                            </div>
+                            <div className="row-sub" title={rowTooltip}>
+                              {h.health_detail || h.config_path || "已检测到本机安装"}
+                            </div>
+                          </div>
+                          <div className="row-meta">
+                            {needsInstall ? (
+                              <button
+                                className="mini-btn primary-lite"
+                                type="button"
+                                onClick={() => void handleInstallHarness(h.id, h.name)}
+                                disabled={!h.can_install || harnessBusyId !== null || !coreOnline}
+                              >
+                                {isRowBusy ? "安装中..." : "一键安装"}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  className="mini-btn"
+                                  type="button"
+                                  onClick={() => void handleVerifyHarnesses(h.id)}
+                                  disabled={harnessBusyId !== null || !coreOnline}
+                                >
+                                  {isRowBusy ? "体检中..." : "体检"}
+                                </button>
+                                <button
+                                  className="mini-btn"
+                                  type="button"
+                                  onClick={() => void handleInstallHarness(h.id, h.name)}
+                                  disabled={!h.can_install || harnessBusyId !== null || !coreOnline}
+                                  title="重新同步 HomeRoll MCP 配置与 Skill"
+                                >
+                                  更新
+                                </button>
+                              </>
+                            )}
+                            {h.can_launch_terminal && (
+                              <button
+                                className="mini-btn terminal-btn"
+                                type="button"
+                                onClick={() => void handleLaunchHarnessTerminal(h.id, h.name)}
+                                disabled={harnessBusyId !== null || !coreOnline}
+                                title={
+                                  h.launch_command
+                                    ? `启动命令：${h.launch_command}`
+                                    : `在 macOS 终端打开 ${h.name}`
+                                }
+                              >
+                                <IconTerminal />
+                                <span>{isLaunchBusy ? "启动中..." : "终端打开"}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {undetectedHarnesses.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="harness-undetected-toggle"
+                        onClick={() => setShowUndetectedHarnesses((v) => !v)}
+                      >
+                        <span className="harness-undetected-label">
+                          {showUndetectedHarnesses
+                            ? "收起"
+                            : `展开其余 ${undetectedHarnesses.length} 个未检测到本机安装的 Harness`}
+                        </span>
+                        <span className="harness-undetected-preview">
+                          {showUndetectedHarnesses
+                            ? "▲"
+                            : `${undetectedHarnesses.map((u) => u.name).join(" · ")} ▾`}
+                        </span>
+                      </button>
+                      {showUndetectedHarnesses &&
+                        undetectedHarnesses.map((h) => {
+                          const meta = harnessHealthMeta(h.health_status || "not_detected");
+                          return (
+                            <div className="list-row harness-row harness-undetected-row" key={h.id}>
+                              <div className="row-main">
+                                <div className="harness-title-row">
+                                  <span className="harness-name">{h.name}</span>
+                                  <span className="harness-kind-badge">
+                                    {(h.kind || "cli").toUpperCase()}
+                                  </span>
+                                  <span className={`pill ${meta.tone}`}>{meta.label}</span>
+                                </div>
+                                <div className="row-sub" title={h.config_path || h.health_detail}>
+                                  {h.health_detail || "未在本机 PATH 或默认配置目录发现该工具"}
+                                </div>
+                              </div>
+                              {h.can_install && (
+                                <div className="row-meta">
+                                  <button
+                                    className="mini-btn"
+                                    type="button"
+                                    onClick={() => void handleInstallHarness(h.id, h.name)}
+                                    disabled={harnessBusyId !== null || !coreOnline}
+                                  >
+                                    预写配置
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </>
+                  )}
+                </div>
+
+                {/* 模式 A 底部快捷工具条 */}
+                <div className="harness-utility-bar">
+                  <div className="harness-utility-actions">
                     <button
-                      className="mini-btn primary-lite"
-                      onClick={() =>
-                        copyTextToClipboard(
-                          mcpClientTab === "codex"
-                            ? `[mcp_servers.homeroll]\ncommand = "homeroll-core"\nargs = ["mcp"]\n`
-                            : JSON.stringify(
-                                { mcpServers: { homeroll: { command: "homeroll-core", args: ["mcp"] } } },
-                                null,
-                                2
-                              ),
-                          mcpClientTab === "codex" ? "Codex CLI (~/.codex/config.toml)" : "MCP JSON"
-                        )
-                      }
+                      className="mini-btn terminal-btn"
+                      type="button"
+                      onClick={() => void handleLaunchHarnessTerminal("shell")}
+                      disabled={harnessBusyId !== null || !coreOnline}
+                      title="在 macOS 终端中打开带 HomeRoll 环境的工作目录"
                     >
-                      一键复制配置
+                      <IconTerminal />
+                      <span>{harnessBusyId === "launch:shell" ? "打开中..." : "打开系统终端"}</span>
                     </button>
                     <button
                       className="mini-btn"
-                      onClick={() =>
-                        copyTextToClipboard(
-                          "用 homeroll_preview_cleanup 查看我的重复和视觉相似照片，帮我评估每组该保留哪张原图并给出清理建议，确认后再调用 homeroll_trash_duplicates 移入废纸篓。",
-                          "AI 清理指令示例"
-                        )
-                      }
+                      type="button"
+                      onClick={() => copyTextToClipboard(aiOrganizePrompt, "AI 整理提示词")}
                     >
-                      复制 AI 清理提示词
+                      复制 AI 整理提示词
+                    </button>
+                    <button
+                      className={`mini-btn ${showManualMcpCode ? "active-toggle" : ""}`}
+                      type="button"
+                      onClick={() => setShowManualMcpCode((v) => !v)}
+                    >
+                      {showManualMcpCode ? "收起手动配置" : "手动配置代码"}
                     </button>
                   </div>
                 </div>
+
+                {/* 可折叠手动配置代码面板 */}
+                {showManualMcpCode && (
+                  <div className="inset-panel harness-manual-panel">
+                    <div className="harness-manual-header">
+                      <span className="panel-hint" style={{ margin: 0 }}>
+                        支持手动写入配置文件，已暴露 {harnessReport?.mcp_tool_count || 30} 个原生 MCP 工具
+                      </span>
+                      <div className="header-actions">
+                        <button
+                          className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
+                          type="button"
+                          onClick={() => setMcpClientTab("codex")}
+                        >
+                          Codex TOML
+                        </button>
+                        <button
+                          className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
+                          type="button"
+                          onClick={() => setMcpClientTab("claude")}
+                        >
+                          Claude / JSON
+                        </button>
+                        <button
+                          className="mini-btn primary-lite"
+                          type="button"
+                          onClick={() =>
+                            copyTextToClipboard(
+                              mcpClientTab === "codex" ? `${codexTomlSnippet}\n` : claudeJsonSnippet,
+                              mcpClientTab === "codex" ? "Codex CLI 配置" : "MCP JSON 配置"
+                            )
+                          }
+                        >
+                          复制代码
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="code-snippet">
+                      {mcpClientTab === "codex" ? codexTomlSnippet : claudeJsonSnippet}
+                    </pre>
+                  </div>
+                )}
               </div>
 
               {/* 模式 B：App 内置自带模型（BYOK） */}
