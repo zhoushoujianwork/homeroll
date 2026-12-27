@@ -53,7 +53,7 @@ import urllib.request
 from typing import Any
 
 
-ISOLATED_BUNDLE_ID = "com.homeroll.app.dev.upgradetest"
+ISOLATED_BUNDLE_ID = f"com.homeroll.app.dev.upgradetest.{os.getpid()}"
 OLD_VERSION = "0.8.9"
 OLD_BUILD = 8
 NEW_VERSION = "0.9.0"
@@ -831,21 +831,26 @@ def wait_ui_version(
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_sec
     last: dict[str, Any] = {}
+    last_err = ""
     while time.monotonic() < deadline:
         try:
             code, ui = http_json(base, "GET", "/api/ui/state", timeout=3.0)
             if code == 200:
                 last = ui
+                last_err = ""
                 if (
                     ui.get("app_version") == expected_version
                     and int(ui.get("app_build") or 0) == expected_build
+                    and int(ui.get("connected_ui") or 0) >= 1
                 ):
                     return ui
-        except Exception:
-            pass
+            else:
+                last_err = f"http {code}: {ui}"
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {exc}"
         time.sleep(0.25)
     raise RuntimeError(
-        f"timed out waiting for live UIState version={expected_version} build={expected_build}; last={last}"
+        f"timed out waiting for live UIState version={expected_version} build={expected_build} connected_ui>=1; last={last}; last_err={last_err}"
     )
 
 

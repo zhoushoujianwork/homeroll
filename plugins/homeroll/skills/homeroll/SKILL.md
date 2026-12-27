@@ -2,7 +2,7 @@
 name: homeroll
 description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
 # HomeRoll AI-Native Workflow
