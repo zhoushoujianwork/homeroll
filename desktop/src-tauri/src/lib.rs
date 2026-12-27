@@ -78,6 +78,11 @@ mod macos_capture {
     extern "C" {
         fn homeroll_photos_status_cstr() -> *const c_char;
         fn homeroll_open_photos_privacy_settings();
+        fn homeroll_open_privacy_pane(pane: *const c_char);
+        fn homeroll_photos_request_auth(
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
         fn homeroll_photos_authorize_and_list(
             limit: c_int,
             ctx: *mut c_void,
@@ -124,6 +129,20 @@ mod macos_capture {
 
     pub fn open_photos_settings() {
         unsafe { homeroll_open_photos_privacy_settings() };
+    }
+
+    pub fn open_privacy_pane(pane: &str) {
+        if let Ok(c_pane) = CString::new(pane) {
+            unsafe { homeroll_open_privacy_pane(c_pane.as_ptr()) };
+        }
+    }
+
+    pub fn request_photos_auth() -> Result<String, String> {
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_photos_request_auth(ctx, string_trampoline) };
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+            .map_err(|_| "Apple Photos authorization timed out".to_string())?
     }
 
     pub fn authorize_and_list(limit: i32) -> Result<String, String> {
@@ -317,6 +336,80 @@ fn open_photos_privacy_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_privacy_settings(pane: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let allowed = match pane.as_str() {
+            "Privacy_Photos" | "Privacy_AllFiles" | "Privacy_FilesAndFolders" => pane.as_str(),
+            _ => "Privacy_Photos",
+        };
+        macos_capture::open_privacy_pane(allowed);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pane;
+        Err("only available on macOS".to_string())
+    }
+}
+
+#[tauri::command]
+async fn apple_photos_request_auth() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(macos_capture::request_photos_auth)
+            .await
+            .map_err(|e| format!("auth task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok("unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
+fn check_permissions() -> serde_json::Value {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dir_readable = |p: PathBuf| std::fs::read_dir(p).is_ok();
+    let pictures_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Pictures"));
+    let desktop_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Desktop"));
+    let downloads_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Downloads"));
+    #[cfg(target_os = "macos")]
+    let (photos_status, volumes_readable) = (
+        macos_capture::photos_status(),
+        dir_readable(PathBuf::from("/Volumes")),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (photos_status, volumes_readable) = ("unsupported_platform".to_string(), true);
+
+    let hostname = Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+            None
+        })
+        .unwrap_or_else(|| "My Mac".to_string());
+
+    serde_json::json!({
+        "platform": std::env::consts::OS,
+        "photos_status": photos_status,
+        "pictures_readable": pictures_readable,
+        "desktop_readable": desktop_readable,
+        "downloads_readable": downloads_readable,
+        "volumes_readable": volumes_readable,
+        "core_reachable": core_is_reachable(),
+        "hostname": hostname
+    })
+}
+
+#[tauri::command]
 async fn apple_photos_authorize_and_list(limit: Option<i32>) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "macos")]
     {
@@ -395,7 +488,10 @@ pub fn run() {
             resize_window,
             capture_window,
             apple_photos_status,
+            apple_photos_request_auth,
             open_photos_privacy_settings,
+            open_privacy_settings,
+            check_permissions,
             apple_photos_authorize_and_list,
             apple_photos_thumbnail,
             pick_folders

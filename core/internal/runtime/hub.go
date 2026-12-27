@@ -43,6 +43,7 @@ var AllowedAppActions = map[string]string{
 	"navigate_timeline": "Switch desktop shell to Unified Timeline tab",
 	"navigate_dedupe":   "Switch desktop shell to Dedupe Review tab",
 	"navigate_plan":     "Switch desktop shell to Plan & Archive tab",
+	"navigate_settings": "Switch desktop shell to Global Settings & Permissions tab",
 	"refresh_ledger":    "Force desktop shell to reload summary, timeline, and duplicate clusters",
 }
 
@@ -217,6 +218,8 @@ func (h *Hub) TriggerAppAction(action, actor string, params map[string]any) (UIS
 		h.state.ActiveTab = "dedupe"
 	case "navigate_plan":
 		h.state.ActiveTab = "plan"
+	case "navigate_settings":
+		h.state.ActiveTab = "settings"
 	}
 	if sel, ok := params["asset_id"].(string); ok && sel != "" {
 		h.state.SelectedAssetID = sel

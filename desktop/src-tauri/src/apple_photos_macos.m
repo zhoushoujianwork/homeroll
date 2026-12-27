@@ -28,6 +28,30 @@ void homeroll_open_photos_privacy_settings(void) {
     });
 }
 
+void homeroll_open_privacy_pane(const char *pane_cstr) {
+    NSString *pane = (pane_cstr != NULL && pane_cstr[0] != '\0')
+        ? [NSString stringWithUTF8String:pane_cstr]
+        : @"Privacy_Photos";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *urlStr = [NSString stringWithFormat:@"x-apple.systempreferences:com.apple.preference.security?%@", pane];
+        NSURL *url = [NSURL URLWithString:urlStr];
+        if (url != nil) {
+            [[NSWorkspace sharedWorkspace] openURL:url];
+        }
+    });
+}
+
+void homeroll_photos_request_auth(void *ctx, HomeRollStringCallback cb) {
+    PHAuthorizationStatus st = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+    if (st != PHAuthorizationStatusNotDetermined) {
+        cb(ctx, 1, status_to_cstr(st));
+        return;
+    }
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus newStatus) {
+        cb(ctx, 1, status_to_cstr(newStatus));
+    }];
+}
+
 static void fetch_and_return_assets(int limit, void *ctx, HomeRollStringCallback cb) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {

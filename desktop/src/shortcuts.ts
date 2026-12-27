@@ -1,5 +1,5 @@
 export type ShortcutCommand =
-  | { type: "switch_tab"; tab: "timeline" | "dedupe" | "overview" | "plan" | "family" }
+  | { type: "switch_tab"; tab: "timeline" | "dedupe" | "overview" | "plan" | "family" | "settings" }
   | { type: "history_back" }
   | { type: "history_forward" }
   | { type: "refresh" }
@@ -22,10 +22,10 @@ export interface ShortcutDocItem {
 }
 
 export const CHROME_SHORTCUT_DOCS: ShortcutDocItem[] = [
-  { keys: "⌘ 1 – 5", label: "切换页面（照片 / 重复项目 / 输入源 / 归档 / 家庭）", group: "导航（Chrome 风格）" },
+  { keys: "⌘ 1 – 6", label: "切换页面（照片 / 重复 / 输入源 / 归档 / 家庭 / 设置）", group: "导航（Chrome 风格）" },
   { keys: "⌘ [ / ⌘ ]", label: "返回上一页 / 前进下一页（也支持 ⌥⌘← / ⌥⌘→）", group: "导航（Chrome 风格）" },
   { keys: "⌘ T / ⌘ N", label: "前往并新增输入源", group: "导航（Chrome 风格）" },
-  { keys: "⌘ ,", label: "打开输入源配置页", group: "导航（Chrome 风格）" },
+  { keys: "⌘ ,", label: "打开设置与权限检查（全局配置）", group: "导航（Chrome 风格）" },
   { keys: "⌘ R", label: "刷新当前照片台账", group: "浏览与搜索" },
   { keys: "⌘ F / ⌘ L", label: "聚焦顶部搜索框（按文件名、日期或路径筛选）", group: "浏览与搜索" },
   { keys: "⌘ + / ⌘ - / ⌘ 0", label: "放大 / 缩小 / 重置照片网格密度", group: "浏览与搜索" },
@@ -75,6 +75,7 @@ export function resolveShortcut(ev: KeyEventLike): ShortcutCommand | null {
     if (k === "3") return { type: "switch_tab", tab: "overview" };
     if (k === "4") return { type: "switch_tab", tab: "plan" };
     if (k === "5") return { type: "switch_tab", tab: "family" };
+    if (k === "6") return { type: "switch_tab", tab: "settings" };
   }
 
   // History back / forward (Chrome Cmd+[ / Cmd+] or Option+Cmd+Arrow)
@@ -89,7 +90,7 @@ export function resolveShortcut(ev: KeyEventLike): ShortcutCommand | null {
   if (k === "r") return { type: "refresh" };
   if (k === "t" || k === "n") return { type: "new_source" };
   if (k === "f" || k === "l") return { type: "focus_search" };
-  if (k === ",") return { type: "switch_tab", tab: "overview" };
+  if (k === ",") return { type: "switch_tab", tab: "settings" };
   if (ev.key === "+" || ev.key === "=") return { type: "zoom_in" };
   if (ev.key === "-") return { type: "zoom_out" };
   if (k === "0") return { type: "zoom_reset" };

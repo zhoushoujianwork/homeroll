@@ -16,6 +16,8 @@ assert.deepEqual(resolveShortcut({ ...base, ctrlKey: true, key: "2" }), { type: 
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "3" }), { type: "switch_tab", tab: "overview" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "4" }), { type: "switch_tab", tab: "plan" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "5" }), { type: "switch_tab", tab: "family" });
+assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "6" }), { type: "switch_tab", tab: "settings" });
+assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "," }), { type: "switch_tab", tab: "settings" });
 
 // History back/forward, refresh, new source, search, zoom, close, minimize, help
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "[" }), { type: "history_back" });

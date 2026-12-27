@@ -17,13 +17,85 @@ import {
   IconPhotos,
   IconPlus,
   IconRefresh,
+  IconSettings,
+  IconShield,
   IconSync,
   IconUsers,
 } from "./icons";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
 
-type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family";
+type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family" | "settings";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
+
+interface PermissionReport {
+  platform: string;
+  photos_status: string;
+  pictures_readable: boolean;
+  desktop_readable: boolean;
+  downloads_readable: boolean;
+  volumes_readable: boolean;
+  core_reachable: boolean;
+  hostname: string;
+}
+
+interface GlobalSettings {
+  onboardingCompleted: boolean;
+  autoScanEnabled: boolean;
+  autoScanMinutes: number;
+  autoDiscoverOnLaunch: boolean;
+  applePhotosLimit: number;
+  deviceName: string;
+  defaultArchiveDir: string;
+}
+
+const SETTINGS_STORAGE_KEY = "homeroll_global_settings_v1";
+
+function loadGlobalSettings(): GlobalSettings {
+  const defaults: GlobalSettings = {
+    onboardingCompleted: false,
+    autoScanEnabled: true,
+    autoScanMinutes: 10,
+    autoDiscoverOnLaunch: true,
+    applePhotosLimit: 5000,
+    deviceName: "mac-studio",
+    defaultArchiveDir: "/Volumes/1TB/HomeRoll-Archive",
+  };
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<GlobalSettings>;
+    return { ...defaults, ...parsed };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveGlobalSettings(next: GlobalSettings) {
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function photosStatusMeta(status: string): { label: string; tone: "ok" | "warn" | "info" | "subtle" } {
+  switch (status) {
+    case "authorized":
+      return { label: "已允许完全访问", tone: "ok" };
+    case "limited":
+      return { label: "已允许所选照片", tone: "ok" };
+    case "not_determined":
+      return { label: "待首次授权", tone: "info" };
+    case "denied":
+      return { label: "已拒绝（需在系统设置开启）", tone: "warn" };
+    case "restricted":
+      return { label: "受系统策略限制", tone: "warn" };
+    case "unsupported_platform":
+      return { label: "当前系统不适用", tone: "subtle" };
+    default:
+      return { label: status || "未知状态", tone: "subtle" };
+  }
+}
 
 interface BuiltinSourceCard {
   id: BuiltinSourceKind;
@@ -255,14 +327,22 @@ export function App() {
   const [discovering, setDiscovering] = useState(false);
   const [showAllCandidates, setShowAllCandidates] = useState(false);
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, boolean>>({});
-  const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem("homeroll_auto_scan");
-      return saved === null ? true : saved === "1";
-    } catch {
-      return true;
-    }
-  });
+  const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings());
+  const [permissions, setPermissions] = useState<PermissionReport | null>(null);
+  const [checkingPerms, setCheckingPerms] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [permBannerDismissed, setPermBannerDismissed] = useState(false);
+
+  const autoScanEnabled = globalSettings.autoScanEnabled;
+
+  function updateGlobalSettings(patch: Partial<GlobalSettings>) {
+    setGlobalSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveGlobalSettings(next);
+      return next;
+    });
+  }
+
   const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
   const [s3Region, setS3Region] = useState("oss-cn-hangzhou");
   const [s3Bucket, setS3Bucket] = useState("");
@@ -272,11 +352,11 @@ export function App() {
 
   // Plan & Family controls
   const [targetKind, setTargetKind] = useState("local");
-  const [targetLoc, setTargetLoc] = useState("/Volumes/1TB/HomeRoll-Archive");
+  const [targetLoc, setTargetLoc] = useState(() => loadGlobalSettings().defaultArchiveDir);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
-  const [cloudDevice, setCloudDevice] = useState("mac-studio");
+  const [cloudDevice, setCloudDevice] = useState(() => loadGlobalSettings().deviceName);
   const [cloudEndpoint, setCloudEndpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
   const [cloudRegion, setCloudRegion] = useState("oss-cn-hangzhou");
   const [cloudBucket, setCloudBucket] = useState("");
@@ -514,17 +594,110 @@ export function App() {
     }
   }
 
-  function toggleAutoScan() {
-    setAutoScanEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("homeroll_auto_scan", next ? "1" : "0");
-      } catch {
-        // ignore
+  async function runPermissionCheck(announce = false): Promise<PermissionReport | null> {
+    setCheckingPerms(true);
+    try {
+      if (isTauriRuntime()) {
+        const rep = await invoke<PermissionReport>("check_permissions");
+        setPermissions(rep);
+        setAppleAuthStatus(rep.photos_status);
+        if (rep.hostname && globalSettings.deviceName === "mac-studio") {
+          updateGlobalSettings({ deviceName: rep.hostname });
+          setCloudDevice(rep.hostname);
+        }
+        if (announce) {
+          const pMeta = photosStatusMeta(rep.photos_status);
+          showToast(`权限体检完成 · 苹果相册：${pMeta.label}，本地引擎：${rep.core_reachable ? "正常" : "离线"}`);
+        }
+        return rep;
+      } else {
+        const st = await api.applePhotosStatus().catch(() => ({
+          platform: "web",
+          authorizationStatus: "desktop_required",
+        }));
+        const rep: PermissionReport = {
+          platform: st.platform,
+          photos_status: st.authorizationStatus,
+          pictures_readable: true,
+          desktop_readable: true,
+          downloads_readable: true,
+          volumes_readable: true,
+          core_reachable: coreOnline,
+          hostname: globalSettings.deviceName,
+        };
+        setPermissions(rep);
+        if (announce) showToast("已完成本地服务状态检查");
+        return rep;
       }
-      showToast(next ? "已开启自动增量扫描（每 10 分钟检查新照片）" : "已关闭自动增量扫描");
-      return next;
-    });
+    } catch (err) {
+      if (announce) showToast(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setCheckingPerms(false);
+    }
+  }
+
+  async function handleRequestApplePhotosPermission() {
+    if (!isTauriRuntime()) {
+      showToast("请在 HomeRoll macOS 桌面端中发起系统照片授权");
+      return;
+    }
+    setBusy(true);
+    try {
+      const nextStatus = await invoke<string>("apple_photos_request_auth");
+      setAppleAuthStatus(nextStatus);
+      await runPermissionCheck(false);
+      if (nextStatus === "authorized" || nextStatus === "limited") {
+        showToast("Mac 苹果相册授权已通过，可随时开始只读扫描");
+      } else if (nextStatus === "denied" || nextStatus === "restricted") {
+        showToast("照片权限被拒绝，可点击「打开系统照片设置」手动开启");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenPrivacyPane(pane: "Privacy_Photos" | "Privacy_FilesAndFolders" | "Privacy_AllFiles") {
+    if (!isTauriRuntime()) return;
+    try {
+      await invoke("open_privacy_settings", { pane });
+      showToast("已打开 macOS 系统隐私设置，授权后切回 HomeRoll 会自动刷新状态");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleEnsureCoreHealthy() {
+    setBusy(true);
+    try {
+      if (isTauriRuntime()) {
+        await invoke("ensure_core_running");
+      }
+      await refreshAll(true);
+      await runPermissionCheck(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function finishOnboarding() {
+    updateGlobalSettings({ onboardingCompleted: true });
+    setShowOnboarding(false);
+    showToast("全局配置已保存，可随时在「设置与权限 (⌘,)」中补检授权");
+  }
+
+  function toggleAutoScan() {
+    const next = !globalSettings.autoScanEnabled;
+    updateGlobalSettings({ autoScanEnabled: next });
+    showToast(
+      next
+        ? `已开启自动增量扫描（每 ${globalSettings.autoScanMinutes} 分钟检查新照片）`
+        : "已关闭自动增量扫描"
+    );
   }
 
   useEffect(() => {
@@ -550,7 +723,8 @@ export function App() {
               nextTab === "timeline" ||
               nextTab === "dedupe" ||
               nextTab === "plan" ||
-              nextTab === "family"
+              nextTab === "family" ||
+              nextTab === "settings"
             ) {
               navigateTab(nextTab, true);
             }
@@ -575,7 +749,8 @@ export function App() {
                 nextTab === "timeline" ||
                 nextTab === "dedupe" ||
                 nextTab === "plan" ||
-                nextTab === "family"
+                nextTab === "family" ||
+                nextTab === "settings"
               ) {
                 navigateTab(nextTab, true);
               }
@@ -645,24 +820,39 @@ export function App() {
     };
   }, []);
 
-  // Auto-discover local photo candidates once core is online
+  // Launch permission check + first-run onboarding trigger + auto re-check on window focus
   useEffect(() => {
-    if (!coreOnline) return;
+    void runPermissionCheck(false).then((rep) => {
+      if (rep && isTauriRuntime() && !globalSettings.onboardingCompleted) {
+        setShowOnboarding(true);
+      }
+    });
+    const onFocus = () => {
+      void runPermissionCheck(false);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  // Auto-discover local photo candidates once core is online (respecting global setting)
+  useEffect(() => {
+    if (!coreOnline || !globalSettings.autoDiscoverOnLaunch) return;
     void runDiscoverLocal(true);
-  }, [coreOnline]);
+  }, [coreOnline, globalSettings.autoDiscoverOnLaunch]);
 
   // Periodic background incremental rescan when enabled and local sources exist
   useEffect(() => {
-    if (!coreOnline || !autoScanEnabled) return;
+    if (!coreOnline || !globalSettings.autoScanEnabled) return;
     const hasLocal = (summary?.sources ?? []).some(
       (s) => s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos"
     );
     if (!hasLocal) return;
+    const intervalMs = Math.max(1, globalSettings.autoScanMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
       void handleRescanSources("", true);
-    }, 10 * 60 * 1000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [coreOnline, autoScanEnabled, summary?.sources_count]);
+  }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, summary?.sources_count]);
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -757,7 +947,9 @@ export function App() {
           setShowShortcuts((v) => !v);
           break;
         case "escape":
-          if (showShortcuts) {
+          if (showOnboarding) {
+            finishOnboarding();
+          } else if (showShortcuts) {
             setShowShortcuts(false);
           } else if (activeSheet) {
             setActiveSheet(null);
@@ -768,7 +960,9 @@ export function App() {
           }
           break;
         case "close_or_dismiss":
-          if (showShortcuts) {
+          if (showOnboarding) {
+            finishOnboarding();
+          } else if (showShortcuts) {
             setShowShortcuts(false);
           } else if (activeSheet) {
             setActiveSheet(null);
@@ -798,7 +992,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, searchQuery, showShortcuts, coreOnline]);
+  }, [activeSheet, filteredAssets, lightboxAssetId, lightboxIndex, searchQuery, showShortcuts, showOnboarding, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
 
@@ -869,8 +1063,10 @@ export function App() {
         if (isTauriRuntime()) {
           let records: unknown[] = [];
           try {
-            setSheetProgress("正在通过 macOS 原生 PhotoKit 读取相册元数据...");
-            records = await invoke<unknown[]>("apple_photos_authorize_and_list", { limit: 5000 });
+            setSheetProgress(`正在通过 macOS 原生 PhotoKit 读取相册元数据（上限 ${globalSettings.applePhotosLimit} 项）...`);
+            records = await invoke<unknown[]>("apple_photos_authorize_and_list", {
+              limit: globalSettings.applePhotosLimit,
+            });
             const st = await invoke<{ authorizationStatus: string }>("apple_photos_status").catch(() => ({
               authorizationStatus: "authorized",
             }));
@@ -1036,7 +1232,16 @@ export function App() {
     overview: "输入源",
     plan: "归档同步",
     family: "家庭空间",
+    settings: "设置与权限",
   };
+
+  const needsPhotoAuth = Boolean(
+    permissions &&
+      permissions.platform === "macos" &&
+      permissions.photos_status !== "authorized" &&
+      permissions.photos_status !== "limited"
+  );
+  const permAttentionCount = (needsPhotoAuth ? 1 : 0) + (!coreOnline ? 1 : 0);
 
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
@@ -1098,6 +1303,18 @@ export function App() {
             <span className="nav-icon"><IconUsers /></span>
             <span className="nav-label">家庭空间</span>
             <span className="nav-count">{summary?.members_count ?? 1}</span>
+          </button>
+          <button
+            className={`nav-item ${tab === "settings" ? "active" : ""}`}
+            onClick={() => {
+              navigateTab("settings");
+              void runPermissionCheck(false);
+            }}
+            title="设置与权限 (⌘, / ⌘6)"
+          >
+            <span className="nav-icon"><IconSettings /></span>
+            <span className="nav-label">设置与权限</span>
+            {permAttentionCount > 0 && <span className="nav-alert-dot" title="有待补检授权项" />}
           </button>
         </div>
 
@@ -1208,6 +1425,52 @@ export function App() {
         {toast && (
           <div className="apple-toast" onClick={() => setToast("")}>
             {toast}
+          </div>
+        )}
+
+        {/* 启动时授权提醒条（仅当首次引导完成后且仍有未完成权限时显示，可一键补检或关闭） */}
+        {needsPhotoAuth && !showOnboarding && !permBannerDismissed && tab !== "settings" && (
+          <div className="perm-banner">
+            <div className="perm-banner-left">
+              <span className="perm-banner-icon"><IconShield /></span>
+              <span>
+                Mac 苹果相册权限状态：{photosStatusMeta(permissions?.photos_status ?? "").label}，补全授权后即可只读聚合系统图库。
+              </span>
+            </div>
+            <div className="perm-banner-actions">
+              {permissions?.photos_status === "not_determined" ? (
+                <button
+                  className="mini-btn primary-lite"
+                  onClick={() => void handleRequestApplePhotosPermission()}
+                  disabled={busy}
+                >
+                  立即授权
+                </button>
+              ) : (
+                <button
+                  className="mini-btn primary-lite"
+                  onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
+                >
+                  前往系统设置
+                </button>
+              )}
+              <button
+                className="mini-btn"
+                onClick={() => {
+                  navigateTab("settings");
+                  void runPermissionCheck(false);
+                }}
+              >
+                补检权限
+              </button>
+              <button
+                className="banner-close"
+                onClick={() => setPermBannerDismissed(true)}
+                title="本次暂不提醒"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         )}
 
@@ -1878,6 +2141,237 @@ export function App() {
               </div>
             </div>
           )}
+
+          {/* 设置与权限：全局配置 + 随时补检查授权 */}
+          {tab === "settings" && (
+            <div className="page-stack">
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">系统权限体检与补检查授权</span>
+                  <div className="header-actions">
+                    <button
+                      className="mini-btn"
+                      onClick={() => setShowOnboarding(true)}
+                    >
+                      首次配置向导
+                    </button>
+                    <button
+                      className="mini-btn primary-lite"
+                      onClick={() => void runPermissionCheck(true)}
+                      disabled={checkingPerms}
+                    >
+                      {checkingPerms ? "检测中..." : "立即补检全部权限"}
+                    </button>
+                  </div>
+                </div>
+                <div className="inset-list">
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">Mac 苹果相册（PhotoKit 只读）</div>
+                      <div className="row-sub">
+                        用于读取系统照片图库元数据与缩略图，绝不修改或删除系统原图。授权修改后切回窗口会自动刷新。
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <span className={`pill ${photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).tone}`}>
+                        {photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).label}
+                      </span>
+                      {(permissions?.photos_status ?? appleAuthStatus) === "not_determined" ? (
+                        <button
+                          className="mini-btn primary-lite"
+                          onClick={() => void handleRequestApplePhotosPermission()}
+                          disabled={busy}
+                        >
+                          请求授权
+                        </button>
+                      ) : (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
+                        (permissions?.photos_status ?? appleAuthStatus) === "limited" ? (
+                        <button
+                          className="mini-btn"
+                          onClick={() => openSourceConfig("apple")}
+                        >
+                          去扫描图库
+                        </button>
+                      ) : (
+                        <button
+                          className="mini-btn primary-lite"
+                          onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
+                        >
+                          打开系统设置
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">本地图片目录与外接硬盘读取</div>
+                      <div className="row-sub">
+                        图片目录：{permissions?.pictures_readable ? "可读" : "受限"} · 外接盘 (/Volumes)：
+                        {permissions?.volumes_readable ? "可读" : "受限"} · 桌面/下载：
+                        {permissions?.desktop_readable && permissions?.downloads_readable ? "可读" : "部分受限"}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <span
+                        className={`pill ${
+                          permissions?.pictures_readable && permissions?.volumes_readable ? "ok" : "warn"
+                        }`}
+                      >
+                        {permissions?.pictures_readable && permissions?.volumes_readable ? "正常可读" : "需补授权"}
+                      </span>
+                      <button
+                        className="mini-btn"
+                        onClick={() => void handleOpenPrivacyPane("Privacy_FilesAndFolders")}
+                      >
+                        文件与文件夹
+                      </button>
+                      <button
+                        className="mini-btn"
+                        onClick={() => void handleOpenPrivacyPane("Privacy_AllFiles")}
+                      >
+                        完全磁盘访问
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
+                      <div className="row-sub mono">
+                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（22 个 MCP 工具）
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <span className={`pill ${coreOnline ? "ok" : "warn"}`}>
+                        {coreOnline ? "运行正常" : "离线"}
+                      </span>
+                      <button
+                        className="mini-btn"
+                        onClick={() => void handleEnsureCoreHealthy()}
+                        disabled={busy}
+                      >
+                        自愈检查
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="group-section">
+                <div className="group-header">全局扫描与归档配置</div>
+                <div className="inset-list">
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">自动增量扫描已接入的本地目录</div>
+                      <div className="row-sub">开启后按周期极速增量检查新照片（未变动文件自动跳过哈希）。</div>
+                    </div>
+                    <div className="row-meta">
+                      <select
+                        className="apple-input compact-select"
+                        value={globalSettings.autoScanMinutes}
+                        onChange={(e) =>
+                          updateGlobalSettings({ autoScanMinutes: Number(e.target.value) || 10 })
+                        }
+                        disabled={!globalSettings.autoScanEnabled}
+                      >
+                        <option value={5}>每 5 分钟</option>
+                        <option value={10}>每 10 分钟</option>
+                        <option value={30}>每 30 分钟</option>
+                      </select>
+                      <button
+                        className={`mini-btn ${globalSettings.autoScanEnabled ? "active-toggle" : ""}`}
+                        onClick={toggleAutoScan}
+                      >
+                        {globalSettings.autoScanEnabled ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">启动时自动探测本机与外接盘照片目录</div>
+                      <div className="row-sub">打开软件时自动只读探测常用目录与新插入的移动硬盘。</div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        className={`mini-btn ${globalSettings.autoDiscoverOnLaunch ? "active-toggle" : ""}`}
+                        onClick={() =>
+                          updateGlobalSettings({
+                            autoDiscoverOnLaunch: !globalSettings.autoDiscoverOnLaunch,
+                          })
+                        }
+                      >
+                        {globalSettings.autoDiscoverOnLaunch ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">Mac 苹果相册单次索引数量上限</div>
+                      <div className="row-sub">大型系统图库可按需调大，配合 SQLite 批量事务秒级写入。</div>
+                    </div>
+                    <div className="row-meta">
+                      <select
+                        className="apple-input compact-select"
+                        value={globalSettings.applePhotosLimit}
+                        onChange={(e) =>
+                          updateGlobalSettings({ applePhotosLimit: Number(e.target.value) || 5000 })
+                        }
+                      >
+                        <option value={2000}>2,000 项</option>
+                        <option value={5000}>5,000 项（推荐）</option>
+                        <option value={10000}>10,000 项</option>
+                        <option value={50000}>50,000 项（全量）</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">本机设备名称（用于多设备 / 家庭云同步）</div>
+                      <div className="row-sub">推送云端台账时标识来自哪台电脑。</div>
+                    </div>
+                    <div className="row-meta">
+                      <input
+                        className="apple-input compact-input"
+                        value={globalSettings.deviceName}
+                        onChange={(e) => {
+                          updateGlobalSettings({ deviceName: e.target.value });
+                          setCloudDevice(e.target.value);
+                        }}
+                        placeholder="如：My MacBook Pro"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">默认本地冷备归档目录</div>
+                      <div className="row-sub mono">{globalSettings.defaultArchiveDir}</div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        className="mini-btn"
+                        onClick={() => {
+                          void pickNativeFolders(false, true, "选择默认本地冷备归档目录").then((paths) => {
+                            if (paths[0]) {
+                              updateGlobalSettings({ defaultArchiveDir: paths[0] });
+                              setTargetLoc(paths[0]);
+                              showToast(`已更新默认归档目录：${paths[0]}`);
+                            }
+                          });
+                        }}
+                      >
+                        选择目录…
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
@@ -2144,6 +2638,124 @@ export function App() {
                   关闭 (Esc)
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 首次启动授权提醒与全局配置向导 */}
+      {showOnboarding && (
+        <div className="sheet-backdrop" onClick={finishOnboarding}>
+          <div className="apple-sheet onboarding-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <div className="onboarding-title-wrap">
+                <span className="onboarding-badge"><IconShield /></span>
+                <h2>欢迎使用 HomeRoll · 权限检查与全局配置</h2>
+              </div>
+              <button className="sheet-close" onClick={finishOnboarding}>
+                ✕
+              </button>
+            </div>
+
+            <div className="sheet-note">
+              HomeRoll 严格遵循 <strong>源目录只读、绝不私自删原图</strong>。首次使用建议先完成系统权限检查与基础偏好设置，后续可随时在左下角「设置与权限 (⌘,)」补检授权。
+            </div>
+
+            <div className="inset-list">
+              <div className="list-row">
+                <div className="row-main">
+                  <div className="row-title">1. Mac 苹果相册权限（PhotoKit 只读）</div>
+                  <div className="row-sub">允许后即可安全索引系统相册并与外接硬盘、云盘照片去重。</div>
+                </div>
+                <div className="row-meta">
+                  <span className={`pill ${photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).tone}`}>
+                    {photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).label}
+                  </span>
+                  {(permissions?.photos_status ?? appleAuthStatus) === "not_determined" ? (
+                    <button
+                      className="mini-btn primary-lite"
+                      onClick={() => void handleRequestApplePhotosPermission()}
+                      disabled={busy}
+                    >
+                      请求授权
+                    </button>
+                  ) : (permissions?.photos_status ?? appleAuthStatus) === "denied" ||
+                    (permissions?.photos_status ?? appleAuthStatus) === "restricted" ? (
+                    <button
+                      className="mini-btn primary-lite"
+                      onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
+                    >
+                      系统设置开启
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="list-row">
+                <div className="row-main">
+                  <div className="row-title">2. 本机照片目录与外接硬盘读取</div>
+                  <div className="row-sub">
+                    图片目录：{permissions?.pictures_readable ? "正常" : "需授权"} · 外接盘：
+                    {permissions?.volumes_readable ? "正常" : "需授权"}
+                  </div>
+                </div>
+                <div className="row-meta">
+                  <span className={`pill ${permissions?.pictures_readable && permissions?.volumes_readable ? "ok" : "warn"}`}>
+                    {permissions?.pictures_readable && permissions?.volumes_readable ? "就绪" : "待检查"}
+                  </span>
+                  <button
+                    className="mini-btn"
+                    onClick={() => void handleOpenPrivacyPane("Privacy_FilesAndFolders")}
+                  >
+                    隐私设置
+                  </button>
+                </div>
+              </div>
+
+              <div className="list-row">
+                <div className="row-main">
+                  <div className="row-title">3. 自动增量扫描与设备标识</div>
+                  <div className="row-sub">定期自动扫描本地新增照片，并标识本机用于家庭多端同步。</div>
+                </div>
+                <div className="row-meta">
+                  <input
+                    className="apple-input compact-input"
+                    value={globalSettings.deviceName}
+                    onChange={(e) => {
+                      updateGlobalSettings({ deviceName: e.target.value });
+                      setCloudDevice(e.target.value);
+                    }}
+                    placeholder="本机名称"
+                  />
+                  <button
+                    className={`mini-btn ${globalSettings.autoScanEnabled ? "active-toggle" : ""}`}
+                    onClick={toggleAutoScan}
+                  >
+                    {globalSettings.autoScanEnabled ? "自动扫描：开" : "自动扫描：关"}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="sheet-actions">
+              <button
+                className="apple-btn secondary"
+                type="button"
+                onClick={() => void runPermissionCheck(true)}
+                disabled={checkingPerms}
+              >
+                {checkingPerms ? "检测中..." : "重新检测状态"}
+              </button>
+              <button
+                className="apple-btn primary"
+                type="button"
+                onClick={() => {
+                  finishOnboarding();
+                  navigateTab("overview", true);
+                }}
+              >
+                完成配置并进入输入源
+              </button>
             </div>
           </div>
         </div>
