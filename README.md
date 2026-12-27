@@ -50,6 +50,23 @@ make e2e-functional
 make install-dev-app
 ```
 
+### Local photo review with Ollama
+
+Open **AI 助手 → 模式 B → 本地 Ollama**. HomeRoll checks the service on
+`127.0.0.1:11434` and lists installed models separately from downloads.
+Ollama cloud models are excluded from local review.
+
+1. If the service is offline, choose **启动 Ollama**. On macOS 14 or later,
+   **一键安装并启动** can install the signed official app in
+   `~/Applications/Ollama.app` without administrator access. If automatic
+   installation is unavailable, install Ollama from its website and select **重新检测**.
+2. Select a model. **下载并运行** downloads missing files from Ollama.
+   **运行模型** uses an installed model. Choose a vision model such as
+   `qwen2.5vl:3b` to include thumbnails.
+3. HomeRoll tests the model with a text prompt before replacing the saved AI
+   configuration. Only a subsequent review uses your photo metadata and,
+   when **视觉看图** is enabled, thumbnails. No API key is required.
+
 ## Contributing & License
 
 Contributions for new connectors (WebDAV, OneDrive, NAS, Baidu Netdisk, etc.) and mobile/multi-device companions are warmly welcomed! See [CONTRIBUTING.md](CONTRIBUTING.md).
