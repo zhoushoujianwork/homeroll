@@ -277,3 +277,52 @@ func TestManagedLibraryFilesAreNeitherCandidatesNorKeptCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSequenceFramesProtectedEvenWithoutPreview(t *testing.T) {
+	db, r := cleanupPairs(t)
+	src := r[0]
+	body, err := os.ReadFile(src.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][2]string{{"FrAmE_000267.jpg", "photo.jpg"}, {"ordinary.jpg", "frame-123.exr"}} {
+		path := filepath.Join(filepath.Dir(src.URI), files[0])
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, id, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+			SourceID: src.SourceID, URI: path, OriginalName: files[1], SHA256: src.SHA256,
+			SizeBytes: src.SizeBytes, MediaType: domain.MediaPhoto,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectSkipped(t, db, planner.CleanupActionItem{ReplicaID: id, KeepReplicaID: src.ID})
+		expectSkipped(t, db, planner.CleanupActionItem{ReplicaID: src.ID, KeepReplicaID: id})
+		expectSkipped(t, db, planner.CleanupActionItem{ReplicaID: id, KeepReplicaID: src.ID, ClusterKind: "post_align"})
+
+		// Historic cleanup records still support undo.
+		dst := path + ".trash"
+		if err := os.Rename(path, dst); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := db.GetReplicaByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, err := db.MarkReplicaTrashed(rep, dst, "legacy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := planner.RestoreTrashedItem(db, log.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := planner.BuildCleanupPlanWithOptions(db, planner.CleanupPreviewOptions{Scope: "exact", AssetID: src.AssetID})
+	if err != nil || plan.TrashableCount != 1 {
+		t.Fatalf("only the ordinary copy should be eligible: %+v, err=%v", plan, err)
+	}
+}

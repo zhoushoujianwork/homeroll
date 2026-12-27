@@ -13,6 +13,7 @@ import (
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
 type CleanupCandidate struct {
@@ -139,7 +140,7 @@ func isPathInsideTarget(uri, normTarget string) bool {
 }
 
 func (dirs cleanupDirs) verifyArchivedFileOnDisk(rec domain.ArchivedRecord) bool {
-	if dirs.checkPath(rec.DestAbsPath) != nil {
+	if media.IsSequenceFrame(rec.DestAbsPath) || dirs.checkPath(rec.DestAbsPath) != nil {
 		return false
 	}
 	st, err := os.Lstat(rec.DestAbsPath)
@@ -330,7 +331,7 @@ func BuildPostAlignCleanupPlan(db *ledger.DB, targetLocation string, keepOneSour
 				} else if _, err := dirs.indexedLocalFile(r); err != nil {
 					cand.Action = "skip_unverified"
 					cand.Reason = "无法核实本地源文件"
-					if err == errPhotoLibrary {
+					if err == errPhotoLibrary || err == errSequenceFrame {
 						cand.Reason = err.Error()
 					}
 					plan.SkippedOfflineCount++
