@@ -266,12 +266,14 @@ function MediaThumb({
   uri,
   mediaType,
   highRes = false,
+  appleAuthorized = true,
 }: {
   replicaId?: string;
   name?: string;
   uri?: string;
   mediaType?: string;
   highRes?: boolean;
+  appleAuthorized?: boolean;
 }) {
   const maxPx = highRes ? 1600 : 480;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -306,7 +308,7 @@ function MediaThumb({
   }, [isAppleURI, uri, highRes]);
 
   useEffect(() => {
-    if (!isAppleURI || !uri || !visible || !isTauriRuntime()) return;
+    if (!isAppleURI || !uri || !visible || !appleAuthorized || !isTauriRuntime()) return;
     const localId = uri.slice("apple-photos://".length);
     const cacheKey = `${localId}@${maxPx}`;
     const cached = appleThumbCache.get(cacheKey);
@@ -314,10 +316,11 @@ function MediaThumb({
       setAppleDataUrl(cached);
       return;
     }
+    setFailed(false);
     return enqueueAppleThumb(localId, maxPx, (dataUrl) => {
       setAppleDataUrl(dataUrl);
     });
-  }, [isAppleURI, uri, visible, maxPx]);
+  }, [isAppleURI, uri, visible, maxPx, appleAuthorized]);
 
   if (appleDataUrl && !failed) {
     return (
@@ -1659,6 +1662,7 @@ export function App() {
                             name={a.original_name}
                             uri={a.canonical_uri}
                             mediaType={a.media_type}
+                            appleAuthorized={isAppleAuthorized}
                           />
                           <button
                             className="tile-action"
@@ -2761,6 +2765,7 @@ export function App() {
                 uri={lightboxAsset.canonical_uri}
                 mediaType={lightboxAsset.media_type}
                 highRes
+                appleAuthorized={isAppleAuthorized}
               />
             </div>
             <div className="lightbox-bar">

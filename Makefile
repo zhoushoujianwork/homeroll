@@ -59,6 +59,16 @@ build-dev-app: build-core build-swift
 install-dev-app: install-plugin build-dev-app
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
+	@SIGN_ID="$${DEV_SIGN_IDENTITY:-}"; \
+	if [ -z "$$SIGN_ID" ]; then \
+		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $$2; exit}'); \
+	fi; \
+	if [ -n "$$SIGN_ID" ]; then \
+		echo "signing /Applications/HomeRoll Dev.app with $$SIGN_ID (persistent macOS TCC)"; \
+		codesign --force --deep --timestamp=none --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
+	else \
+		echo "no Apple Development identity found; keeping ad-hoc signature"; \
+	fi
 	@echo "installed /Applications/HomeRoll Dev.app"
 
 verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri
