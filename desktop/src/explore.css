@@ -1,0 +1,195 @@
+.page-stack.photo-explore {
+  gap: 16px;
+}
+
+.explore-tools, .explore-summary, .explore-summary > div, .explore-facets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.explore-tools, .explore-summary {
+  justify-content: space-between;
+}
+
+.explore-modes.segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.explore-modes.segmented button {
+  padding-inline: 9px;
+}
+
+.explore-summary strong {
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: -.02em;
+}
+
+.explore-summary span, .explore-hint, .explore-progress {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.explore-hint { margin-top: -11px; }
+
+.explore-link, .explore-chip {
+  display: inline-flex;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 3px 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+}
+
+.explore-link:hover { text-decoration: underline; }
+
+.explore-chip {
+  background: var(--accent-soft);
+  border-radius: 20px;
+  padding: 3px 10px;
+  font-size: 12px;
+  max-width: min(270px, 100%);
+}
+
+.explore-chip span, .explore-caption strong, .capture-info summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explore-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+  gap: 14px;
+}
+
+.explore-group, .explore-photos .photo-frame {
+  position: relative;
+  padding: 0;
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  font: inherit;
+  background: var(--bg-subtle);
+}
+
+.explore-group {
+  aspect-ratio: 1.35;
+  border-radius: 12px;
+  border: 0;
+  color: white;
+  cursor: pointer;
+}
+
+.explore-group .thumb-placeholder {
+  background: var(--seg-bg);
+  padding-bottom: 35px;
+}
+
+.explore-group .video-play-badge { top: 38%; }
+
+.explore-caption {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 38px 13px 11px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 70%));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.35;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+
+.explore-caption strong {
+  font-size: 17px;
+  font-weight: 620;
+  line-height: 1.5;
+}
+
+.explore-group:hover .thumb-img { filter: brightness(1.07); }
+
+.explore-more { align-self: center; }
+
+.explore-empty {
+  margin: 14vh auto;
+  color: var(--text-secondary);
+}
+
+.explore-error {
+  color: var(--orange);
+  overflow-wrap: anywhere;
+}
+
+/* Leave room for the expanded capture details, tags and action buttons. */
+.lightbox-card.capture-card {
+  display: grid;
+  grid-template-rows: minmax(130px, 1fr) auto auto auto;
+  height: 88vh;
+  overflow-y: auto;
+}
+
+.capture-card .lightbox-stage, .capture-card .lightbox-stage.video-stage,
+.capture-card .lightbox-video-wrap, .capture-card .lightbox-video {
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.capture-card .lightbox-stage {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.capture-card .lightbox-stage .thumb-img { max-height: 100%; }
+
+.capture-info {
+  padding: 8px 18px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.capture-info summary {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capture-info summary b {
+  color: var(--text);
+  margin-right: 12px;
+}
+
+.capture-info dl {
+  margin: 7px 0 1px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 16px;
+  max-height: 18vh;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.capture-info dl div { display: flex; gap: 8px; }
+.capture-info dt { flex: 0 0 auto; }
+.capture-info dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 960px) {
+  .explore-modes.segmented button { padding-inline: 7px; }
+}

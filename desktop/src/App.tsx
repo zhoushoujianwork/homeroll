@@ -54,6 +54,8 @@ import {
 } from "./icons";
 import { OllamaPanel, useOllama } from "./OllamaPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
+import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
+import { photoDate } from "./explore";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
 import {
   applyUpdatePreview,
@@ -66,7 +68,7 @@ import {
   shouldConfirmBeforeQuit,
 } from "./updater";
 
-type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings";
+type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
 interface PermissionReport {
@@ -1651,6 +1653,7 @@ export function App() {
       setSettingsSection(null);
       setConfirmRestartWithJobs(false);
     }
+    if (tabRef.current !== next) setLightboxAssetId(null);
     setTab(next);
     tabRef.current = next;
     if (recordHistory) {
@@ -1765,6 +1768,18 @@ export function App() {
   const isAppleAuthorized =
     (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
     (permissions?.photos_status ?? appleAuthStatus) === "limited";
+
+  const explorer = useExplorer({
+    active: tab === "explore", online: coreOnline, search: searchQuery,
+    hideArchived: globalSettings.hideArchived, refreshTick: queryRefreshTick,
+    busy: busy || !!activeSheet || !!pendingCleanup || !!settingsSection || showOnboarding,
+    previewOpen: !!lightboxAssetId, job: jobs.find(j => j.kind === "photo_metadata"),
+    onJob: upsertJobState,
+    onApple: isTauriRuntime() && isAppleAuthorized && !globalSettings.appleAutoConnectOptOut &&
+      summary?.sources?.some(source => source.kind === "apple-photos")
+      ? () => scanApplePhotosDirect({ navigateToTimeline: false, auto: true }) : undefined,
+    scrollTop: () => scrollMainRef.current?.scrollTo({ top: 0 }),
+  });
 
   async function scanApplePhotosDirect(options?: { navigateToTimeline?: boolean; auto?: boolean }) {
     const navigateToTimeline = options?.navigateToTimeline ?? true;
@@ -2541,6 +2556,7 @@ export function App() {
             } else if (
               nextTab === "overview" ||
               nextTab === "timeline" ||
+              nextTab === "explore" ||
               nextTab === "dedupe" ||
               nextTab === "plan" ||
               nextTab === "family" ||
@@ -2570,7 +2586,7 @@ export function App() {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "timeline_bursts" | "timeline_tags" | "ai_models";
+                  tab?: Tab | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -2579,7 +2595,10 @@ export function App() {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
-              if (nextTab === "timeline_bursts") {
+              if (nextTab === "explore" || nextTab === "explore_places") {
+                explorer.reset(nextTab === "explore_places" ? "place" : "year");
+                navigateTab("explore", true);
+              } else if (nextTab === "timeline_bursts") {
                 navigateTab("timeline", true);
                 setTimelineFilter("bursts");
               } else if (nextTab === "timeline_tags") {
@@ -2643,6 +2662,7 @@ export function App() {
             const job = ev.payload?.job;
             if (!job) return;
             upsertJobState(job);
+            if (job.kind === "photo_metadata") return;
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2670,6 +2690,11 @@ export function App() {
               } else if (job.status === "failed") {
                 showToast(tr("后台对齐失败：{0}", job.error || tr("未知错误")));
               }
+            } else if (job.kind === "photo_metadata") {
+              if (job.status === "failed") showToast(tr("拍摄信息读取失败 · {0}", job.error || tr("未知错误")));
+              if (job.status === "cancelled") showToast(tr("已停止补全拍摄信息"));
+              if (job.status === "completed") showToast(tr("拍摄信息已更新"));
+              return; // scan_completed refreshes the ledger after a successful pass.
             } else if (job.kind === "tag_index") {
               if (job.status === "completed") {
                 showToast(
@@ -3232,11 +3257,12 @@ export function App() {
     }
   }
 
+  const previewAssets = tab === "explore" ? explorer.assets : filteredAssets;
   const lightboxIndex = useMemo(
-    () => (lightboxAssetId ? filteredAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
-    [filteredAssets, lightboxAssetId]
+    () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
+    [previewAssets, lightboxAssetId]
   );
-  const lightboxAsset = lightboxIndex >= 0 ? filteredAssets[lightboxIndex] : null;
+  const lightboxAsset = lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
 
   // Global Chrome-style keyboard shortcuts
   useEffect(() => {
@@ -3356,14 +3382,14 @@ export function App() {
           if (activeBurst && activeBurstIndex > 0) {
             setActiveBurstIndex((i) => Math.max(0, i - 1));
           } else if (lightboxIndex > 0) {
-            setLightboxAssetId(filteredAssets[lightboxIndex - 1].id);
+            setLightboxAssetId(previewAssets[lightboxIndex - 1].id);
           }
           break;
         case "lightbox_next":
           if (activeBurst && activeBurstIndex < activeBurst.assets.length - 1) {
             setActiveBurstIndex((i) => Math.min(activeBurst.assets.length - 1, i + 1));
-          } else if (lightboxIndex >= 0 && lightboxIndex < filteredAssets.length - 1) {
-            setLightboxAssetId(filteredAssets[lightboxIndex + 1].id);
+          } else if (lightboxIndex >= 0 && lightboxIndex < previewAssets.length - 1) {
+            setLightboxAssetId(previewAssets[lightboxIndex + 1].id);
           }
           break;
       }
@@ -3371,7 +3397,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, activeTag, filteredAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline]);
+  }, [activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline]);
 
   const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
@@ -3564,9 +3590,10 @@ export function App() {
     const applyCat = (list: Asset[]) =>
       list.map((item) => (item.id === asset.id ? { ...item, category: next } : item));
     setAssets(applyCat);
+    if (tab === "explore") explorer.setAssets(applyCat);
     setQueryAssets((prev) => (prev ? applyCat(prev) : prev));
     if (
-      lightboxAssetId === asset.id &&
+      tab === "timeline" && lightboxAssetId === asset.id &&
       ((timelineFilter === "all" && !isCurrentlyClutter) ||
         (timelineFilter === "clutter" && isCurrentlyClutter))
     ) {
@@ -3611,6 +3638,7 @@ export function App() {
       const applyTags = (list: Asset[]) =>
         list.map((item) => (item.id === asset.id ? { ...item, tags: res.tags } : item));
       setAssets(applyTags);
+      if (tab === "explore") explorer.setAssets(applyTags);
       setQueryAssets((prev) => {
         if (!prev) return prev;
         const updated = applyTags(prev);
@@ -3784,6 +3812,7 @@ export function App() {
 
   const pageTitle: Record<Exclude<Tab, "settings">, string> = {
     timeline: tr("照片"),
+    explore: tr("探索"),
     dedupe: tr("重复项目"),
     overview: tr("输入源"),
     plan: tr("归档同步"),
@@ -4218,6 +4247,14 @@ export function App() {
             <span className="nav-count">{summary?.assets_count ?? 0}</span>
           </button>
           <button
+            className={`nav-item ${tab === "explore" ? "active" : ""}`}
+            onClick={() => navigateTab("explore")}
+            title={tr("按时间、地点和相机浏览")}
+          >
+            <span className="nav-icon"><ExploreIcon /></span>
+            <span className="nav-label">{tr("探索")}</span>
+          </button>
+          <button
             className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
             onClick={() => navigateTab("dedupe")}
             title={tr("重复项目 (⌘2)")}
@@ -4378,7 +4415,7 @@ export function App() {
               </div>
             )}
 
-            {tab === "timeline" && timelineFilter !== "tags" && (
+            {(tab === "explore" || (tab === "timeline" && timelineFilter !== "tags")) && (
               <button
                 type="button"
                 className={`toolbar-toggle-pill no-drag ${globalSettings.hideArchived ? "active" : ""}`}
@@ -4421,7 +4458,7 @@ export function App() {
                 className="apple-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tr("搜索照片/证件 (⌘F)")}
+                placeholder={tab === "explore" ? tr("搜索地点、相机、日期") : tr("搜索照片/证件 (⌘F)")}
               />
               {searchQuery && (
                 <button
@@ -4503,6 +4540,13 @@ export function App() {
         )}
 
         <main className="mac-scroll" ref={scrollMainRef}>
+          {tab === "explore" && (
+            <PhotoExplorer state={explorer} onOpen={setLightboxAssetId} tileSize={tileSize}
+              onCancel={handleCancelJob}
+              thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
+                uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized} />}
+            />
+          )}
           {/* 主页：聚合照片浏览（含连拍组图、App 级智能标签聚合墙、杂图隔离与全库搜索） */}
           {tab === "timeline" && (() => {
             const renderPhotoGrid = (entries: Array<{ asset: Asset; burst?: BurstStack }>) => (
@@ -4584,7 +4628,7 @@ export function App() {
                         </>
                       )}
                       <span className="tile-date">
-                        {a.capture_time ? a.capture_time.slice(0, 10) : tr("未知日期")}
+                        {photoDate(a)}
                       </span>
                       {!burst && a.archived && (
                         <span
@@ -7688,7 +7732,7 @@ export function App() {
         );
         return (
           <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
-            <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="lightbox-card capture-card" onClick={(e) => e.stopPropagation()}>
               <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : ""}`}>
                 {isLightboxVideo ? (
                   <LightboxVideoPlayer
@@ -7711,6 +7755,7 @@ export function App() {
                 )}
               </div>
 
+              <CaptureInfo asset={lightboxAsset} />
               <div className="lightbox-tags-bar">
                 <div className="lightbox-tags-row">
                   <span className="lightbox-tags-label">{tr("标签")}</span>
@@ -7766,7 +7811,7 @@ export function App() {
                     {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
                   </div>
                   <div className="row-sub mono">
-                    {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : tr("未知日期")}
+                    {photoDate(lightboxAsset)}
                     {lightboxAsset.width && lightboxAsset.height
                       ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
                       : ""}
