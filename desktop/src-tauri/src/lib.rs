@@ -1,12 +1,38 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use std::net::TcpStream;
-use std::path::PathBuf;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{LogicalSize, Manager, RunEvent, Size, WebviewWindow};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{Emitter, LogicalSize, Manager, RunEvent, Size, WebviewWindow};
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 struct ManagedCore(Mutex<Option<Child>>);
+
+#[derive(Clone)]
+struct StagedInstall {
+    staged_app_path: PathBuf,
+    target_bundle_path: PathBuf,
+    staging_dir: PathBuf,
+    target_version: String,
+    target_build: u64,
+    executable_name: String,
+}
+
+struct PendingUpdateInstall(Mutex<Option<StagedInstall>>);
+
+#[derive(Default)]
+struct BundlePlistMeta {
+    short_version: Option<String>,
+    bundle_version: Option<String>,
+    bundle_id: Option<String>,
+    channel: Option<String>,
+    display_name: Option<String>,
+    executable: Option<String>,
+}
 
 #[derive(serde::Serialize)]
 struct CapturePayload {
@@ -55,7 +81,10 @@ mod macos_capture {
         }
     }
 
-    pub fn snapshot_webview(window: &tauri::WebviewWindow, out_path: &str) -> Result<(i32, i32), String> {
+    pub fn snapshot_webview(
+        window: &tauri::WebviewWindow,
+        out_path: &str,
+    ) -> Result<(i32, i32), String> {
         let c_path = CString::new(out_path).map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel::<SendResult>();
 
@@ -124,7 +153,9 @@ mod macos_capture {
         if ptr.is_null() {
             return "unknown".to_string();
         }
-        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     }
 
     pub fn open_photos_settings() {
@@ -157,12 +188,23 @@ mod macos_capture {
         let c_id = CString::new(local_id).map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel::<Result<String, String>>();
         let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
-        unsafe { homeroll_photos_thumbnail_b64(c_id.as_ptr(), max_px as c_int, ctx, string_trampoline) };
+        unsafe {
+            homeroll_photos_thumbnail_b64(
+                c_id.as_ptr(),
+                max_px as c_int,
+                ctx,
+                string_trampoline,
+            )
+        };
         rx.recv_timeout(std::time::Duration::from_secs(12))
             .map_err(|_| "thumbnail fetch timed out".to_string())?
     }
 
-    pub fn pick_folders(allow_multiple: bool, allow_create: bool, message: &str) -> Result<Vec<String>, String> {
+    pub fn pick_folders(
+        allow_multiple: bool,
+        allow_create: bool,
+        message: &str,
+    ) -> Result<Vec<String>, String> {
         let c_msg = CString::new(message).unwrap_or_else(|_| CString::new("").unwrap());
         let (tx, rx) = mpsc::channel::<Result<String, String>>();
         let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
@@ -178,9 +220,34 @@ mod macos_capture {
         let raw_json = rx
             .recv_timeout(std::time::Duration::from_secs(300))
             .map_err(|_| "folder picker timed out".to_string())??;
-        let parsed: Vec<String> =
-            serde_json::from_str(&raw_json).map_err(|e| format!("parse picked folders json: {e}"))?;
+        let parsed: Vec<String> = serde_json::from_str(&raw_json)
+            .map_err(|e| format!("parse picked folders json: {e}"))?;
         Ok(parsed)
+    }
+}
+
+fn core_url() -> String {
+    std::env::var("HOMEROLL_CORE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:47891".to_string())
+}
+
+fn core_addr() -> String {
+    let url = core_url();
+    let without_scheme = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(&url);
+    let host_port = without_scheme.split('/').next().unwrap_or("").trim();
+    if host_port.is_empty() {
+        return "127.0.0.1:47891".to_string();
+    }
+    if host_port.contains(':') {
+        host_port.to_string()
+    } else {
+        format!("{host_port}:47891")
     }
 }
 
@@ -205,11 +272,16 @@ fn resolve_core_binary() -> Option<PathBuf> {
 }
 
 fn core_is_reachable() -> bool {
-    TcpStream::connect_timeout(
-        &"127.0.0.1:47891".parse().unwrap(),
-        Duration::from_millis(200),
-    )
-    .is_ok()
+    let addr = core_addr();
+    let Ok(addrs) = addr.to_socket_addrs() else {
+        return false;
+    };
+    for sock in addrs {
+        if TcpStream::connect_timeout(&sock, Duration::from_millis(200)).is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn spawn_core_if_needed() -> Option<Child> {
@@ -217,23 +289,516 @@ fn spawn_core_if_needed() -> Option<Child> {
         return None;
     }
     let bin = resolve_core_binary()?;
-    Command::new(bin)
-        .args(["serve", "--addr", "127.0.0.1:47891"])
+    let addr = core_addr();
+    let mut cmd = Command::new(bin);
+    cmd.args(["serve", "--addr", &addr])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+        .stderr(Stdio::null());
+    if let Ok(db) = std::env::var("HOMEROLL_DB") {
+        if !db.trim().is_empty() {
+            cmd.env("HOMEROLL_DB", db);
+        }
+    }
+    if let Ok(sock) = std::env::var("HOMEROLL_MCP_SOCKET") {
+        if !sock.trim().is_empty() {
+            cmd.env("HOMEROLL_MCP_SOCKET", sock);
+        }
+    }
+    cmd.spawn().ok()
+}
+
+fn locate_running_app_bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    for ancestor in exe.ancestors() {
+        if ancestor.extension().and_then(|e| e.to_str()) == Some("app") && ancestor.is_dir() {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
+}
+
+fn unescape_xml(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn parse_plist_value(xml: &str, key: &str) -> Option<String> {
+    let key_tag = format!("<key>{key}</key>");
+    let start = xml.find(&key_tag)?;
+    let after_key = xml[start + key_tag.len()..].trim_start();
+    for (open_tag, close_tag) in [("<string>", "</string>"), ("<integer>", "</integer>")] {
+        if let Some(rest) = after_key.strip_prefix(open_tag) {
+            let end = rest.find(close_tag)?;
+            let val = unescape_xml(rest[..end].trim());
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn read_bundle_plist_meta(bundle_path: &Path) -> BundlePlistMeta {
+    let plist_path = bundle_path.join("Contents/Info.plist");
+    let Ok(xml) = std::fs::read_to_string(&plist_path) else {
+        return BundlePlistMeta::default();
+    };
+    BundlePlistMeta {
+        short_version: parse_plist_value(&xml, "CFBundleShortVersionString"),
+        bundle_version: parse_plist_value(&xml, "CFBundleVersion"),
+        bundle_id: parse_plist_value(&xml, "CFBundleIdentifier"),
+        channel: parse_plist_value(&xml, "HomeRollChannel"),
+        display_name: parse_plist_value(&xml, "CFBundleDisplayName")
+            .or_else(|| parse_plist_value(&xml, "CFBundleName")),
+        executable: parse_plist_value(&xml, "CFBundleExecutable"),
+    }
+}
+
+fn detect_os_version() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .and_then(|o| {
+                if o.status.success() {
+                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+                None
+            })
+            .unwrap_or_else(|| "14.0".to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        String::new()
+    }
+}
+
+fn detect_platform() -> String {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-aarch64".to_string(),
+        ("macos", "x86_64") => "darwin-x86_64".to_string(),
+        ("windows", "x86_64") => "windows-x86_64".to_string(),
+        ("windows", "aarch64") => "windows-aarch64".to_string(),
+        ("linux", "x86_64") => "linux-x86_64".to_string(),
+        ("linux", "aarch64") => "linux-aarch64".to_string(),
+        (os, arch) => format!("{os}-{arch}"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_app_bundle_in_dir(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if p.extension().and_then(|e| e.to_str()) == Some("app") {
+                return Some(p);
+            }
+            subdirs.push(p);
+        }
+    }
+    for sub in subdirs {
+        if let Ok(inner) = std::fs::read_dir(sub) {
+            for entry in inner.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.extension().and_then(|e| e.to_str()) == Some("app") {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn extract_codesign_identity(bundle: &Path) -> (Option<String>, Option<String>) {
+    let Ok(output) = Command::new("codesign")
+        .arg("-dvv")
+        .arg(bundle)
+        .output()
+    else {
+        return (None, None);
+    };
+    let mut combined = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.stdout.is_empty() {
+        combined.push('\n');
+        combined.push_str(&String::from_utf8_lossy(&output.stdout));
+    }
+    let mut team_id: Option<String> = None;
+    let mut authority: Option<String> = None;
+    for line in combined.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("TeamIdentifier=") {
+            let val = rest.trim();
+            if !val.is_empty() && val != "not set" {
+                team_id = Some(val.to_string());
+            }
+        } else if authority.is_none() {
+            if let Some(rest) = trimmed.strip_prefix("Authority=") {
+                let val = rest.trim();
+                if !val.is_empty() {
+                    authority = Some(val.to_string());
+                }
+            }
+        }
+    }
+    (team_id, authority)
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_bundle_swapper(staged: &StagedInstall, relaunch: bool) -> Result<(), String> {
+    let script = r#"
+set -u
+PID="$1"
+TARGET="$2"
+STAGED="$3"
+STAGE_DIR="$4"
+RELAUNCH="$5"
+TEST_RELAUNCH="$6"
+EXEC_NAME="$7"
+ROLLBACK="${TARGET}.rollback"
+
+i=0
+while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 150 ]; do
+  sleep 0.2
+  i=$((i + 1))
+done
+
+rm -rf "$ROLLBACK"
+if ! mv "$TARGET" "$ROLLBACK"; then
+  exit 1
+fi
+if ! mv "$STAGED" "$TARGET"; then
+  mv "$ROLLBACK" "$TARGET" 2>/dev/null || true
+  exit 1
+fi
+rm -rf "$ROLLBACK" "$STAGE_DIR" 2>/dev/null || true
+
+if [ "$RELAUNCH" = "1" ]; then
+  if [ "$TEST_RELAUNCH" = "1" ]; then
+    nohup "$TARGET/Contents/MacOS/$EXEC_NAME" >/dev/null 2>&1 &
+  else
+    set -- -n
+    [ -n "${HOMEROLL_CORE_URL:-}" ] && set -- "$@" --env "HOMEROLL_CORE_URL=$HOMEROLL_CORE_URL"
+    [ -n "${HOMEROLL_DB:-}" ] && set -- "$@" --env "HOMEROLL_DB=$HOMEROLL_DB"
+    [ -n "${HOMEROLL_MCP_SOCKET:-}" ] && set -- "$@" --env "HOMEROLL_MCP_SOCKET=$HOMEROLL_MCP_SOCKET"
+    [ -n "${HOMEROLL_CORE_BIN:-}" ] && set -- "$@" --env "HOMEROLL_CORE_BIN=$HOMEROLL_CORE_BIN"
+    open "$@" "$TARGET"
+  fi
+fi
+"#;
+
+    let test_relaunch = std::env::var("HOMEROLL_TEST_RELAUNCH")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg(script)
+        .arg("homeroll-updater")
+        .arg(std::process::id().to_string())
+        .arg(&staged.target_bundle_path)
+        .arg(&staged.staged_app_path)
+        .arg(&staged.staging_dir)
+        .arg(if relaunch { "1" } else { "0" })
+        .arg(if test_relaunch { "1" } else { "0" })
+        .arg(&staged.executable_name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    for env_key in [
+        "HOMEROLL_CORE_URL",
+        "HOMEROLL_DB",
+        "HOMEROLL_MCP_SOCKET",
+        "HOMEROLL_CORE_BIN",
+        "HOMEROLL_TEST_RELAUNCH",
+    ] {
+        if let Ok(val) = std::env::var(env_key) {
+            if !val.trim().is_empty() {
+                cmd.env(env_key, val);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+
+    cmd.spawn()
+        .map_err(|e| format!("failed to launch updater helper: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
-fn app_info() -> serde_json::Value {
+fn app_info(app: tauri::AppHandle) -> serde_json::Value {
+    let bundle_path = locate_running_app_bundle();
+    #[cfg(target_os = "macos")]
+    let plist_meta = bundle_path
+        .as_deref()
+        .map(read_bundle_plist_meta)
+        .unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    let plist_meta = BundlePlistMeta::default();
+
+    let version = plist_meta
+        .short_version
+        .unwrap_or_else(|| app.package_info().version.to_string());
+    let build = plist_meta
+        .bundle_version
+        .as_deref()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or_else(|| env!("HOMEROLL_BUILD").parse::<u64>().unwrap_or(9));
+    let bundle_id = plist_meta
+        .bundle_id
+        .unwrap_or_else(|| app.config().identifier.clone());
+    let channel = if plist_meta
+        .channel
+        .as_deref()
+        .map(|c| c.eq_ignore_ascii_case("dev"))
+        .unwrap_or(false)
+        || bundle_id.ends_with(".dev")
+        || version.contains('-')
+    {
+        "dev"
+    } else {
+        "release"
+    };
+    let prerelease = channel == "dev" || version.contains('-');
+    let name = plist_meta.display_name.unwrap_or_else(|| {
+        if channel == "dev" {
+            "HomeRoll Dev".to_string()
+        } else {
+            "HomeRoll".to_string()
+        }
+    });
+    let bundle_path_str = bundle_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
     serde_json::json!({
-        "name": "HomeRoll",
-        "version": env!("CARGO_PKG_VERSION"),
-        "core_url": std::env::var("HOMEROLL_CORE_URL").unwrap_or_else(|_| "http://127.0.0.1:47891".to_string()),
+        "name": name,
+        "version": version,
+        "build": build,
+        "channel": channel,
+        "prerelease": prerelease,
+        "bundle_id": bundle_id,
+        "bundle_path": bundle_path_str,
+        "os_version": detect_os_version(),
+        "platform": detect_platform(),
+        "min_macos": env!("HOMEROLL_MIN_MACOS"),
+        "core_url": core_url(),
         "core_reachable": core_is_reachable()
     })
+}
+
+#[tauri::command]
+async fn stage_update_install(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, PendingUpdateInstall>,
+    artifact_path: String,
+    mode: String,
+) -> Result<serde_json::Value, String> {
+    if mode != "restart" && mode != "on_quit" {
+        return Err(format!("invalid install mode: {mode}"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let fallback_bundle_id = app.config().identifier.clone();
+        let artifact_clone = artifact_path.clone();
+
+        let staged = tauri::async_runtime::spawn_blocking(move || -> Result<StagedInstall, String> {
+            let target_bundle_path = locate_running_app_bundle()
+                .ok_or_else(|| "当前未从 macOS .app 应用包运行，无法执行原位替换升级".to_string())?;
+            if !target_bundle_path.is_dir() {
+                return Err("当前运行的应用包路径不存在".to_string());
+            }
+
+            let artifact = PathBuf::from(&artifact_clone);
+            if !artifact.is_file() {
+                return Err(format!("更新包文件不存在：{}", artifact.display()));
+            }
+
+            let running_meta = read_bundle_plist_meta(&target_bundle_path);
+            let running_bundle_id = running_meta
+                .bundle_id
+                .unwrap_or(fallback_bundle_id);
+
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let staging_dir = PathBuf::from(format!(
+                "/tmp/homeroll-update-stage-{}-{ts}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&staging_dir)
+                .map_err(|e| format!("创建临时解压目录失败：{e}"))?;
+
+            let cleanup_and_err = |msg: String| -> Result<StagedInstall, String> {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                Err(msg)
+            };
+
+            let is_zip = artifact
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false);
+
+            let extract_out = if is_zip {
+                Command::new("ditto")
+                    .arg("-xk")
+                    .arg(&artifact)
+                    .arg(&staging_dir)
+                    .output()
+            } else {
+                Command::new("tar")
+                    .arg("-xzf")
+                    .arg(&artifact)
+                    .arg("-C")
+                    .arg(&staging_dir)
+                    .output()
+            };
+
+            match extract_out {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return cleanup_and_err(format!("解压更新包失败：{stderr}"));
+                }
+                Err(e) => {
+                    return cleanup_and_err(format!("执行解压命令失败：{e}"));
+                }
+            }
+
+            let Some(staged_app_path) = find_app_bundle_in_dir(&staging_dir) else {
+                return cleanup_and_err("更新包中未找到有效的 .app 应用包".to_string());
+            };
+
+            let staged_meta = read_bundle_plist_meta(&staged_app_path);
+            let staged_bundle_id = staged_meta.bundle_id.unwrap_or_default();
+            if staged_bundle_id != running_bundle_id {
+                return cleanup_and_err(format!(
+                    "更新包 Bundle ID 不匹配（期望 {running_bundle_id}，实际 {staged_bundle_id}），已拒绝安装"
+                ));
+            }
+
+            let verify_out = Command::new("codesign")
+                .args(["--verify", "--deep", "--strict"])
+                .arg(&staged_app_path)
+                .output();
+            match verify_out {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return cleanup_and_err(format!("更新包代码签名校验失败：{stderr}"));
+                }
+                Err(e) => {
+                    return cleanup_and_err(format!("无法执行 codesign 校验：{e}"));
+                }
+            }
+
+            let (running_team, running_auth) = extract_codesign_identity(&target_bundle_path);
+            let (staged_team, staged_auth) = extract_codesign_identity(&staged_app_path);
+
+            if let Some(ref req_team) = running_team {
+                if staged_team.as_deref() != Some(req_team.as_str()) {
+                    return cleanup_and_err(format!(
+                        "更新包签名团队 ID 不匹配（期望 {req_team}，实际 {}），已拒绝安装",
+                        staged_team.as_deref().unwrap_or("无")
+                    ));
+                }
+            } else if let Some(ref req_auth) = running_auth {
+                if staged_auth.as_deref() != Some(req_auth.as_str()) {
+                    return cleanup_and_err(format!(
+                        "更新包签名证书不匹配（期望 {req_auth}，实际 {}），已拒绝安装",
+                        staged_auth.as_deref().unwrap_or("无")
+                    ));
+                }
+            }
+
+            let target_version = staged_meta.short_version.unwrap_or_default();
+            let target_build = staged_meta
+                .bundle_version
+                .as_deref()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            let executable_name = staged_meta
+                .executable
+                .unwrap_or_else(|| "homeroll-desktop".to_string());
+
+            Ok(StagedInstall {
+                staged_app_path,
+                target_bundle_path,
+                staging_dir,
+                target_version,
+                target_build,
+                executable_name,
+            })
+        })
+        .await
+        .map_err(|e| format!("stage_update_install task join error: {e}"))??;
+
+        let response = serde_json::json!({
+            "ok": true,
+            "mode": mode,
+            "target_version": staged.target_version,
+            "target_build": staged.target_build,
+            "staged_app_path": staged.staged_app_path.to_string_lossy()
+        });
+
+        // Clean up any prior staged directory before replacing
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(prev) = guard.take() {
+                if prev.staging_dir != staged.staging_dir {
+                    let _ = std::fs::remove_dir_all(&prev.staging_dir);
+                }
+            }
+            if mode == "on_quit" {
+                *guard = Some(staged);
+                return Ok(response);
+            }
+        }
+
+        // mode == "restart"
+        spawn_bundle_swapper(&staged, true)?;
+        let app_for_exit = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            app_for_exit.exit(0);
+        });
+        Ok(response)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, state, artifact_path, mode);
+        Err("原位签名应用包升级目前仅在 macOS 上支持".to_string())
+    }
+}
+
+#[tauri::command]
+fn cancel_install_on_quit(state: tauri::State<'_, PendingUpdateInstall>) -> Result<serde_json::Value, String> {
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(prev) = guard.take() {
+            let _ = std::fs::remove_dir_all(&prev.staging_dir);
+        }
+    }
+    Ok(serde_json::json!({ "ok": true }))
 }
 
 #[tauri::command]
@@ -373,7 +938,8 @@ fn check_permissions() -> serde_json::Value {
     let dir_readable = |p: PathBuf| std::fs::read_dir(p).is_ok();
     let pictures_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Pictures"));
     let desktop_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Desktop"));
-    let downloads_readable = !home.is_empty() && dir_readable(PathBuf::from(&home).join("Downloads"));
+    let downloads_readable =
+        !home.is_empty() && dir_readable(PathBuf::from(&home).join("Downloads"));
     #[cfg(target_os = "macos")]
     let (photos_status, volumes_readable) = (
         macos_capture::photos_status(),
@@ -414,9 +980,10 @@ async fn apple_photos_authorize_and_list(limit: Option<i32>) -> Result<serde_jso
     #[cfg(target_os = "macos")]
     {
         let lim = limit.unwrap_or(2000);
-        let raw_json = tauri::async_runtime::spawn_blocking(move || macos_capture::authorize_and_list(lim))
-            .await
-            .map_err(|e| format!("task join error: {e}"))??;
+        let raw_json =
+            tauri::async_runtime::spawn_blocking(move || macos_capture::authorize_and_list(lim))
+                .await
+                .map_err(|e| format!("task join error: {e}"))??;
         let parsed: serde_json::Value =
             serde_json::from_str(&raw_json).map_err(|e| format!("parse PhotoKit json: {e}"))?;
         Ok(parsed)
@@ -429,7 +996,10 @@ async fn apple_photos_authorize_and_list(limit: Option<i32>) -> Result<serde_jso
 }
 
 #[tauri::command]
-async fn apple_photos_thumbnail(local_identifier: String, max_px: Option<i32>) -> Result<String, String> {
+async fn apple_photos_thumbnail(
+    local_identifier: String,
+    max_px: Option<i32>,
+) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         let side = max_px.unwrap_or(480).clamp(160, 2400);
@@ -471,11 +1041,78 @@ async fn pick_folders(
     }
 }
 
+fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<R>> {
+    let app_name = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "HomeRoll".to_string());
+
+    let check_updates = MenuItem::with_id(
+        app,
+        "check-for-updates",
+        "检查更新…",
+        true,
+        None::<&str>,
+    )?;
+
+    let app_submenu = Submenu::with_items(
+        app,
+        app_name,
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &check_updates,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+
+    let edit_submenu = Submenu::with_items(
+        app,
+        "编辑",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+
+    let window_submenu = Submenu::with_items(
+        app,
+        "窗口",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+
+    Menu::with_items(app, &[&app_submenu, &edit_submenu, &window_submenu])
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(ManagedCore(Mutex::new(None)))
+        .manage(PendingUpdateInstall(Mutex::new(None)))
         .setup(|app| {
+            if let Ok(menu) = build_app_menu(app) {
+                let _ = app.set_menu(menu);
+            }
             if let Some(child) = spawn_core_if_needed() {
                 if let Ok(mut guard) = app.state::<ManagedCore>().0.lock() {
                     *guard = Some(child);
@@ -483,8 +1120,18 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_menu_event(|app_handle, event| {
+            if event.id().as_ref() == "check-for-updates" {
+                let _ = app_handle.emit(
+                    "homeroll://check-for-updates",
+                    serde_json::json!({ "source": "menu" }),
+                );
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            stage_update_install,
+            cancel_install_on_quit,
             ensure_core_running,
             resize_window,
             capture_window,
@@ -502,6 +1149,14 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(mut pending) = app_handle.state::<PendingUpdateInstall>().0.lock() {
+                    if let Some(staged) = pending.take() {
+                        let _ = spawn_bundle_swapper(&staged, false);
+                    }
+                }
+            }
             if let Ok(mut guard) = app_handle.state::<ManagedCore>().0.lock() {
                 if let Some(mut child) = guard.take() {
                     let _ = child.kill();
