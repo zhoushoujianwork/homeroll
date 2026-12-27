@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -158,4 +159,35 @@ func AutoBatch(plan domain.SyncPlan, offset int) (batch domain.SyncPlan, pending
 		batch.EstimatedSavedBytes += x.SizeBytes - estimate
 	}
 	return
+}
+
+// Background I/O carries its own reserve. Never accept a serialized plan
+// field to authorize unattended work or change the reserve.
+type autoReserve struct {
+	bytes int64
+	space func(string) (bool, int64, int64)
+}
+type reserveKey struct{}
+
+func WithAutoReserve(ctx context.Context, bytes int64, space func(string) (bool, int64, int64)) context.Context {
+	return context.WithValue(ctx, reserveKey{}, autoReserve{bytes, space})
+}
+
+var ErrAutoLowSpace = errors.New("insufficient space for automatic archive")
+
+// Check again with the staged file on disk. A compressed screenshot can be
+// larger than its input, and other applications can consume space mid-batch.
+func checkReserve(ctx context.Context, target string, need int64) error {
+	r, ok := ctx.Value(reserveKey{}).(autoReserve)
+	if !ok {
+		return nil
+	}
+	online, free, _ := r.space(target)
+	if !online {
+		return ErrAutoOffline
+	}
+	if r.bytes <= 0 || free < r.bytes || need < 0 || need > free-r.bytes {
+		return ErrAutoLowSpace
+	}
+	return nil
 }
