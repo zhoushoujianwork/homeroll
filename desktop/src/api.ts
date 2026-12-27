@@ -1,3 +1,4 @@
+import { readPhotoReview, type ReviewProgress } from "./photoReview";
 import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
 
@@ -619,6 +620,22 @@ export const api = {
     request<CleanupLog>("/api/cleanup/restore", {
       method: "POST",
       body: JSON.stringify({ log_id: logId }),
+    }),
+  reviewPhotos: async (
+    limit: number, useOllama: boolean, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
+  ) => {
+    const response = await fetch(`${getCoreBase()}/api/ai/photo-review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ limit, use_ollama: useOllama }),
+    });
+    return readPhotoReview(response, onProgress);
+  },
+  applyPhotoReview: (previewId: string, assetIds: string[]) =>
+    request<{ added: number }>("/api/ai/photo-review/apply", {
+      method: "POST",
+      body: JSON.stringify({ preview_id: previewId, asset_ids: assetIds, confirm: true }),
     }),
   ollamaStatus: (signal?: AbortSignal) =>
     request<OllamaStatus>("/api/ai/ollama/status", { signal, cache: "no-store" }),
