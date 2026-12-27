@@ -1,9 +1,11 @@
+mod background_process;
 mod ollama;
 
+use background_process::BackgroundProcess;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -12,7 +14,7 @@ use tauri::{Emitter, LogicalSize, Manager, RunEvent, Size, WebviewWindow};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
-struct ManagedCore(Mutex<Option<Child>>);
+struct ManagedCore(Mutex<Option<BackgroundProcess>>);
 
 #[derive(Clone)]
 struct StagedInstall {
@@ -300,11 +302,13 @@ fn core_is_reachable() -> bool {
     false
 }
 
-fn spawn_core_if_needed(app: &tauri::AppHandle) -> Option<Child> {
-    if core_is_reachable() {
-        return None;
+fn start_core_if_needed(app: &tauri::AppHandle, core: &ManagedCore) -> Result<(), String> {
+    let mut owned = core.0.lock().map_err(|_| "无法读取本地引擎进程状态")?;
+    if core_is_reachable() || owned.as_ref().is_some_and(BackgroundProcess::is_running) {
+        return Ok(());
     }
-    let bin = resolve_core_binary()?;
+    let bin = resolve_core_binary()
+        .ok_or("未检测到本地引擎，请检查 ~/.local/bin/homeroll-core 是否存在")?;
     let addr = core_addr();
     let mut cmd = Command::new(bin);
     // Feature availability must be fixed before the HTTP and MCP routes start.
@@ -334,7 +338,8 @@ fn spawn_core_if_needed(app: &tauri::AppHandle) -> Option<Child> {
             cmd.env("HOMEROLL_MCP_SOCKET", sock);
         }
     }
-    cmd.spawn().ok()
+    *owned = Some(BackgroundProcess::spawn(&mut cmd).map_err(|e| format!("启动本地引擎失败：{e}"))?);
+    Ok(())
 }
 
 fn locate_running_app_bundle() -> Option<PathBuf> {
@@ -842,15 +847,7 @@ fn ensure_core_running(
     if core_is_reachable() {
         return Ok(true);
     }
-    if let Some(child) = spawn_core_if_needed(&app) {
-        if let Ok(mut guard) = state.0.lock() {
-            if let Some(mut prev) = guard.take() {
-                let _ = prev.kill();
-                let _ = prev.wait();
-            }
-            *guard = Some(child);
-        }
-    }
+    start_core_if_needed(&app, &state)?;
     for _ in 0..25 {
         if core_is_reachable() {
             return Ok(true);
@@ -1230,11 +1227,7 @@ pub fn run() {
             if let Ok(menu) = build_app_menu(app) {
                 let _ = app.set_menu(menu);
             }
-            if let Some(child) = spawn_core_if_needed(app.handle()) {
-                if let Ok(mut guard) = app.state::<ManagedCore>().0.lock() {
-                    *guard = Some(child);
-                }
-            }
+            let _ = start_core_if_needed(app.handle(), &app.state::<ManagedCore>());
             Ok(())
         })
         .on_menu_event(|app_handle, event| {
@@ -1278,13 +1271,8 @@ pub fn run() {
                     }
                 }
             }
-            if let Ok(mut guard) = app_handle.state::<ManagedCore>().0.lock() {
-                if let Some(mut child) = guard.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            }
-            ollama::stop_owned_server();
+            // Core and Ollama can still be serving photo jobs after this window closes.
+            // The next desktop session reconnects to their existing endpoints.
         }
     });
 }
