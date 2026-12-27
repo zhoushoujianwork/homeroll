@@ -17,6 +17,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
 // Exercise the real child/pipe protocol without installing models or using
@@ -110,7 +111,7 @@ func setupDiscovery(t *testing.T) *discoveryTest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &discoveryTest{t, dir, path, New(db, nil).Handler(), db}
+	return &discoveryTest{t, dir, path, NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: "beta"})).Handler(), db}
 }
 
 func (d *discoveryTest) post(endpoint string, payload any, code int) string {
@@ -212,7 +213,12 @@ func TestDiscoveryLifecycle(t *testing.T) {
 		t.Fatal("preview renamed group")
 	}
 	d.confirm(rename)
+	// Release still opens a named album by ID but cannot apply a scene filter.
 	d.handler = New(d.db, nil).Handler()
+	d.post("search", search, 403)
+	if got := d.call("search", map[string]string{"person_id": who}); got.Total != 2 {
+		t.Fatal(got)
+	}
 	if d.call("status", empty).People[0].Name != "样本甲" {
 		t.Fatal("lost name")
 	}
@@ -237,6 +243,7 @@ func TestDiscoveryLifecycle(t *testing.T) {
 	if d.call("search", map[string]string{"person_id": who}).Total != 2 {
 		t.Fatal("offline browsing unavailable")
 	}
+	d.handler = NewWithUpdater(d.db, nil, updater.NewManager(d.db, updater.Options{Channel: "dev"})).Handler()
 	d.post("search", search, 503)
 	if err := os.Rename(d.dir, filepath.Join(filepath.Dir(d.dir), "offline")); err != nil {
 		t.Fatal(err)

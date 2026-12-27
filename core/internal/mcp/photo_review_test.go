@@ -3,11 +3,13 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
 func TestReviewSelectionDefaults(t *testing.T) {
@@ -33,7 +35,7 @@ func TestReviewToolPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	r := NewRouter(db, nil)
+	r := NewRouterWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: "dev"}))
 	tool, ok := r.toolByName[reviewToolName]
 	if !ok || !tool.ReadOnly || len(tool.Properties) != 3 {
 		t.Fatalf("missing read-only photo review tool")
@@ -72,6 +74,49 @@ func TestReviewToolPolicy(t *testing.T) {
 		invalidParams := reply.Error != nil && reply.Error.Code == -32602
 		if (!reply.Result.IsError && !invalidParams) || strings.Contains(string(raw), "/private/photo") {
 			t.Fatalf("invalid or unredacted response for %s: %s", args, raw)
+		}
+	}
+}
+
+func TestReviewSearchBetaTools(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const query = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"homeroll_review_photos","arguments":{"query":"海边"}}}`
+	for _, channel := range []string{"", "release", "nightly", "dev", "beta"} {
+		enabled := channel == "dev" || channel == "beta"
+		r := NewRouterWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: channel}))
+		other := "dev"
+		if enabled {
+			other = "release"
+		}
+		if _, err := r.Updater().Configure(updater.ConfigPatch{Channel: &other}); err != nil {
+			t.Fatal(err)
+		}
+		review := r.toolByName[reviewToolName]
+		capture := r.toolByName["homeroll_capture_window"]
+		tabs := capture.Properties["tab"].(map[string]any)["enum"].([]string)
+		if _, ok := review.Properties["query"]; ok != enabled || strings.Contains(review.Description, "SigLIP") != enabled || slices.Contains(tabs, "ai_search") != enabled {
+			t.Fatalf("channel %q has wrong search capabilities", channel)
+		}
+		var reply struct {
+			Error  *struct{ Code int }
+			Result *struct{ IsError bool }
+		}
+		if err := json.Unmarshal(r.HandleLine([]byte(query)), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if enabled {
+			if reply.Result == nil || reply.Result.IsError {
+				t.Fatalf("channel %q rejected query", channel)
+			}
+		} else if reply.Error == nil || reply.Error.Code != -32602 {
+			t.Fatalf("channel %q permitted query", channel)
+		}
+		if _, err := review.Handler(map[string]any{}); err != nil {
+			t.Fatal("ordinary review failed", err)
 		}
 	}
 }

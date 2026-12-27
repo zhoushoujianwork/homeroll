@@ -64,11 +64,17 @@ type reviewPreview struct {
 // Keep one bounded, short-lived preview per local daemon. Never cache OCR,
 // thumbnails or model prose. No client-supplied tags or paths are accepted.
 func (s *Server) photoReviewRoutes() {
-	var lock sync.Mutex
+	// Serialize model work, but a read-only search does not acquire the
+	// tag preview lock. An existing review can still be confirmed mid-search.
+	var analyze, tags sync.Mutex
 	var current reviewPreview
 	s.mux.HandleFunc("POST /api/ai/photo-review", func(w http.ResponseWriter, r *http.Request) {
 		var req reviewRequest
 		if !decodeReview(w, r, &req) {
+			return
+		}
+		if strings.TrimSpace(req.Query) != "" && !s.searchBeta {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": photoreview.SearchBetaOnly})
 			return
 		}
 		if !photoreview.ValidQuery(req.Query) {
@@ -95,11 +101,18 @@ func (s *Server) photoReviewRoutes() {
 			writeJSON(w, 503, map[string]string{"error": "不支持照片审阅，请安装 macOS 版 Apple Vision 助手"})
 			return
 		}
-		if !lock.TryLock() {
+		if !analyze.TryLock() {
 			writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
 			return
 		}
-		defer lock.Unlock()
+		defer analyze.Unlock()
+		if req.Query == "" {
+			if !tags.TryLock() {
+				writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
+				return
+			}
+			defer tags.Unlock()
+		}
 		var candidates []ledger.PhotoCandidate
 		var err error
 		if req.SampleDates {
@@ -133,7 +146,9 @@ func (s *Server) photoReviewRoutes() {
 		if req.Query != "" {
 			done["matched_ids"], done["search_state"] = preview.matched, preview.searchState
 		}
-		if emit(done) {
+		// Search streams retain a nonempty ID for NDJSON clients, but it
+		// never becomes a token accepted by /photo-review/apply.
+		if emit(done) && req.Query == "" {
 			current = preview
 		}
 	})
@@ -150,11 +165,11 @@ func (s *Server) photoReviewRoutes() {
 			writeJSON(w, 400, map[string]string{"error": "请先预览并确认所选照片"})
 			return
 		}
-		if !lock.TryLock() {
+		if !tags.TryLock() {
 			writeJSON(w, 409, map[string]string{"error": "已有照片审阅任务正在运行"})
 			return
 		}
-		defer lock.Unlock()
+		defer tags.Unlock()
 		stale := func() { writeJSON(w, 409, map[string]string{"error": ledger.ErrStaleReview.Error()}) }
 		if current.id != req.ID || time.Now().After(current.expires) {
 			stale()
@@ -236,7 +251,7 @@ func (s *Server) runReview(ctx context.Context, candidates []ledger.PhotoCandida
 					}
 				}
 			}
-			if len(item.Tags) > 0 {
+			if req.Query == "" && len(item.Tags) > 0 {
 				p.proposals[c.AssetID] = entry
 			}
 

@@ -47,10 +47,11 @@ func displayPhoto(c ledger.PhotoCandidate) discoveryPhoto {
 }
 
 type discovery struct {
-	db      *ledger.DB
-	write   sync.Mutex
-	search  sync.Mutex
-	pending discoveryPreview
+	searchBeta bool
+	db         *ledger.DB
+	write      sync.Mutex
+	search     sync.Mutex
+	pending    discoveryPreview
 }
 
 type discoveryPreview struct {
@@ -74,7 +75,7 @@ type discoveryConfirmation struct {
 }
 
 func (s *Server) discoveryRoutes() {
-	d := &discovery{db: s.db}
+	d := &discovery{db: s.db, searchBeta: s.searchBeta}
 	for name, fn := range map[string]http.HandlerFunc{
 		"status": d.status, "search": d.find, "preview": d.preview,
 		"build": d.build, "edit": d.edit, "apply": d.apply,
@@ -288,6 +289,10 @@ func (d *discovery) find(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Query = strings.TrimSpace(req.Query)
+	if req.Query != "" && !d.searchBeta {
+		discoveryError(w, http.StatusForbidden, photoreview.SearchBetaOnly)
+		return
+	}
 	if (req.Query == "" && req.Person == "") || !validDiscoveryText(req.Query, 160) || req.Offset < 0 || req.Limit < 1 || req.Limit > 100 {
 		discoveryError(w, 400, "请指定人物或搜索内容，检查分页范围")
 		return
