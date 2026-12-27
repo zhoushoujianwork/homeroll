@@ -65,6 +65,9 @@ type ScanJob struct {
 	SkippedCount     int             `json:"skipped_count,omitempty"`
 	ReclaimedBytes   int64           `json:"reclaimed_bytes,omitempty"`
 	Queued           bool            `json:"queued,omitempty"`
+	Concurrency      int             `json:"concurrency,omitempty"`
+	MaxConcurrency   int             `json:"max_concurrency,omitempty"`
+	PacingReason     string          `json:"pacing_reason,omitempty"`
 	AdviceResult     any             `json:"advice_result,omitempty"`
 	CurrentFile      string          `json:"current_file,omitempty"`
 	Error            string          `json:"error,omitempty"`
@@ -216,6 +219,18 @@ func (h *Hub) CancelJob(jobID string) (ScanJob, error) {
 		cancel()
 	}
 	return snap, nil
+}
+
+func (h *Hub) ActiveJobCount(excludeID string) int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	count := 0
+	for id, mj := range h.jobs {
+		if id != excludeID && mj.job.Status == JobRunning {
+			count++
+		}
+	}
+	return count
 }
 
 func (h *Hub) ListJobs() []ScanJob {
