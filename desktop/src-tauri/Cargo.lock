@@ -1145,6 +1145,7 @@ version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

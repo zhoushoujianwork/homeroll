@@ -1,3 +1,5 @@
+mod ollama;
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -1164,6 +1166,8 @@ pub fn run() {
             stage_update_install,
             cancel_install_on_quit,
             ensure_core_running,
+            ollama::ollama_runtime,
+            ollama::ensure_ollama_runtime,
             resize_window,
             capture_window,
             apple_photos_status,
@@ -1195,6 +1199,7 @@ pub fn run() {
                     let _ = child.wait();
                 }
             }
+            ollama::stop_owned_server();
         }
     });
 }
