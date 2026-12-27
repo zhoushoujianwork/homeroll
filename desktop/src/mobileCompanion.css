@@ -69,17 +69,37 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 10px 16px;
   border-top: 0.5px solid var(--sep);
   background: var(--orange-bg);
 }
 
 .mobile-error-text {
+  flex: 1 1 240px;
+  min-width: 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--orange);
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.mobile-retry-btn {
+  border-color: rgba(201, 106, 0, 0.34);
+  color: var(--orange);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mobile-retry-btn:hover:not(:disabled) {
+  background: var(--orange-bg);
+  border-color: var(--orange);
+}
+
+:root[data-theme="dark"] .mobile-retry-btn {
+  border-color: rgba(255, 159, 10, 0.42);
 }
 
 /* Live LAN Auto-Discovery Approval Banner */

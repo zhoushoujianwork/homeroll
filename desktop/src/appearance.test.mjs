@@ -1,6 +1,7 @@
 import "./explore.test.mjs";
 import "./photoReview.test.mjs";
 import "./discovery.test.mjs";
+import "./mobileReceiver.test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -63,7 +64,7 @@ assert.equal(translate("en", "toString"), "toString");
 
 // Verify every literal UI message has a translation and enough values for interpolation.
 const messages = new Map(entries);
-for (const name of ["App.tsx", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "useMobileReceiver.ts"]) {
+for (const name of ["App.tsx", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "mobileReceiver.ts", "useMobileReceiver.ts"]) {
   const file = ts.createSourceFile(name, readFileSync(new URL(name, import.meta.url), "utf8"), ts.ScriptTarget.Latest);
   function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&

@@ -98,9 +98,12 @@ export function useMobileReceiver(online: boolean) {
 
 export type MobileReceiver = ReturnType<typeof useMobileReceiver>;
 
-export function mobileReceiverLabel(online: boolean, status: MobileStatus | null) {
-  if (!online || !status) return tr("不可用");
-  if (status.running) return tr("接收就绪");
-  if (!status.available) return tr("不可用");
-  return status.enabled ? tr("未监听") : tr("已关闭");
-}
+export {
+  isMobileListenerStalled,
+  mobileReceiverLabel,
+  mobileReceiverNotice,
+  mobileReceiverTone,
+  type MobileReceiverNotice,
+  type MobileReceiverStatus,
+  type MobileReceiverTone,
+} from "./mobileReceiver.ts";

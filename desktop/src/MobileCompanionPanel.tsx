@@ -6,7 +6,12 @@ import {
   type PendingMobileRequest,
 } from "./api";
 import { tr } from "./i18n";
-import { mobileReceiverLabel, type MobileReceiver } from "./useMobileReceiver";
+import {
+  mobileReceiverLabel,
+  mobileReceiverNotice,
+  mobileReceiverTone,
+  type MobileReceiver,
+} from "./useMobileReceiver";
 import { BrandLogo, IconCopy, IconRefresh, IconShield } from "./icons";
 import "./mobileCompanion.css";
 
@@ -342,6 +347,8 @@ export function MobileCompanionPanel({
 
   const pairingExpired = !!pairing && remainingSec <= 0;
   const canGenerateQr = online && Boolean(status?.running) && !busy && !action;
+  const receiverTone = mobileReceiverTone(online, status);
+  const receiverNotice = mobileReceiverNotice(online, status, error);
 
   return (
     <>
@@ -372,7 +379,7 @@ export function MobileCompanionPanel({
             <div className="row-main">
               <div className="mobile-title-line">
                 <span className="row-title" id="mobile-receiver-label">{tr("局域网接收")}</span>
-                <span className={`pill ${status?.running && online ? "ok" : "subtle"}`} role="status">
+                <span className={`pill ${receiverTone}`} role="status">
                   {loading && !status ? tr("读取中…") : mobileReceiverLabel(online, status)}
                 </span>
               </div>
@@ -407,9 +414,19 @@ export function MobileCompanionPanel({
             </button>
           </div>
 
-          {error && (
+          {receiverNotice && (
             <div className="mobile-error-row" role="alert">
-              <span className="mobile-error-text">{error}</span>
+              <span className="mobile-error-text">{receiverNotice.message}</span>
+              {receiverNotice.canRetry && (
+                <button
+                  type="button"
+                  className="mini-btn mobile-retry-btn"
+                  disabled={!online || Boolean(action)}
+                  onClick={() => void receiver.setEnabled(true)}
+                >
+                  {action === "listener" ? tr("启动中…") : tr("重试监听")}
+                </button>
+              )}
             </div>
           )}
 

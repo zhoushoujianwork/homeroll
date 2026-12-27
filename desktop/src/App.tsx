@@ -4,7 +4,7 @@ import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
 import { ArchivePill } from "./ArchiveActivity";
 import { AdvisorActivity } from "./AdvisorActivity";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
-import { mobileReceiverLabel, useMobileReceiver } from "./useMobileReceiver";
+import { mobileReceiverLabel, mobileReceiverTone, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
 import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
@@ -4710,7 +4710,7 @@ export function App() {
             onClick={() => navigateTab("mobile")} aria-current={tab === "mobile" ? "page" : undefined}>
             <span className="nav-icon"><SmartphoneIcon /></span>
             <span className="nav-label">{tr("连接手机")}</span>
-            <span className={`pill nav-pill ${coreOnline && mobileReceiver.status?.running ? "ok" : "subtle"}`}>
+            <span className={`pill nav-pill ${mobileReceiverTone(coreOnline, mobileReceiver.status)}`}>
               {mobileReceiverLabel(coreOnline, mobileReceiver.status)}
             </span>
           </button>
