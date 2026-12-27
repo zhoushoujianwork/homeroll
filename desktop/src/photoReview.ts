@@ -35,26 +35,23 @@ export function reviewBatch(range: string, page: number) {
   return { limit, offset: page * limit, ...scope };
 }
 
-// Scores alone are not evidence of a match. A missing or older search
-// response may still be reviewed explicitly, but cannot populate results.
-export function reviewResults(items: ReviewItem[], done: ReviewDone | null, searching: boolean, expanded: boolean) {
-  const matches = new Map<string, ReviewItem>();
-  if (!searching || !done) {
-    return { rows: searching ? [] : items, matches, scored: 0, state: null };
-  }
+// Only the explicit matches from a completed batch are safe to display.
+// Neither raw rankings nor skipped rows may become fallback results.
+export function searchMatches(items: ReviewItem[], done: ReviewDone) {
   const eligible = new Map(items.filter(row => row.quality !== "skipped").map(row => [row.asset_id, row]));
   const ranked = Array.isArray(done.ranked_ids) ? done.ranked_ids : [];
   const scores = new Set(ranked.filter(id => eligible.has(id)));
   const ids = done.matched_ids;
+  const rows: ReviewItem[] = [];
   let state: SearchState = "unavailable";
   if (Array.isArray(ids)) {
     if (done.search_state === "no_match" && !ids.length) state = "no_match";
     if (done.search_state === "matched" && ids.length && ids.every(id => scores.has(id))) {
       state = "matched";
-      for (const id of ids) matches.set(id, eligible.get(id)!);
+      for (const id of new Set(ids)) rows.push(eligible.get(id)!);
     }
   }
-  return { rows: expanded ? items : [...matches.values()], matches, scored: scores.size, state };
+  return { rows, scored: scores.size, state };
 }
 
 export function selectable(item: ReviewItem) {

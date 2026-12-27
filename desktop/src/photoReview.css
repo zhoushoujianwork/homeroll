@@ -19,11 +19,6 @@
 .review-status:not(:empty), .review-warning { margin-top: 8px; }
 .review-status progress { width: 136px; accent-color: var(--accent); }
 .review-warning { color: var(--orange); }
-.review-search-summary { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--sep); }
-.review-search-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
-.review-search-line:empty { display: none; }
-.review-search-line strong { min-width: 0; }
-.review-search-line .review-link { margin-left: auto; }
 .review-results { max-height: clamp(165px, 100vh - 410px, 400px); overflow: auto; background: var(--surface); }
 .review-row, .review-footer { padding: 10px 16px; border-top: 1px solid var(--sep); }
 .review-tags { gap: 5px; margin: 3px 0; }
