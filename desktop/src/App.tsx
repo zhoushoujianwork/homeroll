@@ -43,6 +43,7 @@ interface GlobalSettings {
   autoScanEnabled: boolean;
   autoScanMinutes: number;
   autoDiscoverOnLaunch: boolean;
+  appleAutoConnectOptOut: boolean;
   applePhotosLimit: number;
   deviceName: string;
   defaultArchiveDir: string;
@@ -56,6 +57,7 @@ function loadGlobalSettings(): GlobalSettings {
     autoScanEnabled: true,
     autoScanMinutes: 10,
     autoDiscoverOnLaunch: true,
+    appleAutoConnectOptOut: false,
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
     defaultArchiveDir: "/Volumes/1TB/HomeRoll-Archive",
@@ -332,6 +334,7 @@ export function App() {
   const [checkingPerms, setCheckingPerms] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [permBannerDismissed, setPermBannerDismissed] = useState(false);
+  const appleAutoSyncStartedRef = useRef(false);
 
   const autoScanEnabled = globalSettings.autoScanEnabled;
 
@@ -509,13 +512,20 @@ export function App() {
     (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
     (permissions?.photos_status ?? appleAuthStatus) === "limited";
 
-  async function scanApplePhotosDirect() {
+  async function scanApplePhotosDirect(options?: { navigateToTimeline?: boolean; auto?: boolean }) {
+    const navigateToTimeline = options?.navigateToTimeline ?? true;
+    const isAuto = options?.auto ?? false;
     if (!isTauriRuntime()) {
-      openSourceConfig("apple");
+      if (!isAuto) openSourceConfig("apple");
       return;
     }
+    updateGlobalSettings({ appleAutoConnectOptOut: false });
     setBusy(true);
-    showToast(`正在只读索引 Mac 苹果相册（上限 ${globalSettings.applePhotosLimit} 项）...`);
+    showToast(
+      isAuto
+        ? `已获得苹果相册权限，正在自动接入系统图库（上限 ${globalSettings.applePhotosLimit} 项）...`
+        : `正在只读索引 Mac 苹果相册（上限 ${globalSettings.applePhotosLimit} 项）...`
+    );
     try {
       const records = await invoke<unknown[]>("apple_photos_authorize_and_list", {
         limit: globalSettings.applePhotosLimit,
@@ -525,10 +535,12 @@ export function App() {
         source_name: "Mac 苹果相册",
         records,
       });
-      showToast(`Mac 苹果相册接入完成：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+      showToast(`Mac 苹果相册已自动接入：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
       await refreshAll();
       await runDiscoverLocal(true);
-      navigateTab("timeline", true);
+      if (navigateToTimeline) {
+        navigateTab("timeline", true);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`苹果相册索引失败：${msg}`);
@@ -616,9 +628,12 @@ export function App() {
     }
   }
 
-  async function handleDeleteSource(sourceId: string, sourceName: string) {
+  async function handleDeleteSource(sourceId: string, sourceName: string, sourceKind?: string) {
     setBusy(true);
     try {
+      if (sourceKind === "apple-photos") {
+        updateGlobalSettings({ appleAutoConnectOptOut: true });
+      }
       const res = await api.deleteSource(sourceId);
       showToast(`已从台账移除「${sourceName}」（清理 ${res.removed_replicas} 条索引，未改动磁盘原文件）`);
       await refreshAll();
@@ -684,7 +699,8 @@ export function App() {
       setAppleAuthStatus(nextStatus);
       await runPermissionCheck(false);
       if (nextStatus === "authorized" || nextStatus === "limited") {
-        showToast("Mac 苹果相册授权已通过，可随时开始只读扫描");
+        appleAutoSyncStartedRef.current = true;
+        await scanApplePhotosDirect({ navigateToTimeline: false, auto: true });
       } else if (nextStatus === "denied" || nextStatus === "restricted") {
         showToast("照片权限被拒绝，可点击「打开系统照片设置」手动开启");
       }
@@ -875,6 +891,27 @@ export function App() {
     if (!coreOnline || !globalSettings.autoDiscoverOnLaunch) return;
     void runDiscoverLocal(true);
   }, [coreOnline, globalSettings.autoDiscoverOnLaunch]);
+
+  // Auto-connect Mac Apple Photos once authorized and not yet connected (unless user explicitly removed it)
+  useEffect(() => {
+    if (
+      !coreOnline ||
+      !summary ||
+      !isTauriRuntime() ||
+      !isAppleAuthorized ||
+      globalSettings.appleAutoConnectOptOut ||
+      appleAutoSyncStartedRef.current
+    ) {
+      return;
+    }
+    const alreadyConnected = (summary.sources ?? []).some((s) => s.kind === "apple-photos");
+    if (alreadyConnected) {
+      appleAutoSyncStartedRef.current = true;
+      return;
+    }
+    appleAutoSyncStartedRef.current = true;
+    void scanApplePhotosDirect({ navigateToTimeline: false, auto: true });
+  }, [coreOnline, summary, isAppleAuthorized, globalSettings.appleAutoConnectOptOut]);
 
   // Periodic background incremental rescan when enabled and local sources exist
   useEffect(() => {
@@ -1627,8 +1664,9 @@ export function App() {
                   </div>
                   <div className="inset-list">
                     {filteredSources.map((s) => {
-                      const canRescan =
+                      const canRescanLocal =
                         s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
+                      const isAppleSource = s.kind === "apple-photos";
                       return (
                         <div className="list-row" key={s.id}>
                           <div className="row-main">
@@ -1641,10 +1679,14 @@ export function App() {
                           <div className="row-meta">
                             <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
                             <span className="pill ok">只读</span>
-                            {canRescan && (
+                            {(canRescanLocal || isAppleSource) && (
                               <button
                                 className="mini-btn"
-                                onClick={() => void handleRescanSources(s.id)}
+                                onClick={() =>
+                                  void (isAppleSource
+                                    ? scanApplePhotosDirect({ navigateToTimeline: false })
+                                    : handleRescanSources(s.id))
+                                }
                                 disabled={busy || !coreOnline}
                               >
                                 重扫
@@ -1652,7 +1694,7 @@ export function App() {
                             )}
                             <button
                               className="mini-btn danger"
-                              onClick={() => void handleDeleteSource(s.id, s.name)}
+                              onClick={() => void handleDeleteSource(s.id, s.name, s.kind)}
                               disabled={busy || !coreOnline}
                               title="仅移除台账索引，不删除磁盘原文件"
                             >
