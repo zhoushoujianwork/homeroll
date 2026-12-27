@@ -219,6 +219,8 @@ body,
   align-items: center;
   gap: 4px;
   min-width: 0;
+  max-height: 72px;
+  overflow-y: auto;
 }
 
 .footer-status {

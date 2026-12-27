@@ -68,7 +68,7 @@ import { DiscoveryPanel, useIndexBuild } from "./DiscoveryPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
 import { photoDate } from "./explore";
-import { burstWithPick, currentJob, removeFromBursts } from "./libraryRefresh";
+import { burstWithPick, currentJob, reconcileJobs, removeFromBursts } from "./libraryRefresh";
 import {
   loadSingleKeyShortcutsEnabled,
   resolveShortcut,
@@ -1321,12 +1321,8 @@ export function App() {
     const before = jobEvent.current;
     void api.listJobs().then(res => {
       if (jobsRead.current !== id) return;
-      const received = res.jobs ?? [];
       const arrived = jobEvent.current !== before;
-      setJobs(prev => [
-        ...prev.filter(j => arrived && !received.some(row => row.id === j.id)),
-        ...received.map(job => currentJob(prev.find(j => j.id === job.id), job)),
-      ]);
+      setJobs(prev => reconcileJobs(prev, res.jobs ?? [], arrived));
     }).catch(() => {});
   }
 
@@ -1856,7 +1852,9 @@ export function App() {
         return next;
       }
       const next = [job, ...prev];
-      return [...next.filter(j => j.status === "running"), ...next.filter(j => j.status !== "running").slice(0, 12)];
+      const current = next.filter(j => j.status === "running");
+      const finished = next.filter(j => j.status !== "running");
+      return reconcileJobs(finished, [...current, ...finished.slice(0, 12)], false);
     });
   }
 

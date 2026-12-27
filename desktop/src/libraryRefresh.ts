@@ -41,3 +41,29 @@ export function currentJob(previous: ScanJob | undefined, incoming: ScanJob): Sc
       (previous.processed_items ?? 0) > (incoming.processed_items ?? 0)) return previous;
   return incoming;
 }
+
+
+// Core prunes its finished jobs. Keep the latest advisor outcome for each
+// review scope for the rest of this desktop session.
+export function reconcileJobs(previous: ScanJob[], incoming: ScanJob[], newerEvent: boolean): ScanJob[] {
+  const merged = incoming.map(job => currentJob(previous.find(old => old.id === job.id), job));
+  const seen = new Set(merged.map(job => job.id));
+  const recentAdvisor = new Map<string, ScanJob>();
+  for (const job of [...merged, ...previous]) {
+    if (job.kind !== "ai_advise" || job.status === "running") continue;
+    const current = recentAdvisor.get(job.location);
+    if (!current || Date.parse(job.updated_at) > Date.parse(current.updated_at)) {
+      recentAdvisor.set(job.location, job);
+    }
+  }
+  for (const job of recentAdvisor.values()) {
+    if (!seen.has(job.id)) {
+      merged.push(job);
+      seen.add(job.id);
+    }
+  }
+  if (newerEvent) {
+    merged.unshift(...previous.filter(job => !seen.has(job.id)));
+  }
+  return merged;
+}

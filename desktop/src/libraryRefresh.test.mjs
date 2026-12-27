@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { burstWithPick, currentJob, removeFromBursts } from "./libraryRefresh.ts";
+import { burstWithPick, currentJob, reconcileJobs, removeFromBursts } from "./libraryRefresh.ts";
 
 const assets = ["a", "b", "c"].map(id => ({ id, canonical_replica_id: "rep-" + id }));
 const stack = {
@@ -56,3 +56,7 @@ const canceledAdvisor = { ...advising, status: "cancelled", updated_at: "2026-12
 assert.equal(currentJob(advising, pendingAdvisor), advising);
 assert.equal(currentJob(advising, canceledAdvisor), canceledAdvisor);
 assert.equal(currentJob(canceledAdvisor, advising), canceledAdvisor);
+const advisorResult = { ...canceledAdvisor, location: "bursts" };
+assert.deepEqual(reconcileJobs([advisorResult], [], false), [advisorResult]);
+assert.deepEqual(reconcileJobs([advising], [], true), [advising]);
+assert.deepEqual(reconcileJobs([advising], [], false), []);
