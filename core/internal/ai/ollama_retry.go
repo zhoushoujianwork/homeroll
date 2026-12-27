@@ -48,23 +48,34 @@ func (p OllamaPlan) retryPull(ctx context.Context, emit func(OllamaProgress) err
 	defer stdin.Close()
 	cmd.Cancel = stdin.Close
 	cmd.WaitDelay = 3 * time.Second
-	stdout, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
+	outR, outW, err := os.Pipe()
+	if err != nil {
 		return original
 	}
-	defer func() {
-		stop()
-		_ = cmd.Wait()
-	}()
+	cmd.Stdout = outW
+	if err := cmd.Start(); err != nil {
+		_ = outW.Close()
+		_ = outR.Close()
+		return original
+	}
+	_ = outW.Close()
 
 	ready := make(chan string, 1)
+	readDone := make(chan struct{})
 	go func() {
-		line, err := bufio.NewReader(io.LimitReader(stdout, 6)).ReadString('\n')
+		defer close(readDone)
+		line, err := bufio.NewReader(io.LimitReader(outR, 6)).ReadString('\n')
 		if err != nil {
 			ready <- ""
 			return
 		}
 		ready <- strings.TrimSuffix(line, "\n")
+	}()
+	defer func() {
+		stop()
+		_ = cmd.Wait()
+		_ = outR.Close()
+		<-readDone
 	}()
 	select {
 	case <-ctx.Done():

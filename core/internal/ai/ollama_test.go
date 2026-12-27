@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestLocalOllamaCatalog(t *testing.T) {
@@ -107,5 +109,20 @@ func TestOllamaFakeIPRequiresKnownTargetAndRange(t *testing.T) {
 		if errors.Is(err, errOllamaFakeIP) != tc.want {
 			t.Errorf("unexpected classification for %s -> %s: %v", tc.host, tc.ip, err)
 		}
+	}
+}
+
+func TestOllamaPullErrorTruncatesUTF8Runes(t *testing.T) {
+	// Byte 200 lands mid-rune on a 3-byte CJK character; truncation must stay valid UTF-8.
+	detail := strings.Repeat("a", 199) + "下载地址" + strings.Repeat("错", 30) + " https://example.com/signed?X-Amz-Signature=secret"
+	msg := ollamaPullError(detail).Error()
+	if !utf8.ValidString(msg) {
+		t.Fatalf("invalid UTF-8 after truncation: %q", msg)
+	}
+	if strings.Contains(msg, "secret") || strings.Contains(msg, "https://") {
+		t.Fatalf("signed URL leaked: %q", msg)
+	}
+	if got := utf8.RuneCountInString(msg); got > len([]rune("模型下载失败："))+200 {
+		t.Fatalf("expected rune count <= 207, got %d (%q)", got, msg)
 	}
 }
