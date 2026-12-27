@@ -16,17 +16,18 @@ import (
 
 var photoDimensions = []string{"year", "month", "day", "place", "camera", "lens", "media_type", "orientation", "date_source"}
 
+func queryFlag(q url.Values, key string) bool {
+	v := strings.TrimSpace(q.Get(key))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
 // Keep the group count and its paginated drill-down on the same query.
 func assetOptions(q url.Values) ledger.AssetQuery {
-	flag := func(key string) bool {
-		v := strings.TrimSpace(q.Get(key))
-		return v == "1" || strings.EqualFold(v, "true")
-	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	opts := ledger.AssetQuery{
 		Category: q.Get("category"), Tag: q.Get("tag"), Query: q.Get("q"),
-		ExcludeClutter: flag("exclude_clutter"), ExcludeArchived: flag("exclude_archived"), OnlyArchived: flag("only_archived"),
+		ExcludeClutter: queryFlag(q, "exclude_clutter"), ExcludeArchived: queryFlag(q, "exclude_archived"), OnlyArchived: queryFlag(q, "only_archived"),
 		Limit: limit, Offset: max(0, offset), Facets: map[string]string{}, IncludeMetadata: true,
 	}
 	for _, key := range photoDimensions {
@@ -56,7 +57,20 @@ func (s *Server) photoRoutes() {
 			writeJSON(w, 400, map[string]string{"error": "不支持的照片分组方式"})
 			return
 		}
-		groups, err := s.db.PhotoGroups(assetOptions(q), dim)
+		var (
+			groups []ledger.PhotoGroup
+			total  int
+			err    error
+		)
+		if queryFlag(q, "counts_only") {
+			groups = []ledger.PhotoGroup{}
+			total, err = s.db.CountAssets(assetOptions(q))
+		} else {
+			groups, err = s.db.PhotoGroups(assetOptions(q), dim)
+			for _, g := range groups {
+				total += g.Count
+			}
+		}
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -70,10 +84,6 @@ func (s *Server) photoRoutes() {
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
-		}
-		total := 0
-		for _, g := range groups {
-			total += g.Count
 		}
 		writeJSON(w, 200, map[string]any{"dimension": dim, "groups": groups, "pending": pending, "apple_pending": apple, "total": total})
 	})

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 )
@@ -43,8 +44,8 @@ func photoFacet(dimension string) (string, error) {
 	return `COALESCE(NULLIF(` + expr + `, ''), 'unknown')`, nil
 }
 
-// PhotoGroups ignores pagination, ranks asset IDs (not replica rows) and fetches
-// the thumbnail information only for the first matching asset in each group.
+// PhotoGroups ignores pagination, groups active assets in a single pass, and
+// fetches thumbnail metadata only for each group's cover asset.
 func (db *DB) PhotoGroups(opts AssetQuery, dimension string) ([]PhotoGroup, error) {
 	expr, err := photoFacet(dimension)
 	if err != nil {
@@ -54,23 +55,31 @@ func (db *DB) PhotoGroups(opts AssetQuery, dimension string) ([]PhotoGroup, erro
 	if err != nil {
 		return nil, err
 	}
-	order := "qty DESC, bucket ASC"
+	order := "g.qty DESC, g.bucket ASC"
 	if dimension == "year" || dimension == "month" || dimension == "day" {
-		order = "bucket DESC"
+		order = "g.bucket DESC"
+	}
+	innerFrom := ` FROM assets a WHERE `
+	if dimension == "orientation" || strings.TrimSpace(opts.Query) != "" {
+		innerFrom = assetFrom
+	} else if _, ok := opts.Facets["orientation"]; ok {
+		innerFrom = assetFrom
 	}
 	rows, err := db.sql.Query(`
-		WITH ranked AS (
-			SELECT a.id, `+expr+` AS bucket,
-				COUNT(*) OVER (PARTITION BY `+expr+`) AS qty,
-				ROW_NUMBER() OVER (PARTITION BY `+expr+` ORDER BY `+assetOrder+`) AS rn`+
-		assetFrom+where+`
+		WITH grouped AS (
+			SELECT `+expr+` AS bucket,
+				COUNT(*) AS qty,
+				a.id AS cover_id,
+				MAX(COALESCE(a.capture_time, a.created_at, '') || char(1) || a.id) AS sort_key`+
+		innerFrom+where+`
+			GROUP BY bucket
 		)
-		SELECT bucket, qty, a.id, COALESCE(r.id, ''), COALESCE(r.uri, ''),
+		SELECT g.bucket, g.qty, a.id, COALESCE(r.id, ''), COALESCE(r.uri, ''),
 			COALESCE(r.original_name, ''), a.media_type
-		FROM ranked g JOIN assets a ON a.id=g.id
-		LEFT JOIN replicas r ON r.id=a.canonical_replica_id AND r.asset_id=a.id AND r.status='active'
-		WHERE rn=1
-		ORDER BY (bucket='unknown'), `+order, args...)
+		FROM grouped g
+		JOIN assets a ON a.id = g.cover_id
+		LEFT JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id = a.id AND r.status = 'active'
+		ORDER BY (g.bucket='unknown'), `+order, args...)
 	if err != nil {
 		return nil, err
 	}
