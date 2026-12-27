@@ -3905,10 +3905,13 @@ export function App() {
 
   async function handleToggleCategory(asset: Asset) {
     const isCurrentlyClutter = isClutterCategory(asset.category);
-    const next = isCurrentlyClutter ? "family" : "screenshot";
-    // Optimistic UI update so marking clutter removes it from 「全部」 instantaneously
+    const next = isCurrentlyClutter ? "family" : "non_photo";
+    const nextTags = isCurrentlyClutter
+      ? (asset.tags ?? []).filter((t) => t !== "待清理" && t !== "discard")
+      : Array.from(new Set([...(asset.tags ?? []).filter((t) => t !== "收藏" && t !== "favorite"), "待清理"]));
+    // Optimistic UI update so marking clutter removes it from 「全部」 instantaneously and aligns 1:1 with Mobile
     const applyCat = (list: Asset[]) =>
-      list.map((item) => (item.id === asset.id ? { ...item, category: next } : item));
+      list.map((item) => (item.id === asset.id ? { ...item, category: next, tags: nextTags } : item));
     setAssets(applyCat);
     if (tab === "explore") explorer.setAssets(applyCat);
     setQueryAssets((prev) => (prev ? applyCat(prev) : prev));
@@ -3921,13 +3924,11 @@ export function App() {
     }
     try {
       await api.setCategory({ asset_id: asset.id, category: next });
-      if (next === "family" && (asset.tags ?? []).some((t) => t === "待清理" || t === "discard")) {
-        await api.setAssetTags({
-          asset_id: asset.id,
-          remove: ["待清理", "discard"],
-          source: "user",
-        });
-      }
+      await api.setAssetTags(
+        next === "family"
+          ? { asset_id: asset.id, remove: ["待清理", "discard"], source: "user" }
+          : { asset_id: asset.id, add: ["待清理"], remove: ["收藏", "favorite"], source: "user" }
+      );
       showToast(
         next === "family"
           ? tr("已移回「全部」照片")
@@ -4917,6 +4918,16 @@ export function App() {
                   {tr("全部")}
                 </button>
                 <button
+                  className={timelineFilter === "tags" && activeTag === "收藏" ? "active" : ""}
+                  onClick={() => openTagAlbum("收藏")}
+                >
+                  {tr("收藏")}
+                  {(() => {
+                    const favCount = tagData?.tags?.find((t) => t.tag === "收藏")?.count ?? 0;
+                    return favCount > 0 ? ` (${favCount})` : "";
+                  })()}
+                </button>
+                <button
                   className={timelineFilter === "bursts" ? "active" : ""}
                   onClick={() => {
                     setActiveTag(null);
@@ -4926,8 +4937,11 @@ export function App() {
                   {tr("连拍")}{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
                 </button>
                 <button
-                  className={timelineFilter === "tags" ? "active" : ""}
-                  onClick={() => setTimelineFilter("tags")}
+                  className={timelineFilter === "tags" && activeTag !== "收藏" ? "active" : ""}
+                  onClick={() => {
+                    setActiveTag(null);
+                    setTimelineFilter("tags");
+                  }}
                 >
                   {tr("标签")}
                 </button>
@@ -7928,6 +7942,13 @@ export function App() {
                   <div className="lightbox-title-row">
                     <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
                     {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
+                    {lightboxAsset.metadata?.handled_by && (
+                      <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
+                        {lightboxAsset.metadata.handled_action
+                          ? `${lightboxAsset.metadata.handled_action} · ${lightboxAsset.metadata.handled_by}`
+                          : lightboxAsset.metadata.handled_by}
+                      </span>
+                    )}
                   </div>
                   <div className="row-sub mono">
                     {photoDate(lightboxAsset)}

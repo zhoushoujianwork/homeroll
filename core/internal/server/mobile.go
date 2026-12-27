@@ -659,6 +659,7 @@ func (s *Server) MobileHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mobile/photos", s.handleMobilePhotos)
 	mux.HandleFunc("GET /api/v1/mobile/similar", s.handleMobileSimilar)
 	mux.HandleFunc("POST /api/v1/mobile/photos/{asset_id}/triage", s.handleMobilePhotoTriage)
+	mux.HandleFunc("GET /api/v1/mobile/events", s.handleMobileEvents)
 	mux.HandleFunc("GET /api/v1/mobile/thumb/{asset_id}", s.handleMobileThumb)
 	mux.HandleFunc("GET /api/v1/mobile/photo/{asset_id}", s.handleMobilePhoto)
 	mux.HandleFunc("GET /api/v1/mobile/video/{asset_id}", s.handleMobileVideo)
@@ -900,6 +901,9 @@ type mobilePhotoEntry struct {
 	Discarded       bool     `json:"discarded"`
 	HammingDistance *int     `json:"hamming_distance,omitempty"`
 	Relation        string   `json:"relation,omitempty"`
+	HandledBy       string   `json:"handled_by,omitempty"`
+	HandledAction   string   `json:"handled_action,omitempty"`
+	HandledAt       string   `json:"handled_at,omitempty"`
 	ThumbURL        string   `json:"thumb_url"`
 	FileURL         string   `json:"file_url"`
 	VideoURL        string   `json:"video_url,omitempty"`
@@ -946,8 +950,10 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 	switch strings.ToLower(strings.TrimSpace(q.Get("filter"))) {
 	case "favorite":
 		opts.Tag = mobileFavoriteTag
-	case "discard":
-		opts.Tag = mobileDiscardTag
+	case "discard", "clutter":
+		opts.OnlyClutter = true
+	default:
+		opts.ExcludeClutter = true
 	}
 
 	total, err := s.db.CountAssets(opts)
@@ -974,10 +980,16 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		}
 		cam := ""
 		place := ""
+		handledBy := ""
+		handledAction := ""
+		handledAt := ""
 		favMeta := false
 		if a.Metadata != nil {
 			cam = strings.TrimSpace(a.Metadata.Camera)
 			place = strings.TrimSpace(a.Metadata.Place)
+			handledBy = strings.TrimSpace(a.Metadata.HandledBy)
+			handledAction = strings.TrimSpace(a.Metadata.HandledAction)
+			handledAt = strings.TrimSpace(a.Metadata.HandledAt)
 			if a.Metadata.Favorite != nil && *a.Metadata.Favorite {
 				favMeta = true
 			}
@@ -988,25 +1000,28 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 			videoURL = "/api/v1/mobile/video/" + escapedID
 		}
 		items = append(items, mobilePhotoEntry{
-			ID:           a.ID,
-			OriginalName: a.OriginalName,
-			MediaType:    string(a.MediaType),
-			Category:     string(a.Category),
-			CaptureTime:  captureStr,
-			Width:        a.Width,
-			Height:       a.Height,
-			SizeBytes:    a.SizeBytes,
-			PairGroup:    a.PairGroup,
-			PairRole:     a.PairRole,
-			SourceName:   sourceNames[a.ID],
-			CameraModel:  cam,
-			PlaceName:    place,
-			Tags:         a.Tags,
-			Favorite:     favMeta || isFavoriteTagged(a.Tags),
-			Discarded:    isDiscardedTagged(a.Tags) || a.Category == domain.CategoryNonPhoto,
-			ThumbURL:     "/api/v1/mobile/thumb/" + escapedID,
-			FileURL:      "/api/v1/mobile/photo/" + escapedID,
-			VideoURL:     videoURL,
+			ID:            a.ID,
+			OriginalName:  a.OriginalName,
+			MediaType:     string(a.MediaType),
+			Category:      string(a.Category),
+			CaptureTime:   captureStr,
+			Width:         a.Width,
+			Height:        a.Height,
+			SizeBytes:     a.SizeBytes,
+			PairGroup:     a.PairGroup,
+			PairRole:      a.PairRole,
+			SourceName:    sourceNames[a.ID],
+			CameraModel:   cam,
+			PlaceName:     place,
+			Tags:          a.Tags,
+			Favorite:      favMeta || isFavoriteTagged(a.Tags),
+			Discarded:     isDiscardedTagged(a.Tags) || a.Category == domain.CategoryNonPhoto || a.Category == domain.CategoryScreenshot,
+			HandledBy:     handledBy,
+			HandledAction: handledAction,
+			HandledAt:     handledAt,
+			ThumbURL:      "/api/v1/mobile/thumb/" + escapedID,
+			FileURL:       "/api/v1/mobile/photo/" + escapedID,
+			VideoURL:      videoURL,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1081,6 +1096,7 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 	}
 	sourceNames, _ := s.db.GetSourceNamesForAssets(assetIDs)
 	tagsMap, _ := s.db.GetTagsForAssets(assetIDs)
+	triageMetaMap, _ := s.db.GetAssetTriageMeta(assetIDs)
 
 	out := make([]mobileSimilarClusterEntry, 0, len(page))
 	for _, c := range page {
@@ -1092,12 +1108,17 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 			}
 			dist := m.Distance
 			tags := tagsMap[m.AssetID]
+			tMeta := triageMetaMap[m.AssetID]
+			cat := tMeta.Category
+			if cat == "" {
+				cat = domain.CategoryFamily
+			}
 			escapedID := url.PathEscape(m.AssetID)
 			members = append(members, mobilePhotoEntry{
 				ID:              m.AssetID,
 				OriginalName:    m.Replica.OriginalName,
 				MediaType:       string(domain.MediaPhoto),
-				Category:        string(domain.CategoryFamily),
+				Category:        string(cat),
 				CaptureTime:     captureStr,
 				Width:           m.Replica.Width,
 				Height:          m.Replica.Height,
@@ -1105,7 +1126,10 @@ func (s *Server) handleMobileSimilar(w http.ResponseWriter, r *http.Request) {
 				SourceName:      sourceNames[m.AssetID],
 				Tags:            tags,
 				Favorite:        isFavoriteTagged(tags),
-				Discarded:       isDiscardedTagged(tags),
+				Discarded:       isDiscardedTagged(tags) || cat == domain.CategoryNonPhoto || cat == domain.CategoryScreenshot,
+				HandledBy:       tMeta.HandledBy,
+				HandledAction:   tMeta.HandledAction,
+				HandledAt:       tMeta.HandledAt,
 				HammingDistance: &dist,
 				Relation:        m.Relation,
 				ThumbURL:        "/api/v1/mobile/thumb/" + escapedID,
@@ -1167,21 +1191,26 @@ func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request)
 
 	var addTags, removeTags []string
 	var nextCategory domain.AssetCategory
+	var actionLabel string
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	switch action {
 	case "favorite":
 		addTags = []string{mobileFavoriteTag}
 		removeTags = []string{mobileDiscardTag, "discard", "favorite"}
 		nextCategory = domain.CategoryFamily
+		actionLabel = "收藏"
 	case "unfavorite":
 		removeTags = []string{mobileFavoriteTag, "favorite"}
+		actionLabel = "取消收藏"
 	case "discard":
 		addTags = []string{mobileDiscardTag}
 		removeTags = []string{mobileFavoriteTag, "favorite", "discard"}
 		nextCategory = domain.CategoryNonPhoto
+		actionLabel = "标为杂图"
 	case "restore":
 		removeTags = []string{mobileDiscardTag, "discard"}
 		nextCategory = domain.CategoryFamily
+		actionLabel = "移回照片"
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be favorite, unfavorite, discard, or restore"})
 		return
@@ -1208,24 +1237,110 @@ func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
+	handledBy := formatMobileDeviceLabel(dev)
+	_ = s.db.RecordAssetHandledBy(assetID, handledBy, actionLabel)
+	handledAt := time.Now().UTC().Format(time.RFC3339)
+
 	s.hub.RecordLedgerMutation("asset_tagged", "mobile", map[string]any{
-		"asset_id": assetID,
-		"tags":     tags,
+		"asset_id":   assetID,
+		"tags":       tags,
+		"handled_by": handledBy,
 	})
 	s.hub.RecordLedgerMutation("mobile_photo_triaged", "mobile", map[string]any{
-		"device_id":   dev.ID,
-		"device_name": dev.Name,
-		"asset_id":    assetID,
-		"action":      action,
-		"category":    string(nextCategory),
+		"device_id":      dev.ID,
+		"device_name":    dev.Name,
+		"handled_by":     handledBy,
+		"handled_action": actionLabel,
+		"asset_id":       assetID,
+		"action":         action,
+		"category":       string(nextCategory),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"asset_id":  assetID,
-		"favorite":  isFavoriteTagged(tags),
-		"discarded": isDiscardedTagged(tags),
-		"category":  string(nextCategory),
-		"tags":      tags,
+		"asset_id":       assetID,
+		"favorite":       isFavoriteTagged(tags),
+		"discarded":      isDiscardedTagged(tags) || nextCategory == domain.CategoryNonPhoto,
+		"category":       string(nextCategory),
+		"handled_by":     handledBy,
+		"handled_action": actionLabel,
+		"handled_at":     handledAt,
+		"tags":           tags,
 	})
+}
+
+func formatMobileDeviceLabel(dev ledger.MobileDevice) string {
+	name := strings.TrimSpace(dev.Name)
+	model := strings.TrimSpace(dev.DeviceModel)
+	if name == "" && model == "" {
+		return "手机端"
+	}
+	if model != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(model)) {
+		if name == "" {
+			return model
+		}
+		return fmt.Sprintf("%s (%s)", name, model)
+	}
+	return name
+}
+
+func isMobileSyncEventType(evType string) bool {
+	switch evType {
+	case "asset_tagged",
+		"asset_categorized",
+		"mobile_photo_triaged",
+		"cleanup_executed",
+		"cleanup_restored",
+		"mobile_ingested",
+		"scan_completed":
+		return true
+	default:
+		return false
+	}
+}
+
+// handleMobileEvents streams bearer-authenticated SSE ledger mutation events over the
+// isolated LAN listener so iOS/Android clients stay live-synchronized with Desktop actions.
+func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateMobileRequest(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, unsub := s.hub.Subscribe()
+	defer unsub()
+
+	_, _ = fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true}\n\n")
+	flusher.Flush()
+
+	keepalive := time.NewTicker(25 * time.Second)
+	defer keepalive.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-keepalive.C:
+			_, _ = fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !isMobileSyncEventType(ev.Type) {
+				continue
+			}
+			raw, _ := json.Marshal(ev)
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw)
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) handleMobileThumb(w http.ResponseWriter, r *http.Request) {

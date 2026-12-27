@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -703,6 +704,84 @@ func (db *DB) SetAssetCategory(assetID string, category domain.AssetCategory) er
 		return fmt.Errorf("asset not found: %s", assetID)
 	}
 	return nil
+}
+
+// AssetTriageMeta summarizes category and device-attribution fields for batch lookups.
+type AssetTriageMeta struct {
+	Category      domain.AssetCategory
+	HandledBy     string
+	HandledAction string
+	HandledAt     string
+}
+
+// RecordAssetHandledBy merges device-attribution metadata into assets.photo_metadata without overwriting EXIF/GPS fields.
+func (db *DB) RecordAssetHandledBy(assetID, handledBy, handledAction string) error {
+	assetID = strings.TrimSpace(assetID)
+	handledBy = strings.TrimSpace(handledBy)
+	if assetID == "" || handledBy == "" {
+		return nil
+	}
+	db.photoMu.Lock()
+	defer db.photoMu.Unlock()
+	var rawMeta sql.NullString
+	if err := db.sql.QueryRow(`SELECT photo_metadata FROM assets WHERE id = ?`, assetID).Scan(&rawMeta); err != nil {
+		return err
+	}
+	meta := map[string]any{}
+	if rawMeta.Valid && strings.TrimSpace(rawMeta.String) != "" && strings.TrimSpace(rawMeta.String) != "{}" {
+		_ = json.Unmarshal([]byte(rawMeta.String), &meta)
+	}
+	meta["handled_by"] = handledBy
+	if strings.TrimSpace(handledAction) != "" {
+		meta["handled_action"] = strings.TrimSpace(handledAction)
+	}
+	meta["handled_at"] = time.Now().UTC().Format(time.RFC3339)
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = db.sql.Exec(`UPDATE assets SET photo_metadata = ? WHERE id = ?`, string(encoded), assetID)
+	return err
+}
+
+// GetAssetTriageMeta returns category and device-attribution metadata for a batch of asset IDs.
+func (db *DB) GetAssetTriageMeta(assetIDs []string) (map[string]AssetTriageMeta, error) {
+	out := make(map[string]AssetTriageMeta, len(assetIDs))
+	if len(assetIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(assetIDs))
+	args := make([]any, len(assetIDs))
+	for i, id := range assetIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := db.sql.Query(
+		`SELECT id, category, photo_metadata FROM assets WHERE id IN (`+strings.Join(placeholders, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, cat string
+		var rawMeta sql.NullString
+		if err := rows.Scan(&id, &cat, &rawMeta); err != nil {
+			continue
+		}
+		info := AssetTriageMeta{Category: domain.AssetCategory(cat)}
+		if rawMeta.Valid && strings.TrimSpace(rawMeta.String) != "" && strings.TrimSpace(rawMeta.String) != "{}" {
+			var pm domain.PhotoMetadata
+			if json.Unmarshal([]byte(rawMeta.String), &pm) == nil {
+				info.HandledBy = pm.HandledBy
+				info.HandledAction = pm.HandledAction
+				info.HandledAt = pm.HandledAt
+			}
+		}
+		out[id] = info
+	}
+	return out, nil
 }
 
 func (db *DB) GetReplicaByID(replicaID string) (domain.Replica, error) {

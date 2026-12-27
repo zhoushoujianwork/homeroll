@@ -954,6 +954,22 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if source == "user" {
+			desktopActor := "桌面端 · " + desktopDisplayName()
+			actionLabel := ""
+			if hasTag(req.Add, mobileFavoriteTag) {
+				actionLabel = "收藏"
+			} else if hasTag(req.Remove, mobileFavoriteTag) {
+				actionLabel = "取消收藏"
+			} else if hasTag(req.Add, mobileDiscardTag) {
+				actionLabel = "标为杂图"
+			} else if hasTag(req.Remove, mobileDiscardTag) {
+				actionLabel = "移回照片"
+			}
+			if actionLabel != "" {
+				_ = s.db.RecordAssetHandledBy(req.AssetID, desktopActor, actionLabel)
+			}
+		}
 		s.hub.RecordLedgerMutation("asset_tagged", "ui", map[string]any{
 			"asset_id": req.AssetID,
 			"tags":     tags,
@@ -1138,6 +1154,11 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		catAction := "移回照片"
+		if req.Category == domain.CategoryNonPhoto || req.Category == domain.CategoryScreenshot {
+			catAction = "标为杂图"
+		}
+		_ = s.db.RecordAssetHandledBy(req.AssetID, "桌面端 · "+desktopDisplayName(), catAction)
 		s.hub.RecordLedgerMutation("asset_categorized", "ui", map[string]any{
 			"asset_id": req.AssetID,
 			"category": req.Category,

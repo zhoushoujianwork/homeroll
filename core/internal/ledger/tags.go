@@ -17,6 +17,7 @@ type AssetQuery struct {
 	Tag             string
 	Query           string
 	ExcludeClutter  bool
+	OnlyClutter     bool
 	ExcludeArchived bool
 	OnlyArchived    bool
 	Limit           int
@@ -333,6 +334,9 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 	}
 	if opts.ExcludeClutter {
 		conds = append(conds, `a.category NOT IN ('screenshot', 'non_photo')`)
+	}
+	if opts.OnlyClutter {
+		conds = append(conds, `(a.category IN ('screenshot', 'non_photo') OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag IN ('待清理', 'discard')))`)
 	}
 	if opts.ExcludeArchived {
 		conds = append(conds, `NOT EXISTS (SELECT 1 FROM completed_archive_records ar WHERE ar.asset_id = a.id)`)

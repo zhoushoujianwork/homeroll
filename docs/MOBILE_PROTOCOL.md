@@ -270,7 +270,8 @@ All extensions below are strictly backward-compatible with v1 clients:
    - `GET /api/v1/mobile/photo/{asset_id}` — full-resolution display preview.
    - `GET /api/v1/mobile/video/{asset_id}` — HTTP Range-capable video stream for native mobile playback.
    - `GET /api/v1/mobile/similar?max_distance=8&limit=40&offset=0` — visual perceptual-hash similar clusters (`cluster_id`, `reclaimable_bytes`, `members` with `hamming_distance` & `relation`).
-   - `POST /api/v1/mobile/photos/{asset_id}/triage` — body `{"action":"favorite"|"unfavorite"|"discard"|"restore"}` updates reversible ledger tags (`favorite` / `discard`) without ever mutating or deleting source files.
+   - `POST /api/v1/mobile/photos/{asset_id}/triage` — body `{"action":"favorite"|"unfavorite"|"discard"|"restore"}` updates Desktop-aligned ledger tags (`收藏` / `待清理`), category (`family` / `non_photo`), and `handled_by` device attribution without mutating source files.
+   - `GET /api/v1/mobile/events` — bearer-authenticated Server-Sent Events stream pushing live ledger mutations (`asset_tagged`, `asset_categorized`, `mobile_photo_triaged`, `cleanup_executed`, `cleanup_restored`, `mobile_ingested`, `scan_completed`) so mobile clients stay in real-time sync with Desktop.
 
 ---
 

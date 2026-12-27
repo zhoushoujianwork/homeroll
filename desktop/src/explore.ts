@@ -26,6 +26,9 @@ export interface PhotoMetadata {
   location_source?: string;
   place?: string;
   favorite?: boolean;
+  handled_by?: string;
+  handled_action?: string;
+  handled_at?: string;
 }
 
 export interface PhotoGroup {
@@ -134,5 +137,11 @@ export function metadataRows(asset: Asset) {
   ].filter(Boolean);
   if (settings.length) rows.push([tr("参数"), settings.join(" · ")]);
   if (m?.favorite) rows.push([tr("收藏"), tr("已在 Apple 照片中收藏")]);
+  if (m?.handled_by) {
+    rows.push([
+      tr("处理设备"),
+      m.handled_action ? `${m.handled_action} · ${m.handled_by}` : m.handled_by,
+    ]);
+  }
   return rows;
 }
