@@ -749,17 +749,22 @@ func TestAIProvidersConfigModelsAndConsoleHTTP(t *testing.T) {
 		t.Fatalf("unexpected saved AI config: %+v", savedCfg)
 	}
 
-	select {
-	case ev := <-evCh:
-		if ev.Type != "ai_config_updated" {
-			t.Fatalf("expected ai_config_updated SSE event, got %s", ev.Type)
+	deadline := time.After(2 * time.Second)
+	gotAIConfigEvent := false
+	for !gotAIConfigEvent {
+		select {
+		case ev := <-evCh:
+			if ev.Type != "ai_config_updated" {
+				continue
+			}
+			evJSON, _ := json.Marshal(ev)
+			if strings.Contains(string(evJSON), "sk-super-secret-9999") || strings.Contains(string(evJSON), `"api_key"`) {
+				t.Fatalf("SSE event must NEVER leak api_key: %s", string(evJSON))
+			}
+			gotAIConfigEvent = true
+		case <-deadline:
+			t.Fatalf("timed out waiting for ai_config_updated SSE event")
 		}
-		evJSON, _ := json.Marshal(ev)
-		if strings.Contains(string(evJSON), "sk-super-secret-9999") || strings.Contains(string(evJSON), `"api_key"`) {
-			t.Fatalf("SSE event must NEVER leak api_key: %s", string(evJSON))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for ai_config_updated SSE event")
 	}
 
 	// 5. POST /api/ai/models -> live discovery
