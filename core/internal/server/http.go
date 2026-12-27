@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
 	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
@@ -70,6 +72,16 @@ type Server struct {
 	appleVideoPaths    map[string]string
 	ioSem              chan struct{}
 	aiSem              chan struct{}
+
+	mobilePairing    *mobile.PairingManager
+	mobileMu         sync.Mutex
+	mobileIngestMu   sync.Mutex
+	mobileListenAddr string
+	mobileInboxDir   string
+	mobileListener   net.Listener
+	mobileServer     *http.Server
+	mobilePort       int
+	mobileRunning    bool
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
@@ -112,15 +124,19 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	hub.SetUpdaterState(initState)
 
 	s := &Server{
-		db:              db,
-		hub:             hub,
-		updater:         upd,
-		mux:             http.NewServeMux(),
-		appleVideoPaths: make(map[string]string),
-		ioSem:           make(chan struct{}, 1),
-		aiSem:           make(chan struct{}, 1),
+		db:               db,
+		hub:              hub,
+		updater:          upd,
+		mux:              http.NewServeMux(),
+		appleVideoPaths:  make(map[string]string),
+		ioSem:            make(chan struct{}, 1),
+		aiSem:            make(chan struct{}, 1),
+		mobilePairing:    mobile.NewPairingManager(),
+		mobileListenAddr: defaultMobileListenAddr(),
+		mobileInboxDir:   defaultMobileInboxDir(),
 	}
 	s.routes()
+	s.maybeAutoStartMobileListener()
 	return s
 }
 
@@ -174,7 +190,7 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if r.Method == http.MethodPost && !allowedOrigin(origin) &&
-			(strings.HasPrefix(r.URL.Path, "/api/archive/") || r.URL.Path == "/api/jobs/archive" || r.URL.Path == "/api/sync/cloud") {
+			(strings.HasPrefix(r.URL.Path, "/api/archive/") || strings.HasPrefix(r.URL.Path, "/api/mobile/") || r.URL.Path == "/api/jobs/archive" || r.URL.Path == "/api/sync/cloud") {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "untrusted request origin"})
 			return
 		}
@@ -215,6 +231,7 @@ func (s *Server) routes() {
 	s.archiveRoutes()
 	s.photoReviewRoutes()
 	s.discoveryRoutes()
+	s.mobileRoutes()
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",

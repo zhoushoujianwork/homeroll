@@ -1,0 +1,445 @@
+package server
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+)
+
+func makeTestJPEG(t *testing.T, rCol uint8) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 32, 24))
+	for y := 0; y < 24; y++ {
+		for x := 0; x < 32; x++ {
+			img.Set(x, y, color.RGBA{R: rCol, G: uint8(x * 7), B: uint8(y * 9), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestMobileEndToEndPairingManifestIngestDedupeRevokeAndIsolation(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	eventsCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	inboxDir := t.TempDir()
+	archiveDir := t.TempDir()
+	if _, err := db.SaveArchiveConfig(domain.ArchiveConfig{
+		TargetKind:     domain.ArchiveBoth,
+		TargetLocation: archiveDir,
+		CloudLocation:  "s3://family-archive/photos",
+		Cloud: &domain.ArchiveCloud{
+			Endpoint: "https://oss-cn-hangzhou.aliyuncs.com",
+			Region:   "oss-cn-hangzhou",
+			Bucket:   "family-archive",
+			Prefix:   "photos",
+		},
+		ScreenshotMode: "compress",
+		BurstMode:      "best_only",
+		KeepOneSource:  true,
+	}); err != nil {
+		t.Fatalf("SaveArchiveConfig: %v", err)
+	}
+	srv := New(db, hub)
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(inboxDir)
+	defer srv.Close()
+
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	// 1. Initial status before pairing starts: listener not running, 0 devices.
+	resp, err := http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil {
+		t.Fatalf("GET /api/mobile/status: %v", err)
+	}
+	var initStatus struct {
+		Running         bool                  `json:"running"`
+		ProtocolVersion int                   `json:"protocol_version"`
+		InboxDir        string                `json:"inbox_dir"`
+		TotalIngested   int                   `json:"total_ingested"`
+		Devices         []ledger.MobileDevice `json:"devices"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&initStatus); err != nil {
+		t.Fatalf("decode init status: %v", err)
+	}
+	resp.Body.Close()
+	if initStatus.Running || initStatus.ProtocolVersion != 1 || initStatus.InboxDir != inboxDir || len(initStatus.Devices) != 0 {
+		t.Fatalf("unexpected init status: %+v", initStatus)
+	}
+
+	// 2. Start pairing on loopback desktop endpoint -> auto-starts isolated LAN listener.
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/pairing/start", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST /api/mobile/pairing/start: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/start status=%d", resp.StatusCode)
+	}
+	var started mobile.StartPairingResult
+	if err := json.NewDecoder(resp.Body).Decode(&started); err != nil {
+		t.Fatalf("decode pairing/start: %v", err)
+	}
+	resp.Body.Close()
+
+	if !strings.HasPrefix(started.URI, "homeroll-pair://v1/lan?d=") || started.Port <= 0 || started.TTLSeconds != 180 {
+		t.Fatalf("unexpected pairing start response: %+v", started)
+	}
+	if !strings.Contains(started.QRSVG, "<svg ") {
+		t.Fatalf("expected inline QR SVG")
+	}
+
+	payload, err := mobile.ParsePairingURI(started.URI)
+	if err != nil {
+		t.Fatalf("ParsePairingURI: %v", err)
+	}
+	mobileBaseURL := fmt.Sprintf("http://%s:%d", payload.Host, payload.Port)
+
+	// 3. Isolation check: desktop admin routes MUST NOT be reachable on the LAN mobile listener!
+	for _, forbiddenPath := range []string{"/health", "/api/summary", "/api/mobile/status", "/api/mobile/pairing/start"} {
+		r, err := http.Get(mobileBaseURL + forbiddenPath)
+		if err != nil {
+			t.Fatalf("GET mobile %s: %v", forbiddenPath, err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 on isolated mobile listener for %s, got %d", forbiddenPath, r.StatusCode)
+		}
+	}
+
+	// 4. Unauthenticated ping on isolated LAN listener.
+	resp, err = http.Get(mobileBaseURL + "/api/v1/mobile/ping")
+	if err != nil {
+		t.Fatalf("GET /api/v1/mobile/ping: %v", err)
+	}
+	var pingUnauth struct {
+		Service         string `json:"service"`
+		ProtocolVersion int    `json:"protocol_version"`
+		Status          string `json:"status"`
+		Authenticated   bool   `json:"authenticated"`
+		DeviceName      string `json:"device_name"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&pingUnauth); err != nil {
+		t.Fatalf("decode ping: %v", err)
+	}
+	resp.Body.Close()
+	if pingUnauth.Service != "homeroll-mobile-ingest" || pingUnauth.ProtocolVersion != 1 || pingUnauth.Status != "ok" || pingUnauth.Authenticated {
+		t.Fatalf("unexpected unauth ping: %+v", pingUnauth)
+	}
+
+	// 5. Complete X25519 pairing from mobile client.
+	mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate mobile x25519: %v", err)
+	}
+	completeBody, _ := json.Marshal(map[string]string{
+		"session_id":    payload.SessionID,
+		"mobile_pubkey": base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+		"device_name":   "小明 iPhone 16 Pro",
+		"platform":      "ios",
+		"app_version":   "0.1.0",
+	})
+	resp, err = http.Post(mobileBaseURL+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+	if err != nil {
+		t.Fatalf("POST pairing/complete: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/complete status=%d", resp.StatusCode)
+	}
+	var encResp mobile.EncryptedPairingResponse
+	if err := json.NewDecoder(resp.Body).Decode(&encResp); err != nil {
+		t.Fatalf("decode pairing/complete: %v", err)
+	}
+	resp.Body.Close()
+
+	grant, err := mobile.DecryptPairingGrant(mobilePriv, payload, encResp)
+	if err != nil {
+		t.Fatalf("DecryptPairingGrant: %v", err)
+	}
+	if grant.BearerToken == "" || grant.DeviceID == "" || grant.DeviceName != "小明 iPhone 16 Pro" || grant.ProtocolVersion != 1 {
+		t.Fatalf("unexpected grant: %+v", grant)
+	}
+	if grant.SyncConfig == nil || grant.SyncConfig.ArchiveMode != "both" || !grant.SyncConfig.ArchiveConfigured ||
+		!grant.SyncConfig.CloudConfigured || grant.SyncConfig.CloudBucket != "family-archive" ||
+		grant.SyncConfig.CloudRegion != "oss-cn-hangzhou" || grant.SyncConfig.InboxDir != inboxDir ||
+		grant.SyncConfig.ScreenshotMode != "compress" || grant.SyncConfig.BurstMode != "best_only" {
+		t.Fatalf("unexpected grant.SyncConfig: %+v", grant.SyncConfig)
+	}
+
+	// 6. Replay of same session_id MUST fail.
+	resp, err = http.Post(mobileBaseURL+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+	if err != nil {
+		t.Fatalf("replay pairing/complete: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusGone {
+		t.Fatalf("expected 410 Gone on session replay, got %d", resp.StatusCode)
+	}
+
+	// 7. Authenticated ping succeeds.
+	req, _ := http.NewRequest(http.MethodGet, mobileBaseURL+"/api/v1/mobile/ping", nil)
+	req.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("authed ping: %v", err)
+	}
+	var pingAuth struct {
+		Authenticated bool   `json:"authenticated"`
+		DeviceName    string `json:"device_name"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&pingAuth)
+	resp.Body.Close()
+	if !pingAuth.Authenticated || pingAuth.DeviceName != "小明 iPhone 16 Pro" {
+		t.Fatalf("unexpected authed ping: %+v", pingAuth)
+	}
+
+	// 8. Manifest requires auth, and returns empty hash list initially.
+	resp, err = http.Get(mobileBaseURL + "/api/v1/mobile/manifest")
+	if err != nil {
+		t.Fatalf("unauth manifest: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unauth manifest, got %d", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, mobileBaseURL+"/api/v1/mobile/manifest", nil)
+	req.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("authed manifest: %v", err)
+	}
+	var manifest MobileManifestResponse
+	_ = json.NewDecoder(resp.Body).Decode(&manifest)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || manifest.AssetCount != 0 || len(manifest.SHA256Hashes) != 0 {
+		t.Fatalf("unexpected initial manifest: status=%d body=%+v", resp.StatusCode, manifest)
+	}
+	if manifest.SyncConfig == nil || manifest.SyncConfig.ArchiveMode != "both" || !manifest.SyncConfig.CloudConfigured ||
+		manifest.SyncConfig.CloudBucket != "family-archive" || manifest.SyncConfig.InboxDir != inboxDir {
+		t.Fatalf("unexpected manifest.SyncConfig: %+v", manifest.SyncConfig)
+	}
+
+	// 9. Ingest rejects SHA-256 mismatch and leaves NO temp files behind.
+	photoBytes := makeTestJPEG(t, 200)
+	photoSHA := sha256Hex(photoBytes)
+	badReq, _ := http.NewRequest(http.MethodPost, mobileBaseURL+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	badReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	badReq.Header.Set("X-HomeRoll-Filename", url.PathEscape("../evil/家庭照片 01.jpg"))
+	badReq.Header.Set("X-HomeRoll-SHA256", strings.Repeat("0", 64))
+	resp, err = http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("bad sha ingest: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on sha mismatch, got %d", resp.StatusCode)
+	}
+	tmpEntries, _ := os.ReadDir(filepath.Join(inboxDir, ".tmp"))
+	if len(tmpEntries) != 0 {
+		t.Fatalf("expected .tmp clean after sha mismatch, found %d files", len(tmpEntries))
+	}
+
+	// 10. Valid ingest stores photo under <inbox>/<safe_device>/<YYYY-MM>/<name>, indexes ledger, and emits SSE.
+	ingestReq, _ := http.NewRequest(http.MethodPost, mobileBaseURL+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	ingestReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	ingestReq.Header.Set("X-HomeRoll-Filename", url.PathEscape("../../家庭照片 01.jpg"))
+	ingestReq.Header.Set("X-HomeRoll-SHA256", photoSHA)
+	ingestReq.Header.Set("X-HomeRoll-Capture-Time", "2026-08-15T10:20:30+08:00")
+	ingestReq.Header.Set("X-HomeRoll-Pair-Group", "live_0001")
+	ingestReq.Header.Set("X-HomeRoll-Pair-Role", "still_image")
+	resp, err = http.DefaultClient.Do(ingestReq)
+	if err != nil {
+		t.Fatalf("valid ingest: %v", err)
+	}
+	var ingestRes struct {
+		Status     string `json:"status"`
+		SHA256     string `json:"sha256"`
+		SizeBytes  int64  `json:"size_bytes"`
+		AssetID    string `json:"asset_id"`
+		StoredName string `json:"stored_name"`
+		StoredPath string `json:"stored_path"`
+		PairGroup  string `json:"pair_group"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&ingestRes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || ingestRes.Status != "ingested" || ingestRes.SHA256 != photoSHA || ingestRes.StoredName != "家庭照片 01.jpg" || ingestRes.PairGroup != "live_0001" {
+		t.Fatalf("unexpected ingest response: status=%d body=%+v", resp.StatusCode, ingestRes)
+	}
+	wantDir := filepath.Join(inboxDir, "小明 iPhone 16 Pro", "2026-08")
+	if filepath.Dir(ingestRes.StoredPath) != wantDir {
+		t.Fatalf("expected stored dir %s, got %s", wantDir, ingestRes.StoredPath)
+	}
+	if _, err := os.Stat(ingestRes.StoredPath); err != nil {
+		t.Fatalf("expected ingested file on disk: %v", err)
+	}
+
+	// Verify SSE event was broadcast.
+	sawIngestEvent := false
+	for len(eventsCh) > 0 {
+		ev := <-eventsCh
+		if ev.Type == "mobile_ingest_completed" {
+			sawIngestEvent = true
+		}
+	}
+	if !sawIngestEvent {
+		t.Fatalf("expected mobile_ingest_completed SSE event on hub")
+	}
+
+	// 11. Duplicate upload of same SHA-256 returns 200 duplicate_skipped and cleans temp file.
+	dupReq, _ := http.NewRequest(http.MethodPost, mobileBaseURL+"/api/v1/mobile/ingest", bytes.NewReader(photoBytes))
+	dupReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	dupReq.Header.Set("X-HomeRoll-Filename", "IMG_DUP.JPG")
+	dupReq.Header.Set("X-HomeRoll-SHA256", photoSHA)
+	resp, err = http.DefaultClient.Do(dupReq)
+	if err != nil {
+		t.Fatalf("dup ingest: %v", err)
+	}
+	var dupRes struct {
+		Status  string `json:"status"`
+		AssetID string `json:"asset_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&dupRes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || dupRes.Status != "duplicate_skipped" || dupRes.AssetID != ingestRes.AssetID {
+		t.Fatalf("unexpected dup response: status=%d body=%+v", resp.StatusCode, dupRes)
+	}
+
+	// 12. Collision-safe naming: different bytes with SAME filename -> gets _<shortsha> suffix!
+	photo2Bytes := makeTestJPEG(t, 50)
+	photo2SHA := sha256Hex(photo2Bytes)
+	colReq, _ := http.NewRequest(http.MethodPost, mobileBaseURL+"/api/v1/mobile/ingest", bytes.NewReader(photo2Bytes))
+	colReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	colReq.Header.Set("X-HomeRoll-Filename", url.PathEscape("家庭照片 01.jpg"))
+	colReq.Header.Set("X-HomeRoll-SHA256", photo2SHA)
+	colReq.Header.Set("X-HomeRoll-Capture-Time", "2026-08-15T10:25:00+08:00")
+	resp, err = http.DefaultClient.Do(colReq)
+	if err != nil {
+		t.Fatalf("collision ingest: %v", err)
+	}
+	var colRes struct {
+		Status     string `json:"status"`
+		StoredName string `json:"stored_name"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&colRes)
+	resp.Body.Close()
+	wantColName := fmt.Sprintf("家庭照片 01_%s.jpg", photo2SHA[:8])
+	if resp.StatusCode != http.StatusCreated || colRes.StoredName != wantColName {
+		t.Fatalf("expected collision-safe name %q, got status=%d name=%q", wantColName, resp.StatusCode, colRes.StoredName)
+	}
+
+	// 13. Manifest now lists both SHA-256 digests and device_uploaded_count=2.
+	req, _ = http.NewRequest(http.MethodGet, mobileBaseURL+"/api/v1/mobile/manifest", nil)
+	req.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("manifest after ingest: %v", err)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&manifest)
+	resp.Body.Close()
+	if manifest.AssetCount != 2 || manifest.DeviceUploadedCount != 2 || len(manifest.SHA256Hashes) != 2 {
+		t.Fatalf("unexpected manifest after ingest: %+v", manifest)
+	}
+
+	// 14. Desktop status reflects running=true, total_ingested=2, 1 device.
+	resp, err = http.Get(desktopTS.URL + "/api/mobile/status")
+	if err != nil {
+		t.Fatalf("GET /api/mobile/status after ingest: %v", err)
+	}
+	var activeStatus struct {
+		Running       bool                  `json:"running"`
+		TotalIngested int                   `json:"total_ingested"`
+		Devices       []ledger.MobileDevice `json:"devices"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&activeStatus)
+	resp.Body.Close()
+	if !activeStatus.Running || activeStatus.TotalIngested != 2 || len(activeStatus.Devices) != 1 || activeStatus.Devices[0].UploadedCount != 2 {
+		t.Fatalf("unexpected active status: %+v", activeStatus)
+	}
+
+	// 15. Revoke device on desktop loopback API -> immediately rejects bearer token on LAN listener.
+	revokeBody, _ := json.Marshal(map[string]string{"device_id": grant.DeviceID})
+	resp, err = http.Post(desktopTS.URL+"/api/mobile/devices/revoke", "application/json", bytes.NewReader(revokeBody))
+	if err != nil {
+		t.Fatalf("POST /api/mobile/devices/revoke: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke status=%d", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, mobileBaseURL+"/api/v1/mobile/manifest", nil)
+	req.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("manifest after revoke: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after revoke, got %d", resp.StatusCode)
+	}
+}
+
+func TestMobileListenerAutoStartsWhenActiveDeviceExists(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	if _, err := db.CreateMobileDevice("Existing Phone", "ios", "0.1.0", "hr_mob_existing_token"); err != nil {
+		t.Fatalf("CreateMobileDevice: %v", err)
+	}
+
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "127.0.0.1:0")
+	srv := New(db, hruntime.NewHub())
+	defer srv.Close()
+
+	running, host, port, _, _ := srv.mobileStatusSnapshot()
+	if !running || host != "127.0.0.1" || port <= 0 {
+		t.Fatalf("expected mobile listener to auto-start, running=%v host=%q port=%d", running, host, port)
+	}
+	resp, err := http.Get(fmt.Sprintf("http://%s:%d/api/v1/mobile/ping", host, port))
+	if err != nil {
+		t.Fatalf("ping auto-started mobile listener: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from auto-started mobile listener, got %d", resp.StatusCode)
+	}
+}

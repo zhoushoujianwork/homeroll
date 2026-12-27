@@ -494,6 +494,7 @@ func main() {
 		}
 
 		srv := server.NewWithUpdater(db, hub, upd)
+		defer srv.Close()
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
 		if err := http.ListenAndServe(*addr, srv.Handler()); err != nil {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
