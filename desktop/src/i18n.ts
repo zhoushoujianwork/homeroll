@@ -6,8 +6,9 @@ import { controls } from "./locales/controls.ts";
 import { explore } from "./locales/explore.ts";
 import { photoReview } from "./locales/photoReview.ts";
 import { discovery } from "./locales/discovery.ts";
+import { archive } from "./locales/archive.ts";
 
-const en: Record<string, string> = { ...general, ...library, ...preferences, ...controls, ...explore, ...photoReview, ...discovery };
+const en: Record<string, string> = { ...general, ...library, ...preferences, ...controls, ...explore, ...photoReview, ...discovery, ...archive };
 
 // Only UI copy is looked up. Substitutions (file names, paths, etc.) are opaque.
 export function translate(locale: Locale, source: string, ...values: unknown[]): string {

@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import {
+  archiveDraft, archiveError, archiveRequest, cloudKey, cloudPath, configKey, emptyCloud,
+  emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
+} from "./archive.ts";
+
+const drive = { name: "Backup", mount_path: "/Volumes/Backup", suggested_path: "/Volumes/Backup/HR", writable: true };
+const readOnly = { name: "Protected", suggested_path: "/Volumes/Protected/HR", writable: false };
+const drives = [readOnly, drive];
+const local = archiveDraft(null, "/HomeRoll", drives);
+assert.equal(local.target_location, drive.suggested_path);
+assert.equal(local.target_kind, "local");
+assert.equal(local.keep_one_source, true);
+assert.equal(matchingVolume("/Volumes/Backup/Archive", drives), drive);
+assert.equal(matchingVolume("/Volumes/Backup2/Archive", drives), undefined);
+assert.equal(archiveError(local, true), "");
+assert.ok(archiveError({ ...local, target_kind: "s3-oss" }, true));
+assert.ok(archiveError({ ...local, target_kind: "both" }, true));
+
+const keys = { access_key_id: "test-id", secret_access_key: "test-secret" };
+const cloud = { ...emptyCloud, endpoint: " https://s3.example.test/", bucket: " test-bucket ", prefix: "/family/" };
+const config = { ...local, target_location: "", volume_name: "", cloud: normalizedCloud(cloud), configured: false };
+const family = archiveDraft(config, "", drives);
+assert.equal(family.target_location, "", "A saved family-only setup should not auto-select a local drive");
+assert.equal(archiveError(family, false), "");
+assert.ok(archiveError(family, true));
+assert.ok(archiveError({ ...family, target_kind: "both" }, false));
+assert.equal(archiveError({ ...family, target_kind: "s3-oss" }, true), "");
+assert.equal(archiveError({ ...local, target_kind: "both", cloud }, true), "");
+assert.equal(cloudPath(family.cloud), "test-bucket/family/homeroll-archive/");
+assert.equal(cloudPath(family.cloud, true), "test-bucket/family/homeroll-sync/devices/");
+assert.equal(cloudPath({ ...family.cloud, prefix: "" }), "test-bucket/homeroll-archive/");
+assert.equal(archiveDraft({ ...config, target_kind: "google-photos", target_location: "album" }, "").target_location, "");
+
+const credentials = { destination: cloudKey(cloud), keys };
+assert.deepEqual(keysFor(family.cloud, credentials), keys);
+for (const changed of [{ bucket: "other" }, { path_style: true }, { endpoint: "https://example.test" }, { region: "auto" }, { prefix: "" }]) {
+  assert.deepEqual(keysFor({ ...cloud, ...changed }, credentials), emptyKeys);
+}
+assert.deepEqual(settings({ ...family, ...keys, cloud: { ...cloud, ...keys } }), settings(family));
+assert.deepEqual(archiveRequest("preview", "local", keys), { preview_id: "preview", confirm: true });
+for (const mode of ["both", "s3-oss"]) {
+  assert.equal(archiveRequest("preview", mode, emptyKeys), null);
+  assert.deepEqual(archiveRequest("preview", mode, keys), { preview_id: "preview", confirm: true, ...keys });
+}
+
+const dual = { ...local, cloud: family.cloud, target_kind: "both" };
+assert.equal(configKey({ ...dual, local_archived_count: 3, volume_online: true }), settingsKey(dual));
+for (const edit of [{ target_kind: "local" }, { target_location: "/new" }, { burst_mode: "all" },
+  { screenshot_mode: "skip" }, { keep_one_source: false }, { cloud: { ...cloud, bucket: "new" } }]) {
+  assert.notEqual(settingsKey({ ...dual, ...edit }), settingsKey(dual));
+}
+assert.equal(previewWrites({ copy_count: 2, compress_count: 3, quarantine_count: 1, non_local_count: 42, skip_count: 77 }), 6);
+console.log("Archive destinations, previews and session credential isolation passed");
