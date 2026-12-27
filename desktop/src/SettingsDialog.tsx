@@ -1,3 +1,4 @@
+import { windowDragProps } from "./windowDrag";
 import {
   Children,
   useEffect,
@@ -810,7 +811,7 @@ export function SettingsDialog({
         pressedBackdrop.current = false;
       }}
     >
-      <header className="preferences-bar">
+      <header className="preferences-bar" {...windowDragProps}>
         <h2 id="settings-title">{tr("设置")}</h2>
         <nav aria-label={tr("设置")}>
           {sections.map(([id, zhLabel, enLabel, Icon], idx) => (

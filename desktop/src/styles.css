@@ -816,6 +816,38 @@ body,
   text-wrap: balance;
 }
 
+/* Reserve full scroll height without mounting offscreen thumbnails. */
+.virtual-grid {
+  position: relative;
+  overflow-anchor: none;
+}
+.virtual-row {
+  position: absolute;
+  inset-inline: 0;
+}
+.virtual-grid .photo-tile { min-width: 0; }
+.virtual-grid .tile-caption { line-height: 17px; }
+.dedupe-top .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.dedupe-info .row-sub { margin-top: 0; }
+.dedupe-card.continued {
+  border-top: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 0;
+}
+.dedupe-card.continues {
+  border-bottom: none;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: 10px;
+}
+
 /* Apple Photos Style Gallery Grid */
 .photo-grid {
   display: grid;
@@ -3346,4 +3378,19 @@ body,
   :lang(en).toggle-label-compact { display: inline; }
   :lang(en).segmented button { padding-inline: 6px; }
   :lang(en).apple-search:focus { width: 155px; }
+}
+
+.loading-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 14px;
+}
+.loading-grid > span {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.library-error {
+  color: var(--orange);
+  overflow-wrap: anywhere;
 }

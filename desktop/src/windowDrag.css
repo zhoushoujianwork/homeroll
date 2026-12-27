@@ -1,0 +1,27 @@
+/* Leave a continuous 18px strip above the tallest toolbar control. */
+.mac-main > .mac-toolbar {
+  height: 60px;
+  padding-top: 8px;
+}
+
+.mac-sidebar > .traffic-spacer {
+  margin-inline: -10px;
+}
+
+/* On crowded toolbars, let the search field yield space to the buttons. */
+.mac-toolbar .toolbar-right {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.mac-toolbar .search-wrap {
+  min-width: 96px;
+}
+
+.mac-toolbar .apple-search {
+  min-width: 0;
+}
+
+.mac-toolbar .icon-btn {
+  flex-shrink: 0;
+}

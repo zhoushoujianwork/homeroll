@@ -56,7 +56,7 @@ install-plugin:
 	./install-plugin.sh
 
 test-desktop:
-	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && node --experimental-strip-types src/updater.test.mjs && node --experimental-strip-types src/ollama.test.mjs && node --experimental-strip-types src/appearance.test.mjs && node --experimental-strip-types src/libraryRefresh.test.mjs && pnpm typecheck && pnpm build
+	cd desktop && node --experimental-strip-types src/shortcuts.test.mjs && node --experimental-strip-types src/updater.test.mjs && node --experimental-strip-types src/ollama.test.mjs && node --experimental-strip-types src/appearance.test.mjs && node --experimental-strip-types src/windowDrag.test.mjs && node --experimental-strip-types src/libraryRows.test.mjs && node --experimental-strip-types src/libraryRefresh.test.mjs && pnpm typecheck && pnpm build
 
 e2e-functional: build-core
 	python3 tests/e2e_functional.py
