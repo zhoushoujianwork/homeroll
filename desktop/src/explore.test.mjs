@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  canStepBack, drillInto, exploreParams, groupLabel, metadataRows,
-  photoDate, photoTime, regroup, removeFacet, selectedFacets, stepBack,
+  canStepBack, drillInto, ExploreCache, exploreParams, groupLabel, metadataRows,
+  photoDate, photoTime, regroup, removeFacet, selectedFacets, shouldSkipExploreFetch, stepBack,
 } from "./explore.ts";
 
 const initial = { dimension: "year", facets: {} };
@@ -95,4 +95,73 @@ assert.equal(details["参数"], "1/250 s · ISO 125");
 assert.equal(details["地点"], undefined);
 assert.deepEqual(metadataRows({}), []);
 assert.equal(photoTime({ date_source: "filename", capture_time: "2026-01-01T00:00:00Z" }), "2026-01-01");
-console.log("Explore drill-down, cross-filtering, Esc tag undo and original photo metadata passed");
+
+// ExploreCache: hit, LRU eviction, stale vs fresh check, and mutation sync
+const cache = new ExploreCache(2);
+const makeSummary = (dimension, total) => ({
+  dimension,
+  groups: [],
+  total,
+  pending: 0,
+  apple_pending: 0,
+});
+cache.set("year?", {
+  summary: makeSummary("year", 100),
+  assets: [],
+  offset: 0,
+  refreshTick: 1,
+  revision: 0,
+});
+cache.set("month?year=2026", {
+  summary: makeSummary("month", 42),
+  assets: [],
+  offset: 0,
+  refreshTick: 1,
+  revision: 0,
+});
+assert.equal(cache.size, 2);
+
+// Fresh vs stale fetch skipping
+const yearEntry = cache.get("year?"); // promotes "year?" to MRU
+assert.equal(yearEntry?.summary.total, 100);
+assert.equal(shouldSkipExploreFetch(yearEntry, 1, 0, false), true);
+assert.equal(shouldSkipExploreFetch(yearEntry, 2, 0, false), false); // stale refreshTick -> SWR revalidate
+assert.equal(shouldSkipExploreFetch(yearEntry, 1, 1, false), false); // manual retry revision -> revalidate
+assert.equal(shouldSkipExploreFetch(yearEntry, 1, 0, true), false);  // metadata job running -> revalidate
+assert.equal(shouldSkipExploreFetch(undefined, 1, 0, false), false); // cache miss -> fetch
+
+// Adding a 3rd key evicts LRU ("month?year=2026"), keeping recently accessed "year?"
+cache.set("photos?year=2026&month=2026-03", {
+  summary: makeSummary("year", 2),
+  assets: [
+    { id: "a1", media_type: "photo", date_source: "exif", date_reliable: true, category: "family", primary_sha256: "h1", tags: [] },
+    { id: "a2", media_type: "photo", date_source: "exif", date_reliable: true, category: "family", primary_sha256: "h2", tags: [] },
+  ],
+  offset: 2,
+  refreshTick: 1,
+  revision: 0,
+});
+assert.equal(cache.size, 2);
+assert.equal(cache.peek("month?year=2026"), undefined);
+assert.equal(cache.peek("year?")?.summary.total, 100);
+
+// In-place asset mutation (delete / tag / category) keeps cache & offset synchronized
+const afterDelete = cache.updateAssets("photos?year=2026&month=2026-03", list => list.filter(a => a.id !== "a1"));
+assert.equal(afterDelete?.assets.length, 1);
+assert.equal(afterDelete?.offset, 1);
+assert.equal(afterDelete?.assets[0].id, "a2");
+
+const afterTag = cache.updateAssets("photos?year=2026&month=2026-03", list =>
+  list.map(a => (a.id === "a2" ? { ...a, tags: ["收藏"] } : a))
+);
+assert.deepEqual(afterTag?.assets[0].tags, ["收藏"]);
+assert.equal(cache.updateAssets("missing-key", []), undefined);
+
+// Explicit delete & clear
+assert.equal(cache.delete("year?"), true);
+assert.equal(cache.delete("year?"), false);
+assert.equal(cache.size, 1);
+cache.clear();
+assert.equal(cache.size, 0);
+
+console.log("Explore drill-down, cross-filtering, Esc tag undo, original photo metadata and LRU view cache passed");

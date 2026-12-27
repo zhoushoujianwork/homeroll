@@ -960,9 +960,15 @@ export const api = {
     }
     return request<{ assets: Asset[] }>(`/api/assets?${params.toString()}`, { signal });
   },
-  photoGroups: (dimension: Dimension, filters: string, signal: AbortSignal) => {
+  photoGroups: (
+    dimension: Dimension,
+    filters: string,
+    signal: AbortSignal,
+    options?: { countsOnly?: boolean }
+  ) => {
     const params = new URLSearchParams(filters);
     params.set("dimension", dimension);
+    if (options?.countsOnly) params.set("counts_only", "1");
     return request<GroupResponse>(`/api/assets/groups?${params}`, { signal, cache: "no-store" });
   },
   exploreAssets: (filters: string, offset: number, limit: number, signal: AbortSignal) => {

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Asset, type ScanJob } from "./api";
 import {
-  canStepBack, dimensionNames, drillInto, exploreParams, groupLabel, metadataRows,
-  photoDate, regroup, removeFacet, selectedFacets, stepBack,
+  canStepBack, dimensionNames, drillInto, ExploreCache, exploreParams, groupLabel, metadataRows,
+  photoDate, regroup, removeFacet, selectedFacets, shouldSkipExploreFetch, stepBack,
   type Dimension, type GroupResponse, type View,
 } from "./explore";
 import { tr } from "./i18n";
@@ -11,6 +11,7 @@ import "./explore.css";
 const dimensions = Object.keys(dimensionNames) as Dimension[];
 const firstView: View = { dimension: "year", facets: {} };
 const pageSize = 72;
+const COALESCE_REFRESH_MS = 1200;
 const formatCount = (n: number) => n.toLocaleString("zh-CN");
 const message = (err: unknown) => err instanceof Error ? err.message : String(err);
 
@@ -36,7 +37,7 @@ export function useExplorer({
 }: Options) {
   const [nav, setNav] = useState<NavState>(initialNav);
   const [summary, setSummary] = useState<GroupResponse | null>(null);
-  const [assets, setAssets] = useState<Asset[]>([]);
+  const [assets, setAssetsState] = useState<Asset[]>([]);
   const [error, setError] = useState("");
   const [jobError, setJobError] = useState("");
   const [starting, setStarting] = useState(false);
@@ -45,7 +46,18 @@ export function useExplorer({
   const [revision, setRevision] = useState(0);
   const [visibleGroups, setVisibleGroups] = useState(pageSize);
   const [dataKey, setDataKey] = useState("");
-  const control = useRef<AbortController | null>(null);
+  const cacheRef = useRef<ExploreCache>(new ExploreCache());
+  const inFlightRef = useRef<{ key: string; controller: AbortController } | null>(null);
+  const loadMoreControllerRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | undefined>(undefined);
+  const coalescedTimerRef = useRef<number | undefined>(undefined);
+  const pendingRefreshRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+  const activeKeyRef = useRef("");
+  const prevSearchRef = useRef(search);
+  const prevRevisionRef = useRef(revision);
+  const scrollTopRef = useRef(scrollTop);
+  scrollTopRef.current = scrollTop;
   const page = useRef({ key: "", offset: 0 });
   const appleAttempted = useRef(false);
   const localAttempted = useRef(false);
@@ -56,6 +68,49 @@ export function useExplorer({
   const ready = key === dataKey;
   const isAlbum = dimension === "photos";
   const running = job?.status === "running";
+
+  const latestRef = useRef({
+    active, online, previewOpen, key, dimension, filters, isAlbum, search, refreshTick, revision, running,
+  });
+  latestRef.current = {
+    active, online, previewOpen, key, dimension, filters, isAlbum, search, refreshTick, revision, running,
+  };
+
+  const setAssets = useCallback((updater: Asset[] | ((prev: Asset[]) => Asset[])) => {
+    setAssetsState(prev => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      const currentKey = page.current.key;
+      if (currentKey) {
+        page.current = { key: currentKey, offset: next.length };
+        cacheRef.current.updateAssets(currentKey, next);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    if (debounceTimerRef.current !== undefined) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = undefined;
+    }
+    if (coalescedTimerRef.current !== undefined) {
+      window.clearTimeout(coalescedTimerRef.current);
+      coalescedTimerRef.current = undefined;
+    }
+  }, []);
+
+  const cancelAllRequests = useCallback(() => {
+    clearTimers();
+    if (inFlightRef.current) {
+      inFlightRef.current.controller.abort();
+      inFlightRef.current = null;
+    }
+    if (loadMoreControllerRef.current) {
+      loadMoreControllerRef.current.abort();
+      loadMoreControllerRef.current = null;
+    }
+    pendingRefreshRef.current = false;
+  }, [clearTimers]);
 
   const visit = useCallback((next: View) => {
     setNav(previous => ({
@@ -75,53 +130,206 @@ export function useExplorer({
   }, []);
   function reset(to: Dimension = "year") {
     setNav({ view: { dimension: to, facets: {} }, fallback: to });
-    scrollTop();
+    scrollTopRef.current();
   }
   function retry() {
     setRevision(n => n + 1);
   }
 
-  useEffect(() => {
-    if (!active || !online || previewOpen) return;
+  const runFetch = useCallback(async (targetKey: string) => {
+    const snap = latestRef.current;
+    if (!snap.active || !snap.online || snap.previewOpen || snap.key !== targetKey) return;
+
+    if (inFlightRef.current) {
+      if (inFlightRef.current.key === targetKey) {
+        // Never abort an in-flight request for the same key; schedule a single coalesced
+        // refresh after it settles so rapid SSE bursts never starve Explore.
+        pendingRefreshRef.current = true;
+        return;
+      }
+      inFlightRef.current.controller.abort();
+      inFlightRef.current = null;
+    }
+
+    const reqTick = snap.refreshTick;
+    const reqRevision = snap.revision;
+    const reqIsAlbum = snap.isAlbum;
+    const reqDimension = snap.dimension;
+    const reqFilters = snap.filters;
+
     const controller = new AbortController();
     const { signal } = controller;
-    control.current = controller;
-    const changing = page.current.key !== key;
-    if (changing) {
-      setVisibleGroups(pageSize);
-      setAssets([]);
-      setDataKey("");
-      scrollTop();
-    }
-    setMore(false);
+    inFlightRef.current = { key: targetKey, controller };
+    pendingRefreshRef.current = false;
+    lastFetchAtRef.current = Date.now();
     setRefreshing(true);
     setError("");
-    // The core counts the entire filtered library. Refreshes keep all loaded
-    // pages, while a filter change starts at offset zero again.
-    const timer = window.setTimeout(async () => {
-      try {
-        const limit = changing ? pageSize : Math.max(pageSize, page.current.offset);
-        const [result, photos] = await Promise.all([
-          api.photoGroups(isAlbum ? "year" : dimension, filters, signal),
-          isAlbum ? api.exploreAssets(filters, 0, limit, signal) : null,
-        ]);
-        if (signal.aborted) return;
-        const items = photos?.assets ?? [];
-        setAssets(items);
-        page.current = { key, offset: items.length };
-        setSummary({ ...result, groups: result.groups ?? [] });
-        setDataKey(key);
-      } catch (err) {
-        if (!signal.aborted) setError(message(err));
-      } finally {
-        if (!signal.aborted) setRefreshing(false);
+
+    try {
+      const currentOffset = page.current.key === targetKey ? page.current.offset : 0;
+      const limit = Math.max(pageSize, currentOffset);
+      const [result, photos] = await Promise.all([
+        api.photoGroups(
+          reqDimension === "photos" ? "year" : reqDimension,
+          reqFilters,
+          signal,
+          reqIsAlbum ? { countsOnly: true } : undefined
+        ),
+        reqIsAlbum ? api.exploreAssets(reqFilters, 0, limit, signal) : null,
+      ]);
+      if (signal.aborted) return;
+      const items = photos?.assets ?? [];
+      const nextSummary: GroupResponse = { ...result, groups: result.groups ?? [] };
+      cacheRef.current.set(targetKey, {
+        summary: nextSummary,
+        assets: items,
+        offset: items.length,
+        refreshTick: reqTick,
+        revision: reqRevision,
+      });
+      if (latestRef.current.key === targetKey) {
+        setAssetsState(items);
+        page.current = { key: targetKey, offset: items.length };
+        setSummary(nextSummary);
+        setDataKey(targetKey);
       }
-    }, changing && search.trim() ? 240 : 0);
+    } catch (err) {
+      if (!signal.aborted && latestRef.current.key === targetKey) setError(message(err));
+    } finally {
+      if (inFlightRef.current?.controller === controller) {
+        inFlightRef.current = null;
+        setRefreshing(false);
+      }
+      if (!signal.aborted && pendingRefreshRef.current) {
+        const cur = latestRef.current;
+        if (cur.active && cur.online && !cur.previewOpen && cur.key === targetKey) {
+          const cached = cacheRef.current.peek(targetKey);
+          if (!shouldSkipExploreFetch(cached, cur.refreshTick, cur.revision, cur.running)) {
+            const elapsed = Date.now() - lastFetchAtRef.current;
+            const waitMs = Math.max(0, COALESCE_REFRESH_MS - elapsed);
+            if (coalescedTimerRef.current !== undefined) {
+              window.clearTimeout(coalescedTimerRef.current);
+            }
+            coalescedTimerRef.current = window.setTimeout(() => {
+              coalescedTimerRef.current = undefined;
+              void runFetch(targetKey);
+            }, waitMs);
+          } else {
+            pendingRefreshRef.current = false;
+          }
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
-      window.clearTimeout(timer);
-      controller.abort();
+      cancelAllRequests();
     };
-  }, [active, online, previewOpen, key, refreshTick, revision, job?.status]);
+  }, [cancelAllRequests]);
+
+  useEffect(() => {
+    const searchChanged = prevSearchRef.current !== search;
+    prevSearchRef.current = search;
+    const revisionChanged = prevRevisionRef.current !== revision;
+    prevRevisionRef.current = revision;
+
+    if (!active || !online) {
+      cancelAllRequests();
+      setRefreshing(false);
+      setMore(false);
+      return;
+    }
+
+    const keyChanged = activeKeyRef.current !== key;
+    if (keyChanged) {
+      activeKeyRef.current = key;
+      clearTimers();
+      if (inFlightRef.current && inFlightRef.current.key !== key) {
+        inFlightRef.current.controller.abort();
+        inFlightRef.current = null;
+      }
+      if (loadMoreControllerRef.current) {
+        loadMoreControllerRef.current.abort();
+        loadMoreControllerRef.current = null;
+      }
+      pendingRefreshRef.current = false;
+      setVisibleGroups(pageSize);
+      setMore(false);
+      setError("");
+      scrollTopRef.current();
+
+      const cached = cacheRef.current.get(key);
+      if (cached) {
+        // Hydrate immediately from cache for zero-flash stale-while-revalidate navigation.
+        setSummary(cached.summary);
+        setAssetsState(cached.assets);
+        page.current = { key, offset: cached.offset };
+        setDataKey(key);
+      } else {
+        setAssetsState([]);
+        page.current = { key, offset: 0 };
+        setDataKey("");
+      }
+    }
+
+    // Pause background revalidation while lightbox is open without aborting or blanking data.
+    if (previewOpen) {
+      if (coalescedTimerRef.current !== undefined) {
+        window.clearTimeout(coalescedTimerRef.current);
+        coalescedTimerRef.current = undefined;
+      }
+      return;
+    }
+
+    const cached = cacheRef.current.peek(key);
+    if (shouldSkipExploreFetch(cached, refreshTick, revision, running)) {
+      if (!inFlightRef.current) setRefreshing(false);
+      return;
+    }
+
+    // Never abort an in-flight request for the same key.
+    if (inFlightRef.current?.key === key) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+
+    if (keyChanged && searchChanged && search.trim()) {
+      if (debounceTimerRef.current !== undefined) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      setRefreshing(true);
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = undefined;
+        void runFetch(key);
+      }, 240);
+      return;
+    }
+
+    if (debounceTimerRef.current !== undefined) {
+      return;
+    }
+
+    if (!keyChanged && !revisionChanged && cached && lastFetchAtRef.current > 0) {
+      if (coalescedTimerRef.current !== undefined) {
+        return;
+      }
+      const elapsed = Date.now() - lastFetchAtRef.current;
+      if (elapsed < COALESCE_REFRESH_MS) {
+        coalescedTimerRef.current = window.setTimeout(() => {
+          coalescedTimerRef.current = undefined;
+          void runFetch(key);
+        }, COALESCE_REFRESH_MS - elapsed);
+        return;
+      }
+    }
+
+    if (coalescedTimerRef.current !== undefined) {
+      window.clearTimeout(coalescedTimerRef.current);
+      coalescedTimerRef.current = undefined;
+    }
+    void runFetch(key);
+  }, [active, online, previewOpen, key, search, refreshTick, revision, running, cancelAllRequests, clearTimers, runFetch]);
 
   // Do not repeatedly hydrate the whole app as each metadata batch finishes.
   useEffect(() => {
@@ -162,31 +370,45 @@ export function useExplorer({
       setVisibleGroups(n => n + pageSize);
       return;
     }
-    const signal = control.current?.signal;
-    if (!signal || signal.aborted || !ready || more || refreshing) return;
+    if (!active || !online || !ready || more || refreshing) return;
+    const targetKey = key;
+    const targetFilters = filters;
+    loadMoreControllerRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreControllerRef.current = controller;
+    const { signal } = controller;
     setMore(true);
     setError("");
     try {
-      const { assets: batch } = await api.exploreAssets(filters, page.current.offset, pageSize, signal);
-      if (signal.aborted) return;
+      const { assets: batch } = await api.exploreAssets(targetFilters, page.current.offset, pageSize, signal);
+      if (signal.aborted || latestRef.current.key !== targetKey) return;
       if (!batch?.length) {
         retry();
         return;
       }
-      page.current.offset += batch.length;
-      setAssets(existing => {
+      setAssetsState(existing => {
         const seen = new Set(existing.map(item => item.id));
-        return existing.concat(batch.filter(item => !seen.has(item.id)));
+        const merged = existing.concat(batch.filter(item => !seen.has(item.id)));
+        page.current = { key: targetKey, offset: merged.length };
+        cacheRef.current.updateAssets(targetKey, merged);
+        return merged;
       });
     } catch (err) {
-      if (!signal.aborted) setError(message(err));
+      if (!signal.aborted && latestRef.current.key === targetKey) setError(message(err));
     } finally {
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null;
+      }
       if (!signal.aborted) setMore(false);
     }
   }
 
+  const cachedForKey = ready ? undefined : cacheRef.current.peek(key);
   return {
-    view, summary: ready ? summary : null, assets, setAssets, error, jobError, job, starting,
+    view,
+    summary: ready ? summary : (cachedForKey?.summary ?? null),
+    assets: ready ? assets : (cachedForKey?.assets ?? []),
+    setAssets, error, jobError, job, starting,
     online, more, refreshing, loadMore, visibleGroups, startLocal, retry, reset, visit,
     canBack: canStepBack(view),
     back,
