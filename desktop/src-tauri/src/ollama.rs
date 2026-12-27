@@ -5,6 +5,8 @@ use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::pull_helper;
 
 #[derive(serde::Serialize)]
 pub(crate) struct Runtime {
