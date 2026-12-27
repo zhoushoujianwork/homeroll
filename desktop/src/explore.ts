@@ -1,5 +1,6 @@
 import type { Asset } from "./api";
 import { tr } from "./i18n.ts";
+import { distinctOrigins } from "./provenance.ts";
 
 export const dimensionNames = {
   year: "年份", month: "月份", day: "日期", place: "地点", camera: "相机",
@@ -251,6 +252,27 @@ export function metadataRows(asset: Asset) {
     rows.push([
       tr("处理设备"),
       m.handled_action ? `${m.handled_action} · ${m.handled_by}` : m.handled_by,
+    ]);
+  }
+  const origins = distinctOrigins(asset);
+  const originNames = origins
+    .map((o) => (o.source_name || o.device_name || "").trim())
+    .filter(Boolean);
+  if (originNames.length > 0) {
+    rows.push([tr("来源设备"), originNames.join(" · ")]);
+  }
+  const originDirs = origins
+    .map((o) => ({
+      name: (o.source_name || o.device_name || "").trim(),
+      dir: (o.origin_dir || "").trim(),
+    }))
+    .filter((entry) => Boolean(entry.dir));
+  if (originDirs.length === 1) {
+    rows.push([tr("原始目录"), originDirs[0].dir]);
+  } else if (originDirs.length > 1) {
+    rows.push([
+      tr("原始目录"),
+      originDirs.map((d) => (d.name ? `${d.name}: ${d.dir}` : d.dir)).join(" · "),
     ]);
   }
   return rows;

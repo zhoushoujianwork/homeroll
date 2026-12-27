@@ -44,6 +44,16 @@ import {
   UpdateState,
 } from "./api";
 import {
+  assetMatchesSource,
+  compactOriginDir,
+  compactSourceLabel,
+  distinctOrigins,
+  extraOriginCount,
+  formatOriginTooltip,
+  primaryOrigin,
+  sourceIconKind,
+} from "./provenance";
+import {
   BrandLogo,
   IconArchiveCheck,
   IconCopy,
@@ -58,6 +68,7 @@ import {
   IconSparkles,
   IconStack,
   IconSync,
+  SourceKindIcon,
   IconTag,
   IconTerminal,
   IconUsers,
@@ -1089,6 +1100,7 @@ export function App() {
 
   // Filters, search, tags, zoom & overlays
   const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "tags" | "clutter">("all");
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [tagData, setTagData] = useState<TagListResponse | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [queryAssets, setQueryAssets] = useState<Asset[] | null>(null);
@@ -1098,6 +1110,7 @@ export function App() {
   const [tagSaving, setTagSaving] = useState(false);
   const searchReqIdRef = useRef(0);
   const prevActiveTagRef = useRef<string | null>(null);
+  const prevSourceIdRef = useRef<string>("");
   const scrollMainRef = useRef<HTMLElement | null>(null);
   const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
@@ -1146,7 +1159,12 @@ export function App() {
   hideArchivedRef.current = globalSettings.hideArchived;
 
   const scrollPositions = useRef(new Map<string, number>());
-  const pageKey = tab === "timeline" ? tab + ":" + timelineFilter : tab === "dedupe" ? tab + ":" + dedupeMode : tab;
+  const pageKey =
+    tab === "timeline"
+      ? `${tab}:${timelineFilter}:${selectedSourceId}`
+      : tab === "dedupe"
+      ? tab + ":" + dedupeMode
+      : tab;
   const initialOffset = scrollPositions.current.get(pageKey) ?? 0;
   React.useLayoutEffect(() => {
     const main = scrollMainRef.current;
@@ -1159,7 +1177,7 @@ export function App() {
   React.useLayoutEffect(() => {
     scrollPositions.current.clear();
     scrollMainRef.current?.scrollTo({ top: 0 });
-  }, [searchQuery, activeTag, globalSettings.hideArchived]);
+  }, [searchQuery, activeTag, selectedSourceId, globalSettings.hideArchived]);
 
   function updateGlobalSettings(patch: Partial<GlobalSettings>) {
     setGlobalSettings((prev) => {
@@ -3158,33 +3176,67 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, summary?.sources_count]);
 
-  // Debounced full-library SQLite search & tag query (searches filename, tags, and OCR text)
+  useEffect(() => {
+    if (selectedSourceId && summary?.sources && !summary.sources.some((s) => s.id === selectedSourceId)) {
+      setSelectedSourceId("");
+    }
+  }, [selectedSourceId, summary?.sources]);
+
+  // Debounced full-library SQLite search, tag & source query (searches filename, device, origin dir, tags, and OCR text)
   useEffect(() => {
     const trimmedQ = searchQuery.trim();
     const reqId = ++searchReqIdRef.current;
-    if (!coreOnline || tab !== "timeline" || timelineFilter === "bursts" || (!trimmedQ && !activeTag)) {
+    if (
+      !coreOnline ||
+      tab !== "timeline" ||
+      timelineFilter === "bursts" ||
+      (!trimmedQ && !activeTag && !selectedSourceId)
+    ) {
       prevActiveTagRef.current = activeTag;
+      prevSourceIdRef.current = selectedSourceId;
       setQueryAssets(null);
       setQueryLoading(false);
       return;
     }
 
     const tagChanged = prevActiveTagRef.current !== activeTag;
+    const sourceChanged = prevSourceIdRef.current !== selectedSourceId;
     prevActiveTagRef.current = activeTag;
-    const delayMs = tagChanged ? 0 : 220;
+    prevSourceIdRef.current = selectedSourceId;
+    const delayMs = tagChanged || sourceChanged ? 0 : 220;
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (reqId !== searchReqIdRef.current) return;
       setQueryLoading(true);
-      void api
-        .assets({
-          limit: 300,
-          q: trimmedQ || undefined,
-          tag: activeTag || undefined,
-          exclude_clutter: timelineFilter === "all" && !activeTag,
-          exclude_archived: globalSettings.hideArchived || undefined,
-        }, controller.signal)
+      const excludeArchived = globalSettings.hideArchived || undefined;
+      const sourceParam = selectedSourceId || undefined;
+      const queryPromise =
+        timelineFilter === "clutter" && !trimmedQ && !activeTag
+          ? Promise.all([
+              api.assets(
+                { limit: 200, category: "screenshot", source_id: sourceParam, exclude_archived: excludeArchived },
+                controller.signal
+              ),
+              api.assets(
+                { limit: 100, category: "non_photo", source_id: sourceParam, exclude_archived: excludeArchived },
+                controller.signal
+              ),
+            ]).then(([shots, other]) => ({
+              assets: mergeAssetsById(shots.assets ?? [], other.assets ?? []),
+            }))
+          : api.assets(
+              {
+                limit: 300,
+                q: trimmedQ || undefined,
+                tag: activeTag || undefined,
+                source_id: sourceParam,
+                exclude_clutter: timelineFilter === "all" && !activeTag,
+                exclude_archived: excludeArchived,
+              },
+              controller.signal
+            );
+      void queryPromise
         .then((res) => {
           if (searchReqIdRef.current === reqId) {
             setQueryAssets(res.assets ?? []);
@@ -3211,6 +3263,7 @@ export function App() {
     tab,
     searchQuery,
     activeTag,
+    selectedSourceId,
     timelineFilter,
     globalSettings.hideArchived,
     queryRefreshTick,
@@ -3281,6 +3334,13 @@ export function App() {
         if (timelineFilter === "all" && !activeTag && isClutterCategory(a.category)) {
           return false;
         }
+        if (
+          selectedSourceId &&
+          (a.source_id || (a.origins && a.origins.length > 0)) &&
+          !assetMatchesSource(a, selectedSourceId)
+        ) {
+          return false;
+        }
         return true;
       });
     }
@@ -3294,11 +3354,17 @@ export function App() {
       if (timelineFilter === "all" && isClutterCategory(a.category)) {
         return false;
       }
+      if (selectedSourceId && !assetMatchesSource(a, selectedSourceId)) {
+        return false;
+      }
       if (!q) return true;
-      const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
+      const originsText = (a.origins ?? [])
+        .map((o) => `${o.source_name || ""} ${o.device_name || ""} ${o.origin_dir || ""}`)
+        .join(" ");
+      const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${a.source_name || ""} ${a.origin_dir || ""} ${originsText} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, queryAssets, timelineFilter, activeTag, searchQuery, globalSettings.hideArchived]);
+  }, [assets, queryAssets, timelineFilter, activeTag, selectedSourceId, searchQuery, globalSettings.hideArchived]);
 
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -3342,23 +3408,37 @@ export function App() {
     [cleanBurstStacks, activeBurstId]
   );
 
+  const sourceFilteredBurstStacks = useMemo(() => {
+    if (!selectedSourceId) return cleanBurstStacks;
+    return cleanBurstStacks.filter((st) =>
+      st.assets.some((a) => assetMatchesSource(a, selectedSourceId))
+    );
+  }, [cleanBurstStacks, selectedSourceId]);
+
   const filteredBurstStacks = useMemo(() => {
     if (tab !== "timeline" || timelineFilter !== "bursts") return [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return cleanBurstStacks;
-    return cleanBurstStacks.filter((st) =>
-      st.assets.some((a) =>
-        `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${st.reason} ${(a.tags ?? []).join(" ")}`
+    if (!q) return sourceFilteredBurstStacks;
+    return sourceFilteredBurstStacks.filter((st) =>
+      st.assets.some((a) => {
+        const originsText = (a.origins ?? [])
+          .map((o) => `${o.source_name || ""} ${o.device_name || ""} ${o.origin_dir || ""}`)
+          .join(" ");
+        return `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.source_name || ""} ${a.origin_dir || ""} ${originsText} ${st.reason} ${(a.tags ?? []).join(" ")}`
           .toLowerCase()
-          .includes(q)
-      )
+          .includes(q);
+      })
     );
-  }, [cleanBurstStacks, searchQuery, tab, timelineFilter]);
+  }, [sourceFilteredBurstStacks, searchQuery, tab, timelineFilter]);
 
   const displayTimelineEntries = useMemo(() => {
     if (timelineFilter === "bursts") {
       return filteredBurstStacks.map((st) => {
-        const cover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
+        const defaultCover = st.assets.find((a) => a.id === st.cover_asset_id) ?? st.assets[0];
+        const cover =
+          selectedSourceId && !assetMatchesSource(defaultCover, selectedSourceId)
+            ? st.assets.find((a) => assetMatchesSource(a, selectedSourceId)) ?? defaultCover
+            : defaultCover;
         return { asset: cover, burst: st };
       });
     }
@@ -3369,19 +3449,23 @@ export function App() {
     const out: Array<{ asset: Asset; burst?: BurstStack }> = [];
     for (const a of filteredAssets) {
       const st = burstByAssetId.get(a.id);
-      if (st) {
+      if (st && (!selectedSourceId || st.assets.some((m) => assetMatchesSource(m, selectedSourceId)))) {
         if (emittedStackIds.has(st.stack_id)) {
           continue;
         }
         emittedStackIds.add(st.stack_id);
-        const cover = st.assets.find((m) => m.id === st.cover_asset_id) ?? a;
+        const defaultCover = st.assets.find((m) => m.id === st.cover_asset_id) ?? a;
+        const cover =
+          selectedSourceId && !assetMatchesSource(defaultCover, selectedSourceId)
+            ? a
+            : defaultCover;
         out.push({ asset: cover, burst: st });
       } else {
         out.push({ asset: a });
       }
     }
     return out;
-  }, [filteredAssets, filteredBurstStacks, timelineFilter, activeTag, collapseBursts, burstByAssetId]);
+  }, [filteredAssets, filteredBurstStacks, timelineFilter, activeTag, selectedSourceId, collapseBursts, burstByAssetId]);
 
   function openBurstPicker(stack: BurstStack) {
     const coverIdx = Math.max(
@@ -3717,6 +3801,8 @@ export function App() {
             explorer.back();
           } else if (activeTag) {
             setActiveTag(null);
+          } else if (selectedSourceId) {
+            setSelectedSourceId("");
           }
           break;
         case "close_or_dismiss":
@@ -3765,7 +3851,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [traceSelection, activeSheet, activeTag, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
+  }, [traceSelection, activeSheet, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
 
   const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
   const totalDupCount = (exactCount ?? 0) + similarClusters.length;
@@ -4434,15 +4520,15 @@ export function App() {
     (summary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
   );
   const totalBurstFrames = useMemo(
-    () => cleanBurstStacks.reduce((acc, s) => acc + s.count, 0),
-    [cleanBurstStacks]
+    () => sourceFilteredBurstStacks.reduce((acc, s) => acc + s.count, 0),
+    [sourceFilteredBurstStacks]
   );
   const hasReadOnlyBursts = useMemo(
     () =>
-      cleanBurstStacks.some((st) =>
+      sourceFilteredBurstStacks.some((st) =>
         st.assets.some((a) => !a.canonical_uri || a.canonical_uri.includes("://"))
       ),
-    [cleanBurstStacks]
+    [sourceFilteredBurstStacks]
   );
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
@@ -5045,7 +5131,7 @@ export function App() {
                 className="apple-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tab === "explore" ? tr("搜索地点、相机、日期") : tr("搜索照片/证件 (⌘F)")}
+                placeholder={tab === "explore" ? tr("搜索地点、相机、日期") : tr("搜索照片、设备、原目录 (⌘F)")}
               />
               {searchQuery && (
                 <button
@@ -5248,6 +5334,69 @@ export function App() {
                             : a.media_type}
                         </span>
                       </div>
+                      {(() => {
+                        const origin = primaryOrigin(a);
+                        const sourceLabel = origin ? compactSourceLabel(origin) : "";
+                        const extraCount = extraOriginCount(a);
+                        const rawDir = origin?.origin_dir || a.origin_dir || "";
+                        const dirLabel = compactOriginDir(rawDir);
+                        const tooltip =
+                          formatOriginTooltip(a) ||
+                          [origin?.source_name, rawDir].filter(Boolean).join(" · ");
+                        const iconKind = origin
+                          ? sourceIconKind(origin.source_kind, origin.is_mobile, origin.source_name)
+                          : "folder";
+                        const isSelectedSource = Boolean(
+                          selectedSourceId && origin?.source_id === selectedSourceId
+                        );
+                        if (!sourceLabel && !dirLabel) {
+                          return (
+                            <div className="tile-origin-row">
+                              <span className="tile-origin-empty" aria-hidden="true">—</span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="tile-origin-row">
+                            {sourceLabel &&
+                              (origin?.source_id ? (
+                                <button
+                                  type="button"
+                                  className={`tile-source-chip ${dirLabel ? "has-dir" : ""} ${
+                                    isSelectedSource ? "active" : ""
+                                  }`}
+                                  title={tooltip || origin.source_name}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedSourceId(origin.source_id);
+                                  }}
+                                >
+                                  <SourceKindIcon kind={iconKind} size={11} />
+                                  <span className="tile-source-label">{sourceLabel}</span>
+                                  {extraCount > 0 && (
+                                    <span className="tile-source-extra">+{extraCount}</span>
+                                  )}
+                                </button>
+                              ) : (
+                                <span
+                                  className={`tile-source-chip readonly ${dirLabel ? "has-dir" : ""}`}
+                                  title={tooltip || sourceLabel}
+                                >
+                                  <SourceKindIcon kind={iconKind} size={11} />
+                                  <span className="tile-source-label">{sourceLabel}</span>
+                                  {extraCount > 0 && (
+                                    <span className="tile-source-extra">+{extraCount}</span>
+                                  )}
+                                </span>
+                              ))}
+                            {dirLabel && (
+                              <span className="tile-origin-dir mono" title={rawDir}>
+                                {dirLabel}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 }}
@@ -5342,6 +5491,21 @@ export function App() {
                                 {tr("关键词：")}{searchQuery.trim()}
                               </span>
                             )}
+                            {selectedSourceId && (() => {
+                              const activeSrc = summary?.sources?.find((s) => s.id === selectedSourceId);
+                              const srcName = activeSrc ? compactSourceLabel(activeSrc.name) || activeSrc.name : selectedSourceId;
+                              return (
+                                <button
+                                  type="button"
+                                  className="tag-chip active"
+                                  title={activeSrc?.name || srcName}
+                                  onClick={() => setSelectedSourceId("")}
+                                >
+                                  <span>{tr("来源")}：{srcName}</span>
+                                  <span className="tag-chip-x">✕</span>
+                                </button>
+                              );
+                            })()}
                           </div>
                           <button
                             className="mini-btn"
@@ -5349,6 +5513,7 @@ export function App() {
                             onClick={() => {
                               setActiveTag(null);
                               setSearchQuery("");
+                              setSelectedSourceId("");
                             }}
                           >
                             {tr("清除筛选")}
@@ -5505,15 +5670,50 @@ export function App() {
                   </>
                 ) : (
                   <>
+                    {summary?.sources && summary.sources.length > 0 && (
+                      <div className="source-filter-bar" role="group" aria-label={tr("按来源筛选")}>
+                        <span className="source-filter-label">{tr("来源")}</span>
+                        <div className="source-filter-chips">
+                          <button
+                            type="button"
+                            className={`source-filter-chip ${selectedSourceId === "" ? "active" : ""}`}
+                            aria-pressed={selectedSourceId === ""}
+                            onClick={() => setSelectedSourceId("")}
+                          >
+                            <span className="source-filter-chip-text">{tr("全部来源")}</span>
+                          </button>
+                          {summary.sources.map((src) => {
+                            const active = selectedSourceId === src.id;
+                            const label = compactSourceLabel(src.name) || src.name;
+                            const iconKind = sourceIconKind(src.kind, undefined, src.name);
+                            const tip = src.location ? `${src.name}\n${src.location}` : src.name;
+                            return (
+                              <button
+                                key={src.id}
+                                type="button"
+                                className={`source-filter-chip ${active ? "active" : ""}`}
+                                aria-pressed={active}
+                                title={tip}
+                                onClick={() => setSelectedSourceId(active ? "" : src.id)}
+                              >
+                                <SourceKindIcon kind={iconKind} size={11} />
+                                <span className="source-filter-chip-text">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {timelineFilter === "bursts" && (
                       <AdvisorActivity jobs={advisorJobsFor("bursts")} online={coreOnline}
                         stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} />
                     )}
 
-                    {timelineFilter === "bursts" && cleanBurstStacks.length > 0 && (
+                    {timelineFilter === "bursts" && sourceFilteredBurstStacks.length > 0 && (
                       <div className="burst-action-bar">
                         <span className="burst-action-summary">
-                          {tr("共")} {cleanBurstStacks.length} {tr("组连拍（")}{totalBurstFrames} {tr("张）· 支持逐组精选或一键保留每组推荐最佳")}
+                          {tr("共")} {sourceFilteredBurstStacks.length} {tr("组连拍（")}{totalBurstFrames} {tr("张）· 支持逐组精选或一键保留每组推荐最佳")}
                         </span>
                         <div className="header-actions">
                           {hasReadOnlyBursts && (
@@ -5583,12 +5783,13 @@ export function App() {
                     {timelineError && (
                       <LoadError message={timelineError} retry={timelineFilter === "bursts" ? groups.bursts.retry : () => void refreshAll()} />
                     )}
-                    {displayTimelineEntries.length === 0 && (timelinePending || timelineError) ? (
-                      timelinePending && <LoadingGrid />
+                    {displayTimelineEntries.length === 0 && (timelinePending || queryLoading || timelineError) ? (
+                      (timelinePending || queryLoading) && <LoadingGrid />
                     ) : displayTimelineEntries.length === 0 ? (() => {
                       const allHiddenByArchive =
                         globalSettings.hideArchived &&
                         !searchQuery &&
+                        !selectedSourceId &&
                         timelineFilter !== "clutter" &&
                         ((summary?.archived_assets_count ?? 0) > 0 ||
                           (summary?.assets_count ?? 0) > 0);
@@ -5600,6 +5801,8 @@ export function App() {
                           <div className="empty-title">
                             {allHiddenByArchive
                               ? tr("所有照片均已归档对齐")
+                              : selectedSourceId && !searchQuery
+                              ? tr("该来源下暂无照片")
                               : timelineFilter === "bursts"
                               ? tr("暂未检测到连拍组图")
                               : timelineFilter === "clutter"
@@ -5611,6 +5814,8 @@ export function App() {
                           <p className="empty-desc">
                             {allHiddenByArchive
                               ? tr("当前已开启「隐藏已归档」，新拍摄或新接入的待归档照片会自动出现在此处。")
+                              : selectedSourceId && !searchQuery
+                              ? tr("可切换其他来源或清除来源筛选查看全部照片。")
                               : timelineFilter === "bursts"
                               ? tr("接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。")
                               : timelineFilter === "clutter"
@@ -5626,6 +5831,14 @@ export function App() {
                               onClick={() => handleToggleHideArchived(false)}
                             >
                               {tr("显示已归档照片")}
+                            </button>
+                          ) : selectedSourceId ? (
+                            <button
+                              className="apple-btn secondary"
+                              type="button"
+                              onClick={() => setSelectedSourceId("")}
+                            >
+                              {tr("查看全部来源")}
                             </button>
                           ) : (
                             !searchQuery &&
@@ -7983,35 +8196,81 @@ export function App() {
               </div>
 
               <div className="lightbox-bar">
-                <div className="row-main">
-                  <div className="lightbox-title-row">
-                    <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
-                    {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
-                    {lightboxAsset.metadata?.handled_by && (
-                      <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
-                        {lightboxAsset.metadata.handled_action
-                          ? `${lightboxAsset.metadata.handled_action} · ${lightboxAsset.metadata.handled_by}`
-                          : lightboxAsset.metadata.handled_by}
-                      </span>
-                    )}
-                  </div>
-                  <div className="row-sub mono">
-                    {photoDate(lightboxAsset)}
-                    {lightboxAsset.width && lightboxAsset.height
-                      ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
-                      : ""}
-                    {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
-                    {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
-                  </div>
-                  {lightboxAsset.archived && lightboxAsset.archived_path && (
-                    <div
-                      className="lightbox-archived-line mono"
-                      title={lightboxAsset.archived_path}
-                    >
-                      {tr("已归档至：")}{lightboxAsset.archived_path}
+                {(() => {
+                  const lbPrimary = primaryOrigin(lightboxAsset);
+                  const lbOrigins = distinctOrigins(lightboxAsset);
+                  const lbExtra = extraOriginCount(lightboxAsset);
+                  const lbOriginParts = lbOrigins
+                    .map((o) => {
+                      const name = (o.source_name || o.device_name || "").trim();
+                      const dir = (o.origin_dir || "").trim();
+                      if (name && dir) return `${name} · ${tr("原设备目录：{0}", dir)}`;
+                      if (dir) return tr("原设备目录：{0}", dir);
+                      return name;
+                    })
+                    .filter(Boolean);
+                  const showLbOriginLine =
+                    lbOriginParts.length > 0 &&
+                    (lbOrigins.some((o) => Boolean(o.origin_dir?.trim())) ||
+                      lbOrigins.length > 1 ||
+                      Boolean(lightboxAsset.origin_dir?.trim()));
+                  const lbOriginLine = showLbOriginLine
+                    ? tr("来源设备：{0}", lbOriginParts.join(tr("；")))
+                    : "";
+                  return (
+                    <div className="row-main">
+                      <div className="lightbox-title-row">
+                        <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                        {lbPrimary && lbPrimary.source_name && (
+                          <span
+                            className="pill subtle lightbox-source-pill"
+                            title={formatOriginTooltip(lightboxAsset) || lbPrimary.source_name}
+                          >
+                            <SourceKindIcon
+                              kind={sourceIconKind(
+                                lbPrimary.source_kind,
+                                lbPrimary.is_mobile,
+                                lbPrimary.source_name
+                              )}
+                              size={11}
+                            />
+                            <span className="lightbox-source-name">{lbPrimary.source_name}</span>
+                            {lbExtra > 0 && <span className="lightbox-source-extra">+{lbExtra}</span>}
+                          </span>
+                        )}
+                        {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
+                        {lightboxAsset.metadata?.handled_by && (
+                          <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
+                            {lightboxAsset.metadata.handled_action
+                              ? `${lightboxAsset.metadata.handled_action} · ${lightboxAsset.metadata.handled_by}`
+                              : lightboxAsset.metadata.handled_by}
+                          </span>
+                        )}
+                      </div>
+                      <div className="row-sub mono">
+                        {photoDate(lightboxAsset)}
+                        {lightboxAsset.width && lightboxAsset.height
+                          ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
+                          : ""}
+                        {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
+                        {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
+                      </div>
+                      {lbOriginLine && (
+                        <div className="lightbox-origin-line" title={lbOriginLine}>
+                          {lbOriginLine}
+                        </div>
+                      )}
+                      {lightboxAsset.archived && lightboxAsset.archived_path && (
+                        <div
+                          className="lightbox-archived-line mono"
+                          title={lightboxAsset.archived_path}
+                        >
+                          {tr("已归档至：")}{lightboxAsset.archived_path}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()}
                 <div className="row-meta">
                   <button type="button" className="apple-btn secondary" onClick={() => setTraceSelection({
                     assetId: lightboxAsset.id, name: lightboxAsset.original_name || lightboxAsset.id,

@@ -1,12 +1,14 @@
 // Multiples of six keep the continuation aligned in one, two or three columns.
 export const chunkSize = 6;
 export const photoGap = 14;
+// Match the stack padding (12), caption gap + one-line caption (6 + 17),
+// and one-line provenance row (2 + 18) in styles.css.
+export const photoTileChromeHeight = 12 + 6 + 17 + 2 + 18;
 
 export function photoLayout(width: number, size: number) {
   const columns = Math.max(1, Math.floor((width + photoGap) / (size + photoGap)));
   const tile = (width + photoGap) / columns - photoGap;
-  // Match the stack padding, caption gap and one-line caption in styles.css.
-  return { columns, rowHeight: tile + 12 + 6 + 17 };
+  return { columns, rowHeight: tile + photoTileChromeHeight };
 }
 
 export function groupRows<T>(groups: T[], count: (group: T) => number) {

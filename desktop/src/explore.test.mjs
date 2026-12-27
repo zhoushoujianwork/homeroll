@@ -164,4 +164,21 @@ assert.equal(cache.size, 1);
 cache.clear();
 assert.equal(cache.size, 0);
 
-console.log("Explore drill-down, cross-filtering, Esc tag undo, original photo metadata and LRU view cache passed");
+const singleOriginDetails = Object.fromEntries(metadataRows({
+  source_id: "src-phone",
+  source_name: "手机直传 · mikas 的手机 (iPhone 17)",
+  origin_dir: "DCIM/Camera",
+}));
+assert.equal(singleOriginDetails["来源设备"], "手机直传 · mikas 的手机 (iPhone 17)");
+assert.equal(singleOriginDetails["原始目录"], "DCIM/Camera");
+
+const multiOriginDetails = Object.fromEntries(metadataRows({
+  origins: [
+    { source_id: "src-1", source_name: "mikas 的手机", source_kind: "local", origin_dir: "DCIM/Camera" },
+    { source_id: "src-2", source_name: "Mac 备份", source_kind: "local", origin_dir: "2024日本行/原片" },
+  ],
+}));
+assert.equal(multiOriginDetails["来源设备"], "mikas 的手机 · Mac 备份");
+assert.equal(multiOriginDetails["原始目录"], "mikas 的手机: DCIM/Camera · Mac 备份: 2024日本行/原片");
+
+console.log("Explore drill-down, cross-filtering, Esc tag undo, original photo metadata, provenance and LRU view cache passed");
