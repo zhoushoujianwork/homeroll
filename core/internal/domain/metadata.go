@@ -3,6 +3,11 @@ package domain
 // PhotoMetadata is the local photo index. Keep the original wall clock even
 // when capture_time is normalized to UTC. Coordinates never go to a geocoder.
 type PhotoMetadata struct {
+	// Transient extraction hints. Display dimensions live on the replica.
+	PixelWidth  int  `json:"-"`
+	PixelHeight int  `json:"-"`
+	SwapAxes    bool `json:"-"`
+
 	LocalTime      string   `json:"local_time,omitempty"` // YYYY-MM-DDTHH:MM:SS
 	Offset         string   `json:"offset,omitempty"`     // ±HH:MM when recorded
 	TimeBasis      string   `json:"time_basis,omitempty"` // place or system for inferred display zones
@@ -24,3 +29,18 @@ const (
 	DateSourcePhotoKit DateSource = "photokit"
 	DateSourceTakeout  DateSource = "takeout"
 )
+
+// DisplaySize respects an encoded orientation even when a pixel decoder only
+// supplies the unrotated dimensions. Sidecar thumbnail dimensions are ignored.
+func (m *PhotoMetadata) DisplaySize(w, h int) (int, int) {
+	if m == nil {
+		return w, h
+	}
+	if (w <= 0 || h <= 0) && m.PixelWidth > 0 && m.PixelHeight > 0 && m.PixelWidth <= 1000000 && m.PixelHeight <= 1000000 {
+		w, h = m.PixelWidth, m.PixelHeight
+	}
+	if m.SwapAxes {
+		return h, w
+	}
+	return w, h
+}

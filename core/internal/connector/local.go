@@ -146,7 +146,7 @@ func ScanLocalDirectoryWithProgress(
 			return nil
 		}
 
-		captureTime, dateSource, reliable := media.ExtractCaptureDate(name, fInfo.ModTime())
+		meta, captureTime, dateSource, reliable := fileMetadata(path, kind, fInfo.ModTime())
 		pairGroup, pairRole := media.PairSignature(path)
 		category := media.DetectCategory(name)
 
@@ -156,6 +156,7 @@ func ScanLocalDirectoryWithProgress(
 				fp = computed
 			}
 		}
+		fp.Width, fp.Height = meta.DisplaySize(fp.Width, fp.Height)
 		score := media.ComputeQualityScoreWithDims(kind, mediaType, fInfo.Size(), reliable, fp.Width, fp.Height)
 
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
@@ -169,6 +170,7 @@ func ScanLocalDirectoryWithProgress(
 			Height:         fp.Height,
 			MediaType:      mediaType,
 			CaptureTime:    captureTime,
+			Metadata:       meta,
 			DateSource:     dateSource,
 			DateReliable:   reliable,
 			PairGroup:      pairGroup,

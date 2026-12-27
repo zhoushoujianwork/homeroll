@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import CoreLocation
 
 struct HelperStatus: Codable {
     let platform: String
@@ -14,6 +15,10 @@ struct PhotoAssetRecord: Codable {
     let pixelHeight: Int
     let isFavorite: Bool
     let originalFilename: String?
+    let burstIdentifier: String?
+    let latitude: Double?
+    let longitude: Double?
+    let altitude: Double?
 }
 
 func statusName(_ status: PHAuthorizationStatus) -> String {
@@ -71,6 +76,9 @@ case "list":
         }
         let resources = PHAssetResource.assetResources(for: asset)
         let origName = resources.first?.originalFilename
+        let location = asset.location.flatMap {
+            $0.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid($0.coordinate) ? $0 : nil
+        }
         records.append(PhotoAssetRecord(
             localIdentifier: asset.localIdentifier,
             mediaType: mediaTypeName(asset.mediaType),
@@ -78,7 +86,11 @@ case "list":
             pixelWidth: asset.pixelWidth,
             pixelHeight: asset.pixelHeight,
             isFavorite: asset.isFavorite,
-            originalFilename: origName
+            originalFilename: origName,
+            burstIdentifier: asset.burstIdentifier,
+            latitude: location?.coordinate.latitude,
+            longitude: location?.coordinate.longitude,
+            altitude: location.flatMap { $0.verticalAccuracy >= 0 && $0.altitude.isFinite ? $0.altitude : nil }
         ))
     }
     emitJSON(records)

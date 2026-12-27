@@ -189,3 +189,40 @@ func TestPhotoMetadataFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalDisplayDimensions(t *testing.T) {
+	// 90° track matrix stores an encoded landscape video displayed as portrait.
+	track := make([]byte, 84)
+	be := binary.BigEndian
+	be.PutUint32(track[44:], 0x00010000)
+	be.PutUint32(track[52:], 0xffff0000)
+	be.PutUint16(track[76:], 1920)
+	be.PutUint16(track[80:], 1080)
+	movie := atom("moov", atom("trak", atom("tkhd", track)))
+	var m domain.PhotoMetadata
+	if _, err := readQuickTime(bytes.NewReader(movie), int64(len(movie)), &m); err != nil {
+		t.Fatal(err)
+	}
+	if w, h := m.DisplaySize(0, 0); w != 1080 || h != 1920 {
+		t.Fatal(w, h)
+	}
+	tiff := make([]byte, 52)
+	copy(tiff, "II*\x00\x08")
+	le := binary.LittleEndian
+	le.PutUint16(tiff[8:], 3)
+	for i, n := range []uint16{4000, 3000, 6} {
+		entry := tiff[10+i*12:]
+		le.PutUint16(entry, []uint16{0x100, 0x101, 0x112}[i])
+		le.PutUint16(entry[2:], 3)
+		le.PutUint32(entry[4:], 1)
+		le.PutUint16(entry[8:], n)
+	}
+	path := filepath.Join(t.TempDir(), "portrait.tiff")
+	if err := os.WriteFile(path, tiff, 0400); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, err := ReadPhotoMetadata(path)
+	if w, h := m.DisplaySize(0, 0); err != nil || w != 3000 || h != 4000 {
+		t.Fatal(w, h, err)
+	}
+}

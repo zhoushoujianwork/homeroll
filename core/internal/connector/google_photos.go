@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,16 +19,6 @@ import (
 )
 
 const DefaultGooglePhotosBaseURL = "https://photoslibrary.googleapis.com"
-
-type takeoutSidecar struct {
-	Title          string `json:"title"`
-	PhotoTakenTime struct {
-		Timestamp string `json:"timestamp"`
-	} `json:"photoTakenTime"`
-	CreationTime struct {
-		Timestamp string `json:"timestamp"`
-	} `json:"creationTime"`
-}
 
 // ScanGoogleTakeoutDirectory indexes an extracted Google Photos Takeout archive read-only,
 // recovering reliable capture timestamps from Google's sidecar JSON files and computing SHA-256 + dHash.
@@ -88,11 +77,7 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 			return nil
 		}
 
-		// Prefer Google Takeout JSON sidecar photoTakenTime over filename/mtime.
-		captureTime, dateSource, reliable := readTakeoutTimestamp(path)
-		if !reliable {
-			captureTime, dateSource, reliable = media.ExtractCaptureDate(name, fInfo.ModTime())
-		}
+		meta, captureTime, dateSource, reliable := fileMetadata(path, domain.SourceGooglePhotos, fInfo.ModTime())
 
 		var fp media.ImageFingerprint
 		if mediaType == domain.MediaPhoto {
@@ -103,6 +88,7 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 
 		pairGroup, pairRole := media.PairSignature(path)
 		category := media.DetectCategory(name)
+		fp.Width, fp.Height = meta.DisplaySize(fp.Width, fp.Height)
 		score := media.ComputeQualityScoreWithDims(domain.SourceGooglePhotos, mediaType, fInfo.Size(), reliable, fp.Width, fp.Height)
 
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
@@ -116,6 +102,7 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 			Height:         fp.Height,
 			MediaType:      mediaType,
 			CaptureTime:    captureTime,
+			Metadata:       meta,
 			DateSource:     dateSource,
 			DateReliable:   reliable,
 			PairGroup:      pairGroup,
@@ -143,34 +130,6 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 	return stats, nil
 }
 
-func readTakeoutTimestamp(mediaPath string) (time.Time, domain.DateSource, bool) {
-	candidates := []string{
-		mediaPath + ".supplemental-metadata.json",
-		mediaPath + ".json",
-	}
-	for _, cand := range candidates {
-		raw, err := os.ReadFile(cand)
-		if err != nil {
-			continue
-		}
-		var sc takeoutSidecar
-		if err := json.Unmarshal(raw, &sc); err != nil {
-			continue
-		}
-		ts := sc.PhotoTakenTime.Timestamp
-		if ts == "" {
-			ts = sc.CreationTime.Timestamp
-		}
-		if sec, err := strconv.ParseInt(ts, 10, 64); err == nil && sec > 0 {
-			t := time.Unix(sec, 0).UTC()
-			if t.Year() >= 1990 && t.Year() <= time.Now().Year()+1 {
-				return t, domain.DateSourceEXIF, true
-			}
-		}
-	}
-	return time.Time{}, domain.DateSourceUnknown, false
-}
-
 // GooglePhotosSyncConfig drives compliant uploads via the official photoslibrary.appendonly scope.
 type GooglePhotosSyncConfig struct {
 	PlanID      string
@@ -182,14 +141,14 @@ type GooglePhotosSyncConfig struct {
 }
 
 type GooglePhotosSyncResult struct {
-	PlanID              string   `json:"plan_id"`
-	AlbumID             string   `json:"album_id,omitempty"`
-	AlbumTitle          string   `json:"album_title,omitempty"`
-	UploadedCount       int      `json:"uploaded_count"`
-	SkippedAlreadyInGP  int      `json:"skipped_already_in_google_photos"`
-	SkippedNonArchive   int      `json:"skipped_non_archive"`
-	Status              string   `json:"status"`
-	Errors              []string `json:"errors,omitempty"`
+	PlanID             string   `json:"plan_id"`
+	AlbumID            string   `json:"album_id,omitempty"`
+	AlbumTitle         string   `json:"album_title,omitempty"`
+	UploadedCount      int      `json:"uploaded_count"`
+	SkippedAlreadyInGP int      `json:"skipped_already_in_google_photos"`
+	SkippedNonArchive  int      `json:"skipped_non_archive"`
+	Status             string   `json:"status"`
+	Errors             []string `json:"errors,omitempty"`
 }
 
 // SyncPlanToGooglePhotos uploads canonical family assets from an approved plan via official

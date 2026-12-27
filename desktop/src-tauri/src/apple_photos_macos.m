@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Photos/Photos.h>
+#import <CoreLocation/CoreLocation.h>
 
 typedef void (*HomeRollStringCallback)(void *ctx, int ok, const char *payload);
 
@@ -77,7 +78,7 @@ static void fetch_and_return_assets(int limit, void *ctx, HomeRollStringCallback
                 NSString *origName = resources.firstObject.originalFilename ?: @"";
                 NSString *created = asset.creationDate ? [iso stringFromDate:asset.creationDate] : @"";
 
-                [items addObject:@{
+                NSMutableDictionary *record = [@{
                     @"localIdentifier": asset.localIdentifier ?: @"",
                     @"mediaType": mt,
                     @"creationDate": created,
@@ -86,7 +87,16 @@ static void fetch_and_return_assets(int limit, void *ctx, HomeRollStringCallback
                     @"isFavorite": @(asset.isFavorite),
                     @"originalFilename": origName,
                     @"burstIdentifier": asset.burstIdentifier ?: @""
-                }];
+                } mutableCopy];
+                CLLocation *location = asset.location;
+                if (location && CLLocationCoordinate2DIsValid(location.coordinate) && location.horizontalAccuracy >= 0) {
+                    record[@"latitude"] = @(location.coordinate.latitude);
+                    record[@"longitude"] = @(location.coordinate.longitude);
+                    if (location.verticalAccuracy >= 0 && isfinite(location.altitude)) {
+                        record[@"altitude"] = @(location.altitude);
+                    }
+                }
+                [items addObject:record];
             }
 
             NSError *jsonErr = nil;

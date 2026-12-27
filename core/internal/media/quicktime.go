@@ -117,6 +117,30 @@ func readQuickTime(r io.ReaderAt, size int64, meta *domain.PhotoMetadata) (time.
 		}
 		q.children(root, func(box movieBox) {
 			switch box.name {
+			case "trak":
+				q.children(box, func(track movieBox) {
+					if track.name != "tkhd" {
+						return
+					}
+					// ISO BMFF track header stores a display matrix then 16.16 fixed-point size.
+					b := q.read(track.start, min(track.end-track.start, 96))
+					if len(b) < 84 {
+						return
+					}
+					matrix := 40
+					if b[0] == 1 {
+						matrix += 12
+					}
+					if len(b) < matrix+44 {
+						return
+					}
+					v := b[matrix:]
+					w, h := int(binary.BigEndian.Uint16(v[36:])), int(binary.BigEndian.Uint16(v[40:]))
+					if int64(w)*int64(h) > int64(meta.PixelWidth)*int64(meta.PixelHeight) {
+						meta.PixelWidth, meta.PixelHeight = w, h
+						meta.SwapAxes = binary.BigEndian.Uint32(v) == 0 && binary.BigEndian.Uint32(v[16:]) == 0 && binary.BigEndian.Uint32(v[4:]) != 0 && binary.BigEndian.Uint32(v[12:]) != 0
+					}
+				})
 			case "mvhd":
 				if data := q.read(box.start, min(box.end-box.start, 12)); len(data) >= 8 {
 					if data[0] == 0 {

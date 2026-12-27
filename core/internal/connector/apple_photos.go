@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
@@ -17,14 +16,17 @@ import (
 )
 
 type ApplePhotoRecord struct {
-	LocalIdentifier  string `json:"localIdentifier"`
-	MediaType        string `json:"mediaType"`
-	CreationDate     string `json:"creationDate"`
-	PixelWidth       int    `json:"pixelWidth"`
-	PixelHeight      int    `json:"pixelHeight"`
-	IsFavorite       bool   `json:"isFavorite"`
-	OriginalFilename string `json:"originalFilename"`
-	BurstIdentifier  string `json:"burstIdentifier,omitempty"`
+	Latitude         *float64 `json:"latitude,omitempty"`
+	Longitude        *float64 `json:"longitude,omitempty"`
+	Altitude         *float64 `json:"altitude,omitempty"`
+	LocalIdentifier  string   `json:"localIdentifier"`
+	MediaType        string   `json:"mediaType"`
+	CreationDate     string   `json:"creationDate"`
+	PixelWidth       int      `json:"pixelWidth"`
+	PixelHeight      int      `json:"pixelHeight"`
+	IsFavorite       bool     `json:"isFavorite"`
+	OriginalFilename string   `json:"originalFilename"`
+	BurstIdentifier  string   `json:"burstIdentifier,omitempty"`
 }
 
 type ApplePhotosStatus struct {
@@ -127,19 +129,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 				mt = classified
 			}
 
-			var capTime time.Time
-			dateSource := domain.DateSourceUnknown
-			reliable := false
-			if rec.CreationDate != "" {
-				if parsed, err := time.Parse(time.RFC3339, rec.CreationDate); err == nil {
-					capTime = parsed.UTC()
-					dateSource = domain.DateSourceEXIF
-					reliable = true
-				}
-			}
-			if !reliable {
-				capTime, dateSource, reliable = media.ExtractCaptureDate(name, time.Time{})
-			}
+			meta, capTime, dateSource, reliable := appleMetadata(rec)
 
 			category := media.DetectCategory(name)
 			// Estimated uncompressed size proxy when only PhotoKit metadata is fetched (exact hash upgraded on export).
@@ -160,6 +150,7 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 				Height:       rec.PixelHeight,
 				MediaType:    mt,
 				CaptureTime:  capTime,
+				Metadata:     meta,
 				DateSource:   dateSource,
 				DateReliable: reliable,
 				BurstID:      rec.BurstIdentifier,

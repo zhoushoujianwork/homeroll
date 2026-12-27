@@ -104,6 +104,7 @@ func readEXIF(r io.ReaderAt, size int64, format imagemeta.ImageFormat, meta *dom
 			}
 			switch t.Tag {
 			case "DateTimeOriginal", "OffsetTimeOriginal", "CreateDate", "OffsetTimeDigitized",
+				"ImageWidth", "ImageHeight", "ExifImageWidth", "ExifImageHeight", "Orientation",
 				"Make", "Model", "LensModel", "FNumber", "ExposureTime", "FocalLength", "ISO",
 				"GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef", "GPSAltitude", "GPSAltitudeRef":
 				return true
@@ -125,6 +126,12 @@ func readEXIF(r io.ReaderAt, size int64, format imagemeta.ImageFormat, meta *dom
 		v, _ := tags[tag].(string)
 		return cleanTag(v)
 	}
+	meta.PixelWidth, meta.PixelHeight = int(tagNumber(tags["ExifImageWidth"])), int(tagNumber(tags["ExifImageHeight"]))
+	if meta.PixelWidth == 0 || meta.PixelHeight == 0 {
+		meta.PixelWidth, meta.PixelHeight = int(tagNumber(tags["ImageWidth"])), int(tagNumber(tags["ImageHeight"]))
+	}
+	orientation := tagNumber(tags["Orientation"])
+	meta.SwapAxes = orientation >= 5 && orientation <= 8
 	meta.Camera = cameraName(text("Make"), text("Model"))
 	meta.Lens = text("LensModel")
 	meta.ISO = int(tagNumber(tags["ISO"]))
