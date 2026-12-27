@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,35 @@ type PhotoCandidate struct {
 	Size                          int64
 }
 
+// Both ordinary reviews and date samples must resolve exactly the same
+// eligible replica. dayExpr is a fixed internal SQL expression, never user input.
+func reviewCandidateSQL(dayExpr string) string {
+	absolute := `p.uri LIKE '/%' AND p.uri NOT LIKE '//%'`
+	if runtime.GOOS == "windows" {
+		absolute = `p.uri GLOB '[A-Za-z]:[\/]*'`
+	}
+	return `
+  SELECT a.id, a.category, COALESCE(json_extract(a.photo_metadata, '$.camera'), '') <> '',
+     r.id, r.uri, r.original_name, r.sha256, r.size_bytes, s.location, ` + dayExpr + `
+  FROM assets a JOIN replicas r ON r.id=(
+    SELECT p.id FROM replicas p JOIN sources src ON src.id=p.source_id
+    WHERE p.asset_id=a.id AND p.status='active'
+      AND src.kind IN ('local','google-photos','yike-import')
+      AND instr(src.location,'://')=0 AND instr(p.uri,'://')=0
+      AND ` + absolute + ` AND p.uri NOT LIKE '%.photoslibrary/%'
+      AND p.size_bytes>0 AND p.sha256=a.primary_sha256
+    ORDER BY p.quality_score DESC, p.id LIMIT 1
+  ) JOIN sources s ON s.id=r.source_id
+  WHERE a.media_type='photo'`
+}
+
+func scanReviewCandidate(rows *sql.Rows) (PhotoCandidate, string, error) {
+	var c PhotoCandidate
+	var day string
+	err := rows.Scan(&c.AssetID, &c.Category, &c.Camera, &c.ReplicaID, &c.Path, &c.Name, &c.SHA256, &c.Size, &c.Root, &day)
+	return c, day, err
+}
+
 func (db *DB) PhotoCandidates(ctx context.Context, ids []string, limit int) ([]PhotoCandidate, error) {
 	return db.ReviewCandidates(ctx, ids, limit, 0, false)
 }
@@ -50,23 +80,7 @@ func (db *DB) ReviewCandidates(ctx context.Context, ids []string, limit, offset 
 		  SELECT 1 FROM asset_tags t WHERE t.asset_id=a.id AND t.tag='聊天截图' AND t.source='rule')`
 	}
 	args = append(args, limit, offset)
-	absolute := `p.uri LIKE '/%' AND p.uri NOT LIKE '//%'`
-	if runtime.GOOS == "windows" {
-		absolute = `p.uri GLOB '[A-Za-z]:[\/]*'`
-	}
-	rows, err := db.sql.QueryContext(ctx, `
-  SELECT a.id, a.category, COALESCE(json_extract(a.photo_metadata, '$.camera'), '') <> '',
-     r.id, r.uri, r.original_name, r.sha256, r.size_bytes, s.location
-  FROM assets a JOIN replicas r ON r.id=(
-    SELECT p.id FROM replicas p JOIN sources src ON src.id=p.source_id
-    WHERE p.asset_id=a.id AND p.status='active'
-      AND src.kind IN ('local','google-photos','yike-import')
-      AND instr(src.location,'://')=0 AND instr(p.uri,'://')=0
-      AND `+absolute+` AND p.uri NOT LIKE '%.photoslibrary/%'
-      AND p.size_bytes>0 AND p.sha256=a.primary_sha256
-    ORDER BY p.quality_score DESC, p.id LIMIT 1
-  ) JOIN sources s ON s.id=r.source_id
-  WHERE a.media_type='photo'`+filter+`
+	rows, err := db.sql.QueryContext(ctx, reviewCandidateSQL("''")+filter+`
   ORDER BY COALESCE(a.capture_time,a.created_at) DESC, a.id LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
@@ -74,8 +88,8 @@ func (db *DB) ReviewCandidates(ctx context.Context, ids []string, limit, offset 
 	defer rows.Close()
 	var out []PhotoCandidate
 	for rows.Next() {
-		var c PhotoCandidate
-		if err := rows.Scan(&c.AssetID, &c.Category, &c.Camera, &c.ReplicaID, &c.Path, &c.Name, &c.SHA256, &c.Size, &c.Root); err != nil {
+		c, _, err := scanReviewCandidate(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)

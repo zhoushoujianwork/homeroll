@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,15 @@ for line in sys.stdin:
 	r, err := Inspect(ctx, db, nil, 12, "多人合影")
 	if err != nil || r.Reviewed != 2 || r.Skipped != 1 || r.TagConflicts != 1 || r.Items[0].AssetID != ids["group.jpg"] || r.Items[0].SemanticRank != 2 || !r.Items[0].TagConflict || r.Items[1].TagConflict {
 		t.Fatal(err, r)
+	}
+	if r.SearchState != "matched" || !slices.Equal(r.MatchedIDs, []string{ids["group.jpg"]}) {
+		t.Fatal("a group and a single portrait must not both match", r)
+	}
+	// The helper supplies the same embedding for every prompt, i.e. a
+	// strong relative rank but insufficient scene evidence. No beach hit.
+	noMatch, err := Inspect(ctx, db, nil, 12, "海边")
+	if err != nil || noMatch.SearchState != "no_match" || noMatch.MatchedIDs == nil || len(noMatch.MatchedIDs) != 0 || noMatch.Reviewed != 2 {
+		t.Fatal("full review lost or nearest neighbor mistaken for a match", noMatch, err)
 	}
 	wire, _ := json.Marshal(r)
 	for _, secret := range []string{"private OCR", "jpg", "path", "replica", "name", "thumbnail", "vector", "preview_id", root} {

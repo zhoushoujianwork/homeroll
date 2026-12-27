@@ -3,7 +3,6 @@ package photoreview
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -29,7 +28,7 @@ type Options struct {
 
 type Results struct {
 	Items             []Item
-	Ranked            []string
+	Ranked, Matched   []string
 	Semantic          []string
 	SearchUnavailable bool
 }
@@ -38,7 +37,7 @@ type Results struct {
 // optional encoder once per request. For each validated batch, Vision and
 // SigLIP run concurrently; both finish before another batch is admitted.
 func Analyze(ctx context.Context, db *ledger.DB, photos []ledger.PhotoCandidate, opts Options) (Results, error) {
-	var out Results
+	out := Results{Ranked: []string{}, Matched: []string{}}
 	if len(photos) == 0 {
 		return out, nil
 	}
@@ -51,18 +50,16 @@ func Analyze(ctx context.Context, db *ledger.DB, photos []ledger.PhotoCandidate,
 		return out, err
 	}
 	var encoder *photomodel.Model
-	var text []float32
+	var search Search
+	literal := make(map[string]float64)
 	scores := make(map[string]float64)
 	if opts.Query != "" {
 		encoder, err = photomodel.Open(ctx)
 		if err == nil {
 			defer encoder.Close()
-			q, err := encoder.Infer("text", opts.Query)
-			if err == nil && q.Error == "" {
-				text = q.Vector
-			}
+			search, err = NewSearch(encoder, opts.Query)
 		}
-		out.SearchUnavailable = text == nil
+		out.SearchUnavailable = err != nil
 	}
 	for batch := range slices.Chunk(photos, 8) {
 		inputs := make([]ledger.VisionInputItem, 0, len(batch))
@@ -78,13 +75,13 @@ func Analyze(ctx context.Context, db *ledger.DB, photos []ledger.PhotoCandidate,
 			}
 		}
 		var scoring chan bool
-		if text != nil && len(inputs) > 0 {
+		if search.Vector != nil && len(inputs) > 0 {
 			scoring = make(chan bool, 1)
-			go func() { scoring <- scoreBatch(ctx, encoder, text, inputs, scores) }()
+			go func() { scoring <- scoreBatch(ctx, encoder, search, inputs, scores, literal) }()
 		}
 		results, err := connector.RunVisionTaggerBatch(ctx, bin, inputs)
 		if scoring != nil && !<-scoring {
-			text = nil
+			search = Search{}
 			out.SearchUnavailable = true
 		}
 		if ctx.Err() != nil {
@@ -120,7 +117,8 @@ func Analyze(ctx context.Context, db *ledger.DB, photos []ledger.PhotoCandidate,
 	}
 	if opts.Query != "" && !out.SearchUnavailable {
 		out.Ranked = Rank(opts.Query, out.Items, scores)
-		out.Semantic = Rank("", out.Items, scores)
+		out.Semantic = Rank("", out.Items, literal)
+		out.Matched = Matches(opts.Query, out.Items, scores, out.Ranked)
 	}
 	return out, nil
 }
@@ -128,7 +126,7 @@ func Analyze(ctx context.Context, db *ledger.DB, photos []ledger.PhotoCandidate,
 // visual returns only a global image vector, never biometric features. If a
 // damaged file is unscored, other images can still be ranked. If the encoder
 // itself fails, discard the entire ranking and keep the Vision review.
-func scoreBatch(ctx context.Context, model *photomodel.Model, text []float32, inputs []ledger.VisionInputItem, scores map[string]float64) bool {
+func scoreBatch(ctx context.Context, model *photomodel.Model, search Search, inputs []ledger.VisionInputItem, scores, literal map[string]float64) bool {
 	for _, in := range inputs {
 		if ctx.Err() != nil {
 			return false
@@ -140,17 +138,21 @@ func scoreBatch(ctx context.Context, model *photomodel.Model, text []float32, in
 		if err != nil || result.Error != "" || len(result.Faces) != 0 {
 			return false
 		}
-		var dot, a, b float64
-		for i, x := range text {
-			xx, yy := float64(x), float64(result.Vector[i])
-			dot += xx * yy
-			a += xx * xx
-			b += yy * yy
-		}
-		if !(math.Abs(a-1) < 1e-4 && math.Abs(b-1) < 1e-4) {
+		if !unit(result.Vector) {
 			return false
 		}
-		scores[in.AssetID] = dot
+		literal[in.AssetID] = dot(search.Literal, result.Vector)
+		scores[in.AssetID] = dot(search.Vector, result.Vector) * search.Scale
 	}
 	return true
+}
+
+func (r Results) SearchState() string {
+	if r.SearchUnavailable {
+		return "unavailable"
+	}
+	if len(r.Matched) > 0 {
+		return "matched"
+	}
+	return "no_match"
 }

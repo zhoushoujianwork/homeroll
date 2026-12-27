@@ -28,11 +28,13 @@ type Report struct {
 	Skipped      int       `json:"skipped"`
 	TagConflicts int       `json:"tag_conflicts"`
 	Engine       string    `json:"engine"`
+	SearchState  string    `json:"search_state,omitempty"`
+	MatchedIDs   []string  `json:"matched_ids"`
 	Items        []Finding `json:"items"`
 }
 
 func Inspect(ctx context.Context, db *ledger.DB, ids []string, limit int, query string) (Report, error) {
-	report := Report{Engine: "vision", Items: []Finding{}}
+	report := Report{Engine: "vision", Items: []Finding{}, MatchedIDs: []string{}}
 	query = strings.TrimSpace(query)
 	if (ids != nil && len(ids) == 0) || limit < 1 || limit > 48 || len(ids) > limit || !ValidQuery(query) {
 		return report, errors.New("无效的审阅范围")
@@ -51,6 +53,10 @@ func Inspect(ctx context.Context, db *ledger.DB, ids []string, limit int, query 
 	}
 	if results.SearchUnavailable {
 		return report, photomodel.ErrModel
+	}
+	if query != "" {
+		report.SearchState = results.SearchState()
+		report.MatchedIDs = results.Matched
 	}
 	baseline := map[string]int{}
 	for i, id := range results.Semantic {

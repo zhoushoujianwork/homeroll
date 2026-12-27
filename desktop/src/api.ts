@@ -778,7 +778,8 @@ export const api = {
       discoveryRequest<{ ok: true }>("apply", confirmedIndex(preview)),
   },
   reviewPhotos: async (
-    batch: {limit: number; offset: number; check_chat: boolean}, useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
+    batch: { limit: number; offset: number; check_chat?: boolean; sample_dates?: boolean },
+    useOllama: boolean, query: string, signal: AbortSignal, onProgress: (event: ReviewProgress) => void
   ) => {
     const response = await fetch(`${getCoreBase()}/api/ai/photo-review`, {
       method: "POST",
