@@ -224,7 +224,7 @@ def main() -> int:
             # 8. Live DeskLoop MCP Unix socket verification
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 19, f"expected 19 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 20, f"expected 20 MCP tools, got {tools_cnt}"
 
             r_nav = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

@@ -19,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.6.0"
+const ServerVersion = "0.7.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -563,6 +563,53 @@ func (r *Router) registerBuiltins() {
 				})
 			}
 			return map[string]any{"content": content}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_cloud_sync",
+		Description: "Synchronize family photo ledger snapshots bidirectionally with any S3-compatible cloud bucket (Aliyun OSS, Tencent COS, Cloudflare R2, AWS S3, MinIO) for serverless multi-device sync.",
+		Properties: map[string]any{
+			"action":            map[string]any{"type": "string", "enum": []string{"push", "pull", "both"}},
+			"endpoint":          map[string]any{"type": "string"},
+			"region":            map[string]any{"type": "string"},
+			"bucket":            map[string]any{"type": "string"},
+			"prefix":            map[string]any{"type": "string"},
+			"access_key_id":     map[string]any{"type": "string"},
+			"secret_access_key": map[string]any{"type": "string"},
+			"device_name":       map[string]any{"type": "string"},
+			"path_style":        map[string]any{"type": "boolean"},
+		},
+		Required: []string{"endpoint", "bucket"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			action := strArg(args, "action")
+			if action == "" {
+				action = "both"
+			}
+			cfg := connector.CloudSyncConfig{
+				Endpoint:        strArg(args, "endpoint"),
+				Region:          strArg(args, "region"),
+				Bucket:          strArg(args, "bucket"),
+				Prefix:          strArg(args, "prefix"),
+				AccessKeyID:     strArg(args, "access_key_id"),
+				SecretAccessKey: strArg(args, "secret_access_key"),
+				DeviceName:      strArg(args, "device_name"),
+			}
+			if ps, ok := args["path_style"].(bool); ok {
+				cfg.PathStyle = ps
+			}
+			res, err := connector.SyncWithS3Cloud(context.Background(), r.db, action, cfg)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("snapshot_merged", "mcp", map[string]any{
+				"bucket":         res.Bucket,
+				"action":         res.Action,
+				"pulled_devices": res.PulledDevices,
+				"merged_assets":  res.MergedAssets,
+			})
+			return res, nil
 		},
 	})
 }

@@ -48,7 +48,7 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|snapshot|connectors|serve|mcp> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|snapshot|cloud-sync|connectors|serve|mcp> [flags]")
 		os.Exit(2)
 	}
 
@@ -294,6 +294,41 @@ func main() {
 			}
 			printJSON(res)
 		}
+
+	case "cloud-sync":
+		fs := flag.NewFlagSet("cloud-sync", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		action := fs.String("action", "both", "push, pull, or both")
+		endpoint := fs.String("endpoint", "", "S3/OSS/COS/R2 endpoint URL")
+		region := fs.String("region", "oss-cn-hangzhou", "Region")
+		bucket := fs.String("bucket", "", "Sync bucket name")
+		prefix := fs.String("prefix", "", "Optional prefix")
+		ak := fs.String("ak", os.Getenv("HOMEROLL_S3_AK"), "Access Key ID")
+		sk := fs.String("sk", os.Getenv("HOMEROLL_S3_SK"), "Secret Access Key")
+		device := fs.String("device", "", "Device label")
+		pathStyle := fs.Bool("path-style", false, "Use path-style URLs")
+		_ = fs.Parse(args)
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		res, err := connector.SyncWithS3Cloud(context.Background(), db, *action, connector.CloudSyncConfig{
+			Endpoint:        *endpoint,
+			Region:          *region,
+			Bucket:          *bucket,
+			Prefix:          *prefix,
+			AccessKeyID:     *ak,
+			SecretAccessKey: *sk,
+			DeviceName:      *device,
+			PathStyle:       *pathStyle,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cloud-sync failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(res)
 
 	case "plan":
 		fs := flag.NewFlagSet("plan", flag.ExitOnError)

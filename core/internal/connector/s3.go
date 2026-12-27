@@ -203,9 +203,14 @@ func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, cont
 }
 
 func signS3V4(req *http.Request, region, accessKey, secretKey string, now time.Time) {
+	signS3V4WithPayload(req, region, accessKey, secretKey, nil, now)
+}
+
+func signS3V4WithPayload(req *http.Request, region, accessKey, secretKey string, payload []byte, now time.Time) {
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
-	payloadHash := sha256Hex("")
+	sum := sha256.Sum256(payload)
+	payloadHash := hex.EncodeToString(sum[:])
 
 	req.Header.Set("Host", req.URL.Host)
 	req.Header.Set("x-amz-date", amzDate)

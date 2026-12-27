@@ -1,7 +1,7 @@
 {
   "name": "homeroll",
   "displayName": "HomeRoll",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "AI-Native family photo aggregation & deduplication plugin powered by HomeRoll MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
   "logo": "assets/logo.svg",
   "author": {

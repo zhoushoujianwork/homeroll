@@ -242,6 +242,13 @@ export function App() {
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
+  const [cloudDevice, setCloudDevice] = useState("mac-studio");
+  const [cloudEndpoint, setCloudEndpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
+  const [cloudRegion, setCloudRegion] = useState("oss-cn-hangzhou");
+  const [cloudBucket, setCloudBucket] = useState("");
+  const [cloudPrefix, setCloudPrefix] = useState("family");
+  const [cloudAK, setCloudAK] = useState("");
+  const [cloudSK, setCloudSK] = useState("");
 
   function showToast(msg: string) {
     setToast(msg);
@@ -726,6 +733,34 @@ export function App() {
     try {
       await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
       showToast(mode === "export" ? "家庭台账快照已导出" : "已合并跨设备家庭台账");
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCloudSync(action: "push" | "pull" | "both") {
+    if (!cloudEndpoint.trim() || !cloudBucket.trim()) {
+      showToast("请先填写云端同步桶的 Endpoint 和 Bucket");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.cloudSync({
+        action,
+        endpoint: cloudEndpoint.trim(),
+        region: cloudRegion.trim() || "oss-cn-hangzhou",
+        bucket: cloudBucket.trim(),
+        prefix: cloudPrefix.trim(),
+        access_key_id: cloudAK.trim(),
+        secret_access_key: cloudSK.trim(),
+        device_name: cloudDevice.trim(),
+      });
+      showToast(
+        `云端同步完成 · 拉取 ${res.pulled_devices} 台设备，新增 ${res.merged_new_assets} 项，跨端去重 ${res.cross_device_duplicates}`
+      );
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -1301,7 +1336,89 @@ export function App() {
               </div>
 
               <div className="group-section">
-                <div className="group-header">BYOS 跨设备台账同步（Mac / Windows 零服务器）</div>
+                <div className="group-header">云端同步后端（将阿里云 OSS / 腾讯云 COS / R2 / S3 设为多端同步中枢）</div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    将本机整理好的台账推送到你的云端桶，家人手机或其他 Mac / Windows 接入同一个桶即可自动合并查看，无需自建服务器。
+                  </p>
+                  <div className="form-row" style={{ marginBottom: 8 }}>
+                    <input
+                      className="apple-input grow"
+                      value={cloudEndpoint}
+                      onChange={(e) => setCloudEndpoint(e.target.value)}
+                      placeholder="https://oss-cn-hangzhou.aliyuncs.com"
+                    />
+                    <input
+                      className="apple-input"
+                      value={cloudRegion}
+                      onChange={(e) => setCloudRegion(e.target.value)}
+                      placeholder="Region"
+                    />
+                    <input
+                      className="apple-input"
+                      value={cloudBucket}
+                      onChange={(e) => setCloudBucket(e.target.value)}
+                      placeholder="Bucket 名称"
+                    />
+                  </div>
+                  <div className="form-row" style={{ marginBottom: 10 }}>
+                    <input
+                      className="apple-input"
+                      value={cloudDevice}
+                      onChange={(e) => setCloudDevice(e.target.value)}
+                      placeholder="本机设备名（如 dad-mac）"
+                    />
+                    <input
+                      className="apple-input"
+                      value={cloudPrefix}
+                      onChange={(e) => setCloudPrefix(e.target.value)}
+                      placeholder="目录前缀（如 family）"
+                    />
+                    <input
+                      className="apple-input"
+                      value={cloudAK}
+                      onChange={(e) => setCloudAK(e.target.value)}
+                      placeholder="AccessKey ID"
+                    />
+                    <input
+                      className="apple-input"
+                      type="password"
+                      value={cloudSK}
+                      onChange={(e) => setCloudSK(e.target.value)}
+                      placeholder="SecretAccessKey"
+                    />
+                  </div>
+                  <div className="form-row">
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleCloudSync("push")}
+                      disabled={busy || !coreOnline}
+                    >
+                      推送本机到云端
+                    </button>
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleCloudSync("pull")}
+                      disabled={busy || !coreOnline}
+                    >
+                      从云端拉取合并
+                    </button>
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => void handleCloudSync("both")}
+                      disabled={busy || !coreOnline}
+                    >
+                      双向云端同步
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="group-section">
+                <div className="group-header">离线快照文件同步（适合 U 盘 / 共享盘手动交换）</div>
                 <div className="inset-panel">
                   <p className="panel-hint">
                     将本机台账导出为轻量化 JSON 快照放到共享网盘或 OSS，另一台电脑导入后会自动按哈希跨设备去重合并。

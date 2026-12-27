@@ -145,6 +145,43 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be export or import"})
 	})
 
+	s.mux.HandleFunc("POST /api/sync/cloud", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Action          string `json:"action"`
+			Endpoint        string `json:"endpoint"`
+			Region          string `json:"region"`
+			Bucket          string `json:"bucket"`
+			Prefix          string `json:"prefix"`
+			AccessKeyID     string `json:"access_key_id"`
+			SecretAccessKey string `json:"secret_access_key"`
+			DeviceName      string `json:"device_name"`
+			PathStyle       bool   `json:"path_style"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		res, err := connector.SyncWithS3Cloud(r.Context(), s.db, req.Action, connector.CloudSyncConfig{
+			Endpoint:        req.Endpoint,
+			Region:          req.Region,
+			Bucket:          req.Bucket,
+			Prefix:          req.Prefix,
+			AccessKeyID:     req.AccessKeyID,
+			SecretAccessKey: req.SecretAccessKey,
+			DeviceName:      req.DeviceName,
+			PathStyle:       req.PathStyle,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("snapshot_merged", "ui", map[string]any{
+			"bucket":         res.Bucket,
+			"pulled_devices": res.PulledDevices,
+		})
+		writeJSON(w, http.StatusOK, res)
+	})
+
 	s.mux.HandleFunc("GET /api/summary", func(w http.ResponseWriter, r *http.Request) {
 		sum, err := s.db.Summary()
 		if err != nil {

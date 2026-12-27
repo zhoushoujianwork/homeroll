@@ -237,6 +237,26 @@ export const api = {
     request<{ ok: boolean }>("/api/assets/category", { method: "POST", body: JSON.stringify(payload) }),
   syncSnapshot: (payload: { mode: "export" | "import"; file_path: string; device_name?: string }) =>
     request<Record<string, unknown>>("/api/sync/snapshot", { method: "POST", body: JSON.stringify(payload) }),
+  cloudSync: (payload: {
+    action: "push" | "pull" | "both";
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix: string;
+    access_key_id: string;
+    secret_access_key: string;
+    device_name?: string;
+    path_style?: boolean;
+  }) =>
+    request<{
+      action: string;
+      bucket: string;
+      pushed_key?: string;
+      pushed_bytes?: number;
+      pulled_devices: number;
+      merged_new_assets: number;
+      cross_device_duplicates: number;
+    }>("/api/sync/cloud", { method: "POST", body: JSON.stringify(payload) }),
   mediaFileURL: (replicaId?: string) =>
     replicaId ? `${CORE_BASE}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
   eventsURL: () => `${CORE_BASE}/api/events`,

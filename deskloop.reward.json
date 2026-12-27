@@ -52,11 +52,11 @@
     },
     {
       "id": "mcp_tools_exposed",
-      "description": "Native MCP server exposes all 19 allowlisted HomeRoll tools (including homeroll_capture_window)",
+      "description": "Native MCP server exposes all 20 allowlisted HomeRoll tools (including homeroll_capture_window & homeroll_cloud_sync)",
       "command": "make -s smoke-mcp",
       "json_path": "result.tools.length",
       "op": "gte",
-      "target": 19,
+      "target": 20,
       "weight": 10.0,
       "hard": true
     }
