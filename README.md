@@ -95,19 +95,24 @@ cleanup. Select the photos you want and confirm to add their suggested tags
 in HomeRoll. Existing tags and original files stay intact. The preview expires
 after 30 minutes, a new completed preview, or a core restart.
 
-Enter a description such as **多人合影** to rank the current batch without
+Enter a description such as **多人合影** to search the selected batch without
 building a private index. With the [offline models](helpers/photo-index/README.md)
 installed, SigLIP 2 compares images with the query while Vision checks for
-people and screenshots. Clear people or screenshot requests get a small
-ranking adjustment based on this evidence. Other scenes keep the semantic
-order. Use **旧聊天截图标签** to recheck rule-tagged items outside Screenshots
+people and screenshots. Only likely matches appear by default. A batch can
+have zero matches. Expand the review to see every item, or select **跨日期抽样 60 张**
+to sample local photos with camera metadata across capture dates. Neither
+mode searches the entire library. For repeated searches across more photos,
+preview and confirm a private index under **人物与搜图**.
+Use **旧聊天截图标签** to recheck rule-tagged items outside Screenshots
 in batches of 24. Unconfirmed tags are flagged for review and left intact.
 
 MCP clients can call `homeroll_review_photos` with `{"limit":12,"query":"多人合影"}`
 or supply up to 48 explicit `asset_ids` from `homeroll_search_assets`. Omit the
 query for Vision alone. The report contains IDs, suggested labels, counts
-and review signals. With a query, `semantic_rank` gives each result's position
-before the adjustment. Unavailable and unscorable photos count as skipped.
+and review signals. With a query, use only `matched_ids` as likely matches.
+`search_state: "no_match"` means no reliable result in this batch. The
+`items` list retains the full review and `semantic_rank` is the original
+literal query position. Unavailable and unscorable photos count as skipped.
 This tool generates no face embeddings and never writes tags or runs Ollama.
 
 Apple Vision provides classification, OCR, and face and human detection.

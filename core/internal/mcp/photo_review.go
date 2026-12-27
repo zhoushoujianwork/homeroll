@@ -76,7 +76,7 @@ func photoReviewTool(db *ledger.DB) Tool {
 		Properties: map[string]any{
 			"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": reviewID.String()}, "minItems": 1, "maxItems": reviewMax, "uniqueItems": true, "description": "Select specific asset IDs from homeroll_search_assets. Omit for the latest local photos."},
 			"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": reviewMax, "description": "Defaults to the selected ID count, or 12 for recent photos. Must cover all supplied IDs."},
-			"query":     map[string]any{"type": "string", "maxLength": 160, "description": "Optional scene description, e.g. 海边的家庭合影. Items follow combined ranking, semantic_rank gives the original SigLIP 2 position."},
+			"query":     map[string]any{"type": "string", "maxLength": 160, "description": "Optional scene description, e.g. 海边的家庭合影. Only matched_ids are likely matches. search_state=no_match means none. items includes all reviewed photos in combined order, semantic_rank is the original SigLIP 2 position."},
 		},
 		Handler: func(args map[string]any) (any, error) {
 			req, err := parseReviewArgs(args)

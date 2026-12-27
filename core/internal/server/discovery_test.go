@@ -50,10 +50,16 @@ func TestDiscoveryChild(t *testing.T) {
 				{Box: [4]float64{0.6, 0.1, 0.2, 0.2}, Vector: unit(128, i+1)},
 			}
 		case "text":
-			if req["text"] != "海边合影" {
+			switch req["text"] {
+			case "海边合影", "a beach on the coast":
+				res.Vector = unit(768, 1)
+			case "一张照片":
+				res.Vector = unit(768, 3)
+			case "北极熊":
+				res.Vector = unit(768, 4)
+			default:
 				os.Exit(3)
 			}
-			res.Vector = unit(768, 1)
 		}
 		if json.NewEncoder(os.Stdout).Encode(res) != nil {
 			os.Exit(4)
@@ -186,12 +192,15 @@ func TestDiscoveryLifecycle(t *testing.T) {
 	}
 	who := s.People[0].ID
 	search := map[string]any{"query": "海边合影", "limit": 1}
-	if r := d.call("search", search); r.Total != 3 || len(r.Items) != 1 || r.Items[0].Name != "b.jpg" || r.Items[0].FaceID != "" {
+	if r := d.call("search", map[string]string{"query": "北极熊"}); r.Total != 0 || len(r.Items) != 0 {
+		t.Fatal(r)
+	}
+	if r := d.call("search", search); r.Total != 1 || len(r.Items) != 1 || r.Items[0].Name != "b.jpg" || r.Items[0].FaceID != "" {
 		t.Fatal(r)
 	}
 	search["person_id"] = who
 	hits := d.call("search", search)
-	if hits.Total != 2 || len(hits.Items) != 1 || hits.Items[0].Name != "b.jpg" || hits.Items[0].FaceID == "" {
+	if hits.Total != 1 || len(hits.Items) != 1 || hits.Items[0].Name != "b.jpg" || hits.Items[0].FaceID == "" {
 		t.Fatal(hits)
 	}
 	d.post("edit", discoveryEdit{Action: "merge", Person: who, Target: s.People[1].ID}, 409)

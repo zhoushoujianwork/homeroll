@@ -121,6 +121,19 @@ print(json.dumps([{"asset_id": x["asset_id"], "face_count": 2, "thumbnail": "` +
 		return w.Body.String()
 	}
 	post("", `{"limit":61}`, 400)
+	post("", `{"sample_dates":true,"check_chat":true}`, 400)
+	post("", `{"sample_dates":true,"asset_ids":["test"]}`, 400)
+	emptySample := post("", `{"sample_dates":true,"query":"海边"}`, 200)
+	for _, want := range []string{`"total":0`, `"search_state":"no_match"`, `"ranked_ids":[]`, `"matched_ids":[]`} {
+		if !strings.Contains(emptySample, want) {
+			t.Fatal(emptySample)
+		}
+	}
+	t.Setenv("HOMEROLL_PHOTO_INDEX_HELPER", filepath.Join(tmp, "missing"))
+	fallback := post("", `{"query":"海边"}`, 200)
+	if !strings.Contains(fallback, `"search_state":"unavailable"`) || !strings.Contains(fallback, `"matched_ids":[]`) || !strings.Contains(fallback, `"stage":"item"`) {
+		t.Fatal(fallback)
+	}
 	post("", `{"path":"untrusted"}`, 400)
 	data := post("", `{"use_ollama":true}`, 200)
 	if !strings.Contains(data, modelWarning) || calls.Load() != 0 {
