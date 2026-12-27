@@ -3,6 +3,7 @@ import {
   api,
   type MobileDeviceInfo,
   type MobilePairingSession,
+  type PendingMobileRequest,
 } from "./api";
 import { tr } from "./i18n";
 import { mobileReceiverLabel, type MobileReceiver } from "./useMobileReceiver";
@@ -49,6 +50,26 @@ function QrCodeIcon() {
   );
 }
 
+function WifiSignalIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+      <circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 function qrSvgToDataUrl(svg: string): string {
   const trimmed = svg.trim();
   if (!trimmed || !trimmed.startsWith("<svg")) return "";
@@ -58,9 +79,14 @@ function qrSvgToDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
 }
 
+function resolveEpochMs(timestamp: number): number {
+  if (timestamp <= 0) return 0;
+  return timestamp > 1e12 ? timestamp : timestamp * 1000;
+}
+
 function resolveDeadlineMs(session: MobilePairingSession): number {
   if (session.expires_at > 0) {
-    return session.expires_at > 1e12 ? session.expires_at : session.expires_at * 1000;
+    return resolveEpochMs(session.expires_at);
   }
   const ttl = session.ttl_seconds > 0 ? session.ttl_seconds : 180;
   return Date.now() + ttl * 1000;
@@ -82,6 +108,41 @@ function formatPlatform(platform: string): string {
     return "Android";
   }
   return platform.trim() || tr("移动设备");
+}
+
+function formatOsPill(platform: string, osVersion?: string): string {
+  const cleaned = osVersion?.trim() ?? "";
+  if (cleaned) {
+    if (/^(ios|ipados|android|macos|harmonyos)\b/i.test(cleaned)) {
+      return cleaned;
+    }
+    const plat = formatPlatform(platform);
+    return plat ? `${plat} ${cleaned}` : cleaned;
+  }
+  return formatPlatform(platform);
+}
+
+function resolveModelLabel(model?: string, modelId?: string): string {
+  return model?.trim() || modelId?.trim() || "";
+}
+
+function resolveModelTooltip(model?: string, modelId?: string): string | undefined {
+  const cleanModel = model?.trim() ?? "";
+  const cleanId = modelId?.trim() ?? "";
+  if (cleanModel && cleanId && cleanId !== cleanModel) {
+    return cleanId;
+  }
+  return undefined;
+}
+
+function formatSasCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "———-———";
+  const compact = trimmed.replace(/[^0-9A-Za-z]/g, "");
+  if (compact.length === 6) {
+    return `${compact.slice(0, 3)}-${compact.slice(3)}`;
+  }
+  return trimmed;
 }
 
 function formatLastSeen(iso?: string): string {
@@ -134,6 +195,11 @@ export function MobileCompanionPanel({
   const [remainingSec, setRemainingSec] = useState(0);
   const [copiedTarget, setCopiedTarget] = useState<"uri" | "doc" | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    id: string;
+    kind: "approve" | "reject";
+  } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -147,6 +213,26 @@ export function MobileCompanionPanel({
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [pairing]);
+
+  const pendingRequests = useMemo(
+    () => status?.pending_requests ?? [],
+    [status?.pending_requests]
+  );
+
+  useEffect(() => {
+    if (pendingRequests.length === 0) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [pendingRequests.length]);
+
+  useEffect(() => {
+    if (!online || !status?.running) return;
+    const timer = window.setInterval(() => {
+      void receiver.refresh();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [online, status?.running, receiver]);
 
   useEffect(() => {
     return () => {
@@ -198,6 +284,38 @@ export function MobileCompanionPanel({
       notify?.(tr("解除配对失败：{0}", message));
     } finally {
       setRevokingId(null);
+    }
+  }
+
+  async function handleApproveDiscovery(req: PendingMobileRequest) {
+    if (!online || busy || pendingAction) return;
+    setPendingAction({ id: req.request_id, kind: "approve" });
+    try {
+      await api.approveMobileDiscovery(req.request_id);
+      notify?.(tr("已批准「{0}」加入局域网直传", req.device_name || req.request_id));
+      await receiver.refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify?.(tr("批准连接失败：{0}", message));
+      await receiver.refresh();
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function handleRejectDiscovery(req: PendingMobileRequest) {
+    if (!online || busy || pendingAction) return;
+    setPendingAction({ id: req.request_id, kind: "reject" });
+    try {
+      await api.rejectMobileDiscovery(req.request_id);
+      notify?.(tr("已拒绝「{0}」的连接请求", req.device_name || req.request_id));
+      await receiver.refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify?.(tr("拒绝连接失败：{0}", message));
+      await receiver.refresh();
+    } finally {
+      setPendingAction(null);
     }
   }
 
@@ -292,6 +410,113 @@ export function MobileCompanionPanel({
           {error && (
             <div className="mobile-error-row" role="alert">
               <span className="mobile-error-text">{error}</span>
+            </div>
+          )}
+
+          {pendingRequests.length > 0 && (
+            <div className="mobile-discovery-banner" role="region" aria-label={tr("局域网设备请求加入")}>
+              <div className="mobile-discovery-header">
+                <div className="mobile-discovery-heading">
+                  <span className="mobile-discovery-icon">
+                    <WifiSignalIcon />
+                  </span>
+                  <span className="mobile-discovery-title">{tr("局域网设备请求加入")}</span>
+                  <span className="pill info">{tr("免扫码配对")}</span>
+                </div>
+                {pendingRequests.length > 1 && (
+                  <span className="pill subtle">
+                    {tr("{0} 台待确认", pendingRequests.length)}
+                  </span>
+                )}
+              </div>
+
+              <div className="mobile-discovery-list">
+                {pendingRequests.map((req) => {
+                  const modelLabel = resolveModelLabel(req.device_model, req.device_model_id);
+                  const modelTooltip = resolveModelTooltip(req.device_model, req.device_model_id);
+                  const osLabel = formatOsPill(req.platform, req.os_version);
+                  const deadlineMs = resolveEpochMs(req.expires_at);
+                  const leftSec =
+                    deadlineMs > 0 ? Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000)) : null;
+                  const requestExpired = leftSec !== null && leftSec <= 0;
+                  const isActing = pendingAction?.id === req.request_id;
+                  const isApproving = isActing && pendingAction?.kind === "approve";
+                  const isRejecting = isActing && pendingAction?.kind === "reject";
+
+                  return (
+                    <div
+                      className={`mobile-discovery-card ${requestExpired ? "expired" : ""}`}
+                      key={req.request_id}
+                    >
+                      <div className="mobile-discovery-device-row">
+                        <div className="mobile-device-avatar mobile-discovery-avatar">
+                          <SmartphoneIcon />
+                        </div>
+                        <div className="row-main">
+                          <div className="mobile-device-title-row">
+                            <span className="row-title">
+                              {req.device_name || req.request_id}
+                            </span>
+                            {modelLabel && (
+                              <span
+                                className="pill mobile-model-pill"
+                                title={modelTooltip}
+                              >
+                                {modelLabel}
+                              </span>
+                            )}
+                            <span className="pill info">{osLabel}</span>
+                            {req.app_version && (
+                              <span className="pill subtle mono">
+                                v{req.app_version.replace(/^v/i, "")}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {leftSec !== null && (
+                          <span
+                            className={`pill mobile-countdown ${requestExpired ? "warn" : "subtle"}`}
+                          >
+                            {requestExpired
+                              ? tr("已过期")
+                              : tr("剩余 {0}", formatCountdown(leftSec))}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mobile-discovery-footer">
+                        <div className="mobile-sas-block">
+                          <span className="mobile-sas-label">
+                            {tr("核对手机端验证码一致后批准")}
+                          </span>
+                          <code className="mono mobile-sas-code">
+                            {formatSasCode(req.sas_code)}
+                          </code>
+                        </div>
+
+                        <div className="mobile-discovery-actions">
+                          <button
+                            type="button"
+                            className="apple-btn secondary"
+                            disabled={!online || busy || pendingAction !== null}
+                            onClick={() => void handleRejectDiscovery(req)}
+                          >
+                            {isRejecting ? tr("拒绝中…") : tr("拒绝")}
+                          </button>
+                          <button
+                            type="button"
+                            className="apple-btn primary"
+                            disabled={!online || busy || pendingAction !== null || requestExpired}
+                            onClick={() => void handleApproveDiscovery(req)}
+                          >
+                            {isApproving ? tr("批准中…") : tr("批准加入")}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -399,51 +624,65 @@ export function MobileCompanionPanel({
               {tr("尚未配对手机设备。")}
             </div>
           ) : (
-            devices.map((device) => (
-              <div
-                className={`list-row mobile-device-row ${device.revoked ? "revoked" : ""}`}
-                key={device.id}
-              >
-                <div className="mobile-device-left">
-                  <div className="mobile-device-avatar">
-                    <SmartphoneIcon />
+            devices.map((device) => {
+              const modelLabel = resolveModelLabel(device.device_model, device.device_model_id);
+              const modelTooltip = resolveModelTooltip(device.device_model, device.device_model_id);
+              const osLabel = formatOsPill(device.platform, device.os_version);
+
+              return (
+                <div
+                  className={`list-row mobile-device-row ${device.revoked ? "revoked" : ""}`}
+                  key={device.id}
+                >
+                  <div className="mobile-device-left">
+                    <div className="mobile-device-avatar">
+                      <SmartphoneIcon />
+                    </div>
+                    <div className="row-main">
+                      <div className="mobile-device-title-row">
+                        <span className="row-title">{device.name || device.id}</span>
+                        {modelLabel && (
+                          <span
+                            className="pill mobile-model-pill"
+                            title={modelTooltip}
+                          >
+                            {modelLabel}
+                          </span>
+                        )}
+                        <span className="pill info">{osLabel}</span>
+                        {device.app_version && (
+                          <span className="pill subtle mono">
+                            v{device.app_version.replace(/^v/i, "")}
+                          </span>
+                        )}
+                        {device.revoked && (
+                          <span className="pill warn">{tr("已解除配对")}</span>
+                        )}
+                      </div>
+                      <div className="row-sub">
+                        {tr(
+                          "已上传 {0} 项 · 最近活跃 {1}",
+                          device.uploaded_count,
+                          formatLastSeen(device.last_seen_at || device.created_at)
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="row-main">
-                    <div className="mobile-device-title-row">
-                      <span className="row-title">{device.name || device.id}</span>
-                      <span className="pill info">{formatPlatform(device.platform)}</span>
-                      {device.app_version && (
-                        <span className="pill subtle mono">
-                          v{device.app_version.replace(/^v/i, "")}
-                        </span>
-                      )}
-                      {device.revoked && (
-                        <span className="pill warn">{tr("已解除配对")}</span>
-                      )}
-                    </div>
-                    <div className="row-sub">
-                      {tr(
-                        "已上传 {0} 项 · 最近活跃 {1}",
-                        device.uploaded_count,
-                        formatLastSeen(device.last_seen_at || device.created_at)
-                      )}
-                    </div>
+                  <div className="row-meta">
+                    {!device.revoked && (
+                      <button
+                        type="button"
+                        className="mini-btn danger"
+                        disabled={!online || busy || revokingId === device.id}
+                        onClick={() => void handleRevoke(device)}
+                      >
+                        {revokingId === device.id ? tr("解除中…") : tr("解除配对")}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="row-meta">
-                  {!device.revoked && (
-                    <button
-                      type="button"
-                      className="mini-btn danger"
-                      disabled={!online || busy || revokingId === device.id}
-                      onClick={() => void handleRevoke(device)}
-                    >
-                      {revokingId === device.id ? tr("解除中…") : tr("解除配对")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>
