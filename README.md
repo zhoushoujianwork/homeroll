@@ -50,6 +50,14 @@ make e2e-functional
 make install-dev-app
 ```
 
+### Settings and appearance
+
+Open **Settings** (设置) with ⌘, on macOS or Ctrl+, on Windows. Under
+**Appearance** (外观), choose Simplified Chinese, English or your system
+language, then select Light, Dark or System. Changes take effect immediately
+and stay on this device. Press Esc to return to the same view and scroll position.
+The first launch uses Simplified Chinese and follows the system theme.
+
 ### Local photo review with Ollama
 
 Open **AI 助手 → 模式 B → 本地 Ollama**. HomeRoll checks the service on

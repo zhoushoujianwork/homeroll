@@ -1,3 +1,6 @@
+import { tr, statusText, candidateLabel } from "./i18n";
+import { getAppearance, subscribeAppearance } from "./appearance";
+import { SettingsDialog, type SettingsSection } from "./SettingsDialog";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -134,19 +137,19 @@ function saveGlobalSettings(next: GlobalSettings) {
 function photosStatusMeta(status: string): { label: string; tone: "ok" | "warn" | "info" | "subtle" } {
   switch (status) {
     case "authorized":
-      return { label: "已允许完全访问", tone: "ok" };
+      return { label: tr("已允许完全访问"), tone: "ok" };
     case "limited":
-      return { label: "已允许所选照片", tone: "ok" };
+      return { label: tr("已允许所选照片"), tone: "ok" };
     case "not_determined":
-      return { label: "待首次授权", tone: "info" };
+      return { label: tr("待首次授权"), tone: "info" };
     case "denied":
-      return { label: "已拒绝（需在系统设置开启）", tone: "warn" };
+      return { label: tr("已拒绝（需在系统设置开启）"), tone: "warn" };
     case "restricted":
-      return { label: "受系统策略限制", tone: "warn" };
+      return { label: tr("受系统策略限制"), tone: "warn" };
     case "unsupported_platform":
-      return { label: "当前系统不适用", tone: "subtle" };
+      return { label: tr("当前系统不适用"), tone: "subtle" };
     default:
-      return { label: status || "未知状态", tone: "subtle" };
+      return { label: status || tr("未知状态"), tone: "subtle" };
   }
 }
 
@@ -337,17 +340,17 @@ function inferAIProviderId(
 function harnessHealthMeta(status: string): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
   switch (status) {
     case "healthy":
-      return { label: "运行正常 · 已识别", tone: "ok" };
+      return { label: tr("运行正常 · 已识别"), tone: "ok" };
     case "configured_only":
-      return { label: "已配置", tone: "info" };
+      return { label: tr("已配置"), tone: "info" };
     case "not_installed":
-      return { label: "未安装插件", tone: "warn" };
+      return { label: tr("未安装插件"), tone: "warn" };
     case "error":
-      return { label: "配置异常", tone: "warn" };
+      return { label: tr("配置异常"), tone: "warn" };
     case "not_detected":
-      return { label: "未检测到本机安装", tone: "subtle" };
+      return { label: tr("未检测到本机安装"), tone: "subtle" };
     default:
-      return { label: status || "未知状态", tone: "subtle" };
+      return { label: status || tr("未知状态"), tone: "subtle" };
   }
 }
 
@@ -411,15 +414,15 @@ function isClutterCategory(category?: string): boolean {
 function tagGroupMeta(group: string): { label: string; tone: "warn" | "info" | "subtle" | "ok" } {
   switch (group) {
     case "document":
-      return { label: "证件文档", tone: "warn" };
+      return { label: tr("证件文档"), tone: "warn" };
     case "scene":
-      return { label: "场景画面", tone: "info" };
+      return { label: tr("场景画面"), tone: "info" };
     case "media":
-      return { label: "媒体类型", tone: "subtle" };
+      return { label: tr("媒体类型"), tone: "subtle" };
     case "custom":
-      return { label: "自定义", tone: "ok" };
+      return { label: tr("自定义"), tone: "ok" };
     default:
-      return { label: group || "标签", tone: "subtle" };
+      return { label: group || tr("标签"), tone: "subtle" };
   }
 }
 
@@ -472,15 +475,15 @@ function formatBytes(bytes: number): string {
 function sourceKindLabel(kind: string): string {
   switch (kind) {
     case "local":
-      return "本地 / 外接盘";
+      return tr("本地 / 外接盘");
     case "apple-photos":
-      return "苹果相册";
+      return tr("苹果相册");
     case "s3-oss":
       return "OSS / S3";
     case "google-photos":
       return "Google Photos";
     case "yike-import":
-      return "一刻相册";
+      return tr("一刻相册");
     default:
       return kind;
   }
@@ -491,19 +494,19 @@ function planItemActionMeta(
 ): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
   switch (action) {
     case "archive_copy":
-      return { label: "归档原片", tone: "ok" };
+      return { label: tr("归档原片"), tone: "ok" };
     case "archive_compress":
-      return { label: "压缩截图", tone: "info" };
+      return { label: tr("压缩截图"), tone: "info" };
     case "skip_burst":
-      return { label: "跳过连拍", tone: "subtle" };
+      return { label: tr("跳过连拍"), tone: "subtle" };
     case "skip_duplicate":
-      return { label: "跳过重复", tone: "subtle" };
+      return { label: tr("跳过重复"), tone: "subtle" };
     case "skip_screenshot":
-      return { label: "跳过截图", tone: "subtle" };
+      return { label: tr("跳过截图"), tone: "subtle" };
     case "skip_archived":
-      return { label: "已归档跳过", tone: "ok" };
+      return { label: tr("已归档跳过"), tone: "ok" };
     case "quarantine_nonphoto":
-      return { label: "隔离杂图", tone: "warn" };
+      return { label: tr("隔离杂图"), tone: "warn" };
     default:
       return { label: action, tone: "subtle" };
   }
@@ -690,7 +693,7 @@ function MediaThumb({
       return (
         <div className="thumb-media-wrap">
           {imgEl}
-          <span className="video-play-badge" aria-label="视频">
+          <span className="video-play-badge" aria-label={tr("视频")}>
             <IconPlay />
           </span>
         </div>
@@ -714,7 +717,7 @@ function MediaThumb({
       return (
         <div className="thumb-media-wrap">
           {imgEl}
-          <span className="video-play-badge" aria-label="视频">
+          <span className="video-play-badge" aria-label={tr("视频")}>
             <IconPlay />
           </span>
         </div>
@@ -775,7 +778,7 @@ function LightboxVideoPlayer({
       if (!replicaId) {
         setStreamUrl("");
         setPosterUrl("");
-        setPlaybackError("当前视频缺少本地副本索引，暂无法内置播放");
+        setPlaybackError(tr("当前视频缺少本地副本索引，暂无法内置播放"));
         return;
       }
       setPosterUrl(api.mediaFileURL(replicaId));
@@ -798,7 +801,7 @@ function LightboxVideoPlayer({
     if (!isTauriRuntime()) {
       setLoading(false);
       setStreamUrl("");
-      setPlaybackError("苹果相册视频播放需要在 macOS 桌面应用中运行");
+      setPlaybackError(tr("苹果相册视频播放需要在 macOS 桌面应用中运行"));
       return () => {
         cancelled = true;
         cancelPoster?.();
@@ -808,7 +811,7 @@ function LightboxVideoPlayer({
     if (!appleAuthorized) {
       setLoading(false);
       setStreamUrl("");
-      setPlaybackError("尚未获得 Mac 苹果相册访问权限，请先在设置中授权");
+      setPlaybackError(tr("尚未获得 Mac 苹果相册访问权限，请先在设置中授权"));
       return () => {
         cancelled = true;
         cancelPoster?.();
@@ -818,7 +821,7 @@ function LightboxVideoPlayer({
     if (!replicaId || !localIdentifier) {
       setLoading(false);
       setStreamUrl("");
-      setPlaybackError("当前苹果相册视频缺少有效标识，无法加载");
+      setPlaybackError(tr("当前苹果相册视频缺少有效标识，无法加载"));
       return () => {
         cancelled = true;
         cancelPoster?.();
@@ -845,7 +848,7 @@ function LightboxVideoPlayer({
       } catch (err) {
         if (cancelled) return;
         setLoading(false);
-        setPlaybackError("无法加载苹果相册视频（可能尚未从 iCloud 下载或格式受限）");
+        setPlaybackError(tr("无法加载苹果相册视频（可能尚未从 iCloud 下载或格式受限）"));
         setErrorDetail(err instanceof Error ? err.message : String(err));
       }
     })();
@@ -890,8 +893,8 @@ function LightboxVideoPlayer({
         {posterUrl && <img className="video-fallback-poster" src={posterUrl} alt="" />}
         <div className="video-overlay-card">
           <div className="video-spinner" aria-hidden="true" />
-          <div className="video-overlay-title">正在加载苹果相册视频...</div>
-          <div className="video-overlay-detail">若原片位于 iCloud，系统将自动拉取可播放流</div>
+          <div className="video-overlay-title">{tr("正在加载苹果相册视频...")}</div>
+          <div className="video-overlay-detail">{tr("若原片位于 iCloud，系统将自动拉取可播放流")}</div>
         </div>
       </div>
     );
@@ -903,7 +906,7 @@ function LightboxVideoPlayer({
         {posterUrl && <img className="video-fallback-poster" src={posterUrl} alt="" />}
         <div className="video-overlay-card">
           <div className="video-overlay-title">
-            {playbackError || "当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）"}
+            {playbackError || tr("当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）")}
           </div>
           {errorDetail && <div className="video-overlay-detail mono">{errorDetail}</div>}
           <div className="video-overlay-actions">
@@ -913,7 +916,7 @@ function LightboxVideoPlayer({
                 type="button"
                 onClick={() => setRetryToken((n) => n + 1)}
               >
-                重试加载
+                {tr("重试加载")}
               </button>
             )}
             <button
@@ -921,7 +924,7 @@ function LightboxVideoPlayer({
               type="button"
               onClick={() => onOpenExternal(resolvedLocalPath)}
             >
-              用系统播放器打开
+              {tr("用系统播放器打开")}
             </button>
           </div>
         </div>
@@ -942,7 +945,7 @@ function LightboxVideoPlayer({
         playsInline
         preload="metadata"
         onError={() => {
-          setPlaybackError("当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）");
+          setPlaybackError(tr("当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）"));
           setErrorDetail("");
         }}
       />
@@ -951,8 +954,18 @@ function LightboxVideoPlayer({
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>("timeline");
-  const tabRef = useRef<Tab>("timeline");
+  const { locale, theme } = React.useSyncExternalStore(subscribeAppearance, getAppearance);
+  useEffect(() => {
+    if (isTauriRuntime()) {
+      void invoke("set_ui_preferences", { language: locale, theme })
+        .catch(err => console.warn("Native appearance preferences unavailable", err));
+    }
+  }, [locale, theme]);
+
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const settingsRef = useRef<SettingsSection | null>(null);
+  const [tab, setTab] = useState<Exclude<Tab, "settings">>("timeline");
+  const tabRef = useRef<Exclude<Tab, "settings">>("timeline");
   const historyRef = useRef<Tab[]>(["timeline"]);
   const historyIdxRef = useRef<number>(0);
   const [isDevBuild, setIsDevBuild] = useState<boolean>(
@@ -1127,11 +1140,11 @@ export function App() {
     if (target) {
       showToast(
         archivedCount > 0
-          ? `已隐藏 ${archivedCount} 张已归档照片，仅展示待归档内容`
-          : "已开启「隐藏已归档」：完成归档对齐的照片将自动从全局照片流中隐去"
+          ? tr("已隐藏 {0} 张已归档照片，仅展示待归档内容", archivedCount)
+          : tr("已开启「隐藏已归档」：完成归档对齐的照片将自动从全局照片流中隐去")
       );
     } else {
-      showToast("已恢复展示全部照片（含已归档项）");
+      showToast(tr("已恢复展示全部照片（含已归档项）"));
     }
     if (coreOnline) {
       void refreshAll(false, target);
@@ -1256,8 +1269,8 @@ export function App() {
       if (announce) {
         showToast(
           vols.length > 0
-            ? `已检测到 ${vols.length} 块外接磁盘`
-            : "未检测到已挂载的外接磁盘，请插入后重试或选择本地目录"
+            ? tr("已检测到 {0} 块外接磁盘", vols.length)
+            : tr("未检测到已挂载的外接磁盘，请插入后重试或选择本地目录")
         );
       }
     } catch (err) {
@@ -1353,7 +1366,7 @@ export function App() {
         hydrateAIConfig(aiCfgRes, nextProviders, false);
       }
       setQueryRefreshTick((n) => n + 1);
-      if (announce) showToast("已刷新照片台账");
+      if (announce) showToast(tr("已刷新照片台账"));
     } catch {
       setCoreOnline(false);
     }
@@ -1361,7 +1374,7 @@ export function App() {
 
   function syncAppUIState(overrides?: { active_tab?: Tab; update_popover_open?: boolean }) {
     const info = appInfoRef.current;
-    const nextTab = overrides?.active_tab ?? tabRef.current;
+    const nextTab = overrides?.active_tab ?? (settingsRef.current ? "settings" : tabRef.current);
     const nextPopover = overrides?.update_popover_open ?? updatePopoverOpenRef.current;
     void api
       .syncUIState({
@@ -1376,6 +1389,10 @@ export function App() {
   }
 
   function setPopoverOpen(nextOpen: boolean) {
+    if (nextOpen && settingsRef.current) {
+      openSettings("updates");
+      return;
+    }
     updatePopoverOpenRef.current = nextOpen;
     setUpdatePopoverOpen(nextOpen);
     if (!nextOpen) {
@@ -1408,18 +1425,18 @@ export function App() {
         applyIncomingUpdateState(st);
         if (manual) {
           if (st.phase === "available") {
-            showToast(`发现新版本 ${formatVersionTag(st.target_version)}，可点击下载更新`);
+            showToast(tr("发现新版本 {0}，可点击下载更新", formatVersionTag(st.target_version)));
           } else if (st.phase === "up_to_date") {
-            showToast(`当前已是最新版本（${formatVersionDetail(st.installed_version, st.installed_build)}）`);
+            showToast(tr("当前已是最新版本（{0}）", formatVersionDetail(st.installed_version, st.installed_build)));
           } else if (st.phase === "disabled") {
-            showToast("Dev 通道默认关闭自更新，可在「软件更新设置」中填写测试 Feed URL");
+            showToast(tr("Dev 通道默认关闭自更新，可在「软件更新设置」中填写测试 Feed URL"));
           } else if (st.phase === "error" && st.error) {
-            showToast(`检查更新失败：${st.error}`);
+            showToast(tr("检查更新失败：{0}", st.error));
           }
         }
       } catch (err) {
         if (manual) {
-          showToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`);
+          showToast(tr("检查更新失败：{0}", err instanceof Error ? err.message : String(err)));
         }
       } finally {
         setUpdateActionBusy(false);
@@ -1451,14 +1468,14 @@ export function App() {
       const st = await api.downloadUpdate(false);
       applyIncomingUpdateState(st);
       if (st.phase === "ready") {
-        showToast(`${formatVersionTag(st.target_version)} 已校验就绪，可重启并安装`);
+        showToast(tr("{0} 已校验就绪，可重启并安装", formatVersionTag(st.target_version)));
       } else if (st.phase === "downloading" || st.phase === "verifying") {
-        showToast(`正在后台下载 ${formatVersionTag(st.target_version)}…`);
+        showToast(tr("正在后台下载 {0}…", formatVersionTag(st.target_version)));
       } else if (st.phase === "error" && st.error) {
-        showToast(`下载更新失败：${st.error}`);
+        showToast(tr("下载更新失败：{0}", st.error));
       }
     } catch (err) {
-      showToast(`下载更新失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("下载更新失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setUpdateActionBusy(false);
     }
@@ -1476,7 +1493,7 @@ export function App() {
       const st = await api.deferUpdate(targetVer);
       applyIncomingUpdateState(st);
       setPopoverOpen(false);
-      showToast("已暂缓本次更新提醒，可随时在版本徽章中再次查看");
+      showToast(tr("已暂缓本次更新提醒，可随时在版本徽章中再次查看"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1491,7 +1508,7 @@ export function App() {
     }
     setConfirmRestartWithJobs(false);
     if (updatePreview) {
-      showToast("当前为 Dev 更新预览态，不会执行真实重启替换");
+      showToast(tr("当前为 Dev 更新预览态，不会执行真实重启替换"));
       return;
     }
     let active = updateStateRef.current;
@@ -1501,19 +1518,19 @@ export function App() {
     }
     const artifactPath = active?.staged_artifact_path;
     if (!artifactPath) {
-      showToast("未找到已验证的更新包路径，请重新下载更新");
+      showToast(tr("未找到已验证的更新包路径，请重新下载更新"));
       return;
     }
     if (!isTauriRuntime()) {
-      showToast("原位重启并安装仅在 macOS 桌面端应用中可用");
+      showToast(tr("原位重启并安装仅在 macOS 桌面端应用中可用"));
       return;
     }
     setUpdateActionBusy(true);
     try {
       await invoke("stage_update_install", { artifactPath, mode: "restart" });
-      showToast("签名校验通过，正在重启并安装更新…");
+      showToast(tr("签名校验通过，正在重启并安装更新…"));
     } catch (err) {
-      showToast(`安装失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("安装失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setUpdateActionBusy(false);
     }
@@ -1536,24 +1553,24 @@ export function App() {
           }
           const artifactPath = active?.staged_artifact_path;
           if (!artifactPath) {
-            showToast("未找到已验证的更新包路径，请重新下载更新");
+            showToast(tr("未找到已验证的更新包路径，请重新下载更新"));
             return;
           }
           await invoke("stage_update_install", { artifactPath, mode: "on_quit" });
         }
         const st = await api.setInstallOnQuit(true);
         applyIncomingUpdateState(st);
-        showToast("已预约退出 HomeRoll 时自动安装更新");
+        showToast(tr("已预约退出 HomeRoll 时自动安装更新"));
       } else {
         if (isTauriRuntime()) {
           await invoke("cancel_install_on_quit").catch(() => {});
         }
         const st = await api.setInstallOnQuit(false);
         applyIncomingUpdateState(st);
-        showToast("已取消退出时安装预约");
+        showToast(tr("已取消退出时安装预约"));
       }
     } catch (err) {
-      showToast(`设置退出时安装失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("设置退出时安装失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setUpdateActionBusy(false);
     }
@@ -1589,20 +1606,51 @@ export function App() {
         setFeedUrlInput(st.feed_url);
       }
       if (patch.feed_url !== undefined) {
-        showToast(patch.feed_url ? "已保存自定义更新源 Feed URL" : "已恢复默认更新源设置");
+        showToast(patch.feed_url ? tr("已保存自定义更新源 Feed URL") : tr("已恢复默认更新源设置"));
       } else if (patch.auto_check !== undefined) {
-        showToast(patch.auto_check ? "已开启自动检查更新" : "已关闭自动检查更新");
+        showToast(patch.auto_check ? tr("已开启自动检查更新") : tr("已关闭自动检查更新"));
       } else if (patch.auto_download !== undefined) {
-        showToast(patch.auto_download ? "已开启自动下载更新" : "已关闭自动下载更新");
+        showToast(patch.auto_download ? tr("已开启自动下载更新") : tr("已关闭自动下载更新"));
       }
     } catch (err) {
-      showToast(`保存更新设置失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("保存更新设置失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setUpdateActionBusy(false);
     }
   }
 
+  // The dialog has its own section state. Opening it never replaces the
+  // current view or adds an entry to the sidebar navigation history.
+  function openSettings(section: SettingsSection = "appearance") {
+    if (updatePopoverOpenRef.current) {
+      updatePopoverOpenRef.current = false;
+      setUpdatePopoverOpen(false);
+      setConfirmRestartWithJobs(false);
+    }
+    const previous = settingsRef.current;
+    settingsRef.current = section;
+    setSettingsSection(section);
+    if (section === "permissions" && previous !== section) void runPermissionCheck(false);
+    if (!previous) syncAppUIState({ active_tab: "settings", update_popover_open: false });
+  }
+
+  function closeSettings() {
+    settingsRef.current = null;
+    setSettingsSection(null);
+    setConfirmRestartWithJobs(false);
+    syncAppUIState({ active_tab: tabRef.current });
+  }
+
   function navigateTab(next: Tab, recordHistory = true) {
+    if (next === "settings") {
+      openSettings(settingsRef.current ?? "appearance");
+      return;
+    }
+    if (settingsRef.current) {
+      settingsRef.current = null;
+      setSettingsSection(null);
+      setConfirmRestartWithJobs(false);
+    }
     setTab(next);
     tabRef.current = next;
     if (recordHistory) {
@@ -1667,7 +1715,7 @@ export function App() {
         return next;
       });
       if (!silent) {
-        showToast(list.length > 0 ? `自动发现 ${list.length} 个本机/外接盘候选源` : "未自动探测到新的照片目录，可手动选择目录");
+        showToast(list.length > 0 ? tr("自动发现 {0} 个本机/外接盘候选源", list.length) : tr("未自动探测到新的照片目录，可手动选择目录"));
       }
     } catch (err) {
       if (!silent) {
@@ -1680,7 +1728,7 @@ export function App() {
 
   async function pickNativeFolders(allowMultiple: boolean, allowCreate: boolean, message: string): Promise<string[]> {
     if (!isTauriRuntime()) {
-      showToast("原生系统目录选择器仅在 macOS 桌面端可用，请直接输入路径");
+      showToast(tr("原生系统目录选择器仅在 macOS 桌面端可用，请直接输入路径"));
       return [];
     }
     try {
@@ -1699,10 +1747,10 @@ export function App() {
     const multi = activeSheet === "local";
     const msg =
       activeSheet === "takeout"
-        ? "选择 Google Takeout 解压目录（HomeRoll 仅只读扫描）"
+        ? tr("选择 Google Takeout 解压目录（HomeRoll 仅只读扫描）")
         : activeSheet === "yike"
-        ? "选择一刻相册导出目录（HomeRoll 仅只读扫描）"
-        : "选择一个或多个照片目录 / 外接硬盘（HomeRoll 仅只读扫描）";
+        ? tr("选择一刻相册导出目录（HomeRoll 仅只读扫描）")
+        : tr("选择一个或多个照片目录 / 外接硬盘（HomeRoll 仅只读扫描）");
     const paths = await pickNativeFolders(multi, false, msg);
     if (paths.length === 0) return;
     if (multi && paths.length > 1) {
@@ -1729,8 +1777,8 @@ export function App() {
     setBusy(true);
     showToast(
       isAuto
-        ? `已获得苹果相册权限，正在自动接入系统图库（上限 ${globalSettings.applePhotosLimit} 项）...`
-        : `正在只读索引 Mac 苹果相册（上限 ${globalSettings.applePhotosLimit} 项）...`
+        ? tr("已获得苹果相册权限，正在自动接入系统图库（上限 {0} 项）...", globalSettings.applePhotosLimit)
+        : tr("正在只读索引 Mac 苹果相册（上限 {0} 项）...", globalSettings.applePhotosLimit)
     );
     try {
       const records = await invoke<unknown[]>("apple_photos_authorize_and_list", {
@@ -1741,7 +1789,7 @@ export function App() {
         source_name: "Mac 苹果相册",
         records,
       });
-      showToast(`Mac 苹果相册已自动接入：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+      showToast(tr("Mac 苹果相册已自动接入：索引 {0} 项（新增 {1}，去重 {2}）", res.media_indexed, res.new_assets, res.duplicate_hits));
       await refreshAll();
       await runDiscoverLocal(true);
       if (navigateToTimeline) {
@@ -1749,7 +1797,7 @@ export function App() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`苹果相册索引失败：${msg}`);
+      showToast(tr("苹果相册索引失败：{0}", msg));
     } finally {
       setBusy(false);
     }
@@ -1775,10 +1823,10 @@ export function App() {
       setPendingCleanup(null);
       if (res.trashed_count > 0) {
         showToast(
-          `已安全移入废纸篓 ${res.trashed_count} 项（释放 ${formatBytes(res.reclaimed_bytes)}），下方随时可一键恢复`
+          tr("已安全移入废纸篓 {0} 项（释放 {1}），下方随时可一键恢复", res.trashed_count, formatBytes(res.reclaimed_bytes))
         );
       } else {
-        showToast(res.errors?.[0] || "没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）");
+        showToast(res.errors?.[0] || tr("没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）"));
       }
       await refreshAll();
     } catch (err) {
@@ -1792,7 +1840,7 @@ export function App() {
     setBusy(true);
     try {
       await api.restoreCleanupLog(logId);
-      showToast(`已将「${name}」恢复回原目录并重新加入台账`);
+      showToast(tr("已将「{0}」恢复回原目录并重新加入台账", name));
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -1805,11 +1853,11 @@ export function App() {
     const keepId = keepOverrides[c.asset_id] || c.canonical_replica_id;
     const localRedundant = c.replicas.filter((r) => r.id !== keepId && !r.uri.includes("://"));
     if (localRedundant.length === 0) {
-      showToast("该组没有可移入废纸篓的本地冗余文件（远程/苹果图库原片仅在归档时跳过）");
+      showToast(tr("该组没有可移入废纸篓的本地冗余文件（远程/苹果图库原片仅在归档时跳过）"));
       return;
     }
     setPendingCleanup({
-      title: `清理本组 ${localRedundant.length} 份完全重复副本`,
+      title: tr("清理本组 {0} 份完全重复副本", localRedundant.length),
       items: localRedundant.map((r) => ({
         replica_id: r.id,
         keep_replica_id: keepId,
@@ -1825,11 +1873,11 @@ export function App() {
       .map((m) => m.replica)
       .filter((r) => r.id !== keepId && !r.uri.includes("://"));
     if (localRedundant.length === 0) {
-      showToast("该组没有可移入废纸篓的本地相似副本");
+      showToast(tr("该组没有可移入废纸篓的本地相似副本"));
       return;
     }
     setPendingCleanup({
-      title: `清理本组 ${localRedundant.length} 张视觉相似冗余副本`,
+      title: tr("清理本组 {0} 张视觉相似冗余副本", localRedundant.length),
       items: localRedundant.map((r) => ({
         replica_id: r.id,
         keep_replica_id: keepId,
@@ -1868,11 +1916,11 @@ export function App() {
       }
     }
     if (items.length === 0) {
-      showToast("当前页没有可移入废纸篓的本地冗余文件");
+      showToast(tr("当前页没有可移入废纸篓的本地冗余文件"));
       return;
     }
     setPendingCleanup({
-      title: `一键清理当前全部 ${items.length} 份冗余副本`,
+      title: tr("一键清理当前全部 {0} 份冗余副本", items.length),
       items,
       totalBytes,
     });
@@ -1905,7 +1953,7 @@ export function App() {
       aiSendThumbnails: p.supports_vision,
       aiApiKey: nextKey,
     });
-    showToast(`已一键套用「${p.name}」配置（推荐模型：${nextModel || "自定义"}）`);
+    showToast(tr("已一键套用「{0}」配置（推荐模型：{1}）", tr(p.name), nextModel || tr("自定义")));
   }
 
   async function handleOpenAIProviderConsole(p: AIProviderPreset) {
@@ -1913,12 +1961,12 @@ export function App() {
     try {
       await api.openAIProviderConsole({ provider_id: p.id, url: p.console_url });
       if (p.id === "ollama") {
-        showToast("已在系统浏览器打开 Ollama 页面");
+        showToast(tr("已在系统浏览器打开 Ollama 页面"));
       } else {
-        showToast(`已在系统浏览器打开 ${p.name} 控制台，创建 Key 后回到此处粘贴即可`);
+        showToast(tr("已在系统浏览器打开 {0} 控制台，创建 Key 后回到此处粘贴即可", tr(p.name)));
       }
     } catch (err) {
-      showToast(`无法打开浏览器：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("无法打开浏览器：{0}", err instanceof Error ? err.message : String(err)));
     }
   }
 
@@ -1934,12 +1982,12 @@ export function App() {
       savedAIConfig?.has_api_key && savedAIConfig.provider_id === selectedProviderId
     );
     if (!baseUrl || !model) {
-      showToast("请先选择供应商并确认 Base URL 和模型名称");
+      showToast(tr("请先选择供应商并确认 Base URL 和模型名称"));
       return;
     }
     if (activePreset?.requires_key && selectedProviderId !== "custom" && !apiKey && !hasSavedServerKey) {
       aiKeyInputRef.current?.focus();
-      showToast(`请先粘贴或输入「${activePreset.name}」的 API Key`);
+      showToast(tr("请先粘贴或输入「{0}」的 API Key", tr(activePreset.name)));
       return;
     }
     const saveOnSuccess = options?.saveOnSuccess ?? true;
@@ -1976,10 +2024,10 @@ export function App() {
         }
       }
       showToast(
-        `${saveOnSuccess ? "已保存并连通" : "模型连接成功"}（${res.model}）：${res.reply.slice(0, 48)}`
+        tr("{0}（{1}）：{2}", saveOnSuccess ? tr("已保存并连通") : tr("模型连接成功"), res.model, res.reply.slice(0, 48))
       );
     } catch (err) {
-      showToast(`模型连接失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("模型连接失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setAiBusy(false);
     }
@@ -1988,7 +2036,7 @@ export function App() {
   async function handlePasteAndTestAI() {
     if (!navigator.clipboard?.readText) {
       aiKeyInputRef.current?.focus();
-      showToast("请在输入框中按 ⌘V 粘贴 API Key，然后点击「一键测试并保存」");
+      showToast(tr("请在输入框中按 ⌘V 粘贴 API Key，然后点击「一键测试并保存」"));
       return;
     }
     try {
@@ -1996,21 +2044,21 @@ export function App() {
       const pasted = raw.trim();
       if (!pasted) {
         aiKeyInputRef.current?.focus();
-        showToast("剪贴板为空，请先复制 API Key，或在输入框按 ⌘V 粘贴");
+        showToast(tr("剪贴板为空，请先复制 API Key，或在输入框按 ⌘V 粘贴"));
         return;
       }
       updateGlobalSettings({ aiApiKey: pasted });
       await handleTestBYOK({ apiKeyOverride: pasted, saveOnSuccess: true });
     } catch {
       aiKeyInputRef.current?.focus();
-      showToast("无法自动读取剪贴板，请在输入框中按 ⌘V 粘贴 API Key 后测试保存");
+      showToast(tr("无法自动读取剪贴板，请在输入框中按 ⌘V 粘贴 API Key 后测试保存"));
     }
   }
 
   async function handleFetchAIModels() {
     const baseUrl = globalSettings.aiBaseUrl.trim();
     if (!baseUrl) {
-      showToast("请先选择供应商或填写 Base URL");
+      showToast(tr("请先选择供应商或填写 Base URL"));
       return;
     }
     setFetchingModels(true);
@@ -2028,10 +2076,10 @@ export function App() {
         setUseCustomModelInput(false);
       }
       showToast(
-        list.length > 0 ? `已拉取 ${res.count || list.length} 个可用模型` : "端点未返回可用模型列表"
+        list.length > 0 ? tr("已拉取 {0} 个可用模型", res.count || list.length) : tr("端点未返回可用模型列表")
       );
     } catch (err) {
-      showToast(`拉取模型列表失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("拉取模型列表失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setFetchingModels(false);
     }
@@ -2051,14 +2099,14 @@ export function App() {
     const local = selectedProviderId === "ollama";
     if (local && !ollama.ready) {
       openAIModels();
-      showToast("请先在「AI 助手」中选择并运行本机模型");
+      showToast(tr("请先在「AI 助手」中选择并运行本机模型"));
       return;
     }
     const model = local ? ollama.id : globalSettings.aiModel.trim();
     const baseUrl = local ? LOCAL_OLLAMA_URL : globalSettings.aiBaseUrl.trim();
     if (!baseUrl || !model) {
       openAIModels();
-      showToast("请先在「AI 助手」一键配置 AI 模型供应商（通义千问 / Gemini / OpenAI / Ollama 等）");
+      showToast(tr("请先在「AI 助手」一键配置 AI 模型供应商（通义千问 / Gemini / OpenAI / Ollama 等）"));
       return;
     }
     const targetScope = scopeOverride ?? dedupeMode;
@@ -2066,8 +2114,8 @@ export function App() {
     setAiBusy(true);
     showToast(
       targetScope === "bursts"
-        ? `正在调用 ${model} 挑选连拍最佳照片...`
-        : `正在调用 ${model} 审阅当前重复与相似照片...`
+        ? tr("正在调用 {0} 挑选连拍最佳照片...", model)
+        : tr("正在调用 {0} 审阅当前重复与相似照片...", model)
     );
     try {
       const res = await api.adviseCleanup({
@@ -2091,11 +2139,11 @@ export function App() {
       }
       showToast(
         targetScope === "bursts"
-          ? `AI 连拍精选完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组推荐最佳照片`
-          : `AI 审图完成（${res.model}）：已为 ${res.advices?.length ?? 0} 组给出保留建议`
+          ? tr("AI 连拍精选完成（{0}）：已为 {1} 组推荐最佳照片", res.model, res.advices?.length ?? 0)
+          : tr("AI 审图完成（{0}）：已为 {1} 组给出保留建议", res.model, res.advices?.length ?? 0)
       );
     } catch (err) {
-      showToast(`AI 审图失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("AI 审图失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setAiBusy(false);
     }
@@ -2105,8 +2153,8 @@ export function App() {
     if (navigator.clipboard) {
       void navigator.clipboard
         .writeText(text)
-        .then(() => showToast(`已复制 ${label} 到剪贴板`))
-        .catch(() => showToast("复制失败，请手动选中文本复制"));
+        .then(() => showToast(tr("已复制 {0} 到剪贴板", label)))
+        .catch(() => showToast(tr("复制失败，请手动选中文本复制")));
     }
   }
 
@@ -2117,20 +2165,18 @@ export function App() {
       setHarnessReport(rep);
       if (harnessId === "all") {
         showToast(
-          `运行状态体检完成：${rep.healthy_count} / ${rep.detected_count} 个 Harness 运行正常（MCP 桥接${
-            rep.bridge_live ? "在线" : "未连接"
-          }）`
+          tr("运行状态体检完成：{0} / {1} 个 Harness 运行正常（MCP 桥接{2}）", rep.healthy_count, rep.detected_count, rep.bridge_live ? tr("在线") : tr("未连接"))
         );
       } else {
         const target = rep.harnesses.find((h) => h.id === harnessId);
         showToast(
           target
-            ? `${target.name}：${target.health_detail || harnessHealthMeta(target.health_status).label}`
-            : "体检完成"
+            ? tr("{0}：{1}", target.name, statusText(target.health_detail) || harnessHealthMeta(target.health_status).label)
+            : tr("体检完成")
         );
       }
     } catch (err) {
-      showToast(`检测运行状态失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("检测运行状态失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setHarnessBusyId(null);
     }
@@ -2147,20 +2193,20 @@ export function App() {
         const count = res.installed?.length ?? 0;
         showToast(
           count > 0
-            ? `已为 ${count} 个本机 Harness 安装 HomeRoll 插件（${res.report.healthy_count} / ${res.report.detected_count} 运行正常）`
-            : `已完成本机 Harness 插件安装校验（${res.report.healthy_count} / ${res.report.detected_count} 运行正常）`
+            ? tr("已为 {0} 个本机 Harness 安装 HomeRoll 插件（{1} / {2} 运行正常）", count, res.report.healthy_count, res.report.detected_count)
+            : tr("已完成本机 Harness 插件安装校验（{0} / {1} 运行正常）", res.report.healthy_count, res.report.detected_count)
         );
       } else {
         const target = res.report?.harnesses.find((h) => h.id === harnessId);
         const targetName = name || target?.name || harnessId;
         showToast(
           target?.health_status === "healthy"
-            ? `${targetName} 插件安装完成，已识别就绪`
-            : `${targetName} 插件配置已更新`
+            ? tr("{0} 插件安装完成，已识别就绪", targetName)
+            : tr("{0} 插件配置已更新", targetName)
         );
       }
     } catch (err) {
-      showToast(`安装插件失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("安装插件失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setHarnessBusyId(null);
     }
@@ -2172,14 +2218,14 @@ export function App() {
       const res = await api.launchHarnessTerminal({ harness_id: harnessId });
       const toolCount = harnessReport?.mcp_tool_count || 34;
       if (harnessId === "shell") {
-        showToast(`已在 ${res.terminal || "macOS 终端"}打开 HomeRoll 工作终端`);
+        showToast(tr("已在 {0}打开 HomeRoll 工作终端", res.terminal || tr("macOS 终端")));
       } else {
         showToast(
-          `已在 macOS 终端启动 ${name || harnessId}（HomeRoll ${toolCount} 个 MCP 工具已就绪）`
+          tr("已在 macOS 终端启动 {0}（HomeRoll {1} 个 MCP 工具已就绪）", name || harnessId, toolCount)
         );
       }
     } catch (err) {
-      showToast(`打开终端失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("打开终端失败：{0}", err instanceof Error ? err.message : String(err)));
     } finally {
       setHarnessBusyId(null);
     }
@@ -2188,7 +2234,7 @@ export function App() {
   async function handleCancelJob(jobId: string) {
     try {
       await api.cancelJob(jobId);
-      showToast("正在停止该后台扫描任务（已索引的照片会保留）");
+      showToast(tr("正在停止该后台扫描任务（已索引的照片会保留）"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -2209,7 +2255,7 @@ export function App() {
           ? await api.startTakeoutScanJob({ source_name: c.name, path: c.path })
           : await api.startLocalScanJob({ source_name: c.name, kind: c.kind, path: c.path });
       upsertJobState(job);
-      showToast(`已加入后台扫描：「${c.name}」，可继续自由浏览或其他操作`);
+      showToast(tr("已加入后台扫描：「{0}」，可继续自由浏览或其他操作", c.name));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -2229,7 +2275,7 @@ export function App() {
         upsertJobState(job);
       }
       setSelectedCandidates({});
-      showToast(`已将 ${chosen.length} 个目录加入后台独立扫描，无需等待`);
+      showToast(tr("已将 {0} 个目录加入后台独立扫描，无需等待", chosen.length));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -2240,7 +2286,7 @@ export function App() {
       const job = await api.startRescanJob(sourceId);
       upsertJobState(job);
       if (!silent) {
-        showToast(`已在后台启动「${job.source_name}」，未变更文件自动极速跳过`);
+        showToast(tr("已在后台启动「{0}」，未变更文件自动极速跳过", job.source_name));
       }
     } catch (err) {
       if (!silent) showToast(err instanceof Error ? err.message : String(err));
@@ -2254,7 +2300,7 @@ export function App() {
         updateGlobalSettings({ appleAutoConnectOptOut: true });
       }
       const res = await api.deleteSource(sourceId);
-      showToast(`已从台账移除「${sourceName}」（清理 ${res.removed_replicas} 条索引，未改动磁盘原文件）`);
+      showToast(tr("已从台账移除「{0}」（清理 {1} 条索引，未改动磁盘原文件）", sourceName, res.removed_replicas));
       await refreshAll();
       await runDiscoverLocal(true);
     } catch (err) {
@@ -2277,7 +2323,7 @@ export function App() {
         }
         if (announce) {
           const pMeta = photosStatusMeta(rep.photos_status);
-          showToast(`权限体检完成 · 苹果相册：${pMeta.label}，本地引擎：${rep.core_reachable ? "正常" : "离线"}`);
+          showToast(tr("权限体检完成 · 苹果相册：{0}，本地引擎：{1}", pMeta.label, rep.core_reachable ? tr("正常") : tr("离线")));
         }
         return rep;
       } else {
@@ -2296,7 +2342,7 @@ export function App() {
           hostname: globalSettings.deviceName,
         };
         setPermissions(rep);
-        if (announce) showToast("已完成本地服务状态检查");
+        if (announce) showToast(tr("已完成本地服务状态检查"));
         return rep;
       }
     } catch (err) {
@@ -2309,7 +2355,7 @@ export function App() {
 
   async function handleRequestApplePhotosPermission() {
     if (!isTauriRuntime()) {
-      showToast("请在 HomeRoll macOS 桌面端中发起系统照片授权");
+      showToast(tr("请在 HomeRoll macOS 桌面端中发起系统照片授权"));
       return;
     }
     setBusy(true);
@@ -2321,7 +2367,7 @@ export function App() {
         appleAutoSyncStartedRef.current = true;
         await scanApplePhotosDirect({ navigateToTimeline: false, auto: true });
       } else if (nextStatus === "denied" || nextStatus === "restricted") {
-        showToast("照片权限被拒绝，可点击「打开系统照片设置」手动开启");
+        showToast(tr("照片权限被拒绝，可点击「打开系统照片设置」手动开启"));
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -2334,7 +2380,7 @@ export function App() {
     if (!isTauriRuntime()) return;
     try {
       await invoke("open_privacy_settings", { pane });
-      showToast("已打开 macOS 系统隐私设置，授权后切回 HomeRoll 会自动刷新状态");
+      showToast(tr("已打开 macOS 系统隐私设置，授权后切回 HomeRoll 会自动刷新状态"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -2358,7 +2404,7 @@ export function App() {
   function finishOnboarding() {
     updateGlobalSettings({ onboardingCompleted: true });
     setShowOnboarding(false);
-    showToast("全局配置已保存，可随时在「设置与权限 (⌘,)」中补检授权");
+    showToast(tr("全局配置已保存，可随时在「设置与权限 (⌘,)」中补检授权"));
   }
 
   function toggleAutoScan() {
@@ -2366,8 +2412,8 @@ export function App() {
     updateGlobalSettings({ autoScanEnabled: next });
     showToast(
       next
-        ? `已开启自动增量扫描（每 ${globalSettings.autoScanMinutes} 分钟检查新照片）`
-        : "已关闭自动增量扫描"
+        ? tr("已开启自动增量扫描（每 {0} 分钟检查新照片）", globalSettings.autoScanMinutes)
+        : tr("已关闭自动增量扫描")
     );
   }
 
@@ -2429,7 +2475,7 @@ export function App() {
         }
 
         syncAppUIState({
-          active_tab: tabRef.current,
+          active_tab: settingsRef.current ? "settings" : tabRef.current,
           update_popover_open: updatePopoverOpenRef.current,
         });
 
@@ -2508,7 +2554,7 @@ export function App() {
               action !== "open_update_popover" &&
               action !== "close_update_popover"
             ) {
-              showToast(`AI 协同 · ${action ?? "已更新视图"}`);
+              showToast(tr("AI 协同 · {0}", action ?? tr("已更新视图")));
               // Match sidebar navigation. A full refresh would queue large similarity
               // queries ahead of model detection every time the user changes tabs.
               if (!action?.startsWith("navigate_")) void refreshAll();
@@ -2615,37 +2661,35 @@ export function App() {
             if (job.kind === "archive_align") {
               if (job.status === "completed") {
                 showToast(
-                  `后台对齐完成：写入原片 ${job.copied_count ?? 0}，压缩截图 ${job.compressed_count ?? 0}${
-                    job.bytes_saved ? `（已省 ${formatBytes(job.bytes_saved)}）` : ""
-                  }，跳过已有 ${job.skipped_existing ?? 0}`
+                  tr("后台对齐完成：写入原片 {0}，压缩截图 {1}{2}，跳过已有 {3}", job.copied_count ?? 0, job.compressed_count ?? 0, job.bytes_saved ? tr("（已省 {0}）", formatBytes(job.bytes_saved)) : "", job.skipped_existing ?? 0)
                 );
               } else if (job.status === "cancelled") {
                 showToast(
-                  `已停止后台对齐（已处理 ${job.processed_items ?? 0} / ${job.total_items ?? 0} 项）`
+                  tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
                 );
               } else if (job.status === "failed") {
-                showToast(`后台对齐失败：${job.error || "未知错误"}`);
+                showToast(tr("后台对齐失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.kind === "tag_index") {
               if (job.status === "completed") {
                 showToast(
-                  `智能标签识别完成：已处理 ${job.processed_items ?? 0} 张，新增标签 ${job.tagged_count ?? 0} 项`
+                  tr("智能标签识别完成：已处理 {0} 张，新增标签 {1} 项", job.processed_items ?? 0, job.tagged_count ?? 0)
                 );
               } else if (job.status === "cancelled") {
                 showToast(
-                  `已停止标签识别（已处理 ${job.processed_items ?? 0} / ${job.total_items ?? 0} 张）`
+                  tr("已停止标签识别（已处理 {0} / {1} 张）", job.processed_items ?? 0, job.total_items ?? 0)
                 );
               } else if (job.status === "failed") {
-                showToast(`标签识别失败：${job.error || "未知错误"}`);
+                showToast(tr("标签识别失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.status === "completed") {
               showToast(
-                `后台扫描完成「${job.source_name}」：索引 ${job.media_indexed} 项（新增 ${job.new_assets}，去重 ${job.duplicate_hits}）`
+                tr("后台扫描完成「{0}」：索引 {1} 项（新增 {2}，去重 {3}）", job.source_name, job.media_indexed, job.new_assets, job.duplicate_hits)
               );
             } else if (job.status === "cancelled") {
-              showToast(`已停止扫描「${job.source_name}」（已保存 ${job.media_indexed} 项索引）`);
+              showToast(tr("已停止扫描「{0}」（已保存 {1} 项索引）", job.source_name, job.media_indexed));
             } else if (job.status === "failed") {
-              showToast(`扫描失败「${job.source_name}」：${job.error || "未知错误"}`);
+              showToast(tr("扫描失败「{0}」：{1}", job.source_name, job.error || tr("未知错误")));
             }
             void refreshAll();
             void runDiscoverLocal(true);
@@ -2912,7 +2956,7 @@ export function App() {
 
   async function handleOpenMediaExternal(asset: Asset, localPath?: string) {
     if (!asset.canonical_replica_id) {
-      showToast("该视频缺少本地副本索引，无法调用系统播放器");
+      showToast(tr("该视频缺少本地副本索引，无法调用系统播放器"));
       return;
     }
     try {
@@ -2933,9 +2977,9 @@ export function App() {
         replica_id: asset.canonical_replica_id,
         local_path: resolvedPath,
       });
-      showToast("已使用系统播放器打开视频");
+      showToast(tr("已使用系统播放器打开视频"));
     } catch (err) {
-      showToast(`打开系统播放器失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(tr("打开系统播放器失败：{0}", err instanceof Error ? err.message : String(err)));
     }
   }
 
@@ -3094,12 +3138,12 @@ export function App() {
       (a) => a.id !== keepAsset.id && (!a.canonical_uri || a.canonical_uri.includes("://"))
     );
     if (localOthers.length === 0) {
-      showToast("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选");
+      showToast(tr("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选"));
       return;
     }
     setActiveBurstId(null);
     setPendingCleanup({
-      title: `保留精选「${keepAsset.original_name || "当前照片"}」，清理其余 ${localOthers.length} 张连拍`,
+      title: tr("保留精选「{0}」，清理其余 {1} 张连拍", keepAsset.original_name || tr("当前照片"), localOthers.length),
       items: localOthers.map((a) => ({
         replica_id: a.canonical_replica_id!,
         keep_replica_id: keepRepId,
@@ -3108,7 +3152,7 @@ export function App() {
       totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
       note:
         remoteOthers.length > 0
-          ? `另有 ${remoteOthers.length} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。`
+          ? tr("另有 {0} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。", remoteOthers.length)
           : undefined,
     });
   }
@@ -3129,12 +3173,12 @@ export function App() {
       (a) => a.id !== best.id && (!a.canonical_uri || a.canonical_uri.includes("://"))
     );
     if (localOthers.length === 0) {
-      showToast("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选");
+      showToast(tr("该连拍组位于只读苹果相册，请在「归档同步」开启「仅归档连拍最佳张」自动筛选"));
       return;
     }
     setActiveBurstId(null);
     setPendingCleanup({
-      title: `保留推荐最佳「${best.original_name || "封面照片"}」，清理其余 ${localOthers.length} 张连拍`,
+      title: tr("保留推荐最佳「{0}」，清理其余 {1} 张连拍", best.original_name || tr("封面照片"), localOthers.length),
       items: localOthers.map((a) => ({
         replica_id: a.canonical_replica_id!,
         keep_replica_id: keepRepId,
@@ -3143,7 +3187,7 @@ export function App() {
       totalBytes: localOthers.reduce((acc, a) => acc + (a.size_bytes ?? 0), 0),
       note:
         remoteOthers.length > 0
-          ? `另有 ${remoteOthers.length} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。`
+          ? tr("另有 {0} 张只读系统相册/远程连拍帧已自动跳过，可在「归档同步」开启「仅归档最佳张」统一筛选。", remoteOthers.length)
           : undefined,
     });
   }
@@ -3167,18 +3211,18 @@ export function App() {
       if (items.length === 0 || res.trashable_count === 0) {
         showToast(
           res.skipped_remote_count > 0
-            ? `全部 ${res.skipped_remote_count} 张冗余连拍位于只读苹果相册，可点击「归档仅留最佳」在「归档同步」自动筛选`
-            : "当前连拍组暂无可移入废纸篓的本地冗余帧"
+            ? tr("全部 {0} 张冗余连拍位于只读苹果相册，可点击「归档仅留最佳」在「归档同步」自动筛选", res.skipped_remote_count)
+            : tr("当前连拍组暂无可移入废纸篓的本地冗余帧")
         );
         return;
       }
       setPendingCleanup({
-        title: `一键保留全部 ${res.group_count} 组连拍最佳（清理 ${items.length} 张）`,
+        title: tr("一键保留全部 {0} 组连拍最佳（清理 {1} 张）", res.group_count, items.length),
         items,
         totalBytes: res.reclaimable_bytes,
         note:
           res.skipped_remote_count > 0
-            ? `另有 ${res.skipped_remote_count} 张只读苹果相册/远程连拍帧已安全跳过，绝不修改系统图库；可在「归档同步」开启「仅归档最佳张」统一筛选。`
+            ? tr("另有 {0} 张只读苹果相册/远程连拍帧已安全跳过，绝不修改系统图库；可在「归档同步」开启「仅归档最佳张」统一筛选。", res.skipped_remote_count)
             : undefined,
       });
     } catch (err) {
@@ -3216,6 +3260,11 @@ export function App() {
         lightboxOpen: lightboxAssetId !== null || activeBurst !== null,
       });
       if (!cmd) return;
+      if (settingsRef.current && cmd.type !== "minimize") {
+        e.preventDefault();
+        if (cmd.type === "escape" || cmd.type === "close_or_dismiss") closeSettings();
+        return;
+      }
 
       e.preventDefault();
       switch (cmd.type) {
@@ -3239,7 +3288,7 @@ export function App() {
           break;
         case "new_source":
           navigateTab("overview", true);
-          showToast("选择下方内置数据源卡片即可接入");
+          showToast(tr("选择下方内置数据源卡片即可接入"));
           break;
         case "focus_search":
           searchInputRef.current?.focus();
@@ -3253,7 +3302,7 @@ export function App() {
           break;
         case "zoom_reset":
           setTileSize(DEFAULT_TILE_SIZE);
-          showToast("照片网格已重置为默认尺寸");
+          showToast(tr("照片网格已重置为默认尺寸"));
           break;
         case "toggle_help":
           setShowShortcuts((v) => !v);
@@ -3355,14 +3404,14 @@ export function App() {
       seen.add(m.id);
       out.push({
         id: m.id,
-        label: m.label || m.id,
+        label: m.label ? tr(m.label) : m.id,
         vision: m.vision,
       });
     }
     for (const id of activeAIProvider.local_models ?? []) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, label: `${id}（本机已下载）` });
+      out.push({ id, label: tr("{0}（本机已下载）", id) });
     }
     for (const id of fetchedModels) {
       if (!id || seen.has(id)) continue;
@@ -3372,10 +3421,10 @@ export function App() {
     const curr = globalSettings.aiModel.trim();
     if (curr && !seen.has(curr)) {
       seen.add(curr);
-      out.push({ id: curr, label: `${curr}（当前）` });
+      out.push({ id: curr, label: tr("{0}（当前）", curr) });
     }
     return out;
-  }, [activeAIProvider, fetchedModels, globalSettings.aiModel]);
+  }, [activeAIProvider, fetchedModels, globalSettings.aiModel, locale]);
   const coreBinCmd = harnessReport?.core_binary || "homeroll-core";
   const codexTomlSnippet = `[mcp_servers.homeroll]\ncommand = "${coreBinCmd}"\nargs = ["mcp"]`;
   const claudeJsonSnippet = JSON.stringify(
@@ -3384,7 +3433,7 @@ export function App() {
     2
   );
   const aiOrganizePrompt =
-    "请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 和 homeroll_list_bursts 检查重复项、相似图与连拍组，逐组给出推荐保留的原片理由，等我确认后再移入废纸篓；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。";
+    tr("请使用 HomeRoll MCP 工具帮我整理家庭照片库：1) 先调用 homeroll_get_summary 查看整体统计；2) 用 homeroll_preview_cleanup 和 homeroll_list_bursts 检查重复项、相似图与连拍组，逐组给出推荐保留的原片理由，等我确认后再移入废纸篓；3) 用 homeroll_search_assets 帮我核对已识别的「证件」「票据账单」等重要照片；4) 用 homeroll_list_storage_volumes 与 homeroll_preview_plan 检查外接归档盘对齐计划并汇报预计写入与节省空间。");
 
   async function handleSubmitSource(e: React.FormEvent) {
     e.preventDefault();
@@ -3414,8 +3463,8 @@ export function App() {
         }
         showToast(
           pathsToScan.length > 1
-            ? `已将 ${pathsToScan.length} 个目录加入后台独立扫描，无需等待`
-            : "已加入后台独立扫描，可继续浏览照片或接入其他源"
+            ? tr("已将 {0} 个目录加入后台独立扫描，无需等待", pathsToScan.length)
+            : tr("已加入后台独立扫描，可继续浏览照片或接入其他源")
         );
         setPickedPaths([]);
         setActiveSheet(null);
@@ -3426,7 +3475,7 @@ export function App() {
           path: scanPath.trim(),
         });
         upsertJobState(job);
-        showToast("已将 Google Takeout 加入后台扫描");
+        showToast(tr("已将 Google Takeout 加入后台扫描"));
         setActiveSheet(null);
       } else if (activeSheet === "s3") {
         if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
@@ -3439,7 +3488,7 @@ export function App() {
           access_key_id: s3AK.trim(),
           secret_access_key: s3SK.trim(),
         });
-        showToast(`对象存储扫描完成：${res.media_indexed} 项`);
+        showToast(tr("对象存储扫描完成：{0} 项", res.media_indexed));
         setActiveSheet(null);
       } else if (activeSheet === "apple") {
         setSheetError("");
@@ -3447,7 +3496,7 @@ export function App() {
         if (isTauriRuntime()) {
           let records: unknown[] = [];
           try {
-            setSheetProgress(`正在通过 macOS 原生 PhotoKit 读取相册元数据（上限 ${globalSettings.applePhotosLimit} 项）...`);
+            setSheetProgress(tr("正在通过 macOS 原生 PhotoKit 读取相册元数据（上限 {0} 项）...", globalSettings.applePhotosLimit));
             records = await invoke<unknown[]>("apple_photos_authorize_and_list", {
               limit: globalSettings.applePhotosLimit,
             });
@@ -3460,22 +3509,22 @@ export function App() {
             const msg = appleErr instanceof Error ? appleErr.message : String(appleErr);
             if (msg.includes("status:denied") || msg.includes("status:restricted")) {
               setAppleAuthStatus("denied");
-              setSheetError("照片访问权限已被拒绝，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。");
+              setSheetError(tr("照片访问权限已被拒绝，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。"));
             } else {
-              setSheetError(`读取 Mac 苹果相册失败：${msg}`);
+              setSheetError(tr("读取 Mac 苹果相册失败：{0}", msg));
             }
             return;
           }
 
           try {
-            setSheetProgress(`已从系统相册读取 ${records.length} 项，正在写入本地台账...`);
+            setSheetProgress(tr("已从系统相册读取 {0} 项，正在写入本地台账...", records.length));
             await invoke("ensure_core_running").catch(() => {});
             const res = await api.ingestApplePhotos({
               source_name: "Mac 苹果相册",
               records,
             });
             setSheetProgress("");
-            showToast(`Mac 苹果相册索引完成：${res.media_indexed} 项（新增 ${res.new_assets}）`);
+            showToast(tr("Mac 苹果相册索引完成：{0} 项（新增 {1}）", res.media_indexed, res.new_assets));
             setActiveSheet(null);
             navigateTab("timeline", true);
             await runDiscoverLocal(true);
@@ -3483,18 +3532,18 @@ export function App() {
             setSheetProgress("");
             const msg = ingestErr instanceof Error ? ingestErr.message : String(ingestErr);
             setSheetError(
-              `相册已授权并读取 ${records.length} 项，但写入本地台账时连接中断（${msg}），请直接再点一次「开始只读扫描」重试。`
+              tr("相册已授权并读取 {0} 项，但写入本地台账时连接中断（{1}），请直接再点一次「开始只读扫描」重试。", records.length, msg)
             );
             return;
           }
         } else {
           const st = await api.applePhotosStatus();
           if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
-            setSheetError(`请在 HomeRoll 桌面端中发起系统照片授权（当前：${st.authorizationStatus}）`);
+            setSheetError(tr("请在 HomeRoll 桌面端中发起系统照片授权（当前：{0}）", st.authorizationStatus));
             return;
           }
           const res = await api.scanApplePhotos({ source_name: "Mac 苹果相册", limit: 2000 });
-          showToast(`苹果相册索引完成：${res.media_indexed} 项`);
+          showToast(tr("苹果相册索引完成：{0} 项", res.media_indexed));
           setActiveSheet(null);
         }
       }
@@ -3527,8 +3576,8 @@ export function App() {
       await api.setCategory({ asset_id: asset.id, category: next });
       showToast(
         next === "family"
-          ? "已移回「全部」照片"
-          : "已移入「杂图」（不再在全部中展示，可在「杂图」随时恢复）"
+          ? tr("已移回「全部」照片")
+          : tr("已移入「杂图」（不再在全部中展示，可在「杂图」随时恢复）")
       );
       await refreshAll();
     } catch (err) {
@@ -3541,7 +3590,7 @@ export function App() {
     try {
       const job = await api.startTagIndexJob({ mode: "smart", limit: 300 });
       upsertJobState(job);
-      showToast("已启动本机智能标签识别，后台运行不阻塞浏览");
+      showToast(tr("已启动本机智能标签识别，后台运行不阻塞浏览"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -3571,9 +3620,9 @@ export function App() {
         return updated;
       });
       if (payload.add && payload.add.length > 0) {
-        showToast(`已添加标签「${payload.add.join("、")}」`);
+        showToast(tr("已添加标签「{0}」", payload.add.join(tr("、"))));
       } else if (payload.remove && payload.remove.length > 0) {
-        showToast(`已移除标签「${payload.remove.join("、")}」`);
+        showToast(tr("已移除标签「{0}」", payload.remove.join(tr("、"))));
       }
       void refreshTags();
     } catch (err) {
@@ -3599,7 +3648,7 @@ export function App() {
 
   async function handleSaveArchiveConfig(announce = true) {
     if (!targetLoc.trim()) {
-      if (announce) showToast("请先选择或填写对齐存储目标路径");
+      if (announce) showToast(tr("请先选择或填写对齐存储目标路径"));
       return null;
     }
     setSavingArchiveConfig(true);
@@ -3620,7 +3669,7 @@ export function App() {
       }
       void refreshStorageVolumes(false);
       if (announce) {
-        showToast(`已保存对齐存储配置：${saved.target_location}`);
+        showToast(tr("已保存对齐存储配置：{0}", saved.target_location));
       }
       return saved;
     } catch (err) {
@@ -3633,7 +3682,7 @@ export function App() {
 
   async function handlePreviewPlan() {
     if (!targetLoc.trim()) {
-      showToast("请先选择外接磁盘或填写对齐存储目录");
+      showToast(tr("请先选择外接磁盘或填写对齐存储目录"));
       return;
     }
     setBusy(true);
@@ -3651,9 +3700,7 @@ export function App() {
       });
       setPlan(p);
       showToast(
-        `已生成对齐预览 · 原片 ${p.copy_count} 项${
-          p.compress_count ? ` · 压缩截图 ${p.compress_count} 项` : ""
-        }`
+        tr("已生成对齐预览 · 原片 {0} 项{1}", p.copy_count, p.compress_count ? tr(" · 压缩截图 {0} 项", p.compress_count) : "")
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -3669,7 +3716,7 @@ export function App() {
       const job = await api.startApplyPlanJob({ plan_id: plan.id, confirm: true });
       upsertJobState(job);
       setApplyRes(null);
-      showToast("已启动后台对齐归档（源目录只读），可自由切换页面浏览照片");
+      showToast(tr("已启动后台对齐归档（源目录只读），可自由切换页面浏览照片"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -3684,7 +3731,7 @@ export function App() {
     try {
       const m = await api.addMember({ name: newMemberName.trim(), role: newMemberRole });
       setNewMemberName("");
-      showToast(`已添加成员「${m.name}」`);
+      showToast(tr("已添加成员「{0}」", m.name));
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -3698,7 +3745,7 @@ export function App() {
     setBusy(true);
     try {
       await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
-      showToast(mode === "export" ? "家庭台账快照已导出" : "已合并跨设备家庭台账");
+      showToast(mode === "export" ? tr("家庭台账快照已导出") : tr("已合并跨设备家庭台账"));
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -3709,7 +3756,7 @@ export function App() {
 
   async function handleCloudSync(action: "push" | "pull" | "both") {
     if (!cloudEndpoint.trim() || !cloudBucket.trim()) {
-      showToast("请先填写云端同步桶的 Endpoint 和 Bucket");
+      showToast(tr("请先填写云端同步桶的 Endpoint 和 Bucket"));
       return;
     }
     setBusy(true);
@@ -3725,7 +3772,7 @@ export function App() {
         device_name: cloudDevice.trim(),
       });
       showToast(
-        `云端同步完成 · 拉取 ${res.pulled_devices} 台设备，新增 ${res.merged_new_assets} 项，跨端去重 ${res.cross_device_duplicates}`
+        tr("云端同步完成 · 拉取 {0} 台设备，新增 {1} 项，跨端去重 {2}", res.pulled_devices, res.merged_new_assets, res.cross_device_duplicates)
       );
       await refreshAll();
     } catch (err) {
@@ -3735,14 +3782,13 @@ export function App() {
     }
   }
 
-  const pageTitle: Record<Tab, string> = {
-    timeline: "照片",
-    dedupe: "重复项目",
-    overview: "输入源",
-    plan: "归档同步",
-    family: "家庭空间",
-    ai: "AI 助手",
-    settings: "设置与权限",
+  const pageTitle: Record<Exclude<Tab, "settings">, string> = {
+    timeline: tr("照片"),
+    dedupe: tr("重复项目"),
+    overview: tr("输入源"),
+    plan: tr("归档同步"),
+    family: tr("家庭空间"),
+    ai: tr("AI 助手"),
   };
 
   const needsPhotoAuth = Boolean(
@@ -3764,7 +3810,7 @@ export function App() {
   const effectiveInstalledChannel = effectiveUpdate?.channel || appInfo.channel;
   const badgeView = useMemo(
     () => formatToolbarBadge(appInfo, effectiveUpdate),
-    [appInfo, effectiveUpdate]
+    [appInfo, effectiveUpdate, locale]
   );
   const updatePhase = effectiveUpdate?.phase ?? "idle";
   const updateBusyNow =
@@ -3874,7 +3920,7 @@ export function App() {
                 <div
                   className="update-popover"
                   role="dialog"
-                  aria-label="版本信息与软件更新"
+                  aria-label={tr("版本信息与软件更新")}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="update-pop-head">
@@ -3905,7 +3951,7 @@ export function App() {
                     <button
                       type="button"
                       className="sheet-close"
-                      aria-label="关闭版本与更新面板"
+                      aria-label={tr("关闭版本与更新面板")}
                       onClick={() => setPopoverOpen(false)}
                     >
                       ✕
@@ -3915,18 +3961,18 @@ export function App() {
                   <div className="update-pop-body">
                     {(updatePhase === "idle" || updatePhase === "up_to_date") && (
                       <div className="update-status-card ok">
-                        <div className="update-status-title">已是最新版本</div>
+                        <div className="update-status-title">{tr("已是最新版本")}</div>
                         <div className="update-status-sub">
-                          上次检查：{formatCheckedAt(effectiveUpdate?.last_checked_at)}
+                          {tr("上次检查：")}{formatCheckedAt(effectiveUpdate?.last_checked_at)}
                         </div>
                       </div>
                     )}
 
                     {updatePhase === "disabled" && (
                       <div className="update-status-card subtle">
-                        <div className="update-status-title">Dev 通道默认关闭自更新</div>
+                        <div className="update-status-title">{tr("Dev 通道默认关闭自更新")}</div>
                         <div className="update-status-sub">
-                          开发版本不自动接入生产更新源；如需调试升级流程，可在「软件更新设置」中配置本地测试 Feed URL。
+                          {tr("开发版本不自动接入生产更新源；如需调试升级流程，可在「软件更新设置」中配置本地测试 Feed URL。")}
                         </div>
                       </div>
                     )}
@@ -3935,9 +3981,9 @@ export function App() {
                       <div className="update-status-card info">
                         <div className="update-status-row">
                           <span className="update-spinner" aria-hidden="true" />
-                          <span className="update-status-title">正在检查更新…</span>
+                          <span className="update-status-title">{tr("正在检查更新…")}</span>
                         </div>
-                        <div className="update-status-sub">正在核对当前通道的签名发布清单。</div>
+                        <div className="update-status-sub">{tr("正在核对当前通道的签名发布清单。")}</div>
                       </div>
                     )}
 
@@ -3945,16 +3991,16 @@ export function App() {
                       <div className="update-status-card info">
                         <div className="update-status-row">
                           <span className="update-status-title">
-                            发现新版本{" "}
+                            {tr("发现新版本")}{" "}
                             {formatVersionDetail(
                               effectiveUpdate?.target_version,
                               effectiveUpdate?.target_build
                             )}
                           </span>
-                          <span className="pill info">可更新</span>
+                          <span className="pill info">{tr("可更新")}</span>
                         </div>
                         <div className="update-status-sub">
-                          确认后将下载更新包并自动执行 Ed25519 签名与 SHA-256 校验。
+                          {tr("确认后将下载更新包并自动执行 Ed25519 签名与 SHA-256 校验。")}
                         </div>
                         <div className="update-pop-actions">
                           <button
@@ -3963,7 +4009,7 @@ export function App() {
                             disabled={updateActionBusy}
                             onClick={() => void handleDownloadUpdate()}
                           >
-                            下载更新
+                            {tr("下载更新")}
                           </button>
                           <button
                             type="button"
@@ -3971,7 +4017,7 @@ export function App() {
                             disabled={updateActionBusy}
                             onClick={() => void handleDeferUpdate()}
                           >
-                            稍后
+                            {tr("稍后")}
                           </button>
                         </div>
                       </div>
@@ -3983,14 +4029,14 @@ export function App() {
                         <div className="update-status-card info">
                           <div className="update-status-row">
                             <span className="update-status-title">
-                              {updatePhase === "verifying" ? "正在校验签名…" : "正在下载更新…"}
+                              {updatePhase === "verifying" ? tr("正在校验签名…") : tr("正在下载更新…")}
                             </span>
                             <span className="update-progress-num">
                               {updatePhase === "verifying" ? "100%" : `${pct}%`}
                             </span>
                           </div>
                           <div className="update-status-sub">
-                            目标版本：
+                            {tr("目标版本：")}
                             {formatVersionDetail(
                               effectiveUpdate?.target_version,
                               effectiveUpdate?.target_build
@@ -4021,18 +4067,18 @@ export function App() {
                               effectiveUpdate?.target_version,
                               effectiveUpdate?.target_build
                             )}{" "}
-                            已就绪
+                            {tr("已就绪")}
                           </span>
-                          <span className="pill ok">已验证</span>
+                          <span className="pill ok">{tr("已验证")}</span>
                         </div>
                         <div className="update-status-sub">
-                          Ed25519 签名与 SHA-256 已通过，安装过程支持失败自动回滚。
+                          {tr("Ed25519 签名与 SHA-256 已通过，安装过程支持失败自动回滚。")}
                         </div>
 
                         {confirmRestartWithJobs && (
                           <div className="update-quit-warn">
                             <div className="update-quit-warn-text">
-                              当前仍有 {runningJobs.length} 项后台任务运行中（扫描/对齐/标签识别），立即重启将中断当前任务。
+                              {tr("当前仍有")} {runningJobs.length} {tr("项后台任务运行中（扫描/对齐/标签识别），立即重启将中断当前任务。")}
                             </div>
                             <div className="update-pop-actions">
                               <button
@@ -4041,14 +4087,14 @@ export function App() {
                                 disabled={updateActionBusy}
                                 onClick={() => void handleInstallNow(true)}
                               >
-                                仍然重启安装
+                                {tr("仍然重启安装")}
                               </button>
                               <button
                                 type="button"
                                 className="mini-btn"
                                 onClick={() => setConfirmRestartWithJobs(false)}
                               >
-                                取消
+                                {tr("取消")}
                               </button>
                             </div>
                           </div>
@@ -4061,18 +4107,18 @@ export function App() {
                             disabled={updateActionBusy}
                             onClick={() => void handleInstallNow(false)}
                           >
-                            立即重启并安装
+                            {tr("立即重启并安装")}
                           </button>
                           {effectiveUpdate?.install_on_quit ? (
                             <>
-                              <span className="pill ok">已预约退出时安装</span>
+                              <span className="pill ok">{tr("已预约退出时安装")}</span>
                               <button
                                 type="button"
                                 className="mini-btn"
                                 disabled={updateActionBusy}
                                 onClick={() => void handleToggleInstallOnQuit(false)}
                               >
-                                取消预约
+                                {tr("取消预约")}
                               </button>
                             </>
                           ) : (
@@ -4082,7 +4128,7 @@ export function App() {
                               disabled={updateActionBusy}
                               onClick={() => void handleToggleInstallOnQuit(true)}
                             >
-                              退出时安装
+                              {tr("退出时安装")}
                             </button>
                           )}
                           <button
@@ -4091,7 +4137,7 @@ export function App() {
                             disabled={updateActionBusy}
                             onClick={() => void handleDeferUpdate()}
                           >
-                            稍后
+                            {tr("稍后")}
                           </button>
                         </div>
                       </div>
@@ -4100,11 +4146,11 @@ export function App() {
                     {updatePhase === "error" && (
                       <div className="update-status-card warn">
                         <div className="update-status-row">
-                          <span className="update-status-title">更新失败</span>
-                          <span className="pill warn">未改动当前安装</span>
+                          <span className="update-status-title">{tr("更新失败")}</span>
+                          <span className="pill warn">{tr("未改动当前安装")}</span>
                         </div>
                         <div className="update-status-sub">
-                          {effectiveUpdate?.error || "检查或下载更新时出现错误，当前运行版本完好无损。"}
+                          {effectiveUpdate?.error || tr("检查或下载更新时出现错误，当前运行版本完好无损。")}
                         </div>
                         <div className="update-pop-actions">
                           <button
@@ -4113,7 +4159,7 @@ export function App() {
                             disabled={updateActionBusy}
                             onClick={() => void handleRetryUpdate()}
                           >
-                            重试
+                            {tr("重试")}
                           </button>
                         </div>
                       </div>
@@ -4126,12 +4172,12 @@ export function App() {
                           updatePhase === "downloading" ||
                           updatePhase === "verifying" ||
                           updatePhase === "ready"
-                            ? `${formatVersionTag(effectiveUpdate?.target_version)} 更新内容`
-                            : `${formatVersionTag(effectiveInstalledVersion)} 版本说明`}
+                            ? tr("{0} 更新内容", formatVersionTag(effectiveUpdate?.target_version))
+                            : tr("{0} 版本说明", formatVersionTag(effectiveInstalledVersion))}
                         </div>
                         <ul className="update-notes-list">
                           {activeReleaseNotes.map((line, idx) => (
-                            <li key={idx}>{line}</li>
+                            <li key={idx}>{tr(line)}</li>
                           ))}
                         </ul>
                       </div>
@@ -4145,17 +4191,14 @@ export function App() {
                       disabled={updateBusyNow || !coreOnline}
                       onClick={() => void handleCheckUpdates(true, true)}
                     >
-                      {updatePhase === "checking" ? "检查中…" : "检查更新…"}
+                      {updatePhase === "checking" ? tr("检查中…") : tr("检查更新…")}
                     </button>
                     <button
                       type="button"
                       className="mini-btn"
-                      onClick={() => {
-                        setPopoverOpen(false);
-                        navigateTab("settings", true);
-                      }}
+                      onClick={() => openSettings("updates")}
                     >
-                      软件更新设置…
+                      {tr("软件更新设置…")}
                     </button>
                   </div>
                 </div>
@@ -4168,76 +4211,75 @@ export function App() {
           <button
             className={`nav-item ${tab === "timeline" ? "active" : ""}`}
             onClick={() => navigateTab("timeline")}
-            title="照片 (⌘1)"
+            title={tr("照片 (⌘1)")}
           >
             <span className="nav-icon"><IconPhotos /></span>
-            <span className="nav-label">照片</span>
+            <span className="nav-label">{tr("照片")}</span>
             <span className="nav-count">{summary?.assets_count ?? 0}</span>
           </button>
           <button
             className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
             onClick={() => navigateTab("dedupe")}
-            title="重复项目 (⌘2)"
+            title={tr("重复项目 (⌘2)")}
           >
             <span className="nav-icon"><IconCopy /></span>
-            <span className="nav-label">重复项目</span>
+            <span className="nav-label">{tr("重复项目")}</span>
             {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
           </button>
         </div>
 
         <div className="sidebar-section">
-          <div className="sidebar-heading">数据源与同步</div>
+          <div className="sidebar-heading">{tr("数据源与同步")}</div>
           <button
             className={`nav-item ${tab === "overview" ? "active" : ""}`}
             onClick={() => navigateTab("overview")}
-            title="输入源 (⌘3)"
+            title={tr("输入源 (⌘3)")}
           >
             <span className="nav-icon"><IconDrive /></span>
-            <span className="nav-label">输入源</span>
+            <span className="nav-label">{tr("输入源")}</span>
             <span className="nav-count">{summary?.sources_count ?? 0}</span>
           </button>
           <button
             className={`nav-item ${tab === "plan" ? "active" : ""}`}
             onClick={() => navigateTab("plan")}
-            title="归档同步 (⌘4)"
+            title={tr("归档同步 (⌘4)")}
           >
             <span className="nav-icon"><IconSync /></span>
-            <span className="nav-label">归档同步</span>
-            {needsAlignConfig && <span className="pill warn nav-pill">待配置</span>}
+            <span className="nav-label">{tr("归档同步")}</span>
+            {needsAlignConfig && <span className="pill warn nav-pill">{tr("待配置")}</span>}
           </button>
           <button
             className={`nav-item ${tab === "family" ? "active" : ""}`}
             onClick={() => navigateTab("family")}
-            title="家庭空间 (⌘5)"
+            title={tr("家庭空间 (⌘5)")}
           >
             <span className="nav-icon"><IconUsers /></span>
-            <span className="nav-label">家庭空间</span>
+            <span className="nav-label">{tr("家庭空间")}</span>
             <span className="nav-count">{summary?.members_count ?? 1}</span>
           </button>
         </div>
 
         <div className="sidebar-section">
-          <div className="sidebar-heading">AI 与系统</div>
+          <div className="sidebar-heading">{tr("AI 与系统")}</div>
           <button
             className={`nav-item ${tab === "ai" ? "active" : ""}`}
             onClick={() => navigateTab("ai")}
-            title="AI 助手 (⌘6)"
+            title={tr("AI 助手 (⌘6)")}
           >
             <span className="nav-icon"><IconSparkles /></span>
-            <span className="nav-label">AI 助手</span>
-            {aiAdvice && <span className="pill info nav-pill">已审</span>}
+            <span className="nav-label">{tr("AI 助手")}</span>
+            {aiAdvice && <span className="pill info nav-pill">{tr("已审")}</span>}
           </button>
           <button
-            className={`nav-item ${tab === "settings" ? "active" : ""}`}
-            onClick={() => {
-              navigateTab("settings");
-              void runPermissionCheck(false);
-            }}
-            title="设置与权限 (⌘7 / ⌘,)"
+            className="nav-item"
+            aria-haspopup="dialog"
+            aria-expanded={!!settingsSection}
+            onClick={() => openSettings()}
+            title={tr("设置与权限 (⌘7 / ⌘,)")}
           >
             <span className="nav-icon"><IconSettings /></span>
-            <span className="nav-label">设置与权限</span>
-            {permAttentionCount > 0 && <span className="nav-alert-dot" title="有待补检授权项" />}
+            <span className="nav-label">{tr("设置")}</span>
+            {permAttentionCount > 0 && <span className="nav-alert-dot" title={tr("有待补检授权项")} />}
           </button>
         </div>
 
@@ -4246,10 +4288,10 @@ export function App() {
             <button
               className="footer-job-pill"
               onClick={() => navigateTab("plan")}
-              title="点击查看后台对齐进度"
+              title={tr("点击查看后台对齐进度")}
             >
               <span className="status-dot scanning" />
-              <span>后台对齐 ({runningAlignJobs.length})</span>
+              <span>{tr("后台对齐 (")}{runningAlignJobs.length})</span>
             </button>
           ) : runningTagJobs.length > 0 ? (
             <button
@@ -4258,30 +4300,30 @@ export function App() {
                 navigateTab("timeline");
                 setTimelineFilter("tags");
               }}
-              title="点击查看智能标签识别进度"
+              title={tr("点击查看智能标签识别进度")}
             >
               <span className="status-dot scanning" />
-              <span>标签识别 ({runningTagJobs.length})</span>
+              <span>{tr("标签识别 (")}{runningTagJobs.length})</span>
             </button>
           ) : runningJobs.length > 0 ? (
             <button
               className="footer-job-pill"
               onClick={() => navigateTab("overview")}
-              title="点击查看后台扫描进度"
+              title={tr("点击查看后台扫描进度")}
             >
               <span className="status-dot scanning" />
-              <span>后台扫描 ({runningJobs.length})</span>
+              <span>{tr("后台扫描 (")}{runningJobs.length})</span>
             </button>
           ) : (
             <div className="footer-status">
               <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
-              <span>{coreOnline ? "MCP 就绪" : "连接中..."}</span>
+              <span>{coreOnline ? tr("MCP 就绪") : tr("连接中...")}</span>
             </div>
           )}
           <button
             className="kbd-trigger"
             onClick={() => setShowShortcuts(true)}
-            title="快捷键一览 (⌘/)"
+            title={tr("快捷键一览 (⌘/)")}
           >
             ⌘/
           </button>
@@ -4307,7 +4349,7 @@ export function App() {
                     setTimelineFilter("all");
                   }}
                 >
-                  全部
+                  {tr("全部")}
                 </button>
                 <button
                   className={timelineFilter === "bursts" ? "active" : ""}
@@ -4316,13 +4358,13 @@ export function App() {
                     setTimelineFilter("bursts");
                   }}
                 >
-                  连拍{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
+                  {tr("连拍")}{cleanBurstStacks.length > 0 ? ` (${cleanBurstStacks.length})` : ""}
                 </button>
                 <button
                   className={timelineFilter === "tags" ? "active" : ""}
                   onClick={() => setTimelineFilter("tags")}
                 >
-                  标签
+                  {tr("标签")}
                 </button>
                 <button
                   className={timelineFilter === "clutter" ? "active" : ""}
@@ -4331,7 +4373,7 @@ export function App() {
                     setTimelineFilter("clutter");
                   }}
                 >
-                  杂图{clutterCount > 0 ? ` (${clutterCount})` : ""}
+                  {tr("杂图")}{clutterCount > 0 ? ` (${clutterCount})` : ""}
                 </button>
               </div>
             )}
@@ -4344,13 +4386,13 @@ export function App() {
                 onClick={() => handleToggleHideArchived()}
                 title={
                   globalSettings.hideArchived
-                    ? "已隐藏已归档照片（点击恢复显示全部）"
-                    : "一键隐藏已归档到外接盘的照片，仅观察未归档新照片"
+                    ? tr("已隐藏已归档照片（点击恢复显示全部）")
+                    : tr("一键隐藏已归档到外接盘的照片，仅观察未归档新照片")
                 }
               >
                 <IconArchiveCheck />
-                <span className="toggle-label-full">隐藏已归档</span>
-                <span className="toggle-label-compact">隐归档</span>
+                <span className="toggle-label-full">{tr("隐藏已归档")}</span>
+                <span className="toggle-label-compact">{tr("隐归档")}</span>
               </button>
             )}
 
@@ -4360,13 +4402,13 @@ export function App() {
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
                 >
-                  精确重复 ({clusters.length})
+                  {tr("精确重复 (")}{clusters.length})
                 </button>
                 <button
                   className={dedupeMode === "similar" ? "active" : ""}
                   onClick={() => setDedupeMode("similar")}
                 >
-                  视觉相似 ({similarClusters.length})
+                  {tr("视觉相似 (")}{similarClusters.length})
                 </button>
               </div>
             )}
@@ -4379,13 +4421,13 @@ export function App() {
                 className="apple-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索照片/证件 (⌘F)"
+                placeholder={tr("搜索照片/证件 (⌘F)")}
               />
               {searchQuery && (
                 <button
                   className="search-clear"
                   onClick={() => setSearchQuery("")}
-                  title="清空 (Esc)"
+                  title={tr("清空 (Esc)")}
                 >
                   ✕
                 </button>
@@ -4394,7 +4436,7 @@ export function App() {
 
             <button
               className="icon-btn"
-              title="刷新 (⌘R)"
+              title={tr("刷新 (⌘R)")}
               onClick={() => void refreshAll(true)}
             >
               <IconRefresh />
@@ -4403,27 +4445,27 @@ export function App() {
               className="apple-btn primary"
               onClick={() => navigateTab("overview")}
               disabled={!coreOnline}
-              title="新增输入源 (⌘T)"
+              title={tr("新增输入源 (⌘T)")}
             >
               <IconPlus />
-              <span>新增源</span>
+              <span>{tr("新增源")}</span>
             </button>
           </div>
         </header>
 
-        {toast && (
+        {toast && !settingsSection && (
           <div className="apple-toast" onClick={() => setToast("")}>
             {toast}
           </div>
         )}
 
         {/* 启动时授权提醒条（仅当首次引导完成后且仍有未完成权限时显示，可一键补检或关闭） */}
-        {needsPhotoAuth && !showOnboarding && !permBannerDismissed && tab !== "settings" && (
+        {needsPhotoAuth && !showOnboarding && !permBannerDismissed && (
           <div className="perm-banner">
             <div className="perm-banner-left">
               <span className="perm-banner-icon"><IconShield /></span>
               <span>
-                Mac 苹果相册权限状态：{photosStatusMeta(permissions?.photos_status ?? "").label}，补全授权后即可只读聚合系统图库。
+                {tr("Mac 苹果相册权限状态：")}{photosStatusMeta(permissions?.photos_status ?? "").label}{tr("，补全授权后即可只读聚合系统图库。")}
               </span>
             </div>
             <div className="perm-banner-actions">
@@ -4433,29 +4475,26 @@ export function App() {
                   onClick={() => void handleRequestApplePhotosPermission()}
                   disabled={busy}
                 >
-                  立即授权
+                  {tr("立即授权")}
                 </button>
               ) : (
                 <button
                   className="mini-btn primary-lite"
                   onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
                 >
-                  前往系统设置
+                  {tr("前往系统设置")}
                 </button>
               )}
               <button
                 className="mini-btn"
-                onClick={() => {
-                  navigateTab("settings");
-                  void runPermissionCheck(false);
-                }}
+                onClick={() => openSettings("permissions")}
               >
-                补检权限
+                {tr("补检权限")}
               </button>
               <button
                 className="banner-close"
                 onClick={() => setPermBannerDismissed(true)}
-                title="本次暂不提醒"
+                title={tr("本次暂不提醒")}
               >
                 ✕
               </button>
@@ -4498,7 +4537,7 @@ export function App() {
                         <>
                           <span className="burst-pill">
                             <IconStack />
-                            <span>连拍 · {burst.count}</span>
+                            <span>{tr("连拍 ·")} {burst.count}</span>
                           </span>
                           <button
                             className="tile-action burst-keep-btn"
@@ -4507,9 +4546,9 @@ export function App() {
                               e.stopPropagation();
                               queueBurstKeepBest(burst);
                             }}
-                            title="保留推荐最佳封面，其余本地连拍帧移入废纸篓"
+                            title={tr("保留推荐最佳封面，其余本地连拍帧移入废纸篓")}
                           >
-                            保留最佳
+                            {tr("保留最佳")}
                           </button>
                         </>
                       ) : (
@@ -4521,7 +4560,7 @@ export function App() {
                                   key={tag}
                                   type="button"
                                   className="tile-tag-pill"
-                                  title={`查看标签「${tag}」全部照片`}
+                                  title={tr("查看标签「{0}」全部照片", tag)}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     openTagAlbum(tag);
@@ -4540,19 +4579,19 @@ export function App() {
                               void handleToggleCategory(a);
                             }}
                           >
-                            {isClutter ? "移回照片" : "标为杂图"}
+                            {isClutter ? tr("移回照片") : tr("标为杂图")}
                           </button>
                         </>
                       )}
                       <span className="tile-date">
-                        {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
+                        {a.capture_time ? a.capture_time.slice(0, 10) : tr("未知日期")}
                       </span>
                       {!burst && a.archived && (
                         <span
                           className="tile-archived-badge"
-                          title={a.archived_path ? `已归档至：${a.archived_path}` : "已归档"}
+                          title={a.archived_path ? tr("已归档至：{0}", a.archived_path) : tr("已归档")}
                         >
-                          已归档
+                          {tr("已归档")}
                         </span>
                       )}
                     </div>
@@ -4576,7 +4615,7 @@ export function App() {
                         </span>
                         <span className="tile-size">
                           {burst
-                            ? `${burst.count} 张`
+                            ? tr("{0} 张", burst.count)
                             : a.size_bytes
                             ? formatBytes(a.size_bytes)
                             : a.media_type}
@@ -4596,14 +4635,14 @@ export function App() {
                     <div className="tag-header-bar">
                       <div className="tag-header-left">
                         <span className="tag-header-title">
-                          App 级内容标签 · 已索引 {tagData?.total_tagged_assets ?? 0} 张照片
+                          {tr("App 级内容标签 · 已索引")} {tagData?.total_tagged_assets ?? 0} {tr("张照片")}
                         </span>
                         <span className={`pill ${tagData?.vision_available ? "ok" : "subtle"}`}>
-                          {tagData?.vision_available ? "Apple Vision 本地识别" : "本地规则引擎"}
+                          {tagData?.vision_available ? tr("Apple Vision 本地识别") : tr("本地规则引擎")}
                         </span>
                         {(tagData?.untagged_local_assets ?? 0) > 0 && (
                           <span className="tag-header-sub">
-                            待识别 {tagData?.untagged_local_assets} 张
+                            {tr("待识别")} {tagData?.untagged_local_assets} {tr("张")}
                           </span>
                         )}
                       </div>
@@ -4613,7 +4652,7 @@ export function App() {
                         onClick={() => void handleStartTagIndex()}
                         disabled={!coreOnline || runningTagJobs.length > 0}
                       >
-                        {runningTagJobs.length > 0 ? "正在识别标签..." : "开始智能标签识别"}
+                        {runningTagJobs.length > 0 ? tr("正在识别标签...") : tr("开始智能标签识别")}
                       </button>
                     </div>
 
@@ -4629,7 +4668,7 @@ export function App() {
                               <div className="job-title-row">
                                 <span className="status-dot scanning" />
                                 <span className="row-title">
-                                  正在本地识别标签与证件文字：{done} / {total} · 新增标签{" "}
+                                  {tr("正在本地识别标签与证件文字：")}{done} / {total} {tr("· 新增标签")}{" "}
                                   {job.tagged_count ?? 0}
                                 </span>
                                 {total > 0 && <span className="pill info">{pct}%</span>}
@@ -4639,7 +4678,7 @@ export function App() {
                                 type="button"
                                 onClick={() => void handleCancelJob(job.id)}
                               >
-                                停止
+                                {tr("停止")}
                               </button>
                             </div>
                             <div className="align-progress-track">
@@ -4649,7 +4688,7 @@ export function App() {
                               />
                             </div>
                             {job.current_file && (
-                              <div className="row-sub mono">当前处理：{job.current_file}</div>
+                              <div className="row-sub mono">{tr("当前处理：")}{job.current_file}</div>
                             )}
                           </div>
                         );
@@ -4665,15 +4704,15 @@ export function App() {
                               type="button"
                               onClick={() => setActiveTag(null)}
                             >
-                              ← 返回标签聚合
+                              {tr("← 返回标签聚合")}
                             </button>
-                            <span className="tag-breadcrumb-title">标签：{activeTag}</span>
+                            <span className="tag-breadcrumb-title">{tr("标签：")}{activeTag}</span>
                             <span className="pill info">
-                              {queryLoading ? "加载中..." : `共 ${filteredAssets.length} 张`}
+                              {queryLoading ? tr("加载中...") : tr("共 {0} 张", filteredAssets.length)}
                             </span>
                             {searchQuery.trim() && (
                               <span className="pill subtle">
-                                关键词：{searchQuery.trim()}
+                                {tr("关键词：")}{searchQuery.trim()}
                               </span>
                             )}
                           </div>
@@ -4685,7 +4724,7 @@ export function App() {
                               setSearchQuery("");
                             }}
                           >
-                            清除筛选
+                            {tr("清除筛选")}
                           </button>
                         </div>
 
@@ -4693,14 +4732,14 @@ export function App() {
                           <div className="empty-card">
                             <div className="empty-icon"><IconTag /></div>
                             <div className="empty-title">
-                              {queryLoading ? "正在检索标签照片..." : `标签「${activeTag}」下暂无匹配照片`}
+                              {queryLoading ? tr("正在检索标签照片...") : tr("标签「{0}」下暂无匹配照片", activeTag)}
                             </div>
                             <p className="empty-desc">
                               {searchQuery.trim()
-                                ? "可清除顶部搜索词查看该标签下的全部照片。"
+                                ? tr("可清除顶部搜索词查看该标签下的全部照片。")
                                 : globalSettings.hideArchived
-                                ? "当前已开启「隐藏已归档」，该标签下的照片可能均已归档至外接盘。"
-                                : "在任意照片灯箱中均可随时添加或移除标签。"}
+                                ? tr("当前已开启「隐藏已归档」，该标签下的照片可能均已归档至外接盘。")
+                                : tr("在任意照片灯箱中均可随时添加或移除标签。")}
                             </p>
                             {globalSettings.hideArchived && !queryLoading && (
                               <button
@@ -4708,7 +4747,7 @@ export function App() {
                                 type="button"
                                 onClick={() => handleToggleHideArchived(false)}
                               >
-                                显示已归档照片
+                                {tr("显示已归档照片")}
                               </button>
                             )}
                           </div>
@@ -4721,7 +4760,7 @@ export function App() {
                         {filteredTagSummaries.length > 0 && (
                           <div className="group-section">
                             <div className="group-header">
-                              匹配标签 ({filteredTagSummaries.length})
+                              {tr("匹配标签 (")}{filteredTagSummaries.length})
                             </div>
                             <div className="tag-album-grid">
                               {filteredTagSummaries.map((t) => {
@@ -4747,7 +4786,7 @@ export function App() {
                                     </div>
                                     <div className="tag-album-body">
                                       <span className="tag-album-name">{t.tag}</span>
-                                      <span className="tag-album-count">{t.count} 张</span>
+                                      <span className="tag-album-count">{t.count} {tr("张")}</span>
                                     </div>
                                   </button>
                                 );
@@ -4759,27 +4798,27 @@ export function App() {
                         <div className="group-section">
                           <div className="group-header-row">
                             <span className="group-header">
-                              全库搜索「{searchQuery.trim()}」·{" "}
+                              {tr("全库搜索「")}{searchQuery.trim()}{tr("」·")}{" "}
                               {queryLoading
-                                ? "检索中..."
-                                : `${filteredAssets.length} 张（含文件名、标签与 OCR 文字）`}
+                                ? tr("检索中...")
+                                : tr("{0} 张（含文件名、标签与 OCR 文字）", filteredAssets.length)}
                             </span>
                             <button
                               className="mini-btn"
                               type="button"
                               onClick={() => setSearchQuery("")}
                             >
-                              清除搜索
+                              {tr("清除搜索")}
                             </button>
                           </div>
                           {displayTimelineEntries.length === 0 ? (
                             <div className="empty-card">
                               <div className="empty-icon"><IconPhotos /></div>
                               <div className="empty-title">
-                                {queryLoading ? "正在全库检索..." : "未找到匹配照片"}
+                                {queryLoading ? tr("正在全库检索...") : tr("未找到匹配照片")}
                               </div>
                               <p className="empty-desc">
-                                可尝试点击右上角「开始智能标签识别」先为本地照片建立证件文字与场景标签索引。
+                                {tr("可尝试点击右上角「开始智能标签识别」先为本地照片建立证件文字与场景标签索引。")}
                               </p>
                             </div>
                           ) : (
@@ -4790,9 +4829,9 @@ export function App() {
                     ) : sortedTagSummaries.length === 0 ? (
                       <div className="empty-card hero-empty">
                         <div className="empty-icon"><IconTag /></div>
-                        <div className="empty-title">还没有生成智能内容标签</div>
+                        <div className="empty-title">{tr("还没有生成智能内容标签")}</div>
                         <p className="empty-desc">
-                          纯本机运行（零云端上传、零 API 费用），自动识别证件、票据账单、人像、美食、风景与聊天截图，支持全库秒搜「证件」等关键词。
+                          {tr("纯本机运行（零云端上传、零 API 费用），自动识别证件、票据账单、人像、美食、风景与聊天截图，支持全库秒搜「证件」等关键词。")}
                         </p>
                         <button
                           className="apple-btn primary"
@@ -4801,7 +4840,7 @@ export function App() {
                           disabled={!coreOnline || runningTagJobs.length > 0}
                         >
                           <IconSparkles />
-                          <span>开始本机智能标签索引（支持证件/票据/人像/美食）</span>
+                          <span>{tr("开始本机智能标签索引（支持证件/票据/人像/美食）")}</span>
                         </button>
                       </div>
                     ) : (
@@ -4829,7 +4868,7 @@ export function App() {
                               </div>
                               <div className="tag-album-body">
                                 <span className="tag-album-name">{t.tag}</span>
-                                <span className="tag-album-count">{t.count} 张</span>
+                                <span className="tag-album-count">{t.count} {tr("张")}</span>
                               </div>
                             </button>
                           );
@@ -4842,7 +4881,7 @@ export function App() {
                     {timelineFilter === "bursts" && cleanBurstStacks.length > 0 && (
                       <div className="burst-action-bar">
                         <span className="burst-action-summary">
-                          共 {cleanBurstStacks.length} 组连拍（{totalBurstFrames} 张）· 支持逐组精选或一键保留每组推荐最佳
+                          {tr("共")} {cleanBurstStacks.length} {tr("组连拍（")}{totalBurstFrames} {tr("张）· 支持逐组精选或一键保留每组推荐最佳")}
                         </span>
                         <div className="header-actions">
                           {hasReadOnlyBursts && (
@@ -4850,9 +4889,9 @@ export function App() {
                               className="mini-btn"
                               type="button"
                               onClick={() => navigateTab("plan", true)}
-                              title="对只读苹果相册连拍，可在归档同步开启仅归档最佳张"
+                              title={tr("对只读苹果相册连拍，可在归档同步开启仅归档最佳张")}
                             >
-                              归档仅留最佳
+                              {tr("归档仅留最佳")}
                             </button>
                           )}
                           <button
@@ -4861,7 +4900,7 @@ export function App() {
                             onClick={() => void handleBatchBurstKeepBest()}
                             disabled={busy || !coreOnline}
                           >
-                            一键保留全部最佳
+                            {tr("一键保留全部最佳")}
                           </button>
                         </div>
                       </div>
@@ -4870,17 +4909,17 @@ export function App() {
                     {searchQuery.trim() && timelineFilter !== "bursts" && (
                       <div className="search-result-bar">
                         <span className="burst-action-summary">
-                          全库搜索「{searchQuery.trim()}」·{" "}
+                          {tr("全库搜索「")}{searchQuery.trim()}{tr("」·")}{" "}
                           {queryLoading
-                            ? "正在检索标签与证件文字..."
-                            : `找到 ${filteredAssets.length} 张（匹配文件名、标签与 OCR 文字）`}
+                            ? tr("正在检索标签与证件文字...")
+                            : tr("找到 {0} 张（匹配文件名、标签与 OCR 文字）", filteredAssets.length)}
                         </span>
                         <button
                           className="mini-btn"
                           type="button"
                           onClick={() => setSearchQuery("")}
                         >
-                          清除搜索
+                          {tr("清除搜索")}
                         </button>
                       </div>
                     )}
@@ -4899,25 +4938,25 @@ export function App() {
                           </div>
                           <div className="empty-title">
                             {allHiddenByArchive
-                              ? "所有照片均已归档对齐"
+                              ? tr("所有照片均已归档对齐")
                               : timelineFilter === "bursts"
-                              ? "暂未检测到连拍组图"
+                              ? tr("暂未检测到连拍组图")
                               : timelineFilter === "clutter"
-                              ? "杂图收纳区是空的"
+                              ? tr("杂图收纳区是空的")
                               : searchQuery
-                              ? "没有匹配搜索条件的照片"
-                              : "所有分散的照片，聚合在这里"}
+                              ? tr("没有匹配搜索条件的照片")
+                              : tr("所有分散的照片，聚合在这里")}
                           </div>
                           <p className="empty-desc">
                             {allHiddenByArchive
-                              ? "当前已开启「隐藏已归档」，已归档至外接盘的照片已从全局照片流中隐去；新拍摄或新接入的待归档照片会自动出现在此处。"
+                              ? tr("当前已开启「隐藏已归档」，已归档至外接盘的照片已从全局照片流中隐去；新拍摄或新接入的待归档照片会自动出现在此处。")
                               : timelineFilter === "bursts"
-                              ? "接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。"
+                              ? tr("接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。")
                               : timelineFilter === "clutter"
-                              ? "在「全部」中把截图或杂图点击「标为杂图」后，会移入此处统一管理，随时可一键移回照片。"
+                              ? tr("在「全部」中把截图或杂图点击「标为杂图」后，会移入此处统一管理，随时可一键移回照片。")
                               : searchQuery
-                              ? "按 Esc 清空搜索词，或尝试搜索年份（如 2025）、标签（如 证件/票据账单）或文件名关键词。"
-                              : "添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。"}
+                              ? tr("按 Esc 清空搜索词，或尝试搜索年份（如 2025）、标签（如 证件/票据账单）或文件名关键词。")
+                              : tr("添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。")}
                           </p>
                           {allHiddenByArchive ? (
                             <button
@@ -4925,7 +4964,7 @@ export function App() {
                               type="button"
                               onClick={() => handleToggleHideArchived(false)}
                             >
-                              显示已归档照片
+                              {tr("显示已归档照片")}
                             </button>
                           ) : (
                             !searchQuery &&
@@ -4936,7 +4975,7 @@ export function App() {
                                 disabled={!coreOnline}
                               >
                                 <IconPlus />
-                                <span>配置输入源</span>
+                                <span>{tr("配置输入源")}</span>
                               </button>
                             )
                           )}
@@ -4957,17 +4996,17 @@ export function App() {
               <div className="metrics-strip">
                 <div className="metric-cell">
                   <div className="metric-num">{summary?.sources_count ?? 0}</div>
-                  <div className="metric-label">已接入输入源</div>
+                  <div className="metric-label">{tr("已接入输入源")}</div>
                 </div>
                 <div className="metric-divider" />
                 <div className="metric-cell">
                   <div className="metric-num">{summary?.assets_count ?? 0}</div>
-                  <div className="metric-label">聚合后唯一照片</div>
+                  <div className="metric-label">{tr("聚合后唯一照片")}</div>
                 </div>
                 <div className="metric-divider" />
                 <div className="metric-cell">
                   <div className="metric-num">{formatBytes(summary?.reclaimable_bytes ?? 0)}</div>
-                  <div className="metric-label">可释放重复空间</div>
+                  <div className="metric-label">{tr("可释放重复空间")}</div>
                 </div>
               </div>
 
@@ -4979,13 +5018,13 @@ export function App() {
                       <IconDrive />
                     </div>
                     <div className="row-main">
-                      <div className="row-title">下一步：配置本地外接磁盘作为对齐存储</div>
+                      <div className="row-title">{tr("下一步：配置本地外接磁盘作为对齐存储")}</div>
                       <div className="align-nudge-sub">
                         {storageVolumes.length > 0
-                          ? `已检测到 ${storageVolumes.length} 块外接磁盘（如「${storageVolumes[0].name}」剩余 ${formatBytes(
+                          ? tr("已检测到 {0} 块外接磁盘（如「{1}」剩余 {2}），开启归档对齐可自动去重、按年月整理，并在写入时压缩截图节省空间。", storageVolumes.length, storageVolumes[0].name, formatBytes(
                               storageVolumes[0].free_bytes
-                            )}），开启归档对齐可自动去重、按年月整理，并在写入时压缩截图节省空间。`
-                          : "插入外接硬盘或选择本地冷备目录作为对齐存储，开启后可自动去重、按年月整理，并在写入时压缩截图节省空间。"}
+                            ))
+                          : tr("插入外接硬盘或选择本地冷备目录作为对齐存储，开启后可自动去重、按年月整理，并在写入时压缩截图节省空间。")}
                       </div>
                     </div>
                   </div>
@@ -4995,13 +5034,13 @@ export function App() {
                       type="button"
                       onClick={() => navigateTab("plan", true)}
                     >
-                      去配置外接盘
+                      {tr("去配置外接盘")}
                     </button>
                     <button
                       className="banner-close"
                       type="button"
                       onClick={() => setAlignNudgeDismissed(true)}
-                      title="暂不提醒"
+                      title={tr("暂不提醒")}
                     >
                       ✕
                     </button>
@@ -5012,7 +5051,7 @@ export function App() {
               {/* 后台独立运行中的扫描任务（不阻塞界面，可随时停止） */}
               {runningScanJobs.length > 0 && (
                 <div className="group-section">
-                  <div className="group-header">后台扫描任务 ({runningScanJobs.length}) · 不阻塞界面，可自由切换页面</div>
+                  <div className="group-header">{tr("后台扫描任务 (")}{runningScanJobs.length}{tr(") · 不阻塞界面，可自由切换页面")}</div>
                   <div className="inset-list">
                     {runningScanJobs.map((job) => (
                       <div className="list-row" key={job.id}>
@@ -5020,12 +5059,12 @@ export function App() {
                           <div className="job-title-row">
                             <span className="status-dot scanning" />
                             <span className="row-title">{job.source_name}</span>
-                            <span className="pill info">后台运行中</span>
+                            <span className="pill info">{tr("后台运行中")}</span>
                           </div>
                           <div className="row-sub mono">
-                            已索引 {job.media_indexed} 项（新增 {job.new_assets} · 去重 {job.duplicate_hits} · 跳过{" "}
-                            {job.skipped_unchanged}）
-                            {job.bytes_hashed > 0 ? ` · 已读取 ${formatBytes(job.bytes_hashed)}` : ""}
+                            {tr("已索引")} {job.media_indexed} {tr("项（新增")} {job.new_assets} {tr("· 去重")} {job.duplicate_hits} {tr("· 跳过")}{" "}
+                            {job.skipped_unchanged}{tr("）")}
+                            {job.bytes_hashed > 0 ? tr(" · 已读取 {0}", formatBytes(job.bytes_hashed)) : ""}
                             {job.current_file ? ` · ${job.current_file}` : ""}
                           </div>
                         </div>
@@ -5034,7 +5073,7 @@ export function App() {
                             className="mini-btn danger"
                             onClick={() => void handleCancelJob(job.id)}
                           >
-                            停止
+                            {tr("停止")}
                           </button>
                         </div>
                       </div>
@@ -5046,21 +5085,21 @@ export function App() {
               {filteredSources.length > 0 && (
                 <div className="group-section">
                   <div className="group-header-row">
-                    <span className="group-header">已接入 ({filteredSources.length})</span>
+                    <span className="group-header">{tr("已接入 (")}{filteredSources.length})</span>
                     <div className="header-actions">
                       <button
                         className={`mini-btn ${autoScanEnabled ? "active-toggle" : ""}`}
                         onClick={toggleAutoScan}
-                        title="开启后每 10 分钟自动增量扫描已接入的本地目录"
+                        title={tr("开启后每 10 分钟自动增量扫描已接入的本地目录")}
                       >
-                        {autoScanEnabled ? "自动增量扫描：开" : "自动增量扫描：关"}
+                        {autoScanEnabled ? tr("自动增量扫描：开") : tr("自动增量扫描：关")}
                       </button>
                       <button
                         className="mini-btn"
                         onClick={() => void handleRescanSources("")}
                         disabled={busy || !coreOnline}
                       >
-                        全部重扫
+                        {tr("全部重扫")}
                       </button>
                     </div>
                   </div>
@@ -5075,12 +5114,12 @@ export function App() {
                             <div className="row-title">{s.name}</div>
                             <div className="row-sub mono">
                               {s.location}
-                              {s.last_scan_at ? ` · 更新于 ${s.last_scan_at.slice(0, 16).replace("T", " ")}` : ""}
+                              {s.last_scan_at ? tr(" · 更新于 {0}", s.last_scan_at.slice(0, 16).replace("T", " ")) : ""}
                             </div>
                           </div>
                           <div className="row-meta">
                             <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
-                            <span className="pill ok">只读</span>
+                            <span className="pill ok">{tr("只读")}</span>
                             {(canRescanLocal || isAppleSource) && (
                               <button
                                 className="mini-btn"
@@ -5091,16 +5130,16 @@ export function App() {
                                 }
                                 disabled={busy || !coreOnline}
                               >
-                                重扫
+                                {tr("重扫")}
                               </button>
                             )}
                             <button
                               className="mini-btn danger"
                               onClick={() => void handleDeleteSource(s.id, s.name, s.kind)}
                               disabled={busy || !coreOnline}
-                              title="仅移除台账索引，不删除磁盘原文件"
+                              title={tr("仅移除台账索引，不删除磁盘原文件")}
                             >
-                              移除
+                              {tr("移除")}
                             </button>
                           </div>
                         </div>
@@ -5114,7 +5153,7 @@ export function App() {
               <div className="group-section">
                 <div className="group-header-row">
                   <span className="group-header">
-                    自动发现本机照片源 {candidates.length > 0 ? `(${candidates.length})` : ""}
+                    {tr("自动发现本机照片源")} {candidates.length > 0 ? `(${candidates.length})` : ""}
                   </span>
                   <div className="header-actions">
                     <button
@@ -5122,7 +5161,7 @@ export function App() {
                       onClick={() => void runDiscoverLocal(false)}
                       disabled={discovering || busy || !coreOnline}
                     >
-                      {discovering ? "探测中..." : "重新探测"}
+                      {discovering ? tr("探测中...") : tr("重新探测")}
                     </button>
                     {candidates.some(
                       (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
@@ -5132,7 +5171,7 @@ export function App() {
                         onClick={() => void handleScanSelectedCandidates()}
                         disabled={busy || !coreOnline}
                       >
-                        一键接入选中 (
+                        {tr("一键接入选中 (")}
                         {
                           candidates.filter(
                             (c) =>
@@ -5151,8 +5190,8 @@ export function App() {
                   <div className="inset-panel discover-empty">
                     <span className="muted">
                       {discovering
-                        ? "正在只读探测图片目录、桌面、下载及外接硬盘..."
-                        : "暂未自动探测到待接入目录，你可点击「重新探测」或下方「本地文件夹」用系统选择器挑选任意目录。"}
+                        ? tr("正在只读探测图片目录、桌面、下载及外接硬盘...")
+                        : tr("暂未自动探测到待接入目录，你可点击「重新探测」或下方「本地文件夹」用系统选择器挑选任意目录。")}
                     </span>
                   </div>
                 ) : (
@@ -5180,33 +5219,33 @@ export function App() {
                               <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
                             )}
                             <div className="row-main">
-                              <div className="row-title">{c.name}</div>
+                              <div className="row-title">{candidateLabel(c.name)}</div>
                               <div className="row-sub mono">
                                 {isApple && isAppleAuthorized
-                                  ? "已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库"
+                                  ? tr("已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库")
                                   : c.note
-                                  ? c.note
-                                  : `${c.path} · 约 ${c.media_count}${c.has_more ? "+" : ""} 项 (${formatBytes(
+                                  ? tr(c.note)
+                                  : tr("{0} · 约 {1}{2} 项 ({3})", c.path, c.media_count, c.has_more ? "+" : "", formatBytes(
                                       c.total_bytes
-                                    )})`}
+                                    ))}
                               </div>
                             </div>
                           </div>
                           <div className="row-meta">
                             <span className={`pill ${isApple && isAppleAuthorized ? "ok" : "subtle"}`}>
-                              {isApple && isAppleAuthorized ? "已授权" : c.tag}
+                              {isApple && isAppleAuthorized ? tr("已授权") : tr(c.tag)}
                             </span>
                             {isRunningThis ? (
-                              <span className="pill info">后台扫描中…</span>
+                              <span className="pill info">{tr("后台扫描中…")}</span>
                             ) : c.already_connected ? (
-                              <span className="pill ok">已接入</span>
+                              <span className="pill ok">{tr("已接入")}</span>
                             ) : (
                               <button
                                 className="mini-btn primary-lite"
                                 onClick={() => void handleScanSingleCandidate(c)}
                                 disabled={(isApple && busy) || !coreOnline}
                               >
-                                {isApple && !isAppleAuthorized ? "去授权" : isApple && busy ? "接入中..." : "一键接入"}
+                                {isApple && !isAppleAuthorized ? tr("去授权") : isApple && busy ? tr("接入中...") : tr("一键接入")}
                               </button>
                             )}
                           </div>
@@ -5219,7 +5258,7 @@ export function App() {
                         type="button"
                         onClick={() => setShowAllCandidates((v) => !v)}
                       >
-                        {showAllCandidates ? "收起候选列表" : `展开其余 ${candidates.length - 5} 个候选目录`}
+                        {showAllCandidates ? tr("收起候选列表") : tr("展开其余 {0} 个候选目录", candidates.length - 5)}
                       </button>
                     )}
                   </div>
@@ -5227,7 +5266,7 @@ export function App() {
               </div>
 
               <div className="group-section">
-                <div className="group-header">新增输入源 · 选择内置数据源</div>
+                <div className="group-header">{tr("新增输入源 · 选择内置数据源")}</div>
                 <div className="source-card-grid">
                   {BUILTIN_SOURCE_CARDS.map((card) => (
                     <button
@@ -5241,13 +5280,13 @@ export function App() {
                           className="source-dot-badge"
                           style={{ background: card.accent }}
                         />
-                        <span className="pill subtle">{card.tag}</span>
+                        <span className="pill subtle">{tr(card.tag)}</span>
                       </div>
-                      <div className="source-card-title">{card.title}</div>
-                      <div className="source-card-desc">{card.subtitle}</div>
+                      <div className="source-card-title">{tr(card.title)}</div>
+                      <div className="source-card-desc">{tr(card.subtitle)}</div>
                       <div className="source-card-cta">
                         <IconPlus />
-                        <span>配置接入</span>
+                        <span>{tr("配置接入")}</span>
                       </div>
                     </button>
                   ))}
@@ -5265,17 +5304,17 @@ export function App() {
                   <div className="cleanup-bar-left">
                     <strong>
                       {dedupeMode === "exact"
-                        ? `${clusters.length} 组完全重复`
-                        : `${similarClusters.length} 组视觉相似`}
+                        ? tr("{0} 组完全重复", clusters.length)
+                        : tr("{0} 组视觉相似", similarClusters.length)}
                     </strong>
                     <span className="muted">
-                      预计可释放{" "}
+                      {tr("预计可释放")}{" "}
                       {formatBytes(
                         dedupeMode === "exact"
                           ? clusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
                           : similarClusters.reduce((a, c) => a + c.reclaimable_bytes, 0)
                       )}
-                      {" · "}点任意照片可切换「保留原图」
+                      {" · "}{tr("点任意照片可切换「保留原图」")}
                     </span>
                   </div>
                   <div className="header-actions">
@@ -5283,16 +5322,16 @@ export function App() {
                       className="mini-btn"
                       onClick={() => void handleRunBYOKAdvisor()}
                       disabled={aiBusy || ollama.busy || !coreOnline}
-                      title="使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件"
+                      title={tr("使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件")}
                     >
-                      {aiBusy ? "AI 审图中..." : "AI 参谋审图"}
+                      {aiBusy ? tr("AI 审图中...") : tr("AI 参谋审图")}
                     </button>
                     <button
                       className="apple-btn primary compact-btn"
                       onClick={queueAllCurrentModeCleanup}
                       disabled={busy || !coreOnline}
                     >
-                      一键清理全部冗余 → 废纸篓
+                      {tr("一键清理全部冗余 → 废纸篓")}
                     </button>
                   </div>
                 </div>
@@ -5301,11 +5340,11 @@ export function App() {
               {aiAdvice && (
                 <div className="ai-advice-banner">
                   <div className="row-main">
-                    <div className="row-title">AI 审图建议（{aiAdvice.model}）</div>
+                    <div className="row-title">{tr("AI 审图建议（")}{aiAdvice.model}{tr("）")}</div>
                     <div className="row-sub">{aiAdvice.summary}</div>
                   </div>
                   <button className="mini-btn" onClick={() => setAiAdvice(null)}>
-                    收起
+                    {tr("收起")}
                   </button>
                 </div>
               )}
@@ -5314,8 +5353,8 @@ export function App() {
                 clusters.length === 0 ? (
                   <div className="empty-card">
                     <div className="empty-icon"><IconCopy /></div>
-                    <div className="empty-title">没有发现完全重复的照片</div>
-                    <p className="empty-desc">接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。</p>
+                    <div className="empty-title">{tr("没有发现完全重复的照片")}</div>
+                    <p className="empty-desc">{tr("接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。")}</p>
                   </div>
                 ) : (
                   clusters.map((c) => {
@@ -5325,16 +5364,16 @@ export function App() {
                       <div className="dedupe-card" key={c.asset_id}>
                         <div className="dedupe-card-head">
                           <div className="dedupe-head-left">
-                            <span>{c.replica_count} 份完全一致副本</span>
-                            <span className="muted">可节省 {formatBytes(c.reclaimable_bytes)}</span>
-                            {adv && <span className="pill info">AI：{adv.reason}</span>}
+                            <span>{c.replica_count} {tr("份完全一致副本")}</span>
+                            <span className="muted">{tr("可节省")} {formatBytes(c.reclaimable_bytes)}</span>
+                            {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                           </div>
                           <button
                             className="mini-btn danger"
                             onClick={() => queueExactClusterCleanup(c)}
                             disabled={busy}
                           >
-                            清理本组冗余
+                            {tr("清理本组冗余")}
                           </button>
                         </div>
                         <div className="dedupe-grid">
@@ -5347,7 +5386,7 @@ export function App() {
                                 onClick={() =>
                                   setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
                                 }
-                                title={isMaster ? "当前将保留此原图" : "点击设为保留主原件"}
+                                title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
                               >
                                 <div className="dedupe-thumb">
                                   <MediaThumb
@@ -5360,7 +5399,7 @@ export function App() {
                                 <div className="dedupe-info">
                                   <div className="dedupe-top">
                                     <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
-                                      {isMaster ? "保留主原件" : "冗余副本 · 点此改保留"}
+                                      {isMaster ? tr("保留主原件") : tr("冗余副本 · 点此改保留")}
                                     </span>
                                     <span className="muted">{formatBytes(r.size_bytes)}</span>
                                   </div>
@@ -5378,8 +5417,8 @@ export function App() {
               ) : similarClusters.length === 0 ? (
                 <div className="empty-card">
                   <div className="empty-icon"><IconCopy /></div>
-                  <div className="empty-title">没有发现视觉相似照片</div>
-                  <p className="empty-desc">当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。</p>
+                  <div className="empty-title">{tr("没有发现视觉相似照片")}</div>
+                  <p className="empty-desc">{tr("当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。")}</p>
                 </div>
               ) : (
                 similarClusters.map((sc) => {
@@ -5389,16 +5428,16 @@ export function App() {
                     <div className="dedupe-card" key={sc.cluster_id}>
                       <div className="dedupe-card-head">
                         <div className="dedupe-head-left">
-                          <span>{sc.members.length} 张视觉相似照片 · 汉明距离 ≤ {sc.max_distance}</span>
-                          <span className="muted">预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
-                          {adv && <span className="pill info">AI：{adv.reason}</span>}
+                          <span>{sc.members.length} {tr("张视觉相似照片 · 汉明距离 ≤")} {sc.max_distance}</span>
+                          <span className="muted">{tr("预计可省")} {formatBytes(sc.reclaimable_bytes)}</span>
+                          {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                         </div>
                         <button
                           className="mini-btn danger"
                           onClick={() => queueSimilarClusterCleanup(sc)}
                           disabled={busy}
                         >
-                          清理本组冗余
+                          {tr("清理本组冗余")}
                         </button>
                       </div>
                       <div className="dedupe-grid">
@@ -5414,7 +5453,7 @@ export function App() {
                                   [sc.cluster_id]: m.replica.id,
                                 }))
                               }
-                              title={isMaster ? "当前将保留此原图" : "点击设为保留主原件"}
+                              title={isMaster ? tr("当前将保留此原图") : tr("点击设为保留主原件")}
                             >
                               <div className="dedupe-thumb">
                                 <MediaThumb
@@ -5427,7 +5466,7 @@ export function App() {
                               <div className="dedupe-info">
                                 <div className="dedupe-top">
                                   <span className={`pill ${isMaster ? "ok" : "warn"}`}>
-                                    {isMaster ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
+                                    {isMaster ? tr("推荐保留原图") : tr("相似距离 {0}", m.hamming_distance)}
                                   </span>
                                   <span className="muted">
                                     {m.replica.width && m.replica.height
@@ -5452,7 +5491,7 @@ export function App() {
               {cleanupLogs.length > 0 && (
                 <div className="group-section">
                   <div className="group-header">
-                    最近移入废纸篓 ({cleanupLogs.length}) · 随时可一键恢复原处
+                    {tr("最近移入废纸篓 (")}{cleanupLogs.length}{tr(") · 随时可一键恢复原处")}
                   </div>
                   <div className="inset-list">
                     {cleanupLogs.slice(0, 12).map((log) => (
@@ -5462,17 +5501,17 @@ export function App() {
                             {log.original_name} · {formatBytes(log.size_bytes)}
                           </div>
                           <div className="row-sub mono">
-                            原路径：{log.original_uri}
+                            {tr("原路径：")}{log.original_uri}
                           </div>
                         </div>
                         <div className="row-meta">
-                          <span className="pill subtle">废纸篓</span>
+                          <span className="pill subtle">{tr("废纸篓")}</span>
                           <button
                             className="mini-btn"
                             onClick={() => void handleRestoreCleanup(log.id, log.original_name)}
                             disabled={busy}
                           >
-                            撤销恢复
+                            {tr("撤销恢复")}
                           </button>
                         </div>
                       </div>
@@ -5489,7 +5528,7 @@ export function App() {
               {/* Section 1 · 对齐存储目标（首个版本：本地外接磁盘） */}
               <div className="group-section">
                 <div className="group-header-row">
-                  <span className="group-header">对齐存储目标 · 本地外接磁盘 (v1)</span>
+                  <span className="group-header">{tr("对齐存储目标 · 本地外接磁盘 (v1)")}</span>
                   <div className="header-actions">
                     <div className="segmented compact-seg">
                       <button
@@ -5497,7 +5536,7 @@ export function App() {
                         className={targetKind === "local" ? "active" : ""}
                         onClick={() => setTargetKind("local")}
                       >
-                        本地外接盘
+                        {tr("本地外接盘")}
                       </button>
                       <button
                         type="button"
@@ -5511,7 +5550,7 @@ export function App() {
                         className={targetKind === "s3-oss" ? "active" : ""}
                         onClick={() => setTargetKind("s3-oss")}
                       >
-                        阿里云 OSS
+                        {tr("阿里云 OSS")}
                       </button>
                     </div>
                     {targetKind === "local" && (
@@ -5521,7 +5560,7 @@ export function App() {
                         onClick={() => void refreshStorageVolumes(true)}
                         disabled={loadingVolumes || !coreOnline}
                       >
-                        {loadingVolumes ? "检测中..." : "重新检测外接盘"}
+                        {loadingVolumes ? tr("检测中...") : tr("重新检测外接盘")}
                       </button>
                     )}
                   </div>
@@ -5564,10 +5603,10 @@ export function App() {
                                     }`}
                                   >
                                     {vol.already_configured
-                                      ? "已配置"
+                                      ? tr("已配置")
                                       : vol.writable
-                                      ? "已挂载"
-                                      : "只读"}
+                                      ? tr("已挂载")
+                                      : tr("只读")}
                                   </span>
                                 </div>
                                 <div className="volume-bar" aria-hidden="true">
@@ -5577,7 +5616,7 @@ export function App() {
                                   />
                                 </div>
                                 <div className="volume-space">
-                                  剩余 {formatBytes(vol.free_bytes)} / 共 {formatBytes(vol.total_bytes)}
+                                  {tr("剩余")} {formatBytes(vol.free_bytes)} {tr("/ 共")} {formatBytes(vol.total_bytes)}
                                 </div>
                                 <div className="volume-path mono" title={vol.suggested_path}>
                                   {vol.suggested_path}
@@ -5588,7 +5627,7 @@ export function App() {
                         </div>
                       ) : (
                         <div className="volume-empty-hint">
-                          未检测到已挂载的外接磁盘 · 插入 USB / 雷雳移动硬盘后点右上角「重新检测外接盘」，或直接选择下方自定义目录。
+                          {tr("未检测到已挂载的外接磁盘 · 插入 USB / 雷雳移动硬盘后点右上角「重新检测外接盘」，或直接选择下方自定义目录。")}
                         </div>
                       )}
 
@@ -5612,7 +5651,7 @@ export function App() {
                             void pickNativeFolders(
                               false,
                               true,
-                              "选择对齐归档写入的目标文件夹（支持新建文件夹）"
+                              tr("选择对齐归档写入的目标文件夹（支持新建文件夹）")
                             ).then((paths) => {
                               if (paths[0]) {
                                 setTargetLoc(paths[0]);
@@ -5624,7 +5663,7 @@ export function App() {
                             });
                           }}
                         >
-                          选择自定义目录…
+                          {tr("选择自定义目录…")}
                         </button>
                         <button
                           className="apple-btn primary"
@@ -5632,7 +5671,7 @@ export function App() {
                           onClick={() => void handleSaveArchiveConfig(true)}
                           disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
                         >
-                          {savingArchiveConfig ? "保存中..." : "保存为对齐目标"}
+                          {savingArchiveConfig ? tr("保存中...") : tr("保存为对齐目标")}
                         </button>
                       </div>
 
@@ -5644,13 +5683,13 @@ export function App() {
                             }`}
                           />
                           <span className="align-status-text">
-                            当前对齐目标：<code className="mono">{archiveConfig.target_location}</code>
+                            {tr("当前对齐目标：")}<code className="mono">{archiveConfig.target_location}</code>
                             {" · "}
                             {archiveConfig.volume_online
-                              ? `外接盘在线 · 剩余 ${formatBytes(archiveConfig.free_bytes)}`
-                              : "外接盘未连接，请插入后同步"}
+                              ? tr("外接盘在线 · 剩余 {0}", formatBytes(archiveConfig.free_bytes))
+                              : tr("外接盘未连接，请插入后同步")}
                             {archiveConfig.last_aligned_at
-                              ? ` · 上次对齐 ${archiveConfig.last_aligned_at.slice(0, 16).replace("T", " ")}`
+                              ? tr(" · 上次对齐 {0}", archiveConfig.last_aligned_at.slice(0, 16).replace("T", " "))
                               : ""}
                           </span>
                         </div>
@@ -5674,7 +5713,7 @@ export function App() {
                         onClick={() => void handleSaveArchiveConfig(true)}
                         disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
                       >
-                        {savingArchiveConfig ? "保存中..." : "保存为对齐目标"}
+                        {savingArchiveConfig ? tr("保存中...") : tr("保存为对齐目标")}
                       </button>
                     </div>
                   )}
@@ -5686,7 +5725,7 @@ export function App() {
                       <div className="align-status-line archive-index-strip">
                         <span className={`status-dot ${archivedCount > 0 ? "online" : "idle"}`} />
                         <span className="align-status-text">
-                          归档索引台账：已归档 {archivedCount} 张 · 待归档 {pendingCount} 张（再次对齐将自动毫秒级跳过已归档项，不重复处理）
+                          {tr("归档索引台账：已归档")} {archivedCount} {tr("张 · 待归档")} {pendingCount} {tr("张（再次对齐将自动毫秒级跳过已归档项，不重复处理）")}
                         </span>
                       </div>
                     );
@@ -5695,20 +5734,20 @@ export function App() {
               </div>
 
               {/* Section 2 · 后台存储策略（截图压缩与连拍筛选） */}
-              <div className="group-section">
-                <div className="group-header">后台存储策略 · 截图压缩与连拍筛选</div>
+              <div className="group-section archive-options">
+                <div className="group-header">{tr("后台存储策略 · 截图压缩与连拍筛选")}</div>
                 <div className="inset-list">
                   <div className="list-row">
                     <div className="row-main">
-                      <div className="row-title">截图归档压缩（后台写入时压缩，不改源文件）</div>
+                      <div className="row-title">{tr("截图归档压缩（后台写入时压缩，不改源文件）")}</div>
                       <div className="row-sub">
                         {archiveConfig && archiveConfig.screenshot_count > 0
-                          ? `当前已识别 ${archiveConfig.screenshot_count} 张截图（共 ${formatBytes(
+                          ? tr("当前已识别 {0} 张截图（共 {1}），开启压缩预计可省 {2}", archiveConfig.screenshot_count, formatBytes(
                               archiveConfig.screenshot_bytes
-                            )}），开启压缩预计可省 ${formatBytes(
+                            ), formatBytes(
                               archiveConfig.estimated_screenshot_savings
-                            )}`
-                          : "后台写入对齐磁盘时自动将大体积 PNG 截图转为紧凑 JPG，原始目录保持只读不变。"}
+                            ))
+                          : tr("后台写入对齐磁盘时自动将大体积 PNG 截图转为紧凑 JPG，原始目录保持只读不变。")}
                       </div>
                     </div>
                     <div className="row-meta">
@@ -5719,9 +5758,9 @@ export function App() {
                           setScreenshotMode(e.target.value as "compress" | "original" | "skip")
                         }
                       >
-                        <option value="compress">压缩为紧凑 JPG（推荐）</option>
-                        <option value="original">原样归档</option>
-                        <option value="skip">跳过不归档</option>
+                        <option value="compress">{tr("压缩为紧凑 JPG（推荐）")}</option>
+                        <option value="original">{tr("原样归档")}</option>
+                        <option value="skip">{tr("跳过不归档")}</option>
                       </select>
                     </div>
                   </div>
@@ -5729,9 +5768,9 @@ export function App() {
                   {screenshotMode === "compress" && (
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title">压缩画质与分辨率上限</div>
+                        <div className="row-title">{tr("压缩画质与分辨率上限")}</div>
                         <div className="row-sub">
-                          平衡截图文字锐度与外接盘空间占用，仅对归档副本生效。
+                          {tr("平衡截图文字锐度与外接盘空间占用，仅对归档副本生效。")}
                         </div>
                       </div>
                       <div className="row-meta">
@@ -5740,18 +5779,18 @@ export function App() {
                           value={screenshotQuality}
                           onChange={(e) => setScreenshotQuality(Number(e.target.value))}
                         >
-                          <option value={70}>70% 极致省空间</option>
-                          <option value={78}>78% 清晰平衡（推荐）</option>
-                          <option value={85}>85% 高画质</option>
+                          <option value={70}>{tr("70% 极致省空间")}</option>
+                          <option value={78}>{tr("78% 清晰平衡（推荐）")}</option>
+                          <option value={85}>{tr("85% 高画质")}</option>
                         </select>
                         <select
                           className="apple-input compact-select"
                           value={screenshotMaxEdge}
                           onChange={(e) => setScreenshotMaxEdge(Number(e.target.value))}
                         >
-                          <option value={1920}>1920px（推荐）</option>
+                          <option value={1920}>{tr("1920px（推荐）")}</option>
                           <option value={2560}>2560px 2K</option>
-                          <option value={0}>保持原尺寸</option>
+                          <option value={0}>{tr("保持原尺寸")}</option>
                         </select>
                       </div>
                     </div>
@@ -5759,9 +5798,9 @@ export function App() {
 
                   <div className="list-row">
                     <div className="row-main">
-                      <div className="row-title">连拍组图归档策略</div>
+                      <div className="row-title">{tr("连拍组图归档策略")}</div>
                       <div className="row-sub">
-                        仅归档每组连拍推荐最佳封面（兼容只读苹果相册与本地目录），避免外接盘堆积重复连拍。
+                        {tr("仅归档每组连拍推荐最佳封面（兼容只读苹果相册与本地目录），避免外接盘堆积重复连拍。")}
                       </div>
                     </div>
                     <div className="row-meta">
@@ -5772,14 +5811,14 @@ export function App() {
                           setBurstMode((m) => (m === "best_only" ? "all" : "best_only"))
                         }
                       >
-                        {burstMode === "best_only" ? "仅归档最佳张（推荐）" : "归档全部连拍"}
+                        {burstMode === "best_only" ? tr("仅归档最佳张（推荐）") : tr("归档全部连拍")}
                       </button>
                     </div>
                   </div>
                 </div>
 
                 <div className="plan-strategy-actions">
-                  <span className="muted">源目录始终只读，先预览再执行后台对齐</span>
+                  <span className="muted">{tr("源目录始终只读，先预览再执行后台对齐")}</span>
                   <div className="header-actions">
                     <button
                       className="apple-btn secondary"
@@ -5787,7 +5826,7 @@ export function App() {
                       onClick={() => void handleSaveArchiveConfig(true)}
                       disabled={savingArchiveConfig || busy || !coreOnline || !targetLoc.trim()}
                     >
-                      保存存储配置
+                      {tr("保存存储配置")}
                     </button>
                     <button
                       className="apple-btn primary"
@@ -5795,7 +5834,7 @@ export function App() {
                       onClick={() => void handlePreviewPlan()}
                       disabled={busy || !coreOnline || !targetLoc.trim()}
                     >
-                      {busy ? "计算中..." : "预览对齐计划 (Dry-Run)"}
+                      {busy ? tr("计算中...") : tr("预览对齐计划 (Dry-Run)")}
                     </button>
                   </div>
                 </div>
@@ -5804,7 +5843,7 @@ export function App() {
               {/* Section 3 · 后台对齐任务进度 & 计划预览明细 */}
               {runningAlignJobs.length > 0 && (
                 <div className="group-section">
-                  <div className="group-header">后台对齐进度 · 不阻塞界面，可随时停止</div>
+                  <div className="group-header">{tr("后台对齐进度 · 不阻塞界面，可随时停止")}</div>
                   {runningAlignJobs.map((job) => {
                     const total = job.total_items ?? 0;
                     const done = job.processed_items ?? 0;
@@ -5815,10 +5854,10 @@ export function App() {
                           <div className="job-title-row">
                             <span className="status-dot scanning" />
                             <span className="row-title">
-                              后台对齐 · {job.source_name || job.location}
+                              {tr("后台对齐 ·")} {job.source_name || job.location}
                             </span>
                             <span className="pill info">
-                              {total > 0 ? `${pct}%` : "准备中"}
+                              {total > 0 ? `${pct}%` : tr("准备中")}
                             </span>
                           </div>
                           <button
@@ -5826,7 +5865,7 @@ export function App() {
                             type="button"
                             onClick={() => void handleCancelJob(job.id)}
                           >
-                            停止对齐
+                            {tr("停止对齐")}
                           </button>
                         </div>
                         <div className="align-progress-track">
@@ -5836,13 +5875,13 @@ export function App() {
                           />
                         </div>
                         <div className="row-sub mono">
-                          已处理 {done} / {total} · 写入原片 {job.copied_count ?? 0} · 压缩截图{" "}
+                          {tr("已处理")} {done} / {total} {tr("· 写入原片")} {job.copied_count ?? 0} {tr("· 压缩截图")}{" "}
                           {job.compressed_count ?? 0}
-                          {job.bytes_saved ? `（已省 ${formatBytes(job.bytes_saved)}）` : ""} · 跳过已有{" "}
+                          {job.bytes_saved ? tr("（已省 {0}）", formatBytes(job.bytes_saved)) : ""} {tr("· 跳过已有")}{" "}
                           {job.skipped_existing ?? 0}
                         </div>
                         {job.current_file && (
-                          <div className="row-sub mono">当前文件：{job.current_file}</div>
+                          <div className="row-sub mono">{tr("当前文件：")}{job.current_file}</div>
                         )}
                       </div>
                     );
@@ -5859,22 +5898,14 @@ export function App() {
                   }
                 >
                   {latestFinishedAlignJob.status === "completed"
-                    ? `最近后台对齐完成：写入原片 ${latestFinishedAlignJob.copied_count ?? 0} · 压缩截图 ${
-                        latestFinishedAlignJob.compressed_count ?? 0
-                      }${
-                        latestFinishedAlignJob.bytes_saved
-                          ? `（已省 ${formatBytes(latestFinishedAlignJob.bytes_saved)}）`
-                          : ""
-                      } · 跳过已有 ${latestFinishedAlignJob.skipped_existing ?? 0}${
-                        latestFinishedAlignJob.skipped_non_local
-                          ? ` · 只读跳过 ${latestFinishedAlignJob.skipped_non_local}`
-                          : ""
-                      }（共写入 ${formatBytes(latestFinishedAlignJob.bytes_written ?? 0)}）`
+                    ? tr("最近后台对齐完成：写入原片 {0} · 压缩截图 {1}{2} · 跳过已有 {3}{4}（共写入 {5}）", latestFinishedAlignJob.copied_count ?? 0, latestFinishedAlignJob.compressed_count ?? 0, latestFinishedAlignJob.bytes_saved
+                          ? tr("（已省 {0}）", formatBytes(latestFinishedAlignJob.bytes_saved))
+                          : "", latestFinishedAlignJob.skipped_existing ?? 0, latestFinishedAlignJob.skipped_non_local
+                          ? tr(" · 只读跳过 {0}", latestFinishedAlignJob.skipped_non_local)
+                          : "", formatBytes(latestFinishedAlignJob.bytes_written ?? 0))
                     : latestFinishedAlignJob.status === "cancelled"
-                    ? `最近后台对齐已停止（已处理 ${latestFinishedAlignJob.processed_items ?? 0} / ${
-                        latestFinishedAlignJob.total_items ?? 0
-                      } 项）`
-                    : `最近后台对齐失败：${latestFinishedAlignJob.error || "请检查外接盘连接状态"}`}
+                    ? tr("最近后台对齐已停止（已处理 {0} / {1} 项）", latestFinishedAlignJob.processed_items ?? 0, latestFinishedAlignJob.total_items ?? 0)
+                    : tr("最近后台对齐失败：{0}", latestFinishedAlignJob.error || tr("请检查外接盘连接状态"))}
                 </div>
               )}
 
@@ -5893,37 +5924,37 @@ export function App() {
                     <div className="metrics-strip four-col">
                       <div className="metric-cell">
                         <div className="metric-num">{plan.copy_count}</div>
-                        <div className="metric-label">归档原片</div>
+                        <div className="metric-label">{tr("归档原片")}</div>
                       </div>
                       <div className="metric-divider" />
                       <div className="metric-cell">
                         <div className="metric-num">{compressCount}</div>
-                        <div className="metric-label">压缩截图</div>
+                        <div className="metric-label">{tr("压缩截图")}</div>
                         {(plan.estimated_saved_bytes ?? 0) > 0 && (
                           <div className="metric-sub ok">
-                            预计省 {formatBytes(plan.estimated_saved_bytes ?? 0)}
+                            {tr("预计省")} {formatBytes(plan.estimated_saved_bytes ?? 0)}
                           </div>
                         )}
                       </div>
                       <div className="metric-divider" />
                       <div className="metric-cell">
                         <div className="metric-num">{skippedTotal}</div>
-                        <div className="metric-label">跳过冗余与已归档</div>
+                        <div className="metric-label">{tr("跳过冗余与已归档")}</div>
                         {alreadyArchivedCount > 0 && (
                           <div className="metric-sub ok">
-                            含已归档跳过 {alreadyArchivedCount}
+                            {tr("含已归档跳过")} {alreadyArchivedCount}
                           </div>
                         )}
                       </div>
                       <div className="metric-divider" />
                       <div className="metric-cell">
                         <div className="metric-num">{formatBytes(writeBytes)}</div>
-                        <div className="metric-label">预计写入</div>
+                        <div className="metric-label">{tr("预计写入")}</div>
                         {hasFreeInfo && (
                           <div className={`metric-sub ${enoughSpace ? "ok" : "warn"}`}>
                             {enoughSpace
-                              ? `空间充足（余 ${formatBytes(effectiveFreeBytes)}）`
-                              : `空间不足（余 ${formatBytes(effectiveFreeBytes)}）`}
+                              ? tr("空间充足（余 {0}）", formatBytes(effectiveFreeBytes))
+                              : tr("空间不足（余 {0}）", formatBytes(effectiveFreeBytes))}
                           </div>
                         )}
                       </div>
@@ -5931,7 +5962,7 @@ export function App() {
 
                     <div className="group-section">
                       <div className="group-header-row">
-                        <span className="group-header">计划预览明细 · {plan.id}</span>
+                        <span className="group-header">{tr("计划预览明细 ·")} {plan.id}</span>
                         {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
                           <button
                             className="apple-btn success"
@@ -5940,21 +5971,21 @@ export function App() {
                             disabled={busy || runningAlignJobs.length > 0 || !coreOnline}
                           >
                             {runningAlignJobs.length > 0
-                              ? "后台对齐执行中..."
-                              : "开始后台对齐归档（源目录只读）"}
+                              ? tr("后台对齐执行中...")
+                              : tr("开始后台对齐归档（源目录只读）")}
                           </button>
                         )}
                       </div>
 
                       {applyRes && (
                         <div className="result-pill">
-                          已安全写入 {applyRes.copied_count} 项、压缩{" "}
-                          {applyRes.compressed_count ?? applyRes.quarantined_count} 项、幂等跳过{" "}
-                          {applyRes.skipped_existing} 项
+                          {tr("已安全写入")} {applyRes.copied_count} {tr("项、压缩")}{" "}
+                          {applyRes.compressed_count ?? applyRes.quarantined_count} {tr("项、幂等跳过")}{" "}
+                          {applyRes.skipped_existing} {tr("项")}
                           {(applyRes.skipped_archived ?? 0) > 0
-                            ? `、已归档跳过 ${applyRes.skipped_archived} 项`
+                            ? tr("、已归档跳过 {0} 项", applyRes.skipped_archived)
                             : ""}
-                          （共 {formatBytes(applyRes.bytes_written)}）
+                          {tr("（共")} {formatBytes(applyRes.bytes_written)}{tr("）")}
                         </div>
                       )}
 
@@ -5994,7 +6025,7 @@ export function App() {
           {tab === "family" && (
             <div className="page-stack">
               <div className="group-section">
-                <div className="group-header">家庭成员</div>
+                <div className="group-header">{tr("家庭成员")}</div>
                 <div className="inset-list">
                   {(summary?.members ?? []).map((m) => (
                     <div className="list-row" key={m.id}>
@@ -6003,7 +6034,7 @@ export function App() {
                         <div className="row-main">
                           <div className="row-title">{m.name}</div>
                           <div className="row-sub">
-                            {m.role === "owner" ? "家庭管理员" : m.role === "viewer" ? "只读查看" : "家庭成员"}
+                            {m.role === "owner" ? tr("家庭管理员") : m.role === "viewer" ? tr("只读查看") : tr("家庭成员")}
                           </div>
                         </div>
                       </div>
@@ -6016,28 +6047,28 @@ export function App() {
                     className="apple-input grow"
                     value={newMemberName}
                     onChange={(e) => setNewMemberName(e.target.value)}
-                    placeholder="添加家人姓名（如：妈妈 / 爷爷）"
+                    placeholder={tr("添加家人姓名（如：妈妈 / 爷爷）")}
                   />
                   <select
                     className="apple-input"
                     value={newMemberRole}
                     onChange={(e) => setNewMemberRole(e.target.value)}
                   >
-                    <option value="member">家庭成员</option>
-                    <option value="owner">管理员</option>
-                    <option value="viewer">只读查看</option>
+                    <option value="member">{tr("家庭成员")}</option>
+                    <option value="owner">{tr("管理员")}</option>
+                    <option value="viewer">{tr("只读查看")}</option>
                   </select>
                   <button className="apple-btn secondary" type="submit" disabled={busy || !coreOnline}>
-                    添加
+                    {tr("添加")}
                   </button>
                 </form>
               </div>
 
               <div className="group-section">
-                <div className="group-header">云端同步后端（将阿里云 OSS / 腾讯云 COS / R2 / S3 设为多端同步中枢）</div>
+                <div className="group-header">{tr("云端同步后端（将阿里云 OSS / 腾讯云 COS / R2 / S3 设为多端同步中枢）")}</div>
                 <div className="inset-panel">
                   <p className="panel-hint">
-                    将本机整理好的台账推送到你的云端桶，家人手机或其他 Mac / Windows 接入同一个桶即可自动合并查看，无需自建服务器。
+                    {tr("将本机整理好的台账推送到你的云端桶，家人手机或其他 Mac / Windows 接入同一个桶即可自动合并查看，无需自建服务器。")}
                   </p>
                   <div className="form-row" style={{ marginBottom: 8 }}>
                     <input
@@ -6056,7 +6087,7 @@ export function App() {
                       className="apple-input"
                       value={cloudBucket}
                       onChange={(e) => setCloudBucket(e.target.value)}
-                      placeholder="Bucket 名称"
+                      placeholder={tr("Bucket 名称")}
                     />
                   </div>
                   <div className="form-row" style={{ marginBottom: 10 }}>
@@ -6064,13 +6095,13 @@ export function App() {
                       className="apple-input"
                       value={cloudDevice}
                       onChange={(e) => setCloudDevice(e.target.value)}
-                      placeholder="本机设备名（如 dad-mac）"
+                      placeholder={tr("本机设备名（如 dad-mac）")}
                     />
                     <input
                       className="apple-input"
                       value={cloudPrefix}
                       onChange={(e) => setCloudPrefix(e.target.value)}
-                      placeholder="目录前缀（如 family）"
+                      placeholder={tr("目录前缀（如 family）")}
                     />
                     <input
                       className="apple-input"
@@ -6093,7 +6124,7 @@ export function App() {
                       onClick={() => void handleCloudSync("push")}
                       disabled={busy || !coreOnline}
                     >
-                      推送本机到云端
+                      {tr("推送本机到云端")}
                     </button>
                     <button
                       className="apple-btn secondary"
@@ -6101,7 +6132,7 @@ export function App() {
                       onClick={() => void handleCloudSync("pull")}
                       disabled={busy || !coreOnline}
                     >
-                      从云端拉取合并
+                      {tr("从云端拉取合并")}
                     </button>
                     <button
                       className="apple-btn primary"
@@ -6109,17 +6140,17 @@ export function App() {
                       onClick={() => void handleCloudSync("both")}
                       disabled={busy || !coreOnline}
                     >
-                      双向云端同步
+                      {tr("双向云端同步")}
                     </button>
                   </div>
                 </div>
               </div>
 
               <div className="group-section">
-                <div className="group-header">离线快照文件同步（适合 U 盘 / 共享盘手动交换）</div>
+                <div className="group-header">{tr("离线快照文件同步（适合 U 盘 / 共享盘手动交换）")}</div>
                 <div className="inset-panel">
                   <p className="panel-hint">
-                    将本机台账导出为轻量化 JSON 快照放到共享网盘或 OSS，另一台电脑导入后会自动按哈希跨设备去重合并。
+                    {tr("将本机台账导出为轻量化 JSON 快照放到共享网盘或 OSS，另一台电脑导入后会自动按哈希跨设备去重合并。")}
                   </p>
                   <div className="form-row">
                     <input
@@ -6134,7 +6165,7 @@ export function App() {
                       onClick={() => void handleSnapshot("export")}
                       disabled={busy || !coreOnline}
                     >
-                      导出快照
+                      {tr("导出快照")}
                     </button>
                     <button
                       className="apple-btn primary"
@@ -6142,7 +6173,7 @@ export function App() {
                       onClick={() => void handleSnapshot("import")}
                       disabled={busy || !coreOnline}
                     >
-                      合并快照
+                      {tr("合并快照")}
                     </button>
                   </div>
                 </div>
@@ -6160,10 +6191,10 @@ export function App() {
                   onClick={() => {
                     mcpSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }}
-                  title="定位到本机 AI Harness 插件中心"
+                  title={tr("定位到本机 AI Harness 插件中心")}
                 >
                   <div className="metric-num">{harnessReport?.mcp_tool_count || 34}</div>
-                  <div className="metric-label">原生 MCP 工具</div>
+                  <div className="metric-label">{tr("原生 MCP 工具")}</div>
                 </button>
                 <div className="metric-divider" />
                 <button
@@ -6171,31 +6202,31 @@ export function App() {
                   className="metric-cell clickable"
                   onClick={() => void handleVerifyHarnesses("all")}
                   disabled={harnessBusyId !== null || !coreOnline}
-                  title="点击立即实时检测本机 AI Harness 接入与运行状态"
+                  title={tr("点击立即实时检测本机 AI Harness 接入与运行状态")}
                 >
                   <div className="metric-num">
                     {harnessReport
-                      ? `${harnessReport.healthy_count} / ${harnessReport.detected_count}`
+                      ? `${harnessReport.healthy_count ?? 0} / ${harnessReport.detected_count ?? 0}`
                       : "—"}
                   </div>
-                  <div className="metric-label">本机已接入 Harness</div>
+                  <div className="metric-label">{tr("本机已接入 Harness")}</div>
                 </button>
                 <div className="metric-divider" />
                 <button
                   type="button"
                   className="metric-cell clickable"
                   onClick={() => navigateTab("dedupe", true)}
-                  title="前往重复项目查看与清理"
+                  title={tr("前往重复项目查看与清理")}
                 >
                   <div className="metric-num">{totalDupCount}</div>
-                  <div className="metric-label">待审重复与相似</div>
+                  <div className="metric-label">{tr("待审重复与相似")}</div>
                 </button>
               </div>
 
               {aiAdvice && (
                 <div className="ai-advice-banner">
                   <div className="row-main">
-                    <div className="row-title">AI 审图建议（{aiAdvice.model}）</div>
+                    <div className="row-title">{tr("AI 审图建议（")}{aiAdvice.model}{tr("）")}</div>
                     <div className="row-sub">{aiAdvice.summary}</div>
                   </div>
                   <div className="row-meta">
@@ -6208,7 +6239,7 @@ export function App() {
                           navigateTab("timeline", true);
                         }}
                       >
-                        前往照片连拍查看精选
+                        {tr("前往照片连拍查看精选")}
                       </button>
                     ) : (
                       <button
@@ -6216,23 +6247,23 @@ export function App() {
                         type="button"
                         onClick={() => navigateTab("dedupe", true)}
                       >
-                        前往重复项目查看与清理
+                        {tr("前往重复项目查看与清理")}
                       </button>
                     )}
                     <button className="mini-btn" type="button" onClick={() => setAiAdvice(null)}>
-                      收起
+                      {tr("收起")}
                     </button>
                   </div>
                 </div>
               )}
 
               {/* 模式 A：本机 AI Harness 插件中心 */}
-              <div className="group-section" ref={mcpSectionRef}>
+              <div className="group-section harness-section" ref={mcpSectionRef}>
                 <div className="group-header-row">
                   <div className="group-header-left">
-                    <span className="group-header">模式 A · 本机 AI Harness 插件中心</span>
+                    <span className="group-header">{tr("模式 A · 本机 AI Harness 插件中心")}</span>
                     <span className={`pill ${harnessReport?.bridge_live ? "ok" : "warn"}`}>
-                      {harnessReport?.bridge_live ? "MCP 桥接在线" : "桥接未连接"}
+                      {harnessReport?.bridge_live ? tr("MCP 桥接在线") : tr("桥接未连接")}
                     </span>
                   </div>
                   <div className="header-actions">
@@ -6242,7 +6273,7 @@ export function App() {
                       onClick={() => void handleVerifyHarnesses("all")}
                       disabled={harnessBusyId !== null || !coreOnline}
                     >
-                      {harnessBusyId === "verify" ? "检测中..." : "检测运行状态"}
+                      {harnessBusyId === "verify" ? tr("检测中...") : tr("检测运行状态")}
                     </button>
                     {pendingInstallCount > 0 && (
                       <button
@@ -6252,8 +6283,8 @@ export function App() {
                         disabled={harnessBusyId !== null || !coreOnline}
                       >
                         {harnessBusyId === "all"
-                          ? "安装中..."
-                          : `一键安装全部 (${pendingInstallCount})`}
+                          ? tr("安装中...")
+                          : tr("一键安装全部 ({0})", pendingInstallCount)}
                       </button>
                     )}
                   </div>
@@ -6263,18 +6294,18 @@ export function App() {
                   {!harnessReport ? (
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title">正在扫描本机已安装的 AI Harness…</div>
+                        <div className="row-title">{tr("正在扫描本机已安装的 AI Harness…")}</div>
                         <div className="row-sub">
-                          自动检测 Codex CLI、Claude Code、Antigravity、OpenCode 等工具的 MCP 与插件状态
+                          {tr("自动检测 Codex CLI、Claude Code、Antigravity、OpenCode 等工具的 MCP 与插件状态")}
                         </div>
                       </div>
                     </div>
                   ) : detectedHarnesses.length === 0 ? (
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title">暂未检测到本机已安装的 AI CLI / IDE</div>
+                        <div className="row-title">{tr("暂未检测到本机已安装的 AI CLI / IDE")}</div>
                         <div className="row-sub">
-                          安装 Codex CLI、Claude Code、Antigravity 或 OpenCode 后点击「检测运行状态」，或查看下方手动配置代码
+                          {tr("安装 Codex CLI、Claude Code、Antigravity 或 OpenCode 后点击「检测运行状态」，或查看下方手动配置代码")}
                         </div>
                       </div>
                     </div>
@@ -6283,8 +6314,8 @@ export function App() {
                       const meta = harnessHealthMeta(h.health_status);
                       const needsInstall = !h.plugin_installed || h.health_status === "error";
                       const rowTooltip = h.config_path
-                        ? `${h.health_detail} · ${h.config_path}`
-                        : h.health_detail;
+                        ? `${statusText(h.health_detail)} · ${h.config_path}`
+                        : statusText(h.health_detail);
                       const isRowBusy = harnessBusyId === h.id;
                       const isLaunchBusy = harnessBusyId === `launch:${h.id}`;
 
@@ -6299,7 +6330,7 @@ export function App() {
                               <span className={`pill ${meta.tone}`}>{meta.label}</span>
                             </div>
                             <div className="row-sub" title={rowTooltip}>
-                              {h.health_detail || h.config_path || "已检测到本机安装"}
+                              {statusText(h.health_detail) || h.config_path || tr("已检测到本机安装")}
                             </div>
                           </div>
                           <div className="row-meta">
@@ -6310,7 +6341,7 @@ export function App() {
                                 onClick={() => void handleInstallHarness(h.id, h.name)}
                                 disabled={!h.can_install || harnessBusyId !== null || !coreOnline}
                               >
-                                {isRowBusy ? "安装中..." : "一键安装"}
+                                {isRowBusy ? tr("安装中...") : tr("一键安装")}
                               </button>
                             ) : (
                               <>
@@ -6320,16 +6351,16 @@ export function App() {
                                   onClick={() => void handleVerifyHarnesses(h.id)}
                                   disabled={harnessBusyId !== null || !coreOnline}
                                 >
-                                  {isRowBusy ? "体检中..." : "体检"}
+                                  {isRowBusy ? tr("体检中...") : tr("体检")}
                                 </button>
                                 <button
                                   className="mini-btn"
                                   type="button"
                                   onClick={() => void handleInstallHarness(h.id, h.name)}
                                   disabled={!h.can_install || harnessBusyId !== null || !coreOnline}
-                                  title="重新同步 HomeRoll MCP 配置与 Skill"
+                                  title={tr("重新同步 HomeRoll MCP 配置与 Skill")}
                                 >
-                                  更新
+                                  {tr("更新")}
                                 </button>
                               </>
                             )}
@@ -6341,12 +6372,12 @@ export function App() {
                                 disabled={harnessBusyId !== null || !coreOnline}
                                 title={
                                   h.launch_command
-                                    ? `启动命令：${h.launch_command}`
-                                    : `在 macOS 终端打开 ${h.name}`
+                                    ? tr("启动命令：{0}", h.launch_command)
+                                    : tr("在 macOS 终端打开 {0}", h.name)
                                 }
                               >
                                 <IconTerminal />
-                                <span>{isLaunchBusy ? "启动中..." : "终端打开"}</span>
+                                <span>{isLaunchBusy ? tr("启动中...") : tr("终端打开")}</span>
                               </button>
                             )}
                           </div>
@@ -6364,8 +6395,8 @@ export function App() {
                       >
                         <span className="harness-undetected-label">
                           {showUndetectedHarnesses
-                            ? "收起"
-                            : `展开其余 ${undetectedHarnesses.length} 个未检测到本机安装的 Harness`}
+                            ? tr("收起")
+                            : tr("展开其余 {0} 个未检测到本机安装的 Harness", undetectedHarnesses.length)}
                         </span>
                         <span className="harness-undetected-preview">
                           {showUndetectedHarnesses
@@ -6386,8 +6417,8 @@ export function App() {
                                   </span>
                                   <span className={`pill ${meta.tone}`}>{meta.label}</span>
                                 </div>
-                                <div className="row-sub" title={h.config_path || h.health_detail}>
-                                  {h.health_detail || "未在本机 PATH 或默认配置目录发现该工具"}
+                                <div className="row-sub" title={h.config_path || statusText(h.health_detail)}>
+                                  {statusText(h.health_detail) || tr("未在本机 PATH 或默认配置目录发现该工具")}
                                 </div>
                               </div>
                               {h.can_install && (
@@ -6398,7 +6429,7 @@ export function App() {
                                     onClick={() => void handleInstallHarness(h.id, h.name)}
                                     disabled={harnessBusyId !== null || !coreOnline}
                                   >
-                                    预写配置
+                                    {tr("预写配置")}
                                   </button>
                                 </div>
                               )}
@@ -6417,24 +6448,24 @@ export function App() {
                       type="button"
                       onClick={() => void handleLaunchHarnessTerminal("shell")}
                       disabled={harnessBusyId !== null || !coreOnline}
-                      title="在 macOS 终端中打开带 HomeRoll 环境的工作目录"
+                      title={tr("在 macOS 终端中打开带 HomeRoll 环境的工作目录")}
                     >
                       <IconTerminal />
-                      <span>{harnessBusyId === "launch:shell" ? "打开中..." : "打开系统终端"}</span>
+                      <span>{harnessBusyId === "launch:shell" ? tr("打开中...") : tr("打开系统终端")}</span>
                     </button>
                     <button
                       className="mini-btn"
                       type="button"
-                      onClick={() => copyTextToClipboard(aiOrganizePrompt, "AI 整理提示词")}
+                      onClick={() => copyTextToClipboard(aiOrganizePrompt, tr("AI 整理提示词"))}
                     >
-                      复制 AI 整理提示词
+                      {tr("复制 AI 整理提示词")}
                     </button>
                     <button
                       className={`mini-btn ${showManualMcpCode ? "active-toggle" : ""}`}
                       type="button"
                       onClick={() => setShowManualMcpCode((v) => !v)}
                     >
-                      {showManualMcpCode ? "收起手动配置" : "手动配置代码"}
+                      {showManualMcpCode ? tr("收起手动配置") : tr("手动配置代码")}
                     </button>
                   </div>
                 </div>
@@ -6444,7 +6475,7 @@ export function App() {
                   <div className="inset-panel harness-manual-panel">
                     <div className="harness-manual-header">
                       <span className="panel-hint" style={{ margin: 0 }}>
-                        支持手动写入配置文件，已暴露 {harnessReport?.mcp_tool_count || 34} 个原生 MCP 工具
+                        {tr("支持手动写入配置文件，已暴露")} {harnessReport?.mcp_tool_count || 34} {tr("个原生 MCP 工具")}
                       </span>
                       <div className="header-actions">
                         <button
@@ -6467,11 +6498,11 @@ export function App() {
                           onClick={() =>
                             copyTextToClipboard(
                               mcpClientTab === "codex" ? `${codexTomlSnippet}\n` : claudeJsonSnippet,
-                              mcpClientTab === "codex" ? "Codex CLI 配置" : "MCP JSON 配置"
+                              mcpClientTab === "codex" ? tr("Codex CLI 配置") : tr("MCP JSON 配置")
                             )
                           }
                         >
-                          复制代码
+                          {tr("复制代码")}
                         </button>
                       </div>
                     </div>
@@ -6486,36 +6517,36 @@ export function App() {
               <div className="group-section" ref={providerSectionRef}>
                 <div className="group-header-row">
                   <div className="group-header-left">
-                    <span className="group-header">模式 B · 一键配置 AI 模型供应商 (BYOK)</span>
+                    <span className="group-header">{tr("模式 B · 一键配置 AI 模型供应商 (BYOK)")}</span>
                     {selectedProviderId === "ollama" ? (
                       <span className={`pill provider-status-pill ${ollama.ready ? "ok" : "subtle"}`}>
-                        {ollama.ready ? `已验证 · ${ollama.id}` : "本机推理"}
+                        {ollama.ready ? tr("已验证 · {0}", ollama.id) : tr("本机推理")}
                       </span>
                     ) : savedAIConfig?.provider_id === selectedProviderId && savedAIConfig.verified_at ? (
                       <span
                         className="pill ok provider-status-pill"
-                        title={`已验证连通：${savedAIConfig.model}`}
+                        title={tr("已验证连通：{0}", savedAIConfig.model)}
                       >
-                        已连通 · {savedAIConfig.model}
+                        {tr("已连通 ·")} {savedAIConfig.model}
                       </span>
                     ) : savedAIConfig?.provider_id === selectedProviderId && savedAIConfig.configured ? (
-                      <span className="pill info provider-status-pill">已配置</span>
+                      <span className="pill info provider-status-pill">{tr("已配置")}</span>
                     ) : (
-                      <span className="pill subtle provider-status-pill">未配置</span>
+                      <span className="pill subtle provider-status-pill">{tr("未配置")}</span>
                     )}
                   </div>
                 </div>
 
                 {/* Step 1 · 选择模型供应商（一键填入端点与推荐视觉模型） */}
-                <div className="provider-grid" role="radiogroup" aria-label="AI 模型供应商">
+                <div className="provider-grid" role="radiogroup" aria-label={tr("AI 模型供应商")}>
                   {aiProviders.map((p) => {
                     const isSelected = p.id === activeAIProvider.id;
                     const localStatus = isSelected && p.id === "ollama" ? ollama.status : null;
                     const isOllamaRunning = p.id === "ollama" && (localStatus?.online ?? p.local_detected);
                     const localCount = localStatus?.models.filter(m => m.installed).length ?? p.local_models?.length ?? 0;
                     const badgeText = isOllamaRunning
-                      ? `本机服务已启动 · ${localCount} 个模型`
-                      : p.badge;
+                      ? tr("本机服务已启动 · {0} 个模型", localCount)
+                      : tr(p.badge);
                     return (
                       <button
                         key={p.id}
@@ -6525,10 +6556,10 @@ export function App() {
                         disabled={ollama.busy || aiBusy || fetchingModels}
                         className={`provider-card ${isSelected ? "selected" : ""}`}
                         onClick={() => handleSelectAIProvider(p)}
-                        title={`${p.name} · ${badgeText}${p.default_model ? ` · 推荐 ${p.default_model}` : ""}`}
+                        title={`${tr(p.name)} · ${badgeText}${p.default_model ? tr(" · 推荐 {0}", p.default_model) : ""}`}
                       >
                         <div className="provider-card-top">
-                          <span className="provider-card-name">{p.name}</span>
+                          <span className="provider-card-name">{tr(p.name)}</span>
                           {isSelected && <span className="provider-selected-dot" aria-hidden="true" />}
                         </div>
                         <span
@@ -6552,8 +6583,8 @@ export function App() {
                 <div className="inset-panel provider-config-panel">
                   <div className="provider-key-guide">
                     <div className="provider-key-guide-hint">
-                      {activeAIProvider.key_hint ||
-                        "填写 OpenAI 兼容端点与模型名称即可直接审图（严格只读参谋，最终清理仍需你点确认）。"}
+                      {tr(activeAIProvider.key_hint || "") ||
+                        tr("填写 OpenAI 兼容端点与模型名称即可直接审图（严格只读参谋，最终清理仍需你点确认）。")}
                     </div>
                     {activeAIProvider.console_url && (
                       <button
@@ -6563,7 +6594,7 @@ export function App() {
                         disabled={!coreOnline}
                         title={activeAIProvider.console_url}
                       >
-                        <span>前往 {activeAIProvider.name} 获取 Key</span>
+                        <span>{tr("前往")} {tr(activeAIProvider.name)} {tr("获取 Key")}</span>
                         <IconExternalLink />
                       </button>
                     )}
@@ -6582,8 +6613,8 @@ export function App() {
                           savedAIConfig.provider_id === selectedProviderId &&
                           !globalSettings.aiApiKey &&
                           savedAIConfig.api_key_masked
-                            ? `已保存 ${savedAIConfig.api_key_masked}（留空沿用或粘贴替换）`
-                            : activeAIProvider.key_placeholder || "粘贴 API Key"
+                            ? tr("已保存 {0}（留空沿用或粘贴替换）", savedAIConfig.api_key_masked)
+                            : tr(activeAIProvider.key_placeholder || "") || tr("粘贴 API Key")
                         }
                         autoComplete="off"
                         spellCheck={false}
@@ -6593,16 +6624,16 @@ export function App() {
                         className="mini-btn"
                         onClick={() => setShowApiKey((v) => !v)}
                       >
-                        {showApiKey ? "隐藏" : "显示"}
+                        {showApiKey ? tr("隐藏") : tr("显示")}
                       </button>
                       <button
                         type="button"
                         className="mini-btn primary-lite"
                         onClick={() => void handlePasteAndTestAI()}
                         disabled={aiBusy || !coreOnline}
-                        title="读取剪贴板中的 API Key 并立即测试连接与本地保存"
+                        title={tr("读取剪贴板中的 API Key 并立即测试连接与本地保存")}
                       >
-                        {aiBusy ? "测试中..." : "粘贴并一键测试保存"}
+                        {aiBusy ? tr("测试中...") : tr("粘贴并一键测试保存")}
                       </button>
                     </div>
                   )}
@@ -6611,7 +6642,7 @@ export function App() {
                     {selectedProviderId !== "custom" && aiModelOptions.length > 0 ? (
                       <select
                         className="apple-input compact-select provider-model-select"
-                        aria-label="选择 AI 模型"
+                        aria-label={tr("选择 AI 模型")}
                         value={useCustomModelInput ? "__custom__" : globalSettings.aiModel}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -6629,18 +6660,18 @@ export function App() {
                       >
                         {aiModelOptions.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.label}
-                            {m.vision === true ? " · 视觉" : m.vision === false ? " · 元数据" : ""}
+                            {tr(m.label)}
+                            {m.vision === true ? tr(" · 视觉") : m.vision === false ? tr(" · 元数据") : ""}
                           </option>
                         ))}
-                        <option value="__custom__">手动输入其他模型名…</option>
+                        <option value="__custom__">{tr("手动输入其他模型名…")}</option>
                       </select>
                     ) : (
                       <input
                         className="apple-input provider-flex-input"
                         value={globalSettings.aiModel}
                         onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
-                        placeholder="模型名（如 qwen-vl-max-latest / gpt-4.1-mini）"
+                        placeholder={tr("模型名（如 qwen-vl-max-latest / gpt-4.1-mini）")}
                       />
                     )}
                     <button
@@ -6648,9 +6679,9 @@ export function App() {
                       className="mini-btn"
                       onClick={() => void handleFetchAIModels()}
                       disabled={fetchingModels || !coreOnline}
-                      title="实时请求当前端点的 /models 接口拉取可用模型"
+                      title={tr("实时请求当前端点的 /models 接口拉取可用模型")}
                     >
-                      {fetchingModels ? "拉取中..." : "拉取可用模型"}
+                      {fetchingModels ? tr("拉取中...") : tr("拉取可用模型")}
                     </button>
                     <button
                       className={`mini-btn ${globalSettings.aiSendThumbnails ? "active-toggle" : ""}`}
@@ -6658,9 +6689,9 @@ export function App() {
                       onClick={() =>
                         updateGlobalSettings({ aiSendThumbnails: !globalSettings.aiSendThumbnails })
                       }
-                      title="开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张"
+                      title={tr("开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张")}
                     >
-                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "视觉看图：关"}
+                      {globalSettings.aiSendThumbnails ? tr("视觉看图：开") : tr("视觉看图：关")}
                     </button>
                     <button
                       type="button"
@@ -6672,27 +6703,27 @@ export function App() {
                           setShowAdvancedAI((v) => !v);
                         }
                       }}
-                      title="展开或收起 Base URL 高级端点设置（支持自定义代理/中转站）"
+                      title={tr("展开或收起 Base URL 高级端点设置（支持自定义代理/中转站）")}
                     >
-                      端点设置
+                      {tr("端点设置")}
                     </button>
                   </div>
 
                   {useCustomModelInput && selectedProviderId !== "custom" && (
                     <div className="provider-endpoint-row">
-                      <span className="provider-endpoint-label">自定义模型</span>
+                      <span className="provider-endpoint-label">{tr("自定义模型")}</span>
                       <input
                         className="apple-input provider-flex-input"
                         value={globalSettings.aiModel}
                         onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
-                        placeholder="输入完整模型 ID（例如 qwen2.5-vl-72b-instruct）"
+                        placeholder={tr("输入完整模型 ID（例如 qwen2.5-vl-72b-instruct）")}
                       />
                       <button
                         type="button"
                         className="mini-btn"
                         onClick={() => setUseCustomModelInput(false)}
                       >
-                        返回推荐
+                        {tr("返回推荐")}
                       </button>
                     </div>
                   )}
@@ -6704,7 +6735,7 @@ export function App() {
                         className="apple-input provider-flex-input"
                         value={globalSettings.aiBaseUrl}
                         onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
-                        placeholder="OpenAI 兼容接口地址（如 https://api.openai.com/v1）"
+                        placeholder={tr("OpenAI 兼容接口地址（如 https://api.openai.com/v1）")}
                       />
                       {activeAIProvider.base_url &&
                         globalSettings.aiBaseUrl.trim() !== activeAIProvider.base_url && (
@@ -6715,7 +6746,7 @@ export function App() {
                               updateGlobalSettings({ aiBaseUrl: activeAIProvider.base_url })
                             }
                           >
-                            恢复默认
+                            {tr("恢复默认")}
                           </button>
                         )}
                     </div>
@@ -6728,7 +6759,7 @@ export function App() {
                       onClick={() => void handleTestBYOK({ saveOnSuccess: true })}
                       disabled={aiBusy || !coreOnline}
                     >
-                      {aiBusy ? "测试中..." : "一键测试并保存"}
+                      {aiBusy ? tr("测试中...") : tr("一键测试并保存")}
                     </button>
                     <button
                       className="apple-btn primary"
@@ -6736,7 +6767,7 @@ export function App() {
                       onClick={() => void handleRunBYOKAdvisor("all")}
                       disabled={aiBusy || !coreOnline}
                     >
-                      {aiBusy ? "AI 审图中..." : "AI 审重复与相似"}
+                      {aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
                     </button>
                     <button
                       className="apple-btn secondary"
@@ -6744,13 +6775,13 @@ export function App() {
                       onClick={() => void handleRunBYOKAdvisor("bursts")}
                       disabled={aiBusy || !coreOnline}
                     >
-                      {aiBusy ? "AI 挑图中..." : "AI 选连拍最佳"}
+                      {aiBusy ? tr("AI 挑图中...") : tr("AI 选连拍最佳")}
                     </button>
                   </div>
 
                   {savedAIConfig?.verified_at && savedAIConfig.last_test_reply && (
                     <div className="provider-verified-note" title={savedAIConfig.last_test_reply}>
-                      最近连通回复（{savedAIConfig.model}）：{savedAIConfig.last_test_reply}
+                      {tr("最近连通回复（")}{savedAIConfig.model}{tr("）：")}{savedAIConfig.last_test_reply}
                     </div>
                   )}
                 </div>
@@ -6758,551 +6789,557 @@ export function App() {
               </div>
             </div>
           )}
+        </main>
+      </div>
 
-          {/* 设置与权限：软件更新 + 全局配置 + 随时补检查授权 */}
-          {tab === "settings" && (
-            <div className="page-stack">
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">软件更新</span>
-                  <div className="header-actions">
-                    <button
-                      type="button"
-                      className="mini-btn primary-lite"
-                      disabled={updateBusyNow || !coreOnline}
-                      onClick={() => void handleCheckUpdates(true, true)}
-                    >
-                      {updatePhase === "checking" ? "检查中…" : "检查更新…"}
-                    </button>
-                  </div>
+      {settingsSection && (
+        <SettingsDialog
+          section={settingsSection}
+          onSection={openSettings}
+          onClose={closeSettings}
+          toast={toast && <div className="apple-toast" role="status" onClick={() => setToast("")}>{toast}</div>}
+        >
+          {settingsSection === "updates" && (
+            <div className="group-section">
+              <div className="group-header-row">
+                <span className="group-header">{tr("软件更新")}</span>
+                <div className="header-actions">
+                  <button
+                    type="button"
+                    className="mini-btn primary-lite"
+                    disabled={updateBusyNow || !coreOnline}
+                    onClick={() => void handleCheckUpdates(true, true)}
+                  >
+                    {updatePhase === "checking" ? tr("检查中…") : tr("检查更新…")}
+                  </button>
                 </div>
+              </div>
 
-                <div className="inset-list">
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">
-                        HomeRoll{" "}
-                        {formatVersionDetail(
-                          effectiveInstalledVersion,
-                          effectiveInstalledBuild,
-                          effectiveInstalledChannel
-                        )}
-                      </div>
-                      <div className="row-sub mono">
-                        通道：{formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease)} ·{" "}
-                        {appInfo.bundle_id}
-                        {appInfo.platform ? ` · ${appInfo.platform}` : ""}
-                        {effectiveUpdate?.last_checked_at
-                          ? ` · 上次检查：${formatCheckedAt(effectiveUpdate.last_checked_at)}`
-                          : ""}
-                      </div>
+              <div className="inset-list">
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">
+                      HomeRoll{" "}
+                      {formatVersionDetail(
+                        effectiveInstalledVersion,
+                        effectiveInstalledBuild,
+                        effectiveInstalledChannel
+                      )}
                     </div>
-                    <div className="row-meta">
-                      {updatePhase === "available" && (
-                        <>
-                          <span className="pill info">
-                            新版本 {formatVersionTag(effectiveUpdate?.target_version)}
-                          </span>
-                          <button
-                            type="button"
-                            className="mini-btn primary-lite"
-                            disabled={updateActionBusy}
-                            onClick={() => void handleDownloadUpdate()}
-                          >
-                            下载更新
-                          </button>
-                        </>
-                      )}
-                      {(updatePhase === "downloading" || updatePhase === "verifying") && (
-                        <span className="pill info">
-                          {updatePhase === "verifying"
-                            ? "校验签名中…"
-                            : `下载中 ${Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)))}%`}
-                        </span>
-                      )}
-                      {updatePhase === "ready" && (
-                        <>
-                          <button
-                            type="button"
-                            className="mini-btn primary-lite"
-                            disabled={updateActionBusy}
-                            onClick={() => void handleInstallNow(false)}
-                          >
-                            立即重启并安装
-                          </button>
-                          {effectiveUpdate?.install_on_quit ? (
-                            <button
-                              type="button"
-                              className="mini-btn active-toggle"
-                              disabled={updateActionBusy}
-                              onClick={() => void handleToggleInstallOnQuit(false)}
-                            >
-                              取消退出时安装
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="mini-btn"
-                              disabled={updateActionBusy}
-                              onClick={() => void handleToggleInstallOnQuit(true)}
-                            >
-                              退出时安装
-                            </button>
-                          )}
-                        </>
-                      )}
-                      {updatePhase === "error" && (
-                        <>
-                          <span className="pill warn">更新失败</span>
-                          <button
-                            type="button"
-                            className="mini-btn primary-lite"
-                            disabled={updateActionBusy}
-                            onClick={() => void handleRetryUpdate()}
-                          >
-                            重试
-                          </button>
-                        </>
-                      )}
-                      {(updatePhase === "idle" || updatePhase === "up_to_date") && (
-                        <span className="pill ok">已是最新</span>
-                      )}
-                      {updatePhase === "disabled" && (
-                        <span className="pill subtle">Dev 默认关闭</span>
-                      )}
-                      {updatePhase === "checking" && (
-                        <span className="pill info">检查中…</span>
-                      )}
+                    <div className="row-sub mono">
+                      {tr("通道：")}{formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease)} ·{" "}
+                      {appInfo.bundle_id}
+                      {appInfo.platform ? ` · ${appInfo.platform}` : ""}
+                      {effectiveUpdate?.last_checked_at
+                        ? tr(" · 上次检查：{0}", formatCheckedAt(effectiveUpdate.last_checked_at))
+                        : ""}
                     </div>
                   </div>
-
-                  {(updatePhase === "downloading" || updatePhase === "verifying") && (() => {
-                    const pct = Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)));
-                    return (
-                      <div className="list-row settings-update-detail-row">
-                        <div className="row-main">
-                          <div className="update-status-row">
-                            <span className="row-title">
-                              {updatePhase === "verifying"
-                                ? "正在执行 Ed25519 签名与 SHA-256 校验…"
-                                : `正在下载 ${formatVersionTag(effectiveUpdate?.target_version)}`}
-                            </span>
-                            <span className="update-progress-num">
-                              {updatePhase === "verifying" ? "100%" : `${pct}%`}
-                            </span>
-                          </div>
-                          <div className="update-progress-track" style={{ marginTop: 6 }}>
-                            <div
-                              className={`update-progress-fill${
-                                updatePhase === "verifying" ? " verifying" : ""
-                              }`}
-                              style={{ width: `${updatePhase === "verifying" ? 100 : pct}%` }}
-                            />
-                          </div>
-                          {effectiveUpdate?.total_bytes ? (
-                            <div className="row-sub">
-                              {formatUpdateBytes(effectiveUpdate.downloaded_bytes)} /{" "}
-                              {formatUpdateBytes(effectiveUpdate.total_bytes)}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {updatePhase === "error" && (
-                    <div className="list-row settings-update-detail-row">
-                      <div className="row-main">
-                        <div className="row-title" style={{ color: "var(--orange)" }}>
-                          {effectiveUpdate?.error || "软件更新失败，当前运行版本未受影响"}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {confirmRestartWithJobs && updatePhase === "ready" && (
-                    <div className="list-row settings-update-detail-row">
-                      <div className="row-main">
-                        <div className="row-title" style={{ color: "var(--orange)" }}>
-                          当前有 {runningJobs.length} 项后台任务正在运行，立即重启将中断这些任务。
-                        </div>
-                      </div>
-                      <div className="row-meta">
+                  <div className="row-meta">
+                    {updatePhase === "available" && (
+                      <>
+                        <span className="pill info">
+                          {tr("新版本")} {formatVersionTag(effectiveUpdate?.target_version)}
+                        </span>
                         <button
                           type="button"
                           className="mini-btn primary-lite"
                           disabled={updateActionBusy}
-                          onClick={() => void handleInstallNow(true)}
+                          onClick={() => void handleDownloadUpdate()}
                         >
-                          仍然重启安装
+                          {tr("下载更新")}
                         </button>
+                      </>
+                    )}
+                    {(updatePhase === "downloading" || updatePhase === "verifying") && (
+                      <span className="pill info">
+                        {updatePhase === "verifying"
+                          ? tr("校验签名中…")
+                          : tr("下载中 {0}%", Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0))))}
+                      </span>
+                    )}
+                    {updatePhase === "ready" && (
+                      <>
                         <button
                           type="button"
-                          className="mini-btn"
-                          onClick={() => setConfirmRestartWithJobs(false)}
+                          className="mini-btn primary-lite"
+                          disabled={updateActionBusy}
+                          onClick={() => void handleInstallNow(false)}
                         >
-                          取消
+                          {tr("立即重启并安装")}
                         </button>
+                        {effectiveUpdate?.install_on_quit ? (
+                          <button
+                            type="button"
+                            className="mini-btn active-toggle"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleToggleInstallOnQuit(false)}
+                          >
+                            {tr("取消退出时安装")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={updateActionBusy}
+                            onClick={() => void handleToggleInstallOnQuit(true)}
+                          >
+                            {tr("退出时安装")}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {updatePhase === "error" && (
+                      <>
+                        <span className="pill warn">{tr("更新失败")}</span>
+                        <button
+                          type="button"
+                          className="mini-btn primary-lite"
+                          disabled={updateActionBusy}
+                          onClick={() => void handleRetryUpdate()}
+                        >
+                          {tr("重试")}
+                        </button>
+                      </>
+                    )}
+                    {(updatePhase === "idle" || updatePhase === "up_to_date") && (
+                      <span className="pill ok">{tr("已是最新")}</span>
+                    )}
+                    {updatePhase === "disabled" && (
+                      <span className="pill subtle">{tr("Dev 默认关闭")}</span>
+                    )}
+                    {updatePhase === "checking" && (
+                      <span className="pill info">{tr("检查中…")}</span>
+                    )}
+                  </div>
+                </div>
+
+                {(updatePhase === "downloading" || updatePhase === "verifying") && (() => {
+                  const pct = Math.max(0, Math.min(100, Math.round(effectiveUpdate?.progress ?? 0)));
+                  return (
+                    <div className="list-row settings-update-detail-row">
+                      <div className="row-main">
+                        <div className="update-status-row">
+                          <span className="row-title">
+                            {updatePhase === "verifying"
+                              ? tr("正在执行 Ed25519 签名与 SHA-256 校验…")
+                              : tr("正在下载 {0}", formatVersionTag(effectiveUpdate?.target_version))}
+                          </span>
+                          <span className="update-progress-num">
+                            {updatePhase === "verifying" ? "100%" : `${pct}%`}
+                          </span>
+                        </div>
+                        <div className="update-progress-track" style={{ marginTop: 6 }}>
+                          <div
+                            className={`update-progress-fill${
+                              updatePhase === "verifying" ? " verifying" : ""
+                            }`}
+                            style={{ width: `${updatePhase === "verifying" ? 100 : pct}%` }}
+                          />
+                        </div>
+                        {effectiveUpdate?.total_bytes ? (
+                          <div className="row-sub">
+                            {formatUpdateBytes(effectiveUpdate.downloaded_bytes)} /{" "}
+                            {formatUpdateBytes(effectiveUpdate.total_bytes)}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
-                  )}
+                  );
+                })()}
 
-                  <div className="list-row">
+                {updatePhase === "error" && (
+                  <div className="list-row settings-update-detail-row">
                     <div className="row-main">
-                      <div className="row-title">自动检查更新</div>
-                      <div className="row-sub">
-                        启动时静默检查并在后台每 4 小时核对一次新版本，不打扰浏览。
+                      <div className="row-title" style={{ color: "var(--orange)" }}>
+                        {effectiveUpdate?.error || tr("软件更新失败，当前运行版本未受影响")}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {confirmRestartWithJobs && updatePhase === "ready" && (
+                  <div className="list-row settings-update-detail-row">
+                    <div className="row-main">
+                      <div className="row-title" style={{ color: "var(--orange)" }}>
+                        {tr("当前有")} {runningJobs.length} {tr("项后台任务正在运行，立即重启将中断这些任务。")}
                       </div>
                     </div>
                     <div className="row-meta">
                       <button
                         type="button"
-                        className={`mini-btn ${
-                          (effectiveUpdate?.auto_check ?? true) ? "active-toggle" : ""
-                        }`}
-                        disabled={updateActionBusy || !coreOnline}
-                        onClick={() =>
-                          void handleUpdatePrefs({
-                            auto_check: !(effectiveUpdate?.auto_check ?? true),
-                          })
-                        }
+                        className="mini-btn primary-lite"
+                        disabled={updateActionBusy}
+                        onClick={() => void handleInstallNow(true)}
                       >
-                        {(effectiveUpdate?.auto_check ?? true) ? "已开启" : "已关闭"}
+                        {tr("仍然重启安装")}
                       </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">自动下载更新</div>
-                      <div className="row-sub">
-                        发现新版本后自动在后台下载并校验签名，安装仍由你决定重启或退出时执行。
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        type="button"
-                        className={`mini-btn ${
-                          effectiveUpdate?.auto_download ? "active-toggle" : ""
-                        }`}
-                        disabled={updateActionBusy || !coreOnline}
-                        onClick={() =>
-                          void handleUpdatePrefs({
-                            auto_download: !Boolean(effectiveUpdate?.auto_download),
-                          })
-                        }
-                      >
-                        {effectiveUpdate?.auto_download ? "已开启" : "已关闭"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">更新源 Feed URL（可选 / Dev 联调用）</div>
-                      <div className="row-sub">
-                        留空使用当前通道默认发布源；在 Dev 通道填写受控测试 URL 可端到端验证升级。
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <input
-                        className="apple-input compact-input update-feed-input"
-                        value={feedUrlInput}
-                        onChange={(e) => setFeedUrlInput(e.target.value)}
-                        placeholder="https://…/latest.json"
-                      />
                       <button
                         type="button"
                         className="mini-btn"
-                        disabled={updateActionBusy || !coreOnline}
-                        onClick={() => void handleUpdatePrefs({ feed_url: feedUrlInput.trim() })}
+                        onClick={() => setConfirmRestartWithJobs(false)}
                       >
-                        保存
+                        {tr("取消")}
                       </button>
                     </div>
                   </div>
-                </div>
-              </div>
+                )}
 
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">系统权限体检与补检查授权</span>
-                  <div className="header-actions">
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("自动检查更新")}</div>
+                    <div className="row-sub">
+                      {tr("启动时静默检查并在后台每 4 小时核对一次新版本，不打扰浏览。")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
                     <button
+                      type="button"
+                      className={`mini-btn ${
+                        (effectiveUpdate?.auto_check ?? true) ? "active-toggle" : ""
+                      }`}
+                      disabled={updateActionBusy || !coreOnline}
+                      onClick={() =>
+                        void handleUpdatePrefs({
+                          auto_check: !(effectiveUpdate?.auto_check ?? true),
+                        })
+                      }
+                    >
+                      {(effectiveUpdate?.auto_check ?? true) ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("自动下载更新")}</div>
+                    <div className="row-sub">
+                      {tr("发现新版本后自动在后台下载并校验签名，安装仍由你决定重启或退出时执行。")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      type="button"
+                      className={`mini-btn ${
+                        effectiveUpdate?.auto_download ? "active-toggle" : ""
+                      }`}
+                      disabled={updateActionBusy || !coreOnline}
+                      onClick={() =>
+                        void handleUpdatePrefs({
+                          auto_download: !Boolean(effectiveUpdate?.auto_download),
+                        })
+                      }
+                    >
+                      {effectiveUpdate?.auto_download ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("更新源 Feed URL（可选 / Dev 联调用）")}</div>
+                    <div className="row-sub">
+                      {tr("留空使用当前通道默认发布源；在 Dev 通道填写受控测试 URL 可端到端验证升级。")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <input
+                      className="apple-input compact-input update-feed-input"
+                      value={feedUrlInput}
+                      onChange={(e) => setFeedUrlInput(e.target.value)}
+                      placeholder="https://…/latest.json"
+                    />
+                    <button
+                      type="button"
                       className="mini-btn"
-                      onClick={() => setShowOnboarding(true)}
+                      disabled={updateActionBusy || !coreOnline}
+                      onClick={() => void handleUpdatePrefs({ feed_url: feedUrlInput.trim() })}
                     >
-                      首次配置向导
+                      {tr("保存")}
                     </button>
-                    <button
-                      className="mini-btn primary-lite"
-                      onClick={() => void runPermissionCheck(true)}
-                      disabled={checkingPerms}
-                    >
-                      {checkingPerms ? "检测中..." : "立即补检全部权限"}
-                    </button>
-                  </div>
-                </div>
-                <div className="inset-list">
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">Mac 苹果相册（PhotoKit 只读）</div>
-                      <div className="row-sub">
-                        用于读取系统照片图库元数据与缩略图，绝不修改或删除系统原图。授权修改后切回窗口会自动刷新。
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <span className={`pill ${photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).tone}`}>
-                        {photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).label}
-                      </span>
-                      {(permissions?.photos_status ?? appleAuthStatus) === "not_determined" ? (
-                        <button
-                          className="mini-btn primary-lite"
-                          onClick={() => void handleRequestApplePhotosPermission()}
-                          disabled={busy}
-                        >
-                          请求授权
-                        </button>
-                      ) : (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
-                        (permissions?.photos_status ?? appleAuthStatus) === "limited" ? (
-                        <button
-                          className="mini-btn primary-lite"
-                          onClick={() => void scanApplePhotosDirect()}
-                          disabled={busy || !coreOnline}
-                        >
-                          {busy ? "索引中..." : "一键索引图库"}
-                        </button>
-                      ) : (
-                        <button
-                          className="mini-btn primary-lite"
-                          onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
-                        >
-                          打开系统设置
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">本地图片目录与外接硬盘读取</div>
-                      <div className="row-sub">
-                        图片目录：{permissions?.pictures_readable ? "可读" : "受限"} · 外接盘 (/Volumes)：
-                        {permissions?.volumes_readable ? "可读" : "受限"} · 桌面/下载：
-                        {permissions?.desktop_readable && permissions?.downloads_readable ? "可读" : "部分受限"}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <span
-                        className={`pill ${
-                          permissions?.pictures_readable && permissions?.volumes_readable ? "ok" : "warn"
-                        }`}
-                      >
-                        {permissions?.pictures_readable && permissions?.volumes_readable ? "正常可读" : "需补授权"}
-                      </span>
-                      <button
-                        className="mini-btn"
-                        onClick={() => void handleOpenPrivacyPane("Privacy_FilesAndFolders")}
-                      >
-                        文件与文件夹
-                      </button>
-                      <button
-                        className="mini-btn"
-                        onClick={() => void handleOpenPrivacyPane("Privacy_AllFiles")}
-                      >
-                        完全磁盘访问
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
-                      <div className="row-sub mono">
-                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（34 个 MCP 工具）
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <span className={`pill ${coreOnline ? "ok" : "warn"}`}>
-                        {coreOnline ? "运行正常" : "离线"}
-                      </span>
-                      <button
-                        className="mini-btn"
-                        onClick={() => void handleEnsureCoreHealthy()}
-                        disabled={busy}
-                      >
-                        自愈检查
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="group-section">
-                <div className="group-header">全局扫描与归档配置</div>
-                <div className="inset-list">
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">自动增量扫描已接入的本地目录</div>
-                      <div className="row-sub">开启后按周期极速增量检查新照片（未变动文件自动跳过哈希）。</div>
-                    </div>
-                    <div className="row-meta">
-                      <select
-                        className="apple-input compact-select"
-                        value={globalSettings.autoScanMinutes}
-                        onChange={(e) =>
-                          updateGlobalSettings({ autoScanMinutes: Number(e.target.value) || 10 })
-                        }
-                        disabled={!globalSettings.autoScanEnabled}
-                      >
-                        <option value={5}>每 5 分钟</option>
-                        <option value={10}>每 10 分钟</option>
-                        <option value={30}>每 30 分钟</option>
-                      </select>
-                      <button
-                        className={`mini-btn ${globalSettings.autoScanEnabled ? "active-toggle" : ""}`}
-                        onClick={toggleAutoScan}
-                      >
-                        {globalSettings.autoScanEnabled ? "已开启" : "已关闭"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">启动时自动探测本机与外接盘照片目录</div>
-                      <div className="row-sub">打开软件时自动只读探测常用目录与新插入的移动硬盘。</div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        className={`mini-btn ${globalSettings.autoDiscoverOnLaunch ? "active-toggle" : ""}`}
-                        onClick={() =>
-                          updateGlobalSettings({
-                            autoDiscoverOnLaunch: !globalSettings.autoDiscoverOnLaunch,
-                          })
-                        }
-                      >
-                        {globalSettings.autoDiscoverOnLaunch ? "已开启" : "已关闭"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">照片墙自动折叠连拍组图</div>
-                      <div className="row-sub">
-                        {`开启后在「照片」页自动将连拍折叠为叠层卡片${cleanBurstStacks.length > 0 ? `（当前已聚合 ${cleanBurstStacks.length} 组）` : ""}。`}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        className={`mini-btn ${globalSettings.collapseBursts ? "active-toggle" : ""}`}
-                        onClick={() =>
-                          updateGlobalSettings({
-                            collapseBursts: !globalSettings.collapseBursts,
-                          })
-                        }
-                      >
-                        {globalSettings.collapseBursts ? "已开启" : "已关闭"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">全局照片流默认隐藏已归档照片</div>
-                      <div className="row-sub">
-                        {`开启后在「照片」页自动隐藏已归档至外接盘的照片，仅展示待归档新照片${
-                          (summary?.archived_assets_count ?? 0) > 0
-                            ? `（当前已归档 ${summary?.archived_assets_count} 张）`
-                            : ""
-                        }。`}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        className={`mini-btn ${globalSettings.hideArchived ? "active-toggle" : ""}`}
-                        onClick={() => handleToggleHideArchived()}
-                      >
-                        {globalSettings.hideArchived ? "已开启" : "已关闭"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">Mac 苹果相册单次索引数量上限</div>
-                      <div className="row-sub">大型系统图库可按需调大，配合 SQLite 批量事务秒级写入。</div>
-                    </div>
-                    <div className="row-meta">
-                      <select
-                        className="apple-input compact-select"
-                        value={globalSettings.applePhotosLimit}
-                        onChange={(e) =>
-                          updateGlobalSettings({ applePhotosLimit: Number(e.target.value) || 5000 })
-                        }
-                      >
-                        <option value={2000}>2,000 项</option>
-                        <option value={5000}>5,000 项（推荐）</option>
-                        <option value={10000}>10,000 项</option>
-                        <option value={50000}>50,000 项（全量）</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">本机设备名称（用于多设备 / 家庭云同步）</div>
-                      <div className="row-sub">推送云端台账时标识来自哪台电脑。</div>
-                    </div>
-                    <div className="row-meta">
-                      <input
-                        className="apple-input compact-input"
-                        value={globalSettings.deviceName}
-                        onChange={(e) => {
-                          updateGlobalSettings({ deviceName: e.target.value });
-                          setCloudDevice(e.target.value);
-                        }}
-                        placeholder="如：My MacBook Pro"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">默认本地冷备归档目录</div>
-                      <div className="row-sub mono">{globalSettings.defaultArchiveDir}</div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        className="mini-btn"
-                        onClick={() => {
-                          void pickNativeFolders(false, true, "选择默认本地冷备归档目录").then((paths) => {
-                            if (paths[0]) {
-                              updateGlobalSettings({ defaultArchiveDir: paths[0] });
-                              setTargetLoc(paths[0]);
-                              showToast(`已更新默认归档目录：${paths[0]}`);
-                            }
-                          });
-                        }}
-                      >
-                        选择目录…
-                      </button>
-                    </div>
                   </div>
                 </div>
               </div>
             </div>
           )}
-        </main>
-      </div>
+          {settingsSection === "permissions" && (
+            <div className="group-section">
+              <div className="group-header-row">
+                <span className="group-header">{tr("系统权限体检与补检查授权")}</span>
+                <div className="header-actions">
+                  <button
+                    className="mini-btn"
+                    onClick={() => { closeSettings(); setShowOnboarding(true); }}
+                  >
+                    {tr("首次配置向导")}
+                  </button>
+                  <button
+                    className="mini-btn primary-lite"
+                    onClick={() => void runPermissionCheck(true)}
+                    disabled={checkingPerms}
+                  >
+                    {checkingPerms ? tr("检测中...") : tr("立即补检全部权限")}
+                  </button>
+                </div>
+              </div>
+              <div className="inset-list">
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("Mac 苹果相册（PhotoKit 只读）")}</div>
+                    <div className="row-sub">
+                      {tr("用于读取系统照片图库元数据与缩略图，绝不修改或删除系统原图。授权修改后切回窗口会自动刷新。")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <span className={`pill ${photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).tone}`}>
+                      {photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).label}
+                    </span>
+                    {(permissions?.photos_status ?? appleAuthStatus) === "not_determined" ? (
+                      <button
+                        className="mini-btn primary-lite"
+                        onClick={() => void handleRequestApplePhotosPermission()}
+                        disabled={busy}
+                      >
+                        {tr("请求授权")}
+                      </button>
+                    ) : (permissions?.photos_status ?? appleAuthStatus) === "authorized" ||
+                      (permissions?.photos_status ?? appleAuthStatus) === "limited" ? (
+                      <button
+                        className="mini-btn primary-lite"
+                        onClick={() => void scanApplePhotosDirect()}
+                        disabled={busy || !coreOnline}
+                      >
+                        {busy ? tr("索引中...") : tr("一键索引图库")}
+                      </button>
+                    ) : (
+                      <button
+                        className="mini-btn primary-lite"
+                        onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
+                      >
+                        {tr("打开系统设置")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("本地图片目录与外接硬盘读取")}</div>
+                    <div className="row-sub">
+                      {tr("图片目录：")}{permissions?.pictures_readable ? tr("可读") : tr("受限")} {tr("· 外接盘 (/Volumes)：")}
+                      {permissions?.volumes_readable ? tr("可读") : tr("受限")} {tr("· 桌面/下载：")}
+                      {permissions?.desktop_readable && permissions?.downloads_readable ? tr("可读") : tr("部分受限")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <span
+                      className={`pill ${
+                        permissions?.pictures_readable && permissions?.volumes_readable ? "ok" : "warn"
+                      }`}
+                    >
+                      {permissions?.pictures_readable && permissions?.volumes_readable ? tr("正常可读") : tr("需补授权")}
+                    </span>
+                    <button
+                      className="mini-btn"
+                      onClick={() => void handleOpenPrivacyPane("Privacy_FilesAndFolders")}
+                    >
+                      {tr("文件与文件夹")}
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() => void handleOpenPrivacyPane("Privacy_AllFiles")}
+                    >
+                      {tr("完全磁盘访问")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("HomeRoll 本地核心引擎与 AI MCP 服务")}</div>
+                    <div className="row-sub mono">
+                      {tr("http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（34 个 MCP 工具）")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <span className={`pill ${coreOnline ? "ok" : "warn"}`}>
+                      {coreOnline ? tr("运行正常") : tr("离线")}
+                    </span>
+                    <button
+                      className="mini-btn"
+                      onClick={() => void handleEnsureCoreHealthy()}
+                      disabled={busy}
+                    >
+                      {tr("自愈检查")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          {settingsSection === "general" && (
+            <div className="group-section">
+              <div className="group-header">{tr("全局扫描与归档配置")}</div>
+              <div className="inset-list">
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("自动增量扫描已接入的本地目录")}</div>
+                    <div className="row-sub">{tr("开启后按周期极速增量检查新照片（未变动文件自动跳过哈希）。")}</div>
+                  </div>
+                  <div className="row-meta">
+                    <select
+                      className="apple-input compact-select"
+                      value={globalSettings.autoScanMinutes}
+                      onChange={(e) =>
+                        updateGlobalSettings({ autoScanMinutes: Number(e.target.value) || 10 })
+                      }
+                      disabled={!globalSettings.autoScanEnabled}
+                    >
+                      <option value={5}>{tr("每 5 分钟")}</option>
+                      <option value={10}>{tr("每 10 分钟")}</option>
+                      <option value={30}>{tr("每 30 分钟")}</option>
+                    </select>
+                    <button
+                      className={`mini-btn ${globalSettings.autoScanEnabled ? "active-toggle" : ""}`}
+                      onClick={toggleAutoScan}
+                    >
+                      {globalSettings.autoScanEnabled ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("启动时自动探测本机与外接盘照片目录")}</div>
+                    <div className="row-sub">{tr("打开软件时自动只读探测常用目录与新插入的移动硬盘。")}</div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      className={`mini-btn ${globalSettings.autoDiscoverOnLaunch ? "active-toggle" : ""}`}
+                      onClick={() =>
+                        updateGlobalSettings({
+                          autoDiscoverOnLaunch: !globalSettings.autoDiscoverOnLaunch,
+                        })
+                      }
+                    >
+                      {globalSettings.autoDiscoverOnLaunch ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("照片墙自动折叠连拍组图")}</div>
+                    <div className="row-sub">
+                      {tr("开启后在「照片」页自动将连拍折叠为叠层卡片{0}。", cleanBurstStacks.length > 0 ? tr("（当前已聚合 {0} 组）", cleanBurstStacks.length) : "")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      className={`mini-btn ${globalSettings.collapseBursts ? "active-toggle" : ""}`}
+                      onClick={() =>
+                        updateGlobalSettings({
+                          collapseBursts: !globalSettings.collapseBursts,
+                        })
+                      }
+                    >
+                      {globalSettings.collapseBursts ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("全局照片流默认隐藏已归档照片")}</div>
+                    <div className="row-sub">
+                      {tr("开启后在「照片」页自动隐藏已归档至外接盘的照片，仅展示待归档新照片{0}。", (summary?.archived_assets_count ?? 0) > 0
+                          ? tr("（当前已归档 {0} 张）", summary?.archived_assets_count)
+                          : "")}
+                    </div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      className={`mini-btn ${globalSettings.hideArchived ? "active-toggle" : ""}`}
+                      onClick={() => handleToggleHideArchived()}
+                    >
+                      {globalSettings.hideArchived ? tr("已开启") : tr("已关闭")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("Mac 苹果相册单次索引数量上限")}</div>
+                    <div className="row-sub">{tr("大型系统图库可按需调大，配合 SQLite 批量事务秒级写入。")}</div>
+                  </div>
+                  <div className="row-meta">
+                    <select
+                      className="apple-input compact-select"
+                      value={globalSettings.applePhotosLimit}
+                      onChange={(e) =>
+                        updateGlobalSettings({ applePhotosLimit: Number(e.target.value) || 5000 })
+                      }
+                    >
+                      <option value={2000}>{tr("2,000 项")}</option>
+                      <option value={5000}>{tr("5,000 项（推荐）")}</option>
+                      <option value={10000}>{tr("10,000 项")}</option>
+                      <option value={50000}>{tr("50,000 项（全量）")}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("本机设备名称（用于多设备 / 家庭云同步）")}</div>
+                    <div className="row-sub">{tr("推送云端台账时标识来自哪台电脑。")}</div>
+                  </div>
+                  <div className="row-meta">
+                    <input
+                      className="apple-input compact-input"
+                      value={globalSettings.deviceName}
+                      onChange={(e) => {
+                        updateGlobalSettings({ deviceName: e.target.value });
+                        setCloudDevice(e.target.value);
+                      }}
+                      placeholder={tr("如：My MacBook Pro")}
+                    />
+                  </div>
+                </div>
+
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("默认本地冷备归档目录")}</div>
+                    <div className="row-sub mono">{globalSettings.defaultArchiveDir}</div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      className="mini-btn"
+                      onClick={() => {
+                        void pickNativeFolders(false, true, tr("选择默认本地冷备归档目录")).then((paths) => {
+                          if (paths[0]) {
+                            updateGlobalSettings({ defaultArchiveDir: paths[0] });
+                            setTargetLoc(paths[0]);
+                            showToast(tr("已更新默认归档目录：{0}", paths[0]));
+                          }
+                        });
+                      }}
+                    >
+                      {tr("选择目录…")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </SettingsDialog>
+      )}
 
       {/* 点击内置数据源卡片弹出的极简配置 Sheet */}
       {activeSheet && activeCardMeta && (
         <div className="sheet-backdrop" onClick={() => setActiveSheet(null)}>
           <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
-              <h2>接入 · {activeCardMeta.title}</h2>
+              <h2>{tr("接入 ·")} {tr(activeCardMeta.title)}</h2>
               <button className="sheet-close" onClick={() => setActiveSheet(null)}>
                 ✕
               </button>
@@ -7312,16 +7349,16 @@ export function App() {
               {(activeSheet === "local" || activeSheet === "yike") && (
                 <>
                   <label className="field">
-                    <span>名称（可选）</span>
+                    <span>{tr("名称（可选）")}</span>
                     <input
                       className="apple-input"
                       value={scanName}
                       onChange={(e) => setScanName(e.target.value)}
-                      placeholder={activeSheet === "yike" ? "例如：妈妈的一刻导出" : "例如：1TB 媒体库"}
+                      placeholder={activeSheet === "yike" ? tr("例如：妈妈的一刻导出") : tr("例如：1TB 媒体库")}
                     />
                   </label>
                   <label className="field">
-                    <span>目录路径（只读扫描，支持系统选择器{activeSheet === "local" ? "多选目录" : ""}）</span>
+                    <span>{tr("目录路径（只读扫描，支持系统选择器")}{activeSheet === "local" ? tr("多选目录") : ""}{tr("）")}</span>
                     <div className="path-picker-row">
                       <input
                         className="apple-input grow"
@@ -7330,7 +7367,7 @@ export function App() {
                           setPickedPaths([]);
                           setScanPath(e.target.value);
                         }}
-                        placeholder={activeSheet === "yike" ? "/Volumes/1TB/一刻导出" : "/Volumes/1TB/媒体库"}
+                        placeholder={activeSheet === "yike" ? tr("/Volumes/1TB/一刻导出") : tr("/Volumes/1TB/媒体库")}
                         required={pickedPaths.length === 0}
                       />
                       <button
@@ -7338,13 +7375,13 @@ export function App() {
                         type="button"
                         onClick={() => void handlePickSourceFolders()}
                       >
-                        选择目录…
+                        {tr("选择目录…")}
                       </button>
                     </div>
                   </label>
                   {pickedPaths.length > 1 && (
                     <div className="picked-chips">
-                      <div className="picked-chips-title">已选择 {pickedPaths.length} 个目录（将自动批量扫描）：</div>
+                      <div className="picked-chips-title">{tr("已选择")} {pickedPaths.length} {tr("个目录（将自动批量扫描）：")}</div>
                       {pickedPaths.map((p) => (
                         <div className="picked-chip" key={p}>
                           <span className="mono">{p}</span>
@@ -7371,10 +7408,10 @@ export function App() {
               {activeSheet === "apple" && (
                 <>
                   <div className="sheet-note">
-                    通过 HomeRoll 内置 macOS 原生 <code>PhotoKit</code> 只读索引你的系统图库，绝不触碰私有数据库文件。
+                    {tr("通过 HomeRoll 内置 macOS 原生")} <code>PhotoKit</code> {tr("只读索引你的系统图库，绝不触碰私有数据库文件。")}
                     {appleAuthStatus && (
                       <div style={{ marginTop: 8 }}>
-                        当前权限状态：
+                        {tr("当前权限状态：")}
                         <span
                           className={`pill ${
                             appleAuthStatus === "authorized" || appleAuthStatus === "limited"
@@ -7386,13 +7423,13 @@ export function App() {
                           style={{ marginLeft: 6 }}
                         >
                           {appleAuthStatus === "authorized"
-                            ? "已允许完全访问"
+                            ? tr("已允许完全访问")
                             : appleAuthStatus === "limited"
-                            ? "已允许访问所选照片"
+                            ? tr("已允许访问所选照片")
                             : appleAuthStatus === "not_determined"
-                            ? "待首次授权（点击下方按钮弹出系统授权窗）"
+                            ? tr("待首次授权（点击下方按钮弹出系统授权窗）")
                             : appleAuthStatus === "denied"
-                            ? "已拒绝（需在系统设置中开启）"
+                            ? tr("已拒绝（需在系统设置中开启）")
                             : appleAuthStatus}
                         </span>
                       </div>
@@ -7404,7 +7441,7 @@ export function App() {
                       type="button"
                       onClick={() => void invoke("open_photos_privacy_settings").catch(() => {})}
                     >
-                      打开「系统设置 → 隐私与安全性 → 照片」
+                      {tr("打开「系统设置 → 隐私与安全性 → 照片」")}
                     </button>
                   )}
                 </>
@@ -7445,7 +7482,7 @@ export function App() {
                     </label>
                   </div>
                   <label className="field">
-                    <span>前缀（可选）</span>
+                    <span>{tr("前缀（可选）")}</span>
                     <input
                       className="apple-input"
                       value={s3Prefix}
@@ -7478,10 +7515,10 @@ export function App() {
               {activeSheet === "takeout" && (
                 <>
                   <div className="sheet-note">
-                    自动解析 Google Takeout 解压目录中的 <code>.supplemental-metadata.json</code>，恢复精确拍摄时间并与本地照片去重对齐。
+                    {tr("自动解析 Google Takeout 解压目录中的")} <code>.supplemental-metadata.json</code>{tr("，恢复精确拍摄时间并与本地照片去重对齐。")}
                   </div>
                   <label className="field">
-                    <span>Takeout 解压目录</span>
+                    <span>{tr("Takeout 解压目录")}</span>
                     <div className="path-picker-row">
                       <input
                         className="apple-input grow"
@@ -7495,7 +7532,7 @@ export function App() {
                         type="button"
                         onClick={() => void handlePickSourceFolders()}
                       >
-                        选择目录…
+                        {tr("选择目录…")}
                       </button>
                     </div>
                   </label>
@@ -7508,14 +7545,14 @@ export function App() {
                   type="button"
                   onClick={() => setActiveSheet(null)}
                 >
-                  取消
+                  {tr("取消")}
                 </button>
                 <button className="apple-btn primary" type="submit" disabled={busy}>
                   {busy
-                    ? "正在只读扫描..."
+                    ? tr("正在只读扫描...")
                     : activeSheet === "apple" && appleAuthStatus === "not_determined"
-                    ? "请求系统授权并扫描"
-                    : "开始只读扫描"}
+                    ? tr("请求系统授权并扫描")
+                    : tr("开始只读扫描")}
                 </button>
               </div>
             </form>
@@ -7543,14 +7580,14 @@ export function App() {
                 <div className="dedupe-head-left">
                   <span className="pill info">{activeBurst.reason}</span>
                   <strong>
-                    第 {activeBurstIndex + 1} / {activeBurst.count} 张
+                    {tr("第")} {activeBurstIndex + 1} / {activeBurst.count} {tr("张")}
                   </strong>
-                  {isRecommended && <span className="pill ok">推荐最佳封面</span>}
+                  {isRecommended && <span className="pill ok">{tr("推荐最佳封面")}</span>}
                   {activeBurst.span_seconds > 0 && (
-                    <span className="muted">跨度 {activeBurst.span_seconds} 秒</span>
+                    <span className="muted">{tr("跨度")} {activeBurst.span_seconds} {tr("秒")}</span>
                   )}
                   {!hasLocalTrashable && (
-                    <span className="pill subtle">系统图库只读：可在「归档同步」自动仅归档最佳张</span>
+                    <span className="pill subtle">{tr("系统图库只读：可在「归档同步」自动仅归档最佳张")}</span>
                   )}
                 </div>
                 <button className="sheet-close" onClick={() => setActiveBurstId(null)}>
@@ -7584,7 +7621,7 @@ export function App() {
                       mediaType={item.media_type}
                       appleAuthorized={isAppleAuthorized}
                     />
-                    {item.id === activeBurst.cover_asset_id && <span className="burst-best-dot" title="推荐最佳" />}
+                    {item.id === activeBurst.cover_asset_id && <span className="burst-best-dot" title={tr("推荐最佳")} />}
                   </button>
                 ))}
               </div>
@@ -7593,7 +7630,7 @@ export function App() {
                 <div className="row-main">
                   <div className="row-title">{cur.original_name || cur.id}</div>
                   <div className="row-sub mono">
-                    {cur.capture_time ? cur.capture_time.replace("T", " ").slice(0, 19) : "未知时间"}
+                    {cur.capture_time ? cur.capture_time.replace("T", " ").slice(0, 19) : tr("未知时间")}
                     {cur.width && cur.height ? ` · ${cur.width}×${cur.height}` : ""}
                     {cur.size_bytes ? ` · ${formatBytes(cur.size_bytes)}` : ""}
                   </div>
@@ -7607,7 +7644,7 @@ export function App() {
                           type="button"
                           onClick={() => queueBurstKeepBest(activeBurst)}
                         >
-                          一键保留推荐最佳
+                          {tr("一键保留推荐最佳")}
                         </button>
                       )}
                       <button
@@ -7615,7 +7652,7 @@ export function App() {
                         type="button"
                         onClick={() => queueBurstKeepSelectedCleanup(activeBurst, cur)}
                       >
-                        保留此张，其余 {localRedundantForCur.length} 张移入废纸篓
+                        {tr("保留此张，其余")} {localRedundantForCur.length} {tr("张移入废纸篓")}
                       </button>
                     </>
                   ) : (
@@ -7627,11 +7664,11 @@ export function App() {
                         navigateTab("plan", true);
                       }}
                     >
-                      前往「归档同步」仅归档最佳张
+                      {tr("前往「归档同步」仅归档最佳张")}
                     </button>
                   )}
                   <button className="apple-btn secondary" onClick={() => setActiveBurstId(null)}>
-                    关闭 (Esc)
+                    {tr("关闭 (Esc)")}
                   </button>
                 </div>
               </div>
@@ -7676,14 +7713,14 @@ export function App() {
 
               <div className="lightbox-tags-bar">
                 <div className="lightbox-tags-row">
-                  <span className="lightbox-tags-label">标签</span>
+                  <span className="lightbox-tags-label">{tr("标签")}</span>
                   {currentTags.map((t) => (
                     <button
                       key={t}
                       type="button"
                       className="tag-chip active"
                       disabled={tagSaving}
-                      title={`移除标签「${t}」`}
+                      title={tr("移除标签「{0}」", t)}
                       onClick={() => void handleUpdateAssetTags(lightboxAsset, { remove: [t] })}
                     >
                       <span>{t}</span>
@@ -7696,10 +7733,10 @@ export function App() {
                       type="button"
                       className="tag-chip suggest"
                       disabled={tagSaving}
-                      title={`快速添加「${preset}」`}
+                      title={tr("快速添加「{0}」", tr(preset))}
                       onClick={() => void handleUpdateAssetTags(lightboxAsset, { add: [preset] })}
                     >
-                      + {preset}
+                      + {tr(preset)}
                     </button>
                   ))}
                   <form
@@ -7710,14 +7747,14 @@ export function App() {
                       className="tag-inline-input"
                       value={customTagInput}
                       onChange={(e) => setCustomTagInput(e.target.value)}
-                      placeholder="+ 自定义标签，回车添加"
+                      placeholder={tr("+ 自定义标签，回车添加")}
                       disabled={tagSaving}
                     />
                   </form>
                 </div>
                 {lightboxAsset.ocr_snippet && (
                   <div className="lightbox-ocr-line" title={lightboxAsset.ocr_snippet}>
-                    识别文字：{lightboxAsset.ocr_snippet}
+                    {tr("识别文字：")}{lightboxAsset.ocr_snippet}
                   </div>
                 )}
               </div>
@@ -7726,10 +7763,10 @@ export function App() {
                 <div className="row-main">
                   <div className="lightbox-title-row">
                     <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
-                    {lightboxAsset.archived && <span className="pill ok">已归档</span>}
+                    {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
                   </div>
                   <div className="row-sub mono">
-                    {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : "未知日期"}
+                    {lightboxAsset.capture_time ? lightboxAsset.capture_time.slice(0, 10) : tr("未知日期")}
                     {lightboxAsset.width && lightboxAsset.height
                       ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
                       : ""}
@@ -7741,7 +7778,7 @@ export function App() {
                       className="lightbox-archived-line mono"
                       title={lightboxAsset.archived_path}
                     >
-                      已归档至：{lightboxAsset.archived_path}
+                      {tr("已归档至：")}{lightboxAsset.archived_path}
                     </div>
                   )}
                 </div>
@@ -7754,7 +7791,7 @@ export function App() {
                         void handleOpenMediaExternal(lightboxAsset, lightboxVideoLocalPath)
                       }
                     >
-                      系统播放器
+                      {tr("系统播放器")}
                     </button>
                   )}
                   <button
@@ -7762,14 +7799,14 @@ export function App() {
                     type="button"
                     onClick={() => void handleToggleCategory(lightboxAsset)}
                   >
-                    {isClutterCategory(lightboxAsset.category) ? "移回照片" : "标为杂图"}
+                    {isClutterCategory(lightboxAsset.category) ? tr("移回照片") : tr("标为杂图")}
                   </button>
                   <button
                     className="apple-btn primary"
                     type="button"
                     onClick={() => setLightboxAssetId(null)}
                   >
-                    关闭 (Esc)
+                    {tr("关闭 (Esc)")}
                   </button>
                 </div>
               </div>
@@ -7789,11 +7826,11 @@ export function App() {
               </button>
             </div>
             <div className="sheet-note">
-              将把 <strong>{pendingCleanup.items.length}</strong> 份冗余副本（共{" "}
-              <strong>{formatBytes(pendingCleanup.totalBytes)}</strong>）移入 macOS 废纸篓 / 同盘可恢复隔离区。
+              {tr("将把")} <strong>{pendingCleanup.items.length}</strong> {tr("份冗余副本（共")}{" "}
+              <strong>{formatBytes(pendingCleanup.totalBytes)}</strong>{tr("）移入 macOS 废纸篓 / 同盘可恢复隔离区。")}
               <div style={{ marginTop: 6 }}>
-                • 每组选中的主原件会先校验存在且完好，<strong>绝不会被触碰</strong>。<br />
-                • 绝不执行永久删除，清理后可随时在页面底部点击「撤销恢复」一键放回原处。
+                {tr("• 每组选中的主原件会先校验存在且完好，")}<strong>{tr("绝不会被触碰")}</strong>{tr("。")}<br />
+                {tr("• 绝不执行永久删除，清理后可随时在页面底部点击「撤销恢复」一键放回原处。")}
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>
@@ -7807,7 +7844,7 @@ export function App() {
                 type="button"
                 onClick={() => setPendingCleanup(null)}
               >
-                取消
+                {tr("取消")}
               </button>
               <button
                 className="apple-btn primary"
@@ -7815,7 +7852,7 @@ export function App() {
                 onClick={() => void handleConfirmCleanup()}
                 disabled={busy}
               >
-                {busy ? "正在安全移入..." : "确认移入废纸篓"}
+                {busy ? tr("正在安全移入...") : tr("确认移入废纸篓")}
               </button>
             </div>
           </div>
@@ -7829,7 +7866,7 @@ export function App() {
             <div className="sheet-head">
               <div className="onboarding-title-wrap">
                 <span className="onboarding-badge"><BrandLogo size={32} /></span>
-                <h2>欢迎使用 HomeRoll · 权限检查与全局配置</h2>
+                <h2>{tr("欢迎使用 HomeRoll · 权限检查与全局配置")}</h2>
               </div>
               <button className="sheet-close" onClick={finishOnboarding}>
                 ✕
@@ -7837,14 +7874,14 @@ export function App() {
             </div>
 
             <div className="sheet-note">
-              HomeRoll 严格遵循 <strong>源目录只读、绝不私自删原图</strong>。首次使用建议先完成系统权限检查与基础偏好设置，后续可随时在左下角「设置与权限 (⌘,)」补检授权。
+              {tr("HomeRoll 严格遵循")} <strong>{tr("源目录只读、绝不私自删原图")}</strong>{tr("。首次使用建议先完成系统权限检查与基础偏好设置，后续可随时在左下角「设置与权限 (⌘,)」补检授权。")}
             </div>
 
             <div className="inset-list">
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title">1. Mac 苹果相册权限（PhotoKit 只读）</div>
-                  <div className="row-sub">允许后即可安全索引系统相册并与外接硬盘、云盘照片去重。</div>
+                  <div className="row-title">{tr("1. Mac 苹果相册权限（PhotoKit 只读）")}</div>
+                  <div className="row-sub">{tr("允许后即可安全索引系统相册并与外接硬盘、云盘照片去重。")}</div>
                 </div>
                 <div className="row-meta">
                   <span className={`pill ${photosStatusMeta(permissions?.photos_status ?? appleAuthStatus).tone}`}>
@@ -7856,7 +7893,7 @@ export function App() {
                       onClick={() => void handleRequestApplePhotosPermission()}
                       disabled={busy}
                     >
-                      请求授权
+                      {tr("请求授权")}
                     </button>
                   ) : (permissions?.photos_status ?? appleAuthStatus) === "denied" ||
                     (permissions?.photos_status ?? appleAuthStatus) === "restricted" ? (
@@ -7864,7 +7901,7 @@ export function App() {
                       className="mini-btn primary-lite"
                       onClick={() => void handleOpenPrivacyPane("Privacy_Photos")}
                     >
-                      系统设置开启
+                      {tr("系统设置开启")}
                     </button>
                   ) : null}
                 </div>
@@ -7872,29 +7909,29 @@ export function App() {
 
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title">2. 本机照片目录与外接硬盘读取</div>
+                  <div className="row-title">{tr("2. 本机照片目录与外接硬盘读取")}</div>
                   <div className="row-sub">
-                    图片目录：{permissions?.pictures_readable ? "正常" : "需授权"} · 外接盘：
-                    {permissions?.volumes_readable ? "正常" : "需授权"}
+                    {tr("图片目录：")}{permissions?.pictures_readable ? tr("正常") : tr("需授权")} {tr("· 外接盘：")}
+                    {permissions?.volumes_readable ? tr("正常") : tr("需授权")}
                   </div>
                 </div>
                 <div className="row-meta">
                   <span className={`pill ${permissions?.pictures_readable && permissions?.volumes_readable ? "ok" : "warn"}`}>
-                    {permissions?.pictures_readable && permissions?.volumes_readable ? "就绪" : "待检查"}
+                    {permissions?.pictures_readable && permissions?.volumes_readable ? tr("就绪") : tr("待检查")}
                   </span>
                   <button
                     className="mini-btn"
                     onClick={() => void handleOpenPrivacyPane("Privacy_FilesAndFolders")}
                   >
-                    隐私设置
+                    {tr("隐私设置")}
                   </button>
                 </div>
               </div>
 
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title">3. 自动增量扫描与设备标识</div>
-                  <div className="row-sub">定期自动扫描本地新增照片，并标识本机用于家庭多端同步。</div>
+                  <div className="row-title">{tr("3. 自动增量扫描与设备标识")}</div>
+                  <div className="row-sub">{tr("定期自动扫描本地新增照片，并标识本机用于家庭多端同步。")}</div>
                 </div>
                 <div className="row-meta">
                   <input
@@ -7904,13 +7941,13 @@ export function App() {
                       updateGlobalSettings({ deviceName: e.target.value });
                       setCloudDevice(e.target.value);
                     }}
-                    placeholder="本机名称"
+                    placeholder={tr("本机名称")}
                   />
                   <button
                     className={`mini-btn ${globalSettings.autoScanEnabled ? "active-toggle" : ""}`}
                     onClick={toggleAutoScan}
                   >
-                    {globalSettings.autoScanEnabled ? "自动扫描：开" : "自动扫描：关"}
+                    {globalSettings.autoScanEnabled ? tr("自动扫描：开") : tr("自动扫描：关")}
                   </button>
                 </div>
               </div>
@@ -7923,7 +7960,7 @@ export function App() {
                 onClick={() => void runPermissionCheck(true)}
                 disabled={checkingPerms}
               >
-                {checkingPerms ? "检测中..." : "重新检测状态"}
+                {checkingPerms ? tr("检测中...") : tr("重新检测状态")}
               </button>
               <button
                 className="apple-btn primary"
@@ -7933,7 +7970,7 @@ export function App() {
                   navigateTab("overview", true);
                 }}
               >
-                完成配置并进入输入源
+                {tr("完成配置并进入输入源")}
               </button>
             </div>
           </div>
@@ -7945,7 +7982,7 @@ export function App() {
         <div className="sheet-backdrop" onClick={() => setShowShortcuts(false)}>
           <div className="apple-sheet shortcuts-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
-              <h2>快捷键一览（Chrome 风格 · Windows 自动对应 Ctrl）</h2>
+              <h2>{tr("快捷键一览（Chrome 风格 · Windows 自动对应 Ctrl）")}</h2>
               <button className="sheet-close" onClick={() => setShowShortcuts(false)}>
                 ✕
               </button>
@@ -7953,8 +7990,8 @@ export function App() {
             <div className="inset-list">
               {CHROME_SHORTCUT_DOCS.map((item) => (
                 <div className="list-row" key={item.keys}>
-                  <span className="row-title">{item.label}</span>
-                  <kbd className="kbd-pill">{item.keys}</kbd>
+                  <span className="row-title">{tr(item.label)}</span>
+                  <kbd className="kbd-pill">{tr(item.keys)}</kbd>
                 </div>
               ))}
             </div>
