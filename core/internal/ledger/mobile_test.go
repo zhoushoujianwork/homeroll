@@ -23,11 +23,11 @@ func TestMobileDevicesLifecycleAndQueries(t *testing.T) {
 	}
 
 	rawToken := "hr_mob_super_secret_token_value_1234567890"
-	dev, err := db.CreateMobileDevice("Mikas iPhone 16 Pro", "ios", "0.1.0", rawToken)
+	dev, err := db.CreateMobileDevice("Mikas iPhone 16 Pro", "iPhone 16 Pro", "iPhone17,1", "iOS 26.3", "ios", "0.1.0", rawToken)
 	if err != nil {
 		t.Fatalf("CreateMobileDevice: %v", err)
 	}
-	if dev.ID == "" || dev.FamilyID != famID || dev.Revoked {
+	if dev.ID == "" || dev.FamilyID != famID || dev.Revoked || dev.DeviceModel != "iPhone 16 Pro" || dev.OSVersion != "iOS 26.3" {
 		t.Fatalf("unexpected device: %+v", dev)
 	}
 

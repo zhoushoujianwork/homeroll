@@ -71,7 +71,7 @@ func (s *Server) Close() error {
 	return s.StopMobileListener(ctx)
 }
 
-// StopMobileListener shuts down the isolated LAN mobile HTTP server if running.
+// StopMobileListener shuts down the isolated LAN mobile HTTP server and Bonjour advertisement if running.
 func (s *Server) StopMobileListener(ctx context.Context) error {
 	s.mobileControlMu.Lock()
 	defer s.mobileControlMu.Unlock()
@@ -83,12 +83,16 @@ func (s *Server) StopMobileListener(ctx context.Context) error {
 func (s *Server) stopMobileListener(ctx context.Context) error {
 	s.mobilePairing.DiscardPendingSessions()
 	s.mobileMu.Lock()
-	srv, ln := s.mobileServer, s.mobileListener
+	srv, ln, adv := s.mobileServer, s.mobileListener, s.mobileBonjour
 	s.mobileServer = nil
+	s.mobileBonjour = nil
 	s.mobileListener = nil
 	s.mobileRunning = false
 	s.mobilePort = 0
 	s.mobileMu.Unlock()
+	if adv != nil {
+		_ = adv.Close()
+	}
 	if srv == nil {
 		return nil
 	}
@@ -166,18 +170,34 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 	s.mobilePort = tcpAddr.Port
 	s.mobileRunning = true
 
+	famID, famName, _ := s.db.DefaultFamilyInfo()
+	if adv, advErr := mobile.StartBonjourAdvertiser(mobile.BonjourConfig{
+		Port:        tcpAddr.Port,
+		FamilyID:    famID,
+		FamilyName:  famName,
+		DesktopName: desktopDisplayName(),
+	}); advErr == nil {
+		s.mobileBonjour = adv
+	}
+
 	go func() {
 		if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			fmt.Fprintf(os.Stderr, "mobile LAN listener stopped: %v\n", serveErr)
 			s.mobileMu.Lock()
+			var staleAdv *mobile.BonjourAdvertiser
 			current := s.mobileServer == httpSrv
 			if current {
 				s.mobileRunning = false
 				s.mobileListener = nil
 				s.mobileServer = nil
+				staleAdv = s.mobileBonjour
+				s.mobileBonjour = nil
 				s.mobilePort = 0
 			}
 			s.mobileMu.Unlock()
+			if staleAdv != nil {
+				_ = staleAdv.Close()
+			}
 			if current {
 				s.publishMobileListenerChanged("core")
 			}
@@ -322,6 +342,92 @@ func (s *Server) mobileRoutes() {
 	s.mux.HandleFunc("POST /api/mobile/listener", s.handleMobileListenerSetting)
 	s.mux.HandleFunc("POST /api/mobile/pairing/start", s.handleMobilePairingStart)
 
+	s.mux.HandleFunc("POST /api/mobile/discovery/approve", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.RequestID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
+			return
+		}
+		reqID := strings.TrimSpace(req.RequestID)
+		var pairedDev ledger.MobileDevice
+		grant, err := s.mobilePairing.ApproveDiscovery(reqID, func(view mobile.PendingDiscoveryView, host string, port int) (mobile.PairingGrant, error) {
+			rawToken, err := mobile.GenerateBearerToken()
+			if err != nil {
+				return mobile.PairingGrant{}, err
+			}
+			dev, err := s.db.CreateMobileDevice(
+				view.DeviceName,
+				view.DeviceModel,
+				view.DeviceModelID,
+				view.OSVersion,
+				view.Platform,
+				view.AppVersion,
+				rawToken,
+			)
+			if err != nil {
+				return mobile.PairingGrant{}, err
+			}
+			pairedDev = dev
+			famID, famName, err := s.db.DefaultFamilyInfo()
+			if err != nil {
+				return mobile.PairingGrant{}, err
+			}
+			return mobile.PairingGrant{
+				DeviceID:        dev.ID,
+				DeviceName:      dev.Name,
+				BearerToken:     rawToken,
+				FamilyID:        famID,
+				FamilyName:      famName,
+				DesktopName:     desktopDisplayName(),
+				Host:            host,
+				Port:            port,
+				ProtocolVersion: mobile.ProtocolVersion,
+				PairedAt:        dev.CreatedAt,
+				SyncConfig:      s.buildMobileSyncConfig(),
+			}, nil
+		})
+		if err != nil {
+			switch {
+			case errors.Is(err, mobile.ErrDiscoveryNotFound), errors.Is(err, mobile.ErrDiscoveryExpired):
+				writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+			case errors.Is(err, mobile.ErrDiscoveryNotPending):
+				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			default:
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			}
+			return
+		}
+		s.hub.RecordLedgerMutation("mobile_device_paired", "ui", map[string]any{
+			"device_id":    pairedDev.ID,
+			"device_name":  pairedDev.Name,
+			"device_model": pairedDev.DeviceModel,
+			"platform":     pairedDev.Platform,
+			"via":          "lan_discovery",
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"device_id":  grant.DeviceID,
+			"request_id": reqID,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/mobile/discovery/reject", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.RequestID) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
+			return
+		}
+		if err := s.mobilePairing.RejectDiscovery(strings.TrimSpace(req.RequestID)); err != nil {
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
 	s.mux.HandleFunc("POST /api/mobile/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			DeviceID string `json:"device_id"`
@@ -351,8 +457,13 @@ func (s *Server) MobileHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/mobile/ping", s.handleMobilePing)
 	mux.HandleFunc("POST /api/v1/mobile/pairing/complete", s.handleMobilePairingComplete)
+	mux.HandleFunc("POST /api/v1/mobile/discovery/request", s.handleMobileDiscoveryRequest)
+	mux.HandleFunc("GET /api/v1/mobile/discovery/status", s.handleMobileDiscoveryStatus)
 	mux.HandleFunc("GET /api/v1/mobile/manifest", s.handleMobileManifest)
 	mux.HandleFunc("POST /api/v1/mobile/ingest", s.handleMobileIngest)
+	mux.HandleFunc("GET /api/v1/mobile/photos", s.handleMobilePhotos)
+	mux.HandleFunc("GET /api/v1/mobile/thumb/{asset_id}", s.handleMobileThumb)
+	mux.HandleFunc("GET /api/v1/mobile/photo/{asset_id}", s.handleMobilePhoto)
 	return mux
 }
 
@@ -392,13 +503,40 @@ func (s *Server) handleMobilePing(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) syncMobileDeviceHeaders(dev ledger.MobileDevice, r *http.Request) ledger.MobileDevice {
+	rawName := strings.TrimSpace(r.Header.Get("X-HomeRoll-Device-Name"))
+	if rawName != "" {
+		if unescaped, err := url.QueryUnescape(rawName); err == nil {
+			rawName = strings.TrimSpace(unescaped)
+		}
+		runes := []rune(rawName)
+		if len(runes) > 64 {
+			rawName = string(runes[:64])
+		}
+	}
+	model := strings.TrimSpace(r.Header.Get("X-HomeRoll-Device-Model"))
+	modelID := strings.TrimSpace(r.Header.Get("X-HomeRoll-Device-Model-ID"))
+	osVersion := strings.TrimSpace(r.Header.Get("X-HomeRoll-OS-Version"))
+	appVersion := strings.TrimSpace(r.Header.Get("X-HomeRoll-App-Version"))
+	if rawName == "" && model == "" && modelID == "" && osVersion == "" && appVersion == "" {
+		return dev
+	}
+	if updated, err := s.db.UpdateMobileDeviceInfo(dev.ID, rawName, model, modelID, osVersion, appVersion); err == nil {
+		return updated
+	}
+	return dev
+}
+
 func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SessionID    string `json:"session_id"`
-		MobilePubKey string `json:"mobile_pubkey"`
-		DeviceName   string `json:"device_name"`
-		Platform     string `json:"platform"`
-		AppVersion   string `json:"app_version"`
+		SessionID     string `json:"session_id"`
+		MobilePubKey  string `json:"mobile_pubkey"`
+		DeviceName    string `json:"device_name"`
+		DeviceModel   string `json:"device_model"`
+		DeviceModelID string `json:"device_model_id"`
+		OSVersion     string `json:"os_version"`
+		Platform      string `json:"platform"`
+		AppVersion    string `json:"app_version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
@@ -416,7 +554,15 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
-		dev, err := s.db.CreateMobileDevice(req.DeviceName, req.Platform, req.AppVersion, rawToken)
+		dev, err := s.db.CreateMobileDevice(
+			req.DeviceName,
+			req.DeviceModel,
+			req.DeviceModelID,
+			req.OSVersion,
+			req.Platform,
+			req.AppVersion,
+			rawToken,
+		)
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
@@ -453,13 +599,51 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 
 	s.recordMobilePairingResult(sessionID, pairedDev.Name)
 	s.hub.RecordLedgerMutation("mobile_device_paired", "mobile", map[string]any{
-		"session_id":  sessionID,
-		"device_id":   pairedDev.ID,
-		"device_name": pairedDev.Name,
-		"platform":    pairedDev.Platform,
-		"app_version": pairedDev.AppVersion,
+		"session_id":   sessionID,
+		"device_id":    pairedDev.ID,
+		"device_name":  pairedDev.Name,
+		"device_model": pairedDev.DeviceModel,
+		"platform":     pairedDev.Platform,
+		"app_version":  pairedDev.AppVersion,
 	})
 	writeJSON(w, http.StatusOK, encResp)
+}
+
+func (s *Server) handleMobileDiscoveryRequest(w http.ResponseWriter, r *http.Request) {
+	var req mobile.DiscoveryPairingRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+		return
+	}
+	_, host, port, _, _ := s.mobileStatusSnapshot()
+	_, famName, _ := s.db.DefaultFamilyInfo()
+	res, err := s.mobilePairing.RequestDiscoveryPairing(req, host, port, desktopDisplayName(), famName)
+	if err != nil {
+		switch {
+		case errors.Is(err, mobile.ErrInvalidPubKey):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		case errors.Is(err, mobile.ErrTooManyPendingDiscovery):
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+		return
+	}
+	s.hub.RecordLedgerMutation("mobile_discovery_requested", "mobile", map[string]any{
+		"request_id":   res.RequestID,
+		"device_name":  req.DeviceName,
+		"device_model": req.DeviceModel,
+	})
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleMobileDiscoveryStatus(w http.ResponseWriter, r *http.Request) {
+	reqID := strings.TrimSpace(r.URL.Query().Get("request_id"))
+	if reqID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mobilePairing.PollDiscoveryStatus(reqID))
 }
 
 func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
@@ -468,6 +652,7 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
+	dev = s.syncMobileDeviceHeaders(dev, r)
 	famID, famName, err := s.db.DefaultFamilyInfo()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -493,12 +678,169 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type mobilePhotoEntry struct {
+	ID           string `json:"id"`
+	OriginalName string `json:"original_name"`
+	MediaType    string `json:"media_type"`
+	Category     string `json:"category"`
+	CaptureTime  string `json:"capture_time,omitempty"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	SizeBytes    int64  `json:"size_bytes"`
+	PairGroup    string `json:"pair_group,omitempty"`
+	PairRole     string `json:"pair_role,omitempty"`
+	SourceName   string `json:"source_name,omitempty"`
+	CameraModel  string `json:"camera_model,omitempty"`
+	PlaceName    string `json:"place_name,omitempty"`
+	ThumbURL     string `json:"thumb_url"`
+	FileURL      string `json:"file_url"`
+}
+
+func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	_ = s.syncMobileDeviceHeaders(dev, r)
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 60
+	} else if limit > 200 {
+		limit = 200
+	}
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	opts := ledger.AssetQuery{
+		Query:           strings.TrimSpace(q.Get("q")),
+		Limit:           limit,
+		Offset:          offset,
+		IncludeMetadata: true,
+		Facets:          map[string]string{},
+	}
+	if mt := strings.TrimSpace(q.Get("media_type")); mt != "" {
+		opts.Facets["media_type"] = mt
+	}
+
+	total, err := s.db.CountAssets(opts)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	assets, err := s.db.SearchAssets(opts)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	assetIDs := make([]string, 0, len(assets))
+	for _, a := range assets {
+		assetIDs = append(assetIDs, a.ID)
+	}
+	sourceNames, _ := s.db.GetSourceNamesForAssets(assetIDs)
+
+	items := make([]mobilePhotoEntry, 0, len(assets))
+	for _, a := range assets {
+		captureStr := ""
+		if a.CaptureTime != nil {
+			captureStr = a.CaptureTime.UTC().Format(time.RFC3339)
+		}
+		cam := ""
+		place := ""
+		if a.Metadata != nil {
+			cam = strings.TrimSpace(a.Metadata.Camera)
+			place = strings.TrimSpace(a.Metadata.Place)
+		}
+		escapedID := url.PathEscape(a.ID)
+		items = append(items, mobilePhotoEntry{
+			ID:           a.ID,
+			OriginalName: a.OriginalName,
+			MediaType:    string(a.MediaType),
+			Category:     string(a.Category),
+			CaptureTime:  captureStr,
+			Width:        a.Width,
+			Height:       a.Height,
+			SizeBytes:    a.SizeBytes,
+			PairGroup:    a.PairGroup,
+			PairRole:     a.PairRole,
+			SourceName:   sourceNames[a.ID],
+			CameraModel:  cam,
+			PlaceName:    place,
+			ThumbURL:     "/api/v1/mobile/thumb/" + escapedID,
+			FileURL:      "/api/v1/mobile/photo/" + escapedID,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+		"photos": items,
+	})
+}
+
+func (s *Server) handleMobileThumb(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateMobileRequest(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	assetID := strings.TrimSpace(r.PathValue("asset_id"))
+	rep, err := s.db.ResolveLocalReplicaForAsset(assetID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	servePath, contentType, err := media.ResolveDisplayMedia(rep.URI, rep.SHA256)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if thumbBytes, tErr := media.ReviewThumbnail(servePath); tErr == nil && len(thumbBytes) > 0 {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(thumbBytes)
+		return
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeFile(w, r, servePath)
+}
+
+func (s *Server) handleMobilePhoto(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateMobileRequest(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return
+	}
+	assetID := strings.TrimSpace(r.PathValue("asset_id"))
+	rep, err := s.db.ResolveLocalReplicaForAsset(assetID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	servePath, contentType, err := media.ResolveDisplayMedia(rep.URI, rep.SHA256)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeFile(w, r, servePath)
+}
+
 func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	dev, ok := s.authenticateMobileRequest(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
+	dev = s.syncMobileDeviceHeaders(dev, r)
 
 	rawFilename := r.Header.Get("X-HomeRoll-Filename")
 	if unescaped, err := url.PathUnescape(rawFilename); err == nil {
@@ -658,7 +1000,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	category := media.DetectCategory(filepath.Base(destPath))
 	score := media.ComputeQualityScoreWithDims(domain.SourceLocal, mediaType, written, dateReliable, fp.Width, fp.Height)
 
-	src, err := s.db.UpsertSource("手机直传 · "+dev.Name, domain.SourceLocal, deviceRoot, 65)
+	src, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("upsert mobile source: %v", err)})
 		return

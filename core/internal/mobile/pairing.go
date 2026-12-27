@@ -8,12 +8,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,13 +31,27 @@ const (
 	// DefaultPairingTTL is the single-use ephemeral session lifetime (3 minutes).
 	DefaultPairingTTL = 180 * time.Second
 
+	// DefaultDiscoveryTTL is the pending LAN discovery approval lifetime (2 minutes).
+	DefaultDiscoveryTTL = 120 * time.Second
+
+	// MaxPendingDiscovery bounds concurrent pending LAN discovery requests in memory.
+	MaxPendingDiscovery = 16
+
+	// DiscoveryApprovedRetention keeps an approved ciphertext briefly after first poll for idempotent retries.
+	DiscoveryApprovedRetention = 15 * time.Second
+
 	pairingInfoPrefix = "homeroll-pair-v1:"
+	sasInfoPrefix     = "homeroll-sas-v1:"
 )
 
 var (
-	ErrSessionNotFound = errors.New("pairing session not found or already used")
-	ErrSessionExpired  = errors.New("pairing session expired")
-	ErrInvalidPubKey   = errors.New("invalid X25519 mobile public key")
+	ErrSessionNotFound         = errors.New("pairing session not found or already used")
+	ErrSessionExpired          = errors.New("pairing session expired")
+	ErrInvalidPubKey           = errors.New("invalid X25519 mobile public key")
+	ErrDiscoveryNotFound       = errors.New("discovery pairing request not found")
+	ErrDiscoveryExpired        = errors.New("discovery pairing request expired")
+	ErrDiscoveryNotPending     = errors.New("discovery pairing request is no longer pending")
+	ErrTooManyPendingDiscovery = errors.New("too many pending discovery pairing requests")
 )
 
 // PairingQRPayload is the JSON payload base64url-encoded in homeroll-pair://v1/lan?d=<...>.
@@ -97,6 +113,50 @@ type StartPairingResult struct {
 	TTLSeconds int    `json:"ttl_seconds"`
 }
 
+// DiscoveryPairingRequest is submitted by a mobile device after discovering desktop via Bonjour/mDNS.
+type DiscoveryPairingRequest struct {
+	MobilePubKey  string `json:"mobile_pubkey"`
+	DeviceName    string `json:"device_name"`
+	DeviceModel   string `json:"device_model"`
+	DeviceModelID string `json:"device_model_id"`
+	OSVersion     string `json:"os_version"`
+	Platform      string `json:"platform"`
+	AppVersion    string `json:"app_version"`
+}
+
+// DiscoveryRequestResult is returned immediately by POST /api/v1/mobile/discovery/request.
+type DiscoveryRequestResult struct {
+	RequestID     string `json:"request_id"`
+	DesktopPubKey string `json:"desktop_pubkey"`
+	Nonce         string `json:"nonce"`
+	DesktopName   string `json:"desktop_name"`
+	FamilyName    string `json:"family_name"`
+	ExpiresAt     int64  `json:"expires_at"`
+}
+
+// PendingDiscoveryView is shown in the desktop UI for out-of-band SAS confirmation.
+type PendingDiscoveryView struct {
+	RequestID     string `json:"request_id"`
+	DeviceName    string `json:"device_name"`
+	DeviceModel   string `json:"device_model"`
+	DeviceModelID string `json:"device_model_id"`
+	OSVersion     string `json:"os_version"`
+	Platform      string `json:"platform"`
+	AppVersion    string `json:"app_version"`
+	SASCode       string `json:"sas_code"`
+	CreatedAt     int64  `json:"created_at"`
+	ExpiresAt     int64  `json:"expires_at"`
+}
+
+// DiscoveryStatusResponse is returned by GET /api/v1/mobile/discovery/status?request_id=...
+type DiscoveryStatusResponse struct {
+	RequestID  string `json:"request_id"`
+	Status     string `json:"status"` // "pending" | "approved" | "rejected" | "expired"
+	IV         string `json:"iv,omitempty"`
+	Ciphertext string `json:"ciphertext,omitempty"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
+}
+
 type pairingSession struct {
 	id          string
 	host        string
@@ -106,30 +166,80 @@ type pairingSession struct {
 	expiresAt   time.Time
 }
 
-// PairingManager manages ephemeral, single-use X25519 LAN pairing sessions in memory.
-type PairingManager struct {
-	mu       sync.Mutex
-	sessions map[string]*pairingSession
-	ttl      time.Duration
-	nowFn    func() time.Time
+type discoveryEntry struct {
+	id              string
+	host            string
+	port            int
+	desktopPriv     *ecdh.PrivateKey
+	mobilePub       *ecdh.PublicKey
+	sharedSecret    []byte
+	nonce           []byte
+	sasCode         string
+	deviceName      string
+	deviceModel     string
+	deviceModelID   string
+	osVersion       string
+	platform        string
+	appVersion      string
+	status          string // "pending" | "approving" | "approved" | "rejected"
+	iv              string
+	ciphertext      string
+	createdAt       time.Time
+	expiresAt       time.Time
+	firstPolledAt   time.Time
+	consumeDeadline time.Time
 }
 
-// NewPairingManager constructs a pairing session manager with DefaultPairingTTL (180s).
+// PairingManager manages ephemeral, single-use X25519 LAN pairing sessions and
+// Bonjour SAS discovery approval requests in memory.
+type PairingManager struct {
+	mu           sync.Mutex
+	sessions     map[string]*pairingSession
+	discovery    map[string]*discoveryEntry
+	ttl          time.Duration
+	discoveryTTL time.Duration
+	nowFn        func() time.Time
+}
+
+// NewPairingManager constructs a pairing session manager with DefaultPairingTTL (180s)
+// and DefaultDiscoveryTTL (120s).
 func NewPairingManager() *PairingManager {
 	return &PairingManager{
-		sessions: make(map[string]*pairingSession),
-		ttl:      DefaultPairingTTL,
-		nowFn:    time.Now,
+		sessions:     make(map[string]*pairingSession),
+		discovery:    make(map[string]*discoveryEntry),
+		ttl:          DefaultPairingTTL,
+		discoveryTTL: DefaultDiscoveryTTL,
+		nowFn:        time.Now,
 	}
 }
 
-// SetTTL overrides the session TTL (primarily for tests).
+// SetTTL overrides the QR pairing session TTL (primarily for tests).
 func (m *PairingManager) SetTTL(d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if d > 0 {
 		m.ttl = d
 	}
+}
+
+// SetDiscoveryTTL overrides the discovery approval TTL (primarily for tests).
+func (m *PairingManager) SetDiscoveryTTL(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d > 0 {
+		m.discoveryTTL = d
+	}
+}
+
+// ComputeSASCode derives a deterministic 6-digit Short Authentication String ("NNN-NNN")
+// from the X25519 shared secret and discovery request_id.
+func ComputeSASCode(sharedSecret []byte, requestID string) string {
+	h := sha256.New()
+	h.Write(sharedSecret)
+	h.Write([]byte(sasInfoPrefix + requestID))
+	sum := h.Sum(nil)
+	num := binary.BigEndian.Uint32(sum[:4]) % 1000000
+	return fmt.Sprintf("%03d-%03d", num/1000, num%1000)
 }
 
 // SetNowFunc overrides the clock (primarily for tests).
@@ -301,6 +411,399 @@ func (m *PairingManager) CompletePairing(
 		IV:         base64.RawURLEncoding.EncodeToString(iv),
 		Ciphertext: base64.RawURLEncoding.EncodeToString(sealed),
 	}, nil
+}
+
+func (m *PairingManager) pruneDiscoveryLocked(now time.Time) {
+	for id, entry := range m.discovery {
+		switch entry.status {
+		case "pending":
+			if !now.Before(entry.expiresAt) {
+				delete(m.discovery, id)
+			}
+		case "approved", "rejected":
+			if !entry.consumeDeadline.IsZero() && !now.Before(entry.consumeDeadline) {
+				delete(m.discovery, id)
+			}
+		}
+	}
+}
+
+func (e *discoveryEntry) toPendingView() PendingDiscoveryView {
+	return PendingDiscoveryView{
+		RequestID:     e.id,
+		DeviceName:    e.deviceName,
+		DeviceModel:   e.deviceModel,
+		DeviceModelID: e.deviceModelID,
+		OSVersion:     e.osVersion,
+		Platform:      e.platform,
+		AppVersion:    e.appVersion,
+		SASCode:       e.sasCode,
+		CreatedAt:     e.createdAt.Unix(),
+		ExpiresAt:     e.expiresAt.Unix(),
+	}
+}
+
+// RequestDiscoveryPairing initiates a Bonjour/LAN SAS approval request from a mobile device.
+func (m *PairingManager) RequestDiscoveryPairing(
+	req DiscoveryPairingRequest,
+	host string,
+	port int,
+	desktopName string,
+	familyName string,
+) (DiscoveryRequestResult, error) {
+	mobilePubBytes, err := decodeBase64URLRaw(req.MobilePubKey)
+	if err != nil || len(mobilePubBytes) != 32 {
+		return DiscoveryRequestResult{}, ErrInvalidPubKey
+	}
+	mobilePub, err := ecdh.X25519().NewPublicKey(mobilePubBytes)
+	if err != nil {
+		return DiscoveryRequestResult{}, fmt.Errorf("%w: %v", ErrInvalidPubKey, err)
+	}
+
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = DetectLANIP()
+	}
+	if port <= 0 || port > 65535 {
+		return DiscoveryRequestResult{}, fmt.Errorf("invalid discovery pairing port: %d", port)
+	}
+
+	desktopPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return DiscoveryRequestResult{}, fmt.Errorf("generate x25519 key: %w", err)
+	}
+	sharedSecret, err := desktopPriv.ECDH(mobilePub)
+	if err != nil {
+		return DiscoveryRequestResult{}, fmt.Errorf("x25519 ecdh: %w", err)
+	}
+
+	idBytes := make([]byte, 12)
+	if _, err := rand.Read(idBytes); err != nil {
+		return DiscoveryRequestResult{}, fmt.Errorf("generate request_id: %w", err)
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return DiscoveryRequestResult{}, fmt.Errorf("generate nonce: %w", err)
+	}
+	requestID := "req_" + hex.EncodeToString(idBytes)
+	sasCode := ComputeSASCode(sharedSecret, requestID)
+
+	deviceName := strings.TrimSpace(req.DeviceName)
+	if deviceName == "" {
+		deviceName = "Mobile Device"
+	}
+	platform := strings.ToLower(strings.TrimSpace(req.Platform))
+	if platform == "" {
+		platform = "unknown"
+	}
+
+	m.mu.Lock()
+	now := m.nowFn().UTC()
+	m.pruneDiscoveryLocked(now)
+
+	pendingCount := 0
+	for _, entry := range m.discovery {
+		if entry.status == "pending" || entry.status == "approving" {
+			pendingCount++
+		}
+	}
+	if pendingCount >= MaxPendingDiscovery {
+		m.mu.Unlock()
+		return DiscoveryRequestResult{}, ErrTooManyPendingDiscovery
+	}
+
+	ttl := m.discoveryTTL
+	if ttl <= 0 {
+		ttl = DefaultDiscoveryTTL
+	}
+	expiresAt := now.Add(ttl)
+	m.discovery[requestID] = &discoveryEntry{
+		id:            requestID,
+		host:          host,
+		port:          port,
+		desktopPriv:   desktopPriv,
+		mobilePub:     mobilePub,
+		sharedSecret:  sharedSecret,
+		nonce:         nonce,
+		sasCode:       sasCode,
+		deviceName:    deviceName,
+		deviceModel:   strings.TrimSpace(req.DeviceModel),
+		deviceModelID: strings.TrimSpace(req.DeviceModelID),
+		osVersion:     strings.TrimSpace(req.OSVersion),
+		platform:      platform,
+		appVersion:    strings.TrimSpace(req.AppVersion),
+		status:        "pending",
+		createdAt:     now,
+		expiresAt:     expiresAt,
+	}
+	m.mu.Unlock()
+
+	return DiscoveryRequestResult{
+		RequestID:     requestID,
+		DesktopPubKey: base64.RawURLEncoding.EncodeToString(desktopPriv.PublicKey().Bytes()),
+		Nonce:         base64.RawURLEncoding.EncodeToString(nonce),
+		DesktopName:   strings.TrimSpace(desktopName),
+		FamilyName:    strings.TrimSpace(familyName),
+		ExpiresAt:     expiresAt.Unix(),
+	}, nil
+}
+
+// ListPendingDiscovery returns all active, non-expired pending discovery requests ordered newest-first.
+func (m *PairingManager) ListPendingDiscovery() []PendingDiscoveryView {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := m.nowFn().UTC()
+	m.pruneDiscoveryLocked(now)
+
+	out := make([]PendingDiscoveryView, 0)
+	for _, entry := range m.discovery {
+		if entry.status == "pending" && now.Before(entry.expiresAt) {
+			out = append(out, entry.toPendingView())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].RequestID < out[j].RequestID
+	})
+	return out
+}
+
+// ApproveDiscovery seals a PairingGrant for requestID using HKDF-SHA256 + AES-256-GCM
+// so the mobile client can pick it up via PollDiscoveryStatus.
+func (m *PairingManager) ApproveDiscovery(
+	requestID string,
+	buildGrant func(req PendingDiscoveryView, host string, port int) (PairingGrant, error),
+) (PairingGrant, error) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return PairingGrant{}, ErrDiscoveryNotFound
+	}
+
+	m.mu.Lock()
+	now := m.nowFn().UTC()
+	entry, ok := m.discovery[requestID]
+	if !ok {
+		m.mu.Unlock()
+		return PairingGrant{}, ErrDiscoveryNotFound
+	}
+	if entry.status != "pending" {
+		m.mu.Unlock()
+		return PairingGrant{}, ErrDiscoveryNotPending
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, ErrDiscoveryExpired
+	}
+	entry.status = "approving"
+	view := entry.toPendingView()
+	host := entry.host
+	port := entry.port
+	shared := append([]byte(nil), entry.sharedSecret...)
+	nonce := append([]byte(nil), entry.nonce...)
+	m.mu.Unlock()
+
+	grant, err := buildGrant(view, host, port)
+	if err != nil {
+		m.mu.Lock()
+		if cur, exists := m.discovery[requestID]; exists && cur == entry && cur.status == "approving" {
+			cur.status = "pending"
+		}
+		m.mu.Unlock()
+		return PairingGrant{}, err
+	}
+
+	if grant.ProtocolVersion == 0 {
+		grant.ProtocolVersion = ProtocolVersion
+	}
+	if grant.PairedAt == "" {
+		grant.PairedAt = now.Format(time.RFC3339)
+	}
+	grantJSON, err := json.Marshal(grant)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, fmt.Errorf("marshal discovery grant: %w", err)
+	}
+
+	key, err := hkdf.Key(sha256.New, shared, nonce, pairingInfoPrefix+requestID, 32)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, fmt.Errorf("hkdf-sha256: %w", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, fmt.Errorf("aes cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, fmt.Errorf("aes-gcm: %w", err)
+	}
+	iv := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(iv); err != nil {
+		m.mu.Lock()
+		delete(m.discovery, requestID)
+		m.mu.Unlock()
+		return PairingGrant{}, fmt.Errorf("generate gcm iv: %w", err)
+	}
+	aad := []byte(pairingInfoPrefix + requestID)
+	sealed := gcm.Seal(nil, iv, grantJSON, aad)
+
+	m.mu.Lock()
+	resolvedAt := m.nowFn().UTC()
+	entry.status = "approved"
+	entry.iv = base64.RawURLEncoding.EncodeToString(iv)
+	entry.ciphertext = base64.RawURLEncoding.EncodeToString(sealed)
+	// Keep sealed grant available until the original request expiry or at least 60s,
+	// then shrink to DiscoveryApprovedRetention (15s) after the first mobile poll.
+	deadline := entry.expiresAt
+	if minDeadline := resolvedAt.Add(60 * time.Second); deadline.Before(minDeadline) {
+		deadline = minDeadline
+	}
+	entry.consumeDeadline = deadline
+	m.mu.Unlock()
+
+	return grant, nil
+}
+
+// RejectDiscovery marks a pending discovery request as rejected.
+func (m *PairingManager) RejectDiscovery(requestID string) error {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return ErrDiscoveryNotFound
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := m.nowFn().UTC()
+	entry, ok := m.discovery[requestID]
+	if !ok {
+		return ErrDiscoveryNotFound
+	}
+	if entry.status != "pending" {
+		return ErrDiscoveryNotPending
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(m.discovery, requestID)
+		return ErrDiscoveryExpired
+	}
+	entry.status = "rejected"
+	entry.consumeDeadline = now.Add(30 * time.Second)
+	return nil
+}
+
+// PollDiscoveryStatus returns the current status of a discovery pairing request.
+// Once approved and read, the sealed grant stays available for 15s for idempotent retries.
+func (m *PairingManager) PollDiscoveryStatus(requestID string) DiscoveryStatusResponse {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return DiscoveryStatusResponse{Status: "expired"}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := m.nowFn().UTC()
+	m.pruneDiscoveryLocked(now)
+
+	entry, ok := m.discovery[requestID]
+	if !ok {
+		return DiscoveryStatusResponse{
+			RequestID: requestID,
+			Status:    "expired",
+		}
+	}
+
+	switch entry.status {
+	case "pending", "approving":
+		if !now.Before(entry.expiresAt) {
+			delete(m.discovery, requestID)
+			return DiscoveryStatusResponse{
+				RequestID: requestID,
+				Status:    "expired",
+			}
+		}
+		return DiscoveryStatusResponse{
+			RequestID: requestID,
+			Status:    "pending",
+			ExpiresAt: entry.expiresAt.Unix(),
+		}
+	case "approved":
+		if !entry.consumeDeadline.IsZero() && !now.Before(entry.consumeDeadline) {
+			delete(m.discovery, requestID)
+			return DiscoveryStatusResponse{
+				RequestID: requestID,
+				Status:    "expired",
+			}
+		}
+		if entry.firstPolledAt.IsZero() {
+			entry.firstPolledAt = now
+			retryDeadline := now.Add(DiscoveryApprovedRetention)
+			if entry.consumeDeadline.IsZero() || retryDeadline.Before(entry.consumeDeadline) {
+				entry.consumeDeadline = retryDeadline
+			}
+		}
+		return DiscoveryStatusResponse{
+			RequestID:  requestID,
+			Status:     "approved",
+			IV:         entry.iv,
+			Ciphertext: entry.ciphertext,
+		}
+	case "rejected":
+		if !entry.consumeDeadline.IsZero() && !now.Before(entry.consumeDeadline) {
+			delete(m.discovery, requestID)
+			return DiscoveryStatusResponse{
+				RequestID: requestID,
+				Status:    "expired",
+			}
+		}
+		return DiscoveryStatusResponse{
+			RequestID: requestID,
+			Status:    "rejected",
+		}
+	default:
+		delete(m.discovery, requestID)
+		return DiscoveryStatusResponse{
+			RequestID: requestID,
+			Status:    "expired",
+		}
+	}
+}
+
+// DecryptDiscoveryGrant is the reference client-side decryptor for an approved discovery response.
+func DecryptDiscoveryGrant(
+	mobilePriv *ecdh.PrivateKey,
+	reqResult DiscoveryRequestResult,
+	status DiscoveryStatusResponse,
+) (PairingGrant, error) {
+	if status.Status != "approved" {
+		return PairingGrant{}, fmt.Errorf("discovery status is %q, not approved", status.Status)
+	}
+	payload := PairingQRPayload{
+		SessionID:     reqResult.RequestID,
+		DesktopPubKey: reqResult.DesktopPubKey,
+		Nonce:         reqResult.Nonce,
+		ExpiresAt:     reqResult.ExpiresAt,
+	}
+	resp := EncryptedPairingResponse{
+		SessionID:  status.RequestID,
+		IV:         status.IV,
+		Ciphertext: status.Ciphertext,
+	}
+	return DecryptPairingGrant(mobilePriv, payload, resp)
 }
 
 // DecryptPairingGrant is the reference client-side decryptor matching the frozen v1 contract.

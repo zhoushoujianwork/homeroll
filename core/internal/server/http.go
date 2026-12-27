@@ -75,6 +75,7 @@ type Server struct {
 	aiSem              chan struct{}
 
 	mobilePairing     *mobile.PairingManager
+	mobileBonjour     *mobile.BonjourAdvertiser
 	mobileControlMu   sync.Mutex
 	mobilePairResults map[string]mobilePairingResult
 	mobileMu          sync.Mutex

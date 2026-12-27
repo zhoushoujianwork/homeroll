@@ -248,3 +248,23 @@ These routes are mounted **only** on the loopback desktop HTTP server and guarde
 | `HOMEROLL_MOBILE_ADDR` | `0.0.0.0:47892` | Isolated LAN listener bind address (set to `off` / `disabled` to disable). |
 | `HOMEROLL_MOBILE_HOST` | Auto-detected LAN IPv4 | Optional explicit IP/hostname advertised in pairing QR payloads (useful for Docker/NAS setups). |
 | `HOMEROLL_MOBILE_INBOX` | `~/Pictures/HomeRoll Mobile Inbox` | Root directory where mobile uploads are stored by `<device>/<YYYY-MM>/`. |
+| `HOMEROLL_MOBILE_DISABLE_LAN` | `0` | Set to `1` to prevent `homeroll-core serve` from auto-starting the isolated `:47892` LAN listener. |
+| `HOMEROLL_DISABLE_BONJOUR` | `0` | Set to `1` to disable `_homeroll._tcp` mDNS/Bonjour advertisement. |
+
+---
+
+## 6. v1.1 Additive Extensions (LAN Bonjour Discovery, Device Provenance & Family Photo Browsing)
+
+All extensions below are strictly backward-compatible with v1 clients:
+
+1. **Bonjour / mDNS LAN Discovery (`_homeroll._tcp`)**:
+   - `homeroll-core serve` auto-starts the isolated `:47892` LAN listener and advertises `_homeroll._tcp` (`ver=1`, `family_id`, `family_name`, `desktop`, `port`).
+   - Paired clients automatically recover if the desktop's DHCP IP changes.
+   - Unpaired clients can initiate QR-free pairing via `POST /api/v1/mobile/discovery/request` + `GET /api/v1/mobile/discovery/status?request_id=...`; both sides independently derive a 6-digit SAS code (`SHA-256(shared_secret || "homeroll-sas-v1:" + request_id)` mod `1_000_000`, formatted `NNN-NNN`), and the desktop user approves via loopback `POST /api/mobile/discovery/approve` (or rejects via `/reject`).
+2. **Device Model & Ownership Provenance**:
+   - Clients report `device_name`, `device_model`, `device_model_id`, and `os_version` during pairing and via optional `X-HomeRoll-Device-Name`, `X-HomeRoll-Device-Model`, `X-HomeRoll-Device-Model-ID`, `X-HomeRoll-OS-Version` headers on `/api/v1/mobile/manifest` and `/api/v1/mobile/ingest`.
+   - Ingested photos are registered under a device-linked source (`手机直传 · <device_name> (<device_model>)`) with provenance metadata stored in `sources.config_json` so every synced/archived photo retains clear device attribution.
+3. **Bearer-Authenticated Read-Only Family Photo Browsing (`:47892`)**:
+   - `GET /api/v1/mobile/photos?limit=60&offset=0&q=&media_type=` — paginated family photo list with `thumb_url`, `file_url`, metadata, and `source_name`.
+   - `GET /api/v1/mobile/thumb/{asset_id}` — lightweight JPEG thumbnail.
+   - `GET /api/v1/mobile/photo/{asset_id}` — full-resolution display preview.

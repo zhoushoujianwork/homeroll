@@ -72,6 +72,7 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 		"protocol_version": mobile.ProtocolVersion,
 		"total_ingested":   totalIngested,
 		"devices":          devices,
+		"pending_requests": s.mobilePairing.ListPendingDiscovery(),
 	}
 	if sessionID := r.URL.Query().Get("pairing_session_id"); sessionID != "" {
 		if name := s.mobilePairedDeviceName(sessionID); name != "" {
