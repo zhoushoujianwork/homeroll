@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,10 @@ type mobilePairingResult struct {
 }
 
 func mobileListenerAvailable(addr string) bool {
+	if strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN")) == "1" {
+		return false
+	}
+	addr = strings.TrimSpace(addr)
 	return !strings.EqualFold(addr, "off") && !strings.EqualFold(addr, "disabled")
 }
 
@@ -48,7 +53,7 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	running, host, port, listenAddr, inboxDir := s.mobileStatusSnapshot()
+	running, host, port, listenAddr, inboxDir, lastErr := s.mobileStatusSnapshotWithError()
 	available := mobileListenerAvailable(listenAddr)
 	totalIngested := 0
 	activeDevices := false
@@ -73,6 +78,9 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 		"total_ingested":   totalIngested,
 		"devices":          devices,
 		"pending_requests": s.mobilePairing.ListPendingDiscovery(),
+	}
+	if !running && lastErr != "" {
+		response["last_error"] = lastErr
 	}
 	if sessionID := r.URL.Query().Get("pairing_session_id"); sessionID != "" {
 		if name := s.mobilePairedDeviceName(sessionID); name != "" {
@@ -106,6 +114,7 @@ func (s *Server) handleMobileListenerSetting(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mobile LAN listener is disabled by configuration"})
 			return
 		}
+		s.cancelMobileRetry()
 		if _, _, err := s.EnsureMobileListener(); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

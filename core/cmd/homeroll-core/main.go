@@ -503,12 +503,10 @@ func main() {
 			}
 		}
 
-		if strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN")) != "1" {
-			if mHost, mPort, mErr := srv.EnsureMobileListener(); mErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: mobile LAN listener disabled (%v)\n", mErr)
-			} else {
-				fmt.Fprintf(os.Stderr, "homeroll-core mobile LAN listening on http://%s:%d (Bonjour _homeroll._tcp)\n", mHost, mPort)
-			}
+		if mHost, mPort, started, mErr := srv.StartMobileListenerIfAllowed(); mErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: mobile LAN listener not started (%v); retrying in background\n", mErr)
+		} else if started {
+			fmt.Fprintf(os.Stderr, "homeroll-core mobile LAN listening on http://%s:%d (Bonjour _homeroll._tcp)\n", mHost, mPort)
 		}
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
 		if err := http.Serve(listener, srv.Handler()); err != nil {

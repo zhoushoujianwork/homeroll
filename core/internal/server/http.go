@@ -87,6 +87,10 @@ type Server struct {
 	mobileServer      *http.Server
 	mobilePort        int
 	mobileRunning     bool
+	mobileLastError   string
+	mobileRetryCancel context.CancelFunc
+	mobileRetryGen    uint64
+	mobileRetryWG     sync.WaitGroup
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
