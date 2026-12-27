@@ -274,3 +274,17 @@ export function IconArchiveCheck() {
     </svg>
   );
 }
+
+export function IconPlay({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M4.2 2.9a.9.9 0 0 1 1.36-.77l8.2 4.88a.9.9 0 0 1 0 1.54l-8.2 4.88a.9.9 0 0 1-1.36-.77V2.9Z" />
+    </svg>
+  );
+}

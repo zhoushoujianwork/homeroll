@@ -84,8 +84,8 @@ export function formatToolbarBadge(
   info: AppVersionSummary | null,
   state: UpdateState | null
 ): ToolbarBadgeView {
-  const rawVer = state?.current_version || info?.version || "0.9.0";
-  const build = state?.current_build || info?.build || 9;
+  const rawVer = state?.installed_version || info?.version || "0.9.0";
+  const build = state?.installed_build || info?.build || 9;
   const channel = state?.channel || info?.channel || "release";
   const isDev =
     channel.toLowerCase() === "dev" ||
@@ -187,8 +187,8 @@ export function applyUpdatePreview(
   }
   const fallbackBase: UpdateState = base ?? {
     phase: "idle",
-    current_version: info?.version ?? "0.9.0",
-    current_build: info?.build ?? 9,
+    installed_version: info?.version ?? "0.9.0",
+    installed_build: info?.build ?? 9,
     channel: info?.channel ?? "dev",
     auto_check: true,
     auto_download: false,

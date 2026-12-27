@@ -291,7 +291,7 @@ func (r *Router) registerBuiltins() {
 
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
-		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_family, navigate_settings, navigate_ai, refresh_ledger, check_updates, open_update_popover, close_update_popover, set_update_preview).",
+		Description: "Drive the live HomeRoll desktop window via allowlisted DeskLoop App Actions (navigate_overview, navigate_timeline, navigate_dedupe, navigate_plan, navigate_family, navigate_settings, navigate_ai, refresh_ledger, check_updates, open_update_popover, close_update_popover, set_update_preview, restart_and_install, install_on_quit).",
 		Properties: map[string]any{
 			"action": map[string]any{
 				"type": "string",
@@ -299,10 +299,12 @@ func (r *Router) registerBuiltins() {
 					"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan",
 					"navigate_family", "navigate_settings", "navigate_ai", "refresh_ledger",
 					"check_updates", "open_update_popover", "close_update_popover", "set_update_preview",
+					"restart_and_install", "install_on_quit",
 				},
 			},
-			"asset_id": map[string]any{"type": "string"},
-			"preview":  map[string]any{"type": "object", "description": "Optional deterministic preview payload for set_update_preview (Dev QA only)."},
+			"asset_id":     map[string]any{"type": "string"},
+			"preview":      map[string]any{"type": "object", "description": "Optional deterministic preview payload for set_update_preview (Dev QA only)."},
+			"open_popover": map[string]any{"type": "boolean", "description": "Optional flag for set_update_preview to open or close the update popover."},
 		},
 		Required: []string{"action"},
 		ReadOnly: false,
@@ -314,6 +316,9 @@ func (r *Router) registerBuiltins() {
 			}
 			if prev, ok := args["preview"]; ok && prev != nil {
 				params["preview"] = prev
+			}
+			if openPop, ok := args["open_popover"].(bool); ok {
+				params["open_popover"] = openPop
 			}
 			return r.hub.TriggerAppAction(action, "mcp", params)
 		},

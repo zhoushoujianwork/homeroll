@@ -25,8 +25,8 @@ const devInfo = {
 // 1. Normal release & dev badges
 const bRelease = formatToolbarBadge(releaseInfo, {
   phase: "up_to_date",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   auto_check: true,
   auto_download: false,
@@ -39,8 +39,8 @@ assert.match(bRelease.ariaLabel, /Build 9/);
 
 const bDev = formatToolbarBadge(devInfo, {
   phase: "disabled",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "dev",
   auto_check: true,
   auto_download: false,
@@ -60,8 +60,8 @@ assert.equal(bLong.tone, "neutral");
 // 3. Checking phase
 const bChecking = formatToolbarBadge(releaseInfo, {
   phase: "checking",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   auto_check: true,
   auto_download: false,
@@ -72,8 +72,8 @@ assert.equal(bChecking.tone, "progress");
 // 4. Available phase shows target version, dot, and accessible installed+target label
 const bAvail = formatToolbarBadge(releaseInfo, {
   phase: "available",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   target_version: "0.9.1",
   target_build: 10,
@@ -89,8 +89,8 @@ assert.match(bAvail.ariaLabel, /v0\.9\.1/);
 // 5. Downloading & verifying
 const bDown = formatToolbarBadge(releaseInfo, {
   phase: "downloading",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   target_version: "0.9.1",
   progress: 42.4,
@@ -103,8 +103,8 @@ assert.equal(bDown.showDot, true);
 
 const bVerify = formatToolbarBadge(releaseInfo, {
   phase: "verifying",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   target_version: "0.9.1",
   auto_check: true,
@@ -117,8 +117,8 @@ assert.equal(bVerify.showDot, true);
 // 6. Ready & armed install-on-quit
 const bReady = formatToolbarBadge(releaseInfo, {
   phase: "ready",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   target_version: "0.9.1",
   install_on_quit: false,
@@ -131,8 +131,8 @@ assert.equal(bReady.showDot, true);
 
 const bOnQuit = formatToolbarBadge(releaseInfo, {
   phase: "ready",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   target_version: "0.9.1",
   install_on_quit: true,
@@ -145,8 +145,8 @@ assert.equal(bOnQuit.tone, "ready");
 // 7. Error phase
 const bErr = formatToolbarBadge(releaseInfo, {
   phase: "error",
-  current_version: "0.9.0",
-  current_build: 9,
+  installed_version: "0.9.0",
+  installed_build: 9,
   channel: "release",
   error: "Ed25519 signature mismatch",
   auto_check: true,

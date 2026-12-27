@@ -123,6 +123,11 @@ mod macos_capture {
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
+        fn homeroll_photos_video_path(
+            local_id: *const c_char,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
         fn homeroll_pick_folders(
             allow_multiple: c_int,
             allow_create: c_int,
@@ -198,6 +203,15 @@ mod macos_capture {
         };
         rx.recv_timeout(std::time::Duration::from_secs(12))
             .map_err(|_| "thumbnail fetch timed out".to_string())?
+    }
+
+    pub fn video_path(local_id: &str) -> Result<String, String> {
+        let c_id = CString::new(local_id).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_photos_video_path(c_id.as_ptr(), ctx, string_trampoline) };
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .map_err(|_| "Apple Photos video fetch timed out".to_string())?
     }
 
     pub fn pick_folders(
@@ -1018,6 +1032,23 @@ async fn apple_photos_thumbnail(
 }
 
 #[tauri::command]
+async fn apple_photos_video_path(local_identifier: String) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            macos_capture::video_path(&local_identifier)
+        })
+        .await
+        .map_err(|e| format!("video task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = local_identifier;
+        Err("Apple Photos video playback is only available on macOS".to_string())
+    }
+}
+
+#[tauri::command]
 async fn pick_folders(
     allow_multiple: Option<bool>,
     allow_create: Option<bool>,
@@ -1142,6 +1173,7 @@ pub fn run() {
             check_permissions,
             apple_photos_authorize_and_list,
             apple_photos_thumbnail,
+            apple_photos_video_path,
             pick_folders
         ])
         .build(tauri::generate_context!())

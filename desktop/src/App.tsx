@@ -37,6 +37,7 @@ import {
   IconDrive,
   IconExternalLink,
   IconPhotos,
+  IconPlay,
   IconPlus,
   IconRefresh,
   IconSettings,
@@ -507,8 +508,28 @@ function planItemActionMeta(
   }
 }
 
-function canRenderImage(name?: string, uri?: string): boolean {
+const VIDEO_EXTENSIONS = [
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".webm",
+  ".mkv",
+  ".avi",
+  ".3gp",
+  ".mts",
+  ".m2ts",
+  ".insv",
+];
+
+function isVideoAsset(mediaType?: string, name?: string, uri?: string): boolean {
+  if (mediaType === "video") return true;
+  const lower = (name || uri || "").toLowerCase();
+  return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function canRenderPreview(mediaType?: string, name?: string, uri?: string): boolean {
   if (!uri || uri.includes("://")) return false;
+  if (isVideoAsset(mediaType, name, uri)) return true;
   const lower = (name || uri).toLowerCase();
   return [
     ".jpg",
@@ -605,6 +626,20 @@ function MediaThumb({
     return "";
   });
   const isAppleURI = Boolean(uri && uri.startsWith("apple-photos://"));
+  const isVideo = isVideoAsset(mediaType, name, uri);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [replicaId, uri]);
+
+  useEffect(() => {
+    if (!isAppleURI || !uri) {
+      setAppleDataUrl("");
+      return;
+    }
+    const id = uri.slice("apple-photos://".length);
+    setAppleDataUrl(appleThumbCache.get(`${id}@${maxPx}`) ?? appleThumbCache.get(`${id}@480`) ?? "");
+  }, [isAppleURI, uri, maxPx]);
 
   useEffect(() => {
     if (!isAppleURI || !uri || highRes || !hostRef.current) return;
@@ -641,7 +676,7 @@ function MediaThumb({
   }, [isAppleURI, uri, visible, maxPx, appleAuthorized]);
 
   if (appleDataUrl && !failed) {
-    return (
+    const imgEl = (
       <img
         className="thumb-img"
         src={appleDataUrl}
@@ -650,11 +685,22 @@ function MediaThumb({
         onError={() => setFailed(true)}
       />
     );
+    if (isVideo) {
+      return (
+        <div className="thumb-media-wrap">
+          {imgEl}
+          <span className="video-play-badge" aria-label="视频">
+            <IconPlay />
+          </span>
+        </div>
+      );
+    }
+    return imgEl;
   }
 
-  const showImg = !failed && replicaId && canRenderImage(name, uri);
+  const showImg = !failed && replicaId && canRenderPreview(mediaType, name, uri);
   if (showImg) {
-    return (
+    const imgEl = (
       <img
         className="thumb-img"
         src={api.mediaFileURL(replicaId)}
@@ -663,9 +709,20 @@ function MediaThumb({
         onError={() => setFailed(true)}
       />
     );
+    if (isVideo) {
+      return (
+        <div className="thumb-media-wrap">
+          {imgEl}
+          <span className="video-play-badge" aria-label="视频">
+            <IconPlay />
+          </span>
+        </div>
+      );
+    }
+    return imgEl;
   }
   const badge =
-    mediaType === "video"
+    mediaType === "video" || isVideo
       ? "VIDEO"
       : mediaType === "raw"
       ? "RAW"
@@ -676,6 +733,218 @@ function MediaThumb({
     <div ref={hostRef} className="thumb-placeholder">
       <span className="thumb-kind">{badge}</span>
       <span className="thumb-ext">{name ? name.split(".").pop()?.toUpperCase() : "FILE"}</span>
+    </div>
+  );
+}
+
+function LightboxVideoPlayer({
+  asset,
+  appleAuthorized,
+  onOpenExternal,
+  onResolvedPath,
+}: {
+  asset: Asset;
+  appleAuthorized: boolean;
+  onOpenExternal: (localPath?: string) => void;
+  onResolvedPath?: (localPath?: string) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const uri = asset.canonical_uri || "";
+  const replicaId = asset.canonical_replica_id || "";
+  const isApple = uri.startsWith("apple-photos://");
+  const localIdentifier = isApple ? uri.slice("apple-photos://".length) : "";
+
+  const [streamUrl, setStreamUrl] = useState<string>("");
+  const [posterUrl, setPosterUrl] = useState<string>("");
+  const [resolvedLocalPath, setResolvedLocalPath] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [playbackError, setPlaybackError] = useState<string>("");
+  const [errorDetail, setErrorDetail] = useState<string>("");
+  const [retryToken, setRetryToken] = useState<number>(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPlaybackError("");
+    setErrorDetail("");
+    setResolvedLocalPath(undefined);
+    onResolvedPath?.(undefined);
+
+    if (!isApple) {
+      setLoading(false);
+      if (!replicaId) {
+        setStreamUrl("");
+        setPosterUrl("");
+        setPlaybackError("当前视频缺少本地副本索引，暂无法内置播放");
+        return;
+      }
+      setPosterUrl(api.mediaFileURL(replicaId));
+      setStreamUrl(api.mediaVideoURL(replicaId));
+      return;
+    }
+
+    const cachedPoster =
+      appleThumbCache.get(`${localIdentifier}@1600`) ??
+      appleThumbCache.get(`${localIdentifier}@480`) ??
+      "";
+    setPosterUrl(cachedPoster);
+    let cancelPoster: (() => void) | undefined;
+    if (!cachedPoster && isTauriRuntime() && appleAuthorized && localIdentifier) {
+      cancelPoster = enqueueAppleThumb(localIdentifier, 1600, (dataUrl) => {
+        if (!cancelled) setPosterUrl(dataUrl);
+      });
+    }
+
+    if (!isTauriRuntime()) {
+      setLoading(false);
+      setStreamUrl("");
+      setPlaybackError("苹果相册视频播放需要在 macOS 桌面应用中运行");
+      return () => {
+        cancelled = true;
+        cancelPoster?.();
+      };
+    }
+
+    if (!appleAuthorized) {
+      setLoading(false);
+      setStreamUrl("");
+      setPlaybackError("尚未获得 Mac 苹果相册访问权限，请先在设置中授权");
+      return () => {
+        cancelled = true;
+        cancelPoster?.();
+      };
+    }
+
+    if (!replicaId || !localIdentifier) {
+      setLoading(false);
+      setStreamUrl("");
+      setPlaybackError("当前苹果相册视频缺少有效标识，无法加载");
+      return () => {
+        cancelled = true;
+        cancelPoster?.();
+      };
+    }
+
+    setLoading(true);
+    setStreamUrl("");
+    void (async () => {
+      try {
+        const localPath = await invoke<string>("apple_photos_video_path", {
+          localIdentifier,
+        });
+        if (cancelled) return;
+        setResolvedLocalPath(localPath);
+        onResolvedPath?.(localPath);
+        await api.registerAppleVideoSession({
+          replica_id: replicaId,
+          local_path: localPath,
+        });
+        if (cancelled) return;
+        setStreamUrl(api.mediaVideoURL(replicaId));
+        setLoading(false);
+      } catch (err) {
+        if (cancelled) return;
+        setLoading(false);
+        setPlaybackError("无法加载苹果相册视频（可能尚未从 iCloud 下载或格式受限）");
+        setErrorDetail(err instanceof Error ? err.message : String(err));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      cancelPoster?.();
+    };
+  }, [asset.id, replicaId, uri, isApple, localIdentifier, appleAuthorized, retryToken]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" && e.key !== " ") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      e.preventDefault();
+      if (video.paused) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="video-loading-overlay">
+        {posterUrl && <img className="video-fallback-poster" src={posterUrl} alt="" />}
+        <div className="video-overlay-card">
+          <div className="video-spinner" aria-hidden="true" />
+          <div className="video-overlay-title">正在加载苹果相册视频...</div>
+          <div className="video-overlay-detail">若原片位于 iCloud，系统将自动拉取可播放流</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (playbackError || !streamUrl) {
+    return (
+      <div className="video-error-fallback">
+        {posterUrl && <img className="video-fallback-poster" src={posterUrl} alt="" />}
+        <div className="video-overlay-card">
+          <div className="video-overlay-title">
+            {playbackError || "当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）"}
+          </div>
+          {errorDetail && <div className="video-overlay-detail mono">{errorDetail}</div>}
+          <div className="video-overlay-actions">
+            {isApple && !resolvedLocalPath && (
+              <button
+                className="apple-btn secondary"
+                type="button"
+                onClick={() => setRetryToken((n) => n + 1)}
+              >
+                重试加载
+              </button>
+            )}
+            <button
+              className="apple-btn primary"
+              type="button"
+              onClick={() => onOpenExternal(resolvedLocalPath)}
+            >
+              用系统播放器打开
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="lightbox-video-wrap">
+      <video
+        ref={videoRef}
+        key={streamUrl}
+        className="lightbox-video"
+        src={streamUrl}
+        poster={posterUrl || undefined}
+        controls
+        autoPlay
+        playsInline
+        preload="metadata"
+        onError={() => {
+          setPlaybackError("当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）");
+          setErrorDetail("");
+        }}
+      />
     </div>
   );
 }
@@ -810,6 +1079,7 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [tileSize, setTileSize] = useState(DEFAULT_TILE_SIZE);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1130,7 +1400,7 @@ export function App() {
           if (st.phase === "available") {
             showToast(`发现新版本 ${formatVersionTag(st.target_version)}，可点击下载更新`);
           } else if (st.phase === "up_to_date") {
-            showToast(`当前已是最新版本（${formatVersionDetail(st.current_version, st.current_build)}）`);
+            showToast(`当前已是最新版本（${formatVersionDetail(st.installed_version, st.installed_build)}）`);
           } else if (st.phase === "disabled") {
             showToast("Dev 通道默认关闭自更新，可在「软件更新设置」中填写测试 Feed URL");
           } else if (st.phase === "error" && st.error) {
@@ -1214,8 +1484,12 @@ export function App() {
       showToast("当前为 Dev 更新预览态，不会执行真实重启替换");
       return;
     }
-    const active = updateStateRef.current;
-    const artifactPath = active?.artifact_path;
+    let active = updateStateRef.current;
+    if (!active?.staged_artifact_path) {
+      active = await api.getUpdateState().catch(() => active);
+      if (active) applyIncomingUpdateState(active);
+    }
+    const artifactPath = active?.staged_artifact_path;
     if (!artifactPath) {
       showToast("未找到已验证的更新包路径，请重新下载更新");
       return;
@@ -1241,12 +1515,16 @@ export function App() {
       setUpdatePreview((prev) => (prev ? { ...prev, install_on_quit: enabled } : prev));
       return;
     }
-    const active = updateStateRef.current;
+    let active = updateStateRef.current;
     setUpdateActionBusy(true);
     try {
       if (enabled) {
         if (isTauriRuntime()) {
-          const artifactPath = active?.artifact_path;
+          if (!active?.staged_artifact_path) {
+            active = await api.getUpdateState().catch(() => active);
+            if (active) applyIncomingUpdateState(active);
+          }
+          const artifactPath = active?.staged_artifact_path;
           if (!artifactPath) {
             showToast("未找到已验证的更新包路径，请重新下载更新");
             return;
@@ -2091,9 +2369,10 @@ export function App() {
 
         try {
           const configured = await api.configureUpdater({
-            current_version: resolvedInfo.version,
-            current_build: resolvedInfo.build,
+            installed_version: resolvedInfo.version,
+            installed_build: resolvedInfo.build,
             channel: resolvedInfo.channel,
+            prerelease: resolvedInfo.prerelease,
             platform: resolvedInfo.platform,
             os_version: resolvedInfo.os_version,
             bundle_id: resolvedInfo.bundle_id,
@@ -2161,6 +2440,10 @@ export function App() {
               setPopoverOpen(true);
             } else if (action === "close_update_popover") {
               setPopoverOpen(false);
+            } else if (action === "restart_and_install") {
+              void handleInstallNow(true);
+            } else if (action === "install_on_quit") {
+              void handleToggleInstallOnQuit(true);
             } else if (action === "set_update_preview") {
               if (appInfoRef.current.channel === "dev" || !isTauriRuntime()) {
                 const rawPreview =
@@ -2586,7 +2869,37 @@ export function App() {
 
   useEffect(() => {
     setCustomTagInput("");
+    setLightboxVideoLocalPath(undefined);
   }, [lightboxAssetId]);
+
+  async function handleOpenMediaExternal(asset: Asset, localPath?: string) {
+    if (!asset.canonical_replica_id) {
+      showToast("该视频缺少本地副本索引，无法调用系统播放器");
+      return;
+    }
+    try {
+      let resolvedPath = localPath;
+      if (
+        !resolvedPath &&
+        asset.canonical_uri?.startsWith("apple-photos://") &&
+        isTauriRuntime() &&
+        isAppleAuthorized
+      ) {
+        const localIdentifier = asset.canonical_uri.slice("apple-photos://".length);
+        resolvedPath = await invoke<string>("apple_photos_video_path", {
+          localIdentifier,
+        });
+        setLightboxVideoLocalPath(resolvedPath);
+      }
+      await api.openMediaExternal({
+        replica_id: asset.canonical_replica_id,
+        local_path: resolvedPath,
+      });
+      showToast("已使用系统播放器打开视频");
+    } catch (err) {
+      showToast(`打开系统播放器失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   const clutterCount = useMemo(
     () => assets.filter((a) => isClutterCategory(a.category)).length,
@@ -3408,8 +3721,8 @@ export function App() {
   }, [runningJobs.length]);
 
   const effectiveUpdate = updatePreview ?? updateState;
-  const effectiveInstalledVersion = effectiveUpdate?.current_version || appInfo.version;
-  const effectiveInstalledBuild = effectiveUpdate?.current_build || appInfo.build;
+  const effectiveInstalledVersion = effectiveUpdate?.installed_version || appInfo.version;
+  const effectiveInstalledBuild = effectiveUpdate?.installed_build || appInfo.build;
   const effectiveInstalledChannel = effectiveUpdate?.channel || appInfo.channel;
   const badgeView = useMemo(
     () => formatToolbarBadge(appInfo, effectiveUpdate),
@@ -3430,7 +3743,7 @@ export function App() {
     ) {
       return effectiveUpdate?.release_notes ?? [];
     }
-    return effectiveUpdate?.current_release_notes ?? [];
+    return effectiveUpdate?.installed_release_notes ?? [];
   }, [effectiveUpdate, updatePhase]);
   const runningAlignJobs = useMemo(
     () => runningJobs.filter((j) => j.kind === "archive_align"),
@@ -7275,22 +7588,38 @@ export function App() {
         );
       })()}
 
-      {/* 照片放大灯箱（支持 ← / → 切图、标签编辑、OCR 文字预览，Esc / ⌘W 关闭） */}
+      {/* 照片/视频放大灯箱（支持 ← / → 切图、Space 播放/暂停视频、标签编辑、OCR 文字预览，Esc / ⌘W 关闭） */}
       {lightboxAsset && (() => {
         const currentTags = lightboxAsset.tags ?? [];
         const suggestedTags = PRESET_QUICK_TAGS.filter((t) => !currentTags.includes(t));
+        const isLightboxVideo = isVideoAsset(
+          lightboxAsset.media_type,
+          lightboxAsset.original_name,
+          lightboxAsset.canonical_uri
+        );
         return (
           <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
             <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
-              <div className="lightbox-stage">
-                <MediaThumb
-                  replicaId={lightboxAsset.canonical_replica_id}
-                  name={lightboxAsset.original_name}
-                  uri={lightboxAsset.canonical_uri}
-                  mediaType={lightboxAsset.media_type}
-                  highRes
-                  appleAuthorized={isAppleAuthorized}
-                />
+              <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : ""}`}>
+                {isLightboxVideo ? (
+                  <LightboxVideoPlayer
+                    asset={lightboxAsset}
+                    appleAuthorized={isAppleAuthorized}
+                    onOpenExternal={(localPath) =>
+                      void handleOpenMediaExternal(lightboxAsset, localPath)
+                    }
+                    onResolvedPath={setLightboxVideoLocalPath}
+                  />
+                ) : (
+                  <MediaThumb
+                    replicaId={lightboxAsset.canonical_replica_id}
+                    name={lightboxAsset.original_name}
+                    uri={lightboxAsset.canonical_uri}
+                    mediaType={lightboxAsset.media_type}
+                    highRes
+                    appleAuthorized={isAppleAuthorized}
+                  />
+                )}
               </div>
 
               <div className="lightbox-tags-bar">
@@ -7365,6 +7694,17 @@ export function App() {
                   )}
                 </div>
                 <div className="row-meta">
+                  {isLightboxVideo && (
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() =>
+                        void handleOpenMediaExternal(lightboxAsset, lightboxVideoLocalPath)
+                      }
+                    >
+                      系统播放器
+                    </button>
+                  )}
                   <button
                     className="apple-btn secondary"
                     type="button"

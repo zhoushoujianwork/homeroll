@@ -470,6 +470,7 @@ export type UpdatePhase =
   | "downloading"
   | "verifying"
   | "ready"
+  | "installing"
   | "error"
   | "disabled";
 
@@ -490,9 +491,10 @@ export interface AppInfo {
 
 export interface UpdateState {
   phase: UpdatePhase;
-  current_version: string;
-  current_build: number;
+  installed_version: string;
+  installed_build: number;
   channel: "dev" | "release" | string;
+  prerelease?: boolean;
   platform?: string;
   os_version?: string;
   bundle_id?: string;
@@ -502,14 +504,13 @@ export interface UpdateState {
   last_checked_at?: string;
   target_version?: string;
   target_build?: number;
+  target_channel?: string;
+  target_min_os?: string;
+  target_pub_date?: string;
   release_notes?: string[];
-  current_release_notes?: string[];
-  release_url?: string;
-  published_at?: string;
-  download_url?: string;
-  artifact_path?: string;
-  artifact_sha256?: string;
-  signature_verified?: boolean;
+  installed_release_notes?: string[];
+  staged_artifact_path?: string;
+  staged_sha256?: string;
   downloaded_bytes?: number;
   total_bytes?: number;
   progress?: number;
@@ -517,7 +518,7 @@ export interface UpdateState {
   deferred_version?: string;
   error?: string;
   error_code?: string;
-  updated_at?: string;
+  check_count?: number;
 }
 
 export interface UIState {
@@ -803,9 +804,10 @@ export const api = {
     request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
   getUpdateState: () => request<UpdateState>("/api/updater/state"),
   configureUpdater: (payload: {
-    current_version?: string;
-    current_build?: number;
+    installed_version?: string;
+    installed_build?: number;
     channel?: string;
+    prerelease?: boolean;
     platform?: string;
     os_version?: string;
     bundle_id?: string;
@@ -889,5 +891,17 @@ export const api = {
     }>("/api/sync/cloud", { method: "POST", body: JSON.stringify(payload) }),
   mediaFileURL: (replicaId?: string) =>
     replicaId ? `${runtimeCoreBase}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
+  mediaVideoURL: (replicaId?: string) =>
+    replicaId ? `${runtimeCoreBase}/api/media/video?replica_id=${encodeURIComponent(replicaId)}` : "",
+  registerAppleVideoSession: (payload: { replica_id: string; local_path: string }) =>
+    request<{ ok: boolean; replica_id: string; stream_url: string }>("/api/media/video/apple-session", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  openMediaExternal: (payload: { replica_id: string; local_path?: string }) =>
+    request<{ ok: boolean; path: string }>("/api/media/open-external", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   eventsURL: () => `${runtimeCoreBase}/api/events`,
 };

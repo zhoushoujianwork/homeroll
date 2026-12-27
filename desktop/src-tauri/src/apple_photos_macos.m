@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <Photos/Photos.h>
 
 typedef void (*HomeRollStringCallback)(void *ctx, int ok, const char *payload);
@@ -177,6 +178,160 @@ void homeroll_photos_thumbnail_b64(const char *local_id_cstr, int max_px, void *
                 cb(ctx, 1, [b64 UTF8String]);
             }
         });
+    }];
+}
+
+static NSString *sanitize_video_cache_key(NSString *localId) {
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+    NSMutableString *sanitized = [NSMutableString stringWithCapacity:localId.length];
+    for (NSUInteger i = 0; i < localId.length; i++) {
+        unichar ch = [localId characterAtIndex:i];
+        if ([allowed characterIsMember:ch]) {
+            [sanitized appendFormat:@"%C", ch];
+        } else {
+            [sanitized appendString:@"_"];
+        }
+    }
+    if (sanitized.length == 0) {
+        [sanitized appendString:@"video"];
+    }
+    return sanitized;
+}
+
+static void export_avasset_to_cache(AVAsset *avAsset,
+                                    NSString *outPath,
+                                    NSString *presetName,
+                                    BOOL allowFallback,
+                                    void *ctx,
+                                    HomeRollStringCallback cb) {
+    AVAssetExportSession *exporter = [AVAssetExportSession exportSessionWithAsset:avAsset presetName:presetName];
+    if (exporter == nil) {
+        if (allowFallback) {
+            export_avasset_to_cache(avAsset, outPath, AVAssetExportPresetHighestQuality, NO, ctx, cb);
+            return;
+        }
+        cb(ctx, 0, "failed to create video export session");
+        return;
+    }
+
+    NSString *tmpPath = [NSString stringWithFormat:@"%@.%@.tmp.mov", outPath, [[NSUUID UUID] UUIDString]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm removeItemAtPath:tmpPath error:nil];
+
+    exporter.outputURL = [NSURL fileURLWithPath:tmpPath];
+    NSArray<AVFileType> *supported = exporter.supportedFileTypes;
+    if ([supported containsObject:AVFileTypeQuickTimeMovie]) {
+        exporter.outputFileType = AVFileTypeQuickTimeMovie;
+    } else if ([supported containsObject:AVFileTypeMPEG4]) {
+        exporter.outputFileType = AVFileTypeMPEG4;
+    } else if (supported.count > 0) {
+        exporter.outputFileType = supported.firstObject;
+    } else {
+        exporter.outputFileType = AVFileTypeQuickTimeMovie;
+    }
+
+    [exporter exportAsynchronouslyWithCompletionHandler:^{
+        @autoreleasepool {
+            if (exporter.status == AVAssetExportSessionStatusCompleted) {
+                NSDictionary *tmpAttrs = [fm attributesOfItemAtPath:tmpPath error:nil];
+                if (tmpAttrs != nil && [tmpAttrs fileSize] > 0) {
+                    NSDictionary *existingAttrs = [fm attributesOfItemAtPath:outPath error:nil];
+                    if (existingAttrs != nil && [existingAttrs fileSize] > 0) {
+                        [fm removeItemAtPath:tmpPath error:nil];
+                        cb(ctx, 1, [outPath UTF8String]);
+                        return;
+                    }
+                    [fm removeItemAtPath:outPath error:nil];
+                    NSError *moveErr = nil;
+                    if ([fm moveItemAtPath:tmpPath toPath:outPath error:&moveErr]) {
+                        cb(ctx, 1, [outPath UTF8String]);
+                        return;
+                    }
+                    // Fallback to returning tmpPath if rename raced with another process
+                    cb(ctx, 1, [tmpPath UTF8String]);
+                    return;
+                }
+            }
+            [fm removeItemAtPath:tmpPath error:nil];
+            if (allowFallback) {
+                export_avasset_to_cache(avAsset, outPath, AVAssetExportPresetHighestQuality, NO, ctx, cb);
+                return;
+            }
+            NSError *expErr = exporter.error;
+            const char *msg = expErr ? [[expErr localizedDescription] UTF8String] : "failed to export video asset";
+            cb(ctx, 0, msg ? msg : "failed to export video asset");
+        }
+    }];
+}
+
+void homeroll_photos_video_path(const char *local_id_cstr, void *ctx, HomeRollStringCallback cb) {
+    if (local_id_cstr == NULL || local_id_cstr[0] == '\0') {
+        cb(ctx, 0, "empty localIdentifier");
+        return;
+    }
+    PHAuthorizationStatus st = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+    if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
+        cb(ctx, 0, "photos permission not granted");
+        return;
+    }
+    NSString *localId = [NSString stringWithUTF8String:local_id_cstr];
+    if (localId == nil || localId.length == 0) {
+        cb(ctx, 0, "invalid localIdentifier");
+        return;
+    }
+    PHFetchResult<PHAsset *> *found = [PHAsset fetchAssetsWithLocalIdentifiers:@[localId] options:nil];
+    PHAsset *asset = found.firstObject;
+    if (asset == nil) {
+        cb(ctx, 0, "asset not found");
+        return;
+    }
+
+    PHVideoRequestOptions *opts = [[PHVideoRequestOptions alloc] init];
+    opts.networkAccessAllowed = YES;
+    opts.deliveryMode = PHVideoRequestOptionsDeliveryModeAutomatic;
+    opts.version = PHVideoRequestOptionsVersionCurrent;
+
+    NSObject *lock = [[NSObject alloc] init];
+    __block BOOL done = NO;
+    [[PHImageManager defaultManager] requestAVAssetForVideo:asset
+                                                    options:opts
+                                              resultHandler:^(AVAsset * _Nullable avAsset, AVAudioMix * _Nullable audioMix, NSDictionary * _Nullable info) {
+        (void)audioMix;
+        @synchronized(lock) {
+            if (done) return;
+            done = YES;
+        }
+        @autoreleasepool {
+            if ([avAsset isKindOfClass:[AVURLAsset class]]) {
+                NSURL *url = ((AVURLAsset *)avAsset).URL;
+                if (url.path != nil && url.path.length > 0) {
+                    cb(ctx, 1, [url.path UTF8String]);
+                    return;
+                }
+            }
+            if (avAsset != nil) {
+                NSString *cacheDir = [NSHomeDirectory() stringByAppendingPathComponent:@".homeroll/cache/videos"];
+                NSFileManager *fm = [NSFileManager defaultManager];
+                NSError *dirErr = nil;
+                if (![fm createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:&dirErr]) {
+                    const char *msg = dirErr ? [[dirErr localizedDescription] UTF8String] : "failed to create video cache directory";
+                    cb(ctx, 0, msg ? msg : "failed to create video cache directory");
+                    return;
+                }
+                NSString *sanitized = sanitize_video_cache_key(localId);
+                NSString *outPath = [cacheDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.mov", sanitized]];
+                NSDictionary *attrs = [fm attributesOfItemAtPath:outPath error:nil];
+                if (attrs != nil && [attrs fileSize] > 0) {
+                    cb(ctx, 1, [outPath UTF8String]);
+                    return;
+                }
+                export_avasset_to_cache(avAsset, outPath, AVAssetExportPresetPassthrough, YES, ctx, cb);
+                return;
+            }
+            NSError *err = info[PHImageErrorKey];
+            const char *msg = err ? [[err localizedDescription] UTF8String] : "video asset unavailable locally";
+            cb(ctx, 0, msg ? msg : "video asset unavailable locally");
+        }
     }];
 }
 
