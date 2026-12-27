@@ -36,6 +36,7 @@ type ScanJob struct {
 	CopiedCount      int        `json:"copied_count,omitempty"`
 	CompressedCount  int        `json:"compressed_count,omitempty"`
 	SkippedExisting  int        `json:"skipped_existing,omitempty"`
+	SkippedArchived  int        `json:"skipped_archived,omitempty"`
 	SkippedNonLocal  int        `json:"skipped_non_local,omitempty"`
 	BytesWritten     int64      `json:"bytes_written,omitempty"`
 	BytesSaved       int64      `json:"bytes_saved,omitempty"`

@@ -194,10 +194,31 @@ CREATE TABLE IF NOT EXISTS asset_tags (
 	PRIMARY KEY (asset_id, tag)
 );
 
+CREATE TABLE IF NOT EXISTS archived_records (
+	id TEXT PRIMARY KEY,
+	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+	replica_id TEXT NOT NULL,
+	primary_sha256 TEXT NOT NULL DEFAULT '',
+	target_kind TEXT NOT NULL,
+	target_location TEXT NOT NULL,
+	dest_rel_path TEXT NOT NULL,
+	dest_abs_path TEXT NOT NULL,
+	compressed INTEGER NOT NULL DEFAULT 0,
+	source_bytes INTEGER NOT NULL DEFAULT 0,
+	written_bytes INTEGER NOT NULL DEFAULT 0,
+	saved_bytes INTEGER NOT NULL DEFAULT 0,
+	plan_id TEXT NOT NULL DEFAULT '',
+	archived_at TEXT NOT NULL,
+	UNIQUE(asset_id, target_location)
+);
+
 CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
 CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_archived_records_asset ON archived_records(asset_id);
+CREATE INDEX IF NOT EXISTS idx_archived_records_target ON archived_records(target_location);
+CREATE INDEX IF NOT EXISTS idx_archived_records_sha ON archived_records(primary_sha256, target_location);
 `
 	_, err := db.sql.Exec(schema)
 	if err != nil {
@@ -666,6 +687,9 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM members`).Scan(&summary.MembersCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM sources`).Scan(&summary.SourcesCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM assets a WHERE EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')`).Scan(&summary.AssetsCount)
+	if archivedCnt, err := db.CountArchivedAssets(); err == nil {
+		summary.ArchivedAssetsCount = archivedCnt
+	}
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM replicas WHERE status = 'active'`).Scan(&summary.ReplicasCount)
 
 	mRows, err := db.sql.Query(`SELECT media_type, COUNT(*) FROM assets GROUP BY media_type`)
@@ -748,6 +772,11 @@ func (db *DB) GetPlanByID(planID string) (domain.SyncPlan, error) {
 	p.TargetKind = domain.SourceKind(targetKind)
 	p.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
 	_ = json.Unmarshal([]byte(itemsJSON), &p.Items)
+	for _, it := range p.Items {
+		if it.Action == domain.ActionSkipArchived {
+			p.AlreadyArchivedCount++
+		}
+	}
 	return p, nil
 }
 

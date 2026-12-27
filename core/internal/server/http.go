@@ -121,6 +121,32 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, cfg)
 	})
 
+	s.mux.HandleFunc("GET /api/archive/records", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		targetLocation := strings.TrimSpace(q.Get("target_location"))
+		limit := 100
+		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		records, err := s.db.ListArchivedRecords(targetLocation, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		totalCount, err := s.db.CountArchivedAssets()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":                 len(records),
+			"archived_assets_count": totalCount,
+			"records":               records,
+		})
+	})
+
 	s.mux.HandleFunc("POST /api/archive/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			TargetKind        *domain.SourceKind `json:"target_kind"`
@@ -217,6 +243,7 @@ func (s *Server) routes() {
 					j.CopiedCount = p.CopiedCount
 					j.CompressedCount = p.CompressedCount
 					j.SkippedExisting = p.SkippedExisting
+					j.SkippedArchived = p.SkippedArchived
 					j.SkippedNonLocal = p.SkippedNonLocal
 					j.BytesWritten = p.BytesWritten
 					j.BytesSaved = p.BytesSaved
@@ -237,6 +264,7 @@ func (s *Server) routes() {
 				j.CopiedCount = res.CopiedCount
 				j.CompressedCount = res.CompressedCount
 				j.SkippedExisting = res.SkippedExisting
+				j.SkippedArchived = res.SkippedArchived
 				j.SkippedNonLocal = res.SkippedNonLocal
 				j.BytesWritten = res.BytesWritten
 				j.BytesSaved = res.BytesSaved
@@ -250,6 +278,7 @@ func (s *Server) routes() {
 					"plan_id":          res.PlanID,
 					"copied_count":     res.CopiedCount,
 					"compressed_count": res.CompressedCount,
+					"skipped_archived": res.SkippedArchived,
 					"bytes_saved":      res.BytesSaved,
 					"status":           res.Status,
 				})
@@ -628,13 +657,17 @@ func (s *Server) routes() {
 		}
 		q := r.URL.Query()
 		exclRaw := strings.ToLower(strings.TrimSpace(q.Get("exclude_clutter")))
+		exclArchRaw := strings.ToLower(strings.TrimSpace(q.Get("exclude_archived")))
+		onlyArchRaw := strings.ToLower(strings.TrimSpace(q.Get("only_archived")))
 		assets, err := s.db.SearchAssets(ledger.AssetQuery{
-			MediaType:      q.Get("media_type"),
-			Category:       q.Get("category"),
-			Tag:            q.Get("tag"),
-			Query:          q.Get("q"),
-			ExcludeClutter: exclRaw == "1" || exclRaw == "true",
-			Limit:          limit,
+			MediaType:       q.Get("media_type"),
+			Category:        q.Get("category"),
+			Tag:             q.Get("tag"),
+			Query:           q.Get("q"),
+			ExcludeClutter:  exclRaw == "1" || exclRaw == "true",
+			ExcludeArchived: exclArchRaw == "1" || exclArchRaw == "true",
+			OnlyArchived:    onlyArchRaw == "1" || onlyArchRaw == "true",
+			Limit:           limit,
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -1139,9 +1172,10 @@ func (s *Server) routes() {
 			return
 		}
 		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{
-			"plan_id":      res.PlanID,
-			"copied_count": res.CopiedCount,
-			"status":       res.Status,
+			"plan_id":          res.PlanID,
+			"copied_count":     res.CopiedCount,
+			"skipped_archived": res.SkippedArchived,
+			"status":           res.Status,
 		})
 		writeJSON(w, http.StatusOK, res)
 	})

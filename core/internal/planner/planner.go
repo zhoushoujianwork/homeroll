@@ -110,6 +110,11 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 		}
 	}
 
+	archivedByAsset, archivedBySHA, err := db.ListArchivedAssetIDsForTarget(targetLocation)
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+
 	plan := domain.SyncPlan{
 		ID:             newPlanID(),
 		FamilyID:       familyID,
@@ -130,6 +135,24 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 		}
 		rep, err := db.GetReplicaByID(a.CanonicalReplicaID)
 		if err != nil {
+			continue
+		}
+
+		existingRec, alreadyArchived := archivedByAsset[a.ID]
+		if !alreadyArchived && a.PrimarySHA256 != "" {
+			existingRec, alreadyArchived = archivedBySHA[a.PrimarySHA256]
+		}
+		if alreadyArchived {
+			plan.AlreadyArchivedCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{
+				AssetID:       a.ID,
+				ReplicaID:     rep.ID,
+				Action:        domain.ActionSkipArchived,
+				SourceURI:     rep.URI,
+				TargetRelPath: existingRec.DestRelPath,
+				SizeBytes:     rep.SizeBytes,
+				Reason:        "already_archived_in_index",
+			})
 			continue
 		}
 
