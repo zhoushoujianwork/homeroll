@@ -1086,7 +1086,47 @@ async fn pick_folders(
     }
 }
 
+// Keep the native items alive so language changes preserve keyboard shortcuts,
+// the existing updater action and all system-provided menu items.
+struct AppMenuItems<R: tauri::Runtime> {
+    check_updates: MenuItem<R>,
+    edit: Submenu<R>,
+    window: Submenu<R>,
+}
+
+const MENU_ZH: [&str; 3] = ["检查更新…", "编辑", "窗口"];
+const MENU_EN: [&str; 3] = ["Check for Updates…", "Edit", "Window"];
+
+#[tauri::command]
+fn set_ui_preferences<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    language: String,
+    theme: String,
+) -> Result<(), String> {
+    let [updates, edit, window] = match language.as_str() {
+        "zh-CN" => MENU_ZH,
+        "en" => MENU_EN,
+        _ => return Err("Unsupported UI language".into()),
+    };
+    let appearance = match theme.as_str() {
+        "system" => None,
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => return Err("Unsupported UI theme".into()),
+    };
+
+    // Tauri clears the native appearance override when passed None.
+    app.set_theme(appearance);
+    let items = app
+        .try_state::<AppMenuItems<R>>()
+        .ok_or("Application menu unavailable")?;
+    items.check_updates.set_text(updates).map_err(|e| e.to_string())?;
+    items.edit.set_text(edit).map_err(|e| e.to_string())?;
+    items.window.set_text(window).map_err(|e| e.to_string())
+}
+
 fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<R>> {
+    let [updates, edit, window] = MENU_ZH;
     let app_name = app
         .config()
         .product_name
@@ -1096,7 +1136,7 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
     let check_updates = MenuItem::with_id(
         app,
         "check-for-updates",
-        "检查更新…",
+        updates,
         true,
         None::<&str>,
     )?;
@@ -1121,7 +1161,7 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
 
     let edit_submenu = Submenu::with_items(
         app,
-        "编辑",
+        edit,
         true,
         &[
             &PredefinedMenuItem::undo(app, None)?,
@@ -1136,7 +1176,7 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
 
     let window_submenu = Submenu::with_items(
         app,
-        "窗口",
+        window,
         true,
         &[
             &PredefinedMenuItem::minimize(app, None)?,
@@ -1146,7 +1186,13 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
         ],
     )?;
 
-    Menu::with_items(app, &[&app_submenu, &edit_submenu, &window_submenu])
+    let menu = Menu::with_items(app, &[&app_submenu, &edit_submenu, &window_submenu])?;
+    app.manage(AppMenuItems {
+        check_updates,
+        edit: edit_submenu,
+        window: window_submenu,
+    });
+    Ok(menu)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1175,6 +1221,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            set_ui_preferences,
             stage_update_install,
             cancel_install_on_quit,
             ensure_core_running,
