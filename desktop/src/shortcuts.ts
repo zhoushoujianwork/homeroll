@@ -1,5 +1,5 @@
 export type ShortcutCommand =
-  | { type: "switch_tab"; tab: "timeline" | "dedupe" | "overview" | "plan" | "family" | "settings" }
+  | { type: "switch_tab"; tab: "timeline" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings" }
   | { type: "history_back" }
   | { type: "history_forward" }
   | { type: "refresh" }
@@ -22,7 +22,7 @@ export interface ShortcutDocItem {
 }
 
 export const CHROME_SHORTCUT_DOCS: ShortcutDocItem[] = [
-  { keys: "⌘ 1 – 6", label: "切换页面（照片 / 重复 / 输入源 / 归档 / 家庭 / 设置）", group: "导航（Chrome 风格）" },
+  { keys: "⌘ 1 – 7", label: "切换页面（照片 / 重复 / 输入源 / 归档 / 家庭 / AI / 设置）", group: "导航（Chrome 风格）" },
   { keys: "⌘ [ / ⌘ ]", label: "返回上一页 / 前进下一页（也支持 ⌥⌘← / ⌥⌘→）", group: "导航（Chrome 风格）" },
   { keys: "⌘ T / ⌘ N", label: "前往并新增输入源", group: "导航（Chrome 风格）" },
   { keys: "⌘ ,", label: "打开设置与权限检查（全局配置）", group: "导航（Chrome 风格）" },
@@ -68,14 +68,15 @@ export function resolveShortcut(ev: KeyEventLike): ShortcutCommand | null {
     return null;
   }
 
-  // Tab switching (Chrome Cmd/Ctrl + 1..5)
+  // Tab switching (Chrome Cmd/Ctrl + 1..7)
   if (!ev.altKey && !ev.shiftKey) {
     if (k === "1") return { type: "switch_tab", tab: "timeline" };
     if (k === "2") return { type: "switch_tab", tab: "dedupe" };
     if (k === "3") return { type: "switch_tab", tab: "overview" };
     if (k === "4") return { type: "switch_tab", tab: "plan" };
     if (k === "5") return { type: "switch_tab", tab: "family" };
-    if (k === "6") return { type: "switch_tab", tab: "settings" };
+    if (k === "6") return { type: "switch_tab", tab: "ai" };
+    if (k === "7") return { type: "switch_tab", tab: "settings" };
   }
 
   // History back / forward (Chrome Cmd+[ / Cmd+] or Option+Cmd+Arrow)

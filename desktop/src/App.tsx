@@ -24,13 +24,14 @@ import {
   IconRefresh,
   IconSettings,
   IconShield,
+  IconSparkles,
   IconStack,
   IconSync,
   IconUsers,
 } from "./icons";
 import { CHROME_SHORTCUT_DOCS, resolveShortcut } from "./shortcuts";
 
-type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family" | "settings";
+type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family" | "ai" | "settings";
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
 interface PermissionReport {
@@ -404,6 +405,7 @@ export function App() {
   const [aiAdvice, setAiAdvice] = useState<CleanupAdviceResponse | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [mcpClientTab, setMcpClientTab] = useState<"codex" | "claude">("codex");
+  const mcpSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveRefreshRef = useRef<number>(0);
 
   // Filters, search, zoom & overlays
@@ -802,8 +804,8 @@ export function App() {
 
   async function handleRunBYOKAdvisor() {
     if (!globalSettings.aiBaseUrl.trim() || !globalSettings.aiModel.trim()) {
-      navigateTab("settings", true);
-      showToast("请先在「设置与权限 → AI 协同接入中心」配置自带模型（支持本地 Ollama / OpenAI / Gemini / DeepSeek）");
+      navigateTab("ai", true);
+      showToast("请先在「AI 助手」配置自带模型（支持本地 Ollama / OpenAI / Gemini / DeepSeek）");
       return;
     }
     setAiBusy(true);
@@ -1054,6 +1056,7 @@ export function App() {
               nextTab === "dedupe" ||
               nextTab === "plan" ||
               nextTab === "family" ||
+              nextTab === "ai" ||
               nextTab === "settings"
             ) {
               navigateTab(nextTab, true);
@@ -1089,6 +1092,7 @@ export function App() {
                 nextTab === "dedupe" ||
                 nextTab === "plan" ||
                 nextTab === "family" ||
+                nextTab === "ai" ||
                 nextTab === "settings"
               ) {
                 navigateTab(nextTab, true);
@@ -1728,6 +1732,7 @@ export function App() {
     overview: "输入源",
     plan: "归档同步",
     family: "家庭空间",
+    ai: "AI 助手",
     settings: "设置与权限",
   };
 
@@ -1780,7 +1785,7 @@ export function App() {
           <button
             className={`nav-item ${tab === "overview" ? "active" : ""}`}
             onClick={() => navigateTab("overview")}
-            title="输入源 (⌘3 / ⌘,)"
+            title="输入源 (⌘3)"
           >
             <span className="nav-icon"><IconDrive /></span>
             <span className="nav-label">输入源</span>
@@ -1803,13 +1808,26 @@ export function App() {
             <span className="nav-label">家庭空间</span>
             <span className="nav-count">{summary?.members_count ?? 1}</span>
           </button>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-heading">AI 与系统</div>
+          <button
+            className={`nav-item ${tab === "ai" ? "active" : ""}`}
+            onClick={() => navigateTab("ai")}
+            title="AI 助手 (⌘6)"
+          >
+            <span className="nav-icon"><IconSparkles /></span>
+            <span className="nav-label">AI 助手</span>
+            {aiAdvice && <span className="pill info nav-pill">已审</span>}
+          </button>
           <button
             className={`nav-item ${tab === "settings" ? "active" : ""}`}
             onClick={() => {
               navigateTab("settings");
               void runPermissionCheck(false);
             }}
-            title="设置与权限 (⌘, / ⌘6)"
+            title="设置与权限 (⌘7 / ⌘,)"
           >
             <span className="nav-icon"><IconSettings /></span>
             <span className="nav-label">设置与权限</span>
@@ -2395,7 +2413,7 @@ export function App() {
                       className="mini-btn"
                       onClick={() => void handleRunBYOKAdvisor()}
                       disabled={aiBusy || !coreOnline}
-                      title="使用「设置与权限」中配置的模式 B 自带模型辅助审图挑原件"
+                      title="使用「AI 助手」中配置的模式 B 自带模型辅助审图挑原件"
                     >
                       {aiBusy ? "AI 审图中..." : "AI 参谋审图"}
                     </button>
@@ -2876,6 +2894,243 @@ export function App() {
             </div>
           )}
 
+          {/* AI 助手：状态概览 + 审图结果 + 模式 A (外部 MCP) + 模式 B (内置 BYOK) */}
+          {tab === "ai" && (
+            <div className="page-stack">
+              <div className="metrics-strip">
+                <button
+                  type="button"
+                  className="metric-cell clickable"
+                  onClick={() => {
+                    mcpSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  title="定位到外部 AI MCP 接入配置"
+                >
+                  <div className="metric-num">25</div>
+                  <div className="metric-label">原生 MCP 工具</div>
+                </button>
+                <div className="metric-divider" />
+                <button
+                  type="button"
+                  className="metric-cell clickable"
+                  onClick={() => navigateTab("dedupe", true)}
+                  title="前往重复项目查看与清理"
+                >
+                  <div className="metric-num">{totalDupCount}</div>
+                  <div className="metric-label">待审重复与相似</div>
+                </button>
+                <div className="metric-divider" />
+                <button
+                  type="button"
+                  className="metric-cell clickable"
+                  onClick={() => {
+                    navigateTab("timeline", true);
+                    setTimelineFilter("bursts");
+                  }}
+                  title="前往照片墙连拍筛选视图"
+                >
+                  <div className="metric-num">{burstStacks.length}</div>
+                  <div className="metric-label">连拍组图待精选</div>
+                </button>
+              </div>
+
+              {aiAdvice && (
+                <div className="ai-advice-banner">
+                  <div className="row-main">
+                    <div className="row-title">AI 审图建议（{aiAdvice.model}）</div>
+                    <div className="row-sub">{aiAdvice.summary}</div>
+                  </div>
+                  <div className="row-meta">
+                    <button
+                      className="mini-btn primary-lite"
+                      type="button"
+                      onClick={() => navigateTab("dedupe", true)}
+                    >
+                      前往重复项目查看与清理
+                    </button>
+                    <button className="mini-btn" type="button" onClick={() => setAiAdvice(null)}>
+                      收起
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 模式 A：外部 AI MCP 接入 */}
+              <div className="group-section" ref={mcpSectionRef}>
+                <div className="group-header-row">
+                  <span className="group-header">模式 A · 外部 AI MCP 接入</span>
+                  <div className="header-actions">
+                    <button
+                      className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
+                      onClick={() => setMcpClientTab("codex")}
+                    >
+                      Codex CLI
+                    </button>
+                    <button
+                      className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
+                      onClick={() => setMcpClientTab("claude")}
+                    >
+                      Claude / Antigravity
+                    </button>
+                  </div>
+                </div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    面向 Codex CLI / Claude Code / Antigravity，已暴露 25 个原生 MCP 工具（含{" "}
+                    <code>homeroll_preview_cleanup</code> 与可撤销的 <code>homeroll_trash_duplicates</code>）。
+                  </p>
+                  <pre className="code-snippet">
+                    {mcpClientTab === "codex"
+                      ? `[mcp_servers.homeroll]\ncommand = "/Users/${
+                          globalSettings.deviceName ? "你的用户名" : "you"
+                        }/.local/bin/homeroll-core"\nargs = ["mcp"]`
+                      : `{\n  "mcpServers": {\n    "homeroll": {\n      "command": "homeroll-core",\n      "args": ["mcp"]\n    }\n  }\n}`}
+                  </pre>
+                  <div className="form-row" style={{ marginTop: 8 }}>
+                    <button
+                      className="mini-btn primary-lite"
+                      onClick={() =>
+                        copyTextToClipboard(
+                          mcpClientTab === "codex"
+                            ? `[mcp_servers.homeroll]\ncommand = "homeroll-core"\nargs = ["mcp"]\n`
+                            : JSON.stringify(
+                                { mcpServers: { homeroll: { command: "homeroll-core", args: ["mcp"] } } },
+                                null,
+                                2
+                              ),
+                          mcpClientTab === "codex" ? "Codex CLI (~/.codex/config.toml)" : "MCP JSON"
+                        )
+                      }
+                    >
+                      一键复制配置
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        copyTextToClipboard(
+                          "用 homeroll_preview_cleanup 查看我的重复和视觉相似照片，帮我评估每组该保留哪张原图并给出清理建议，确认后再调用 homeroll_trash_duplicates 移入废纸篓。",
+                          "AI 清理指令示例"
+                        )
+                      }
+                    >
+                      复制 AI 清理提示词
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 模式 B：App 内置自带模型（BYOK） */}
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">模式 B · App 内置自带模型 (BYOK)</span>
+                  <div className="header-actions">
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "http://127.0.0.1:11434/v1",
+                          aiModel: "qwen2.5vl:7b",
+                          aiApiKey: "",
+                        })
+                      }
+                    >
+                      本地 Ollama
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://api.openai.com/v1",
+                          aiModel: "gpt-4.1-mini",
+                        })
+                      }
+                    >
+                      OpenAI
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                          aiModel: "gemini-2.5-flash",
+                        })
+                      }
+                    >
+                      Gemini
+                    </button>
+                    <button
+                      className="mini-btn"
+                      onClick={() =>
+                        updateGlobalSettings({
+                          aiBaseUrl: "https://api.deepseek.com/v1",
+                          aiModel: "deepseek-chat",
+                        })
+                      }
+                    >
+                      DeepSeek
+                    </button>
+                  </div>
+                </div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    兼容 App Store 与本地 Ollama，不依赖外部 CLI；由 HomeRoll 直接调用你自己的模型给出每组保留建议（严格只读参谋，最终清理仍需你点确认）。
+                  </p>
+                  <div className="form-row" style={{ marginBottom: 8 }}>
+                    <input
+                      className="apple-input grow"
+                      value={globalSettings.aiBaseUrl}
+                      onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
+                      placeholder="Base URL（如 http://127.0.0.1:11434/v1）"
+                    />
+                    <input
+                      className="apple-input"
+                      value={globalSettings.aiModel}
+                      onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
+                      placeholder="模型名（如 gpt-4.1-mini）"
+                    />
+                  </div>
+                  <div className="form-row" style={{ marginBottom: 10 }}>
+                    <input
+                      className="apple-input grow"
+                      type="password"
+                      value={globalSettings.aiApiKey}
+                      onChange={(e) => updateGlobalSettings({ aiApiKey: e.target.value })}
+                      placeholder="API Key（本地 Ollama 可留空）"
+                    />
+                    <button
+                      className={`mini-btn ${globalSettings.aiSendThumbnails ? "active-toggle" : ""}`}
+                      type="button"
+                      onClick={() =>
+                        updateGlobalSettings({ aiSendThumbnails: !globalSettings.aiSendThumbnails })
+                      }
+                      title="开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张"
+                    >
+                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "仅传元数据"}
+                    </button>
+                  </div>
+                  <div className="form-row">
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleTestBYOK()}
+                      disabled={aiBusy || !coreOnline}
+                    >
+                      {aiBusy ? "测试中..." : "测试模型连接"}
+                    </button>
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => void handleRunBYOKAdvisor()}
+                      disabled={aiBusy || !coreOnline}
+                    >
+                      {aiBusy ? "AI 审图中..." : "立即运行 AI 审图"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 设置与权限：全局配置 + 随时补检查授权 */}
           {tab === "settings" && (
             <div className="page-stack">
@@ -2974,7 +3229,7 @@ export function App() {
                     <div className="row-main">
                       <div className="row-title">HomeRoll 本地核心引擎与 AI MCP 服务</div>
                       <div className="row-sub mono">
-                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（22 个 MCP 工具）
+                        http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（25 个 MCP 工具）
                       </div>
                     </div>
                     <div className="row-meta">
@@ -3123,182 +3378,6 @@ export function App() {
                         选择目录…
                       </button>
                     </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* AI 协同接入中心：模式 A（外部 MCP / Codex CLI） + 模式 B（内置 BYOK 自带模型） */}
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">模式 A · 外部 AI MCP 接入（Codex CLI / Claude Code / Antigravity）</span>
-                  <div className="header-actions">
-                    <button
-                      className={`mini-btn ${mcpClientTab === "codex" ? "active-toggle" : ""}`}
-                      onClick={() => setMcpClientTab("codex")}
-                    >
-                      Codex CLI
-                    </button>
-                    <button
-                      className={`mini-btn ${mcpClientTab === "claude" ? "active-toggle" : ""}`}
-                      onClick={() => setMcpClientTab("claude")}
-                    >
-                      Claude / Antigravity
-                    </button>
-                  </div>
-                </div>
-                <div className="inset-panel">
-                  <p className="panel-hint">
-                    已暴露 24 个原生 MCP 工具（含 <code>homeroll_preview_cleanup</code> 与可撤销的{" "}
-                    <code>homeroll_trash_duplicates</code>）。复制到对应客户端即可用任意开源 CLI + 模型接管清理。
-                  </p>
-                  <pre className="code-snippet">
-                    {mcpClientTab === "codex"
-                      ? `[mcp_servers.homeroll]\ncommand = "/Users/${
-                          globalSettings.deviceName ? "你的用户名" : "you"
-                        }/.local/bin/homeroll-core"\nargs = ["mcp"]`
-                      : `{\n  "mcpServers": {\n    "homeroll": {\n      "command": "homeroll-core",\n      "args": ["mcp"]\n    }\n  }\n}`}
-                  </pre>
-                  <div className="form-row" style={{ marginTop: 8 }}>
-                    <button
-                      className="mini-btn primary-lite"
-                      onClick={() =>
-                        copyTextToClipboard(
-                          mcpClientTab === "codex"
-                            ? `[mcp_servers.homeroll]\ncommand = "homeroll-core"\nargs = ["mcp"]\n`
-                            : JSON.stringify(
-                                { mcpServers: { homeroll: { command: "homeroll-core", args: ["mcp"] } } },
-                                null,
-                                2
-                              ),
-                          mcpClientTab === "codex" ? "Codex CLI (~/.codex/config.toml)" : "MCP JSON"
-                        )
-                      }
-                    >
-                      一键复制配置
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        copyTextToClipboard(
-                          "用 homeroll_preview_cleanup 查看我的重复和视觉相似照片，帮我评估每组该保留哪张原图并给出清理建议，确认后再调用 homeroll_trash_duplicates 移入废纸篓。",
-                          "AI 清理指令示例"
-                        )
-                      }
-                    >
-                      复制 AI 清理提示词
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">模式 B · App 内置自带模型（BYOK · 兼容 App Store 与本地 Ollama）</span>
-                  <div className="header-actions">
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "http://127.0.0.1:11434/v1",
-                          aiModel: "qwen2.5vl:7b",
-                          aiApiKey: "",
-                        })
-                      }
-                    >
-                      本地 Ollama
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://api.openai.com/v1",
-                          aiModel: "gpt-4.1-mini",
-                        })
-                      }
-                    >
-                      OpenAI
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-                          aiModel: "gemini-2.5-flash",
-                        })
-                      }
-                    >
-                      Gemini
-                    </button>
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        updateGlobalSettings({
-                          aiBaseUrl: "https://api.deepseek.com/v1",
-                          aiModel: "deepseek-chat",
-                        })
-                      }
-                    >
-                      DeepSeek
-                    </button>
-                  </div>
-                </div>
-                <div className="inset-panel">
-                  <p className="panel-hint">
-                    不依赖外部 CLI，由 HomeRoll 直接调用你自己的模型接口给出每组保留建议（严格只读参谋，最终清理仍需你点确认）。
-                  </p>
-                  <div className="form-row" style={{ marginBottom: 8 }}>
-                    <input
-                      className="apple-input grow"
-                      value={globalSettings.aiBaseUrl}
-                      onChange={(e) => updateGlobalSettings({ aiBaseUrl: e.target.value })}
-                      placeholder="Base URL（如 http://127.0.0.1:11434/v1）"
-                    />
-                    <input
-                      className="apple-input"
-                      value={globalSettings.aiModel}
-                      onChange={(e) => updateGlobalSettings({ aiModel: e.target.value })}
-                      placeholder="模型名（如 gpt-4.1-mini）"
-                    />
-                  </div>
-                  <div className="form-row" style={{ marginBottom: 10 }}>
-                    <input
-                      className="apple-input grow"
-                      type="password"
-                      value={globalSettings.aiApiKey}
-                      onChange={(e) => updateGlobalSettings({ aiApiKey: e.target.value })}
-                      placeholder="API Key（本地 Ollama 可留空）"
-                    />
-                    <button
-                      className={`mini-btn ${globalSettings.aiSendThumbnails ? "active-toggle" : ""}`}
-                      type="button"
-                      onClick={() =>
-                        updateGlobalSettings({ aiSendThumbnails: !globalSettings.aiSendThumbnails })
-                      }
-                      title="开启后会附带本地照片小图，让视觉模型直接看图挑选更清晰/没闭眼的那张"
-                    >
-                      {globalSettings.aiSendThumbnails ? "视觉看图：开" : "仅传元数据"}
-                    </button>
-                  </div>
-                  <div className="form-row">
-                    <button
-                      className="apple-btn secondary"
-                      type="button"
-                      onClick={() => void handleTestBYOK()}
-                      disabled={aiBusy || !coreOnline}
-                    >
-                      {aiBusy ? "测试中..." : "测试模型连接"}
-                    </button>
-                    <button
-                      className="apple-btn primary"
-                      type="button"
-                      onClick={() => {
-                        navigateTab("dedupe", true);
-                        void handleRunBYOKAdvisor();
-                      }}
-                      disabled={aiBusy || !coreOnline}
-                    >
-                      前往重复项目试跑 AI 审图
-                    </button>
                   </div>
                 </div>
               </div>

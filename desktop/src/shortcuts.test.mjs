@@ -10,13 +10,14 @@ const base = {
   lightboxOpen: false,
 };
 
-// Chrome Cmd+1..5 tab switching
+// Chrome Cmd+1..7 tab switching
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "1" }), { type: "switch_tab", tab: "timeline" });
 assert.deepEqual(resolveShortcut({ ...base, ctrlKey: true, key: "2" }), { type: "switch_tab", tab: "dedupe" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "3" }), { type: "switch_tab", tab: "overview" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "4" }), { type: "switch_tab", tab: "plan" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "5" }), { type: "switch_tab", tab: "family" });
-assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "6" }), { type: "switch_tab", tab: "settings" });
+assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "6" }), { type: "switch_tab", tab: "ai" });
+assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "7" }), { type: "switch_tab", tab: "settings" });
 assert.deepEqual(resolveShortcut({ ...base, metaKey: true, key: "," }), { type: "switch_tab", tab: "settings" });
 
 // History back/forward, refresh, new source, search, zoom, close, minimize, help

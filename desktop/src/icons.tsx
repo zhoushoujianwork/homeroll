@@ -93,3 +93,13 @@ export function IconStack() {
     </svg>
   );
 }
+
+export function IconSparkles() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M11 3.5L12.8 8.7L18 10.5L12.8 12.3L11 17.5L9.2 12.3L4 10.5L9.2 8.7L11 3.5Z" />
+      <path d="M18.5 3.5v3M20 5h-3" />
+      <path d="M18 15.5v4M20 17.5h-4" />
+    </svg>
+  );
+}
