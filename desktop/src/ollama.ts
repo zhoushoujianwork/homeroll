@@ -1,3 +1,4 @@
+import { tr } from "./i18n.ts";
 import type { SavedAIConfig } from "./api";
 
 export const LOCAL_OLLAMA_URL = "http://127.0.0.1:11434/v1";
@@ -74,7 +75,7 @@ export async function readOllamaRun(
     const body = await response.json().catch(() => null);
     throw new Error(body?.error || `HTTP ${response.status}`);
   }
-  if (!response.body) throw new Error("未收到模型运行结果");
+  if (!response.body) throw new Error(tr("未收到模型运行结果"));
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -87,17 +88,17 @@ export async function readOllamaRun(
       for (const line of lines) {
         if (!line.trim()) continue;
         const event: OllamaProgress = JSON.parse(line);
-        if (event.stage === "error") throw new Error(event.message || "模型运行失败");
+        if (event.stage === "error") throw new Error(event.message || tr("模型运行失败"));
         if (event.stage === "done") {
           const config = localConfig(event.config ?? null);
           if (!config?.verified_at || !sameModel(model, config.model)) {
-            throw new Error("未能确认本机模型配置，请刷新后重试");
+            throw new Error(tr("未能确认本机模型配置，请刷新后重试"));
           }
           return config;
         }
         onProgress(event);
       }
-      if (done) throw new Error("模型运行连接已断开，请刷新后重试");
+      if (done) throw new Error(tr("模型运行连接已断开，请刷新后重试"));
     }
   } finally {
     await reader.cancel().catch(() => {});

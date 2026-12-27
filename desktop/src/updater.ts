@@ -1,3 +1,4 @@
+import { tr } from "./i18n.ts";
 import type { AppInfo, UpdatePhase, UpdateState } from "./api.ts";
 
 export type BadgeTone = "neutral" | "available" | "progress" | "ready" | "error";
@@ -57,11 +58,11 @@ export function formatUpdateBytes(bytes?: number): string {
 }
 
 export function formatCheckedAt(iso?: string): string {
-  if (!iso) return "尚未检查";
+  if (!iso) return tr("尚未检查");
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
-  if (diffSec >= 0 && diffSec < 60) return "刚刚";
+  if (diffSec >= 0 && diffSec < 60) return tr("刚刚");
   const pad = (n: number) => String(n).padStart(2, "0");
   const now = new Date();
   const sameDay =
@@ -69,7 +70,7 @@ export function formatCheckedAt(iso?: string): string {
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
   if (sameDay) {
-    return `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return tr("今天 {0}:{1}", pad(d.getHours()), pad(d.getMinutes()));
   }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
     d.getHours()
@@ -104,21 +105,21 @@ export function formatToolbarBadge(
   switch (phase) {
     case "checking":
       return {
-        label: "检查中…",
-        ariaLabel: `当前版本 ${installedDetail}（${channelLabel}），正在检查更新`,
+        label: tr("检查中…"),
+        ariaLabel: tr("当前版本 {0}（{1}），正在检查更新", installedDetail, channelLabel),
         tone: "progress",
         showDot: false,
-        title: `HomeRoll ${installedDetail} · 正在检查更新`,
+        title: tr("HomeRoll {0} · 正在检查更新", installedDetail),
       };
     case "available": {
       const targetCore = stripLeadingV(state?.target_version);
-      const targetTag = targetCore ? `v${targetCore}` : "新版本";
+      const targetTag = targetCore ? `v${targetCore}` : tr("新版本");
       return {
-        label: targetCore ? `↑ ${targetCore}` : "有更新",
-        ariaLabel: `当前版本 ${installedDetail}，发现新版本 ${targetTag} 可下载`,
+        label: targetCore ? `↑ ${targetCore}` : tr("有更新"),
+        ariaLabel: tr("当前版本 {0}，发现新版本 {1} 可下载", installedDetail, targetTag),
         tone: "available",
         showDot: true,
-        title: `当前 ${installedDetail} · 发现新版本 ${targetTag}`,
+        title: tr("当前 {0} · 发现新版本 {1}", installedDetail, targetTag),
       };
     }
     case "downloading": {
@@ -126,42 +127,42 @@ export function formatToolbarBadge(
       const targetTag = formatVersionTag(state?.target_version);
       return {
         label: `${pct}%`,
-        ariaLabel: `当前版本 ${installedDetail}，正在下载 ${targetTag}（${pct}%）`,
+        ariaLabel: tr("当前版本 {0}，正在下载 {1}（{2}%）", installedDetail, targetTag, pct),
         tone: "progress",
         showDot: true,
-        title: `当前 ${installedDetail} · 正在下载 ${targetTag}（${pct}%）`,
+        title: tr("当前 {0} · 正在下载 {1}（{2}%）", installedDetail, targetTag, pct),
       };
     }
     case "verifying":
       return {
-        label: "校验中…",
-        ariaLabel: `当前版本 ${installedDetail}，正在校验更新包签名与 SHA-256`,
+        label: tr("校验中…"),
+        ariaLabel: tr("当前版本 {0}，正在校验更新包签名与 SHA-256", installedDetail),
         tone: "progress",
         showDot: true,
-        title: `当前 ${installedDetail} · 正在校验签名与 SHA-256`,
+        title: tr("当前 {0} · 正在校验签名与 SHA-256", installedDetail),
       };
     case "ready": {
       const armed = Boolean(state?.install_on_quit);
       const targetTag = formatVersionTag(state?.target_version);
       return {
-        label: armed ? "退出安装" : "↑ 就绪",
+        label: armed ? tr("退出安装") : tr("↑ 就绪"),
         ariaLabel: armed
-          ? `当前版本 ${installedDetail}，${targetTag} 已预约退出时安装`
-          : `当前版本 ${installedDetail}，${targetTag} 已校验就绪，可重启并安装`,
+          ? tr("当前版本 {0}，{1} 已预约退出时安装", installedDetail, targetTag)
+          : tr("当前版本 {0}，{1} 已校验就绪，可重启并安装", installedDetail, targetTag),
         tone: "ready",
         showDot: true,
         title: armed
-          ? `当前 ${installedDetail} · 已预约退出时安装 ${targetTag}`
-          : `当前 ${installedDetail} · ${targetTag} 已校验就绪`,
+          ? tr("当前 {0} · 已预约退出时安装 {1}", installedDetail, targetTag)
+          : tr("当前 {0} · {1} 已校验就绪", installedDetail, targetTag),
       };
     }
     case "error":
       return {
-        label: "更新失败",
-        ariaLabel: `当前版本 ${installedDetail}，软件更新失败，点击查看详情并重试`,
+        label: tr("更新失败"),
+        ariaLabel: tr("当前版本 {0}，软件更新失败，点击查看详情并重试", installedDetail),
         tone: "error",
         showDot: true,
-        title: `当前 ${installedDetail} · 更新失败：${state?.error || "点击查看详情与重试"}`,
+        title: tr("当前 {0} · 更新失败：{1}", installedDetail, state?.error || tr("点击查看详情与重试")),
       };
     case "idle":
     case "up_to_date":
@@ -169,7 +170,7 @@ export function formatToolbarBadge(
     default:
       return {
         label: baseLabel,
-        ariaLabel: `HomeRoll ${installedDetail}（${channelLabel}），点击查看版本与软件更新`,
+        ariaLabel: tr("HomeRoll {0}（{1}），点击查看版本与软件更新", installedDetail, channelLabel),
         tone: "neutral",
         showDot: false,
         title: `HomeRoll ${installedDetail} · ${channelLabel}`,
