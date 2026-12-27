@@ -64,6 +64,9 @@ func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, err
 		}
 		loc.SourceKind = domain.SourceKind(skind)
 		isMobile, _, _ := parseSourceMobileMeta(cfgJSON)
+		if !isMobile && isLegacyMobileSource(loc.SourceName, sloc) {
+			isMobile = true
+		}
 		normDir := NormalizeOriginDir(originDir)
 		if normDir == "" && !isMobile {
 			normDir = deriveFallbackOriginDir(loc.SourceKind, sloc, loc.URI, isMobile)

@@ -84,6 +84,14 @@ type sourceConfigMeta struct {
 	DeviceModel    string `json:"device_model"`
 }
 
+func isLegacyMobileSource(sourceName, sourceLocation string) bool {
+	if strings.HasPrefix(strings.TrimSpace(sourceName), "手机直传") {
+		return true
+	}
+	sloc := filepath.ToSlash(strings.TrimSpace(sourceLocation))
+	return strings.Contains(sloc, "/HomeRoll Mobile Inbox/") || strings.HasSuffix(sloc, "/HomeRoll Mobile Inbox")
+}
+
 func parseSourceMobileMeta(configJSON string) (isMobile bool, deviceName string, deviceModel string) {
 	trimmed := strings.TrimSpace(configJSON)
 	if trimmed == "" || trimmed == "{}" {
@@ -222,6 +230,9 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 				return nil, err
 			}
 			isMobile, devName, devModel := parseSourceMobileMeta(cfgJSON)
+			if !isMobile && isLegacyMobileSource(sname, sloc) {
+				isMobile = true
+			}
 			kind := domain.SourceKind(skind)
 			normDir := NormalizeOriginDir(originDir)
 			if normDir == "" && !isMobile {
@@ -249,7 +260,7 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 
 		// 2. Persistent asset_origins records.
 		origRows, err := db.sql.Query(`
-			SELECT ao.asset_id, ao.source_id, s.name, s.kind, s.config_json,
+			SELECT ao.asset_id, ao.source_id, s.name, s.kind, s.location, s.config_json,
 			       COALESCE(ao.origin_dir, ''), COALESCE(ao.origin_name, '')
 			FROM asset_origins ao
 			JOIN sources s ON s.id = ao.source_id
@@ -260,12 +271,15 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 			return nil, err
 		}
 		for origRows.Next() {
-			var aid, sid, sname, skind, cfgJSON, originDir, origName string
-			if err := origRows.Scan(&aid, &sid, &sname, &skind, &cfgJSON, &originDir, &origName); err != nil {
+			var aid, sid, sname, skind, sloc, cfgJSON, originDir, origName string
+			if err := origRows.Scan(&aid, &sid, &sname, &skind, &sloc, &cfgJSON, &originDir, &origName); err != nil {
 				_ = origRows.Close()
 				return nil, err
 			}
 			isMobile, devName, devModel := parseSourceMobileMeta(cfgJSON)
+			if !isMobile && isLegacyMobileSource(sname, sloc) {
+				isMobile = true
+			}
 			rawByAsset[aid] = append(rawByAsset[aid], domain.AssetOrigin{
 				SourceID:    sid,
 				SourceName:  sname,

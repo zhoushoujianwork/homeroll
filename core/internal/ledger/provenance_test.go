@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -286,5 +287,81 @@ func TestProvenanceBatchChunking(t *testing.T) {
 	}
 	if prov[ids[519]][0].OriginDir != "batch_09" {
 		t.Fatalf("unexpected origin_dir for chunked item: %+v", prov[ids[519]])
+	}
+}
+
+func TestLegacyMobileSourceSkipsSyntheticInboxMonthAndBurstHydratesProvenance(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Legacy mobile source with empty config_json ("{}")
+	legacyMob, err := db.UpsertSource("手机直传 · iPhone", domain.SourceLocal, "/Users/test/Pictures/HomeRoll Mobile Inbox/iPhone", 65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	id1, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID:     legacyMob.ID,
+		URI:          "/Users/test/Pictures/HomeRoll Mobile Inbox/iPhone/2026-12/IMG_0001.JPG",
+		OriginalName: "IMG_0001.JPG",
+		SizeBytes:    2048,
+		SHA256:       strings.Repeat("1", 64),
+		MediaType:    domain.MediaPhoto,
+		CaptureTime:  now,
+		DateSource:   domain.DateSourceEXIF,
+		DateReliable: true,
+		BurstID:      "burst_legacy_mob",
+		Category:     domain.CategoryFamily,
+		QualityScore: 80,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID:     legacyMob.ID,
+		URI:          "/Users/test/Pictures/HomeRoll Mobile Inbox/iPhone/2026-12/IMG_0002.JPG",
+		OriginalName: "IMG_0002.JPG",
+		SizeBytes:    2048,
+		SHA256:       strings.Repeat("2", 64),
+		MediaType:    domain.MediaPhoto,
+		CaptureTime:  now.Add(time.Second),
+		DateSource:   domain.DateSourceEXIF,
+		DateReliable: true,
+		BurstID:      "burst_legacy_mob",
+		Category:     domain.CategoryFamily,
+		QualityScore: 80,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prov, err := db.GetProvenanceForAssets([]string{id1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prov[id1]) != 1 {
+		t.Fatalf("expected 1 origin, got %+v", prov[id1])
+	}
+	if !prov[id1][0].IsMobile {
+		t.Fatalf("expected legacy mobile source to be flagged is_mobile=true, got %+v", prov[id1][0])
+	}
+	if prov[id1][0].OriginDir != "" {
+		t.Fatalf("expected legacy mobile source to skip synthetic 2026-12 inbox folder, got %q", prov[id1][0].OriginDir)
+	}
+
+	stacks, err := db.ListBurstStacks(8, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stacks) != 1 || len(stacks[0].Assets) != 2 {
+		t.Fatalf("expected 1 burst stack with 2 assets, got %+v", stacks)
+	}
+	for _, a := range stacks[0].Assets {
+		if a.SourceID != legacyMob.ID || a.SourceName != "手机直传 · iPhone" || len(a.Origins) != 1 {
+			t.Fatalf("expected burst asset to have hydrated provenance, got %+v", a)
+		}
 	}
 }
