@@ -19,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.5.0"
+const ServerVersion = "0.6.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -516,6 +516,55 @@ func (r *Router) registerBuiltins() {
 			}
 		},
 	})
+	r.register(Tool{
+		Name:        "homeroll_capture_window",
+		Description: "Capture a zero-permission in-process PNG screenshot of the live HomeRoll desktop window (optional tab switch and window width/height for responsive visual verification).",
+		Properties: map[string]any{
+			"include_image": map[string]any{"type": "boolean", "description": "Include base64 PNG image block in MCP response (default true)."},
+			"tab":           map[string]any{"type": "string", "enum": []string{"timeline", "dedupe", "overview", "plan", "family"}},
+			"width":         map[string]any{"type": "integer", "minimum": 640, "maximum": 3840},
+			"height":        map[string]any{"type": "integer", "minimum": 420, "maximum": 2400},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			includeImage := true
+			if v, ok := args["include_image"].(bool); ok {
+				includeImage = v
+			}
+			tab := strArg(args, "tab")
+			w, h := 0, 0
+			if v, ok := args["width"].(float64); ok && v > 0 {
+				w = int(v)
+			}
+			if v, ok := args["height"].(float64); ok && v > 0 {
+				h = int(v)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			capRes, err := r.hub.RequestWindowCapture(ctx, tab, w, h)
+			if err != nil {
+				return nil, err
+			}
+			metaBytes, _ := json.Marshal(map[string]any{
+				"window": "main",
+				"path":   capRes.Path,
+				"width":  capRes.Width,
+				"height": capRes.Height,
+				"bytes":  capRes.Bytes,
+			})
+			content := []map[string]any{
+				{"type": "text", "text": string(metaBytes)},
+			}
+			if includeImage && capRes.Base64 != "" {
+				content = append(content, map[string]any{
+					"type":     "image",
+					"mimeType": "image/png",
+					"data":     capRes.Base64,
+				})
+			}
+			return map[string]any{"content": content}, nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {
@@ -606,6 +655,11 @@ func (r *Router) HandleLine(line []byte) []byte {
 				"isError": true,
 				"content": []map[string]any{{"type": "text", "text": err.Error()}},
 			})
+		}
+		if resMap, ok := res.(map[string]any); ok {
+			if _, hasContent := resMap["content"]; hasContent {
+				return encodeRPCResult(req.ID, resMap)
+			}
 		}
 		raw, _ := json.MarshalIndent(res, "", "  ")
 		return encodeRPCResult(req.ID, map[string]any{

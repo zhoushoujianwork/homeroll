@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   api,
@@ -298,6 +299,61 @@ export function App() {
           } catch {
             // ignore
           }
+        });
+        es.addEventListener("capture_window", (e) => {
+          void (async () => {
+            let reqId = "";
+            try {
+              const ev = JSON.parse((e as MessageEvent).data) as {
+                payload?: { request_id?: string; tab?: Tab; width?: number; height?: number };
+              };
+              reqId = ev.payload?.request_id ?? "";
+              if (!reqId) return;
+              const nextTab = ev.payload?.tab;
+              if (
+                nextTab === "overview" ||
+                nextTab === "timeline" ||
+                nextTab === "dedupe" ||
+                nextTab === "plan" ||
+                nextTab === "family"
+              ) {
+                navigateTab(nextTab, true);
+              }
+              if (isTauriRuntime() && ev.payload?.width && ev.payload?.height) {
+                await invoke("resize_window", {
+                  width: ev.payload.width,
+                  height: ev.payload.height,
+                });
+              }
+              // Wait two paint cycles so layout & segmented controls settle before snapshot
+              await new Promise((resolve) => window.setTimeout(resolve, 220));
+              if (!isTauriRuntime()) {
+                await api.submitCaptureResult({
+                  request_id: reqId,
+                  error: "capture_window requires running inside HomeRoll Tauri desktop app",
+                });
+                return;
+              }
+              const cap = await invoke<{
+                path: string;
+                width: number;
+                height: number;
+                bytes: number;
+                base64: string;
+              }>("capture_window");
+              await api.submitCaptureResult({
+                request_id: reqId,
+                ...cap,
+              });
+            } catch (err) {
+              if (reqId) {
+                await api.submitCaptureResult({
+                  request_id: reqId,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+            }
+          })();
         });
         for (const evName of [
           "scan_completed",
@@ -768,7 +824,7 @@ export function App() {
               title="新增输入源 (⌘T)"
             >
               <IconPlus />
-              <span>新增输入源</span>
+              <span>新增源</span>
             </button>
           </div>
         </header>

@@ -71,7 +71,7 @@ body,
 
 .mac-app {
   display: grid;
-  grid-template-columns: 216px 1fr;
+  grid-template-columns: 200px 1fr;
   height: 100vh;
   overflow: hidden;
 }
@@ -214,7 +214,8 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 22px;
+  gap: 12px;
+  padding: 0 18px;
   border-bottom: 1px solid var(--sep);
   background: var(--surface-elevated);
   backdrop-filter: blur(20px);
@@ -224,20 +225,25 @@ body,
 .toolbar-left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
+  flex-shrink: 0;
 }
 
 .page-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.015em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .toolbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .search-wrap {
@@ -247,21 +253,21 @@ body,
 }
 
 .apple-search {
-  width: 170px;
-  height: 29px;
-  padding: 0 24px 0 11px;
-  border-radius: 8px;
+  width: 136px;
+  height: 28px;
+  padding: 0 22px 0 10px;
+  border-radius: 7px;
   border: 0.5px solid var(--sep-strong);
   background: var(--seg-bg);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 12px;
   outline: none;
   user-select: text;
   transition: width 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }
 
 .apple-search:focus {
-  width: 228px;
+  width: 190px;
   background: var(--surface);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -284,6 +290,7 @@ body,
   background: var(--seg-bg);
   border-radius: 8px;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .segmented.full {
@@ -298,9 +305,11 @@ body,
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.14s ease;
 }
 
@@ -318,9 +327,12 @@ body,
   gap: 5px;
   border: 0;
   border-radius: 7px;
-  padding: 6px 13px;
+  padding: 5px 12px;
+  height: 28px;
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.12s ease, opacity 0.12s ease;
 }
@@ -663,9 +675,10 @@ body,
 
 .empty-desc {
   margin: 0 0 8px;
-  max-width: 380px;
+  max-width: 420px;
   font-size: 12.5px;
   color: var(--text-secondary);
+  text-wrap: balance;
 }
 
 /* Apple Photos Style Gallery Grid */

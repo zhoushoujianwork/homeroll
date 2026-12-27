@@ -29,7 +29,8 @@ HomeRoll follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
 - Strict two-slot macOS install hygiene: `/Applications/HomeRoll.app` (Release, `com.homeroll.app`) and `/Applications/HomeRoll Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
 - Always run headless verification before UI launch:
   1. `cd core && go test -v ./...`
-  2. `cd desktop && pnpm typecheck && pnpm build`
-  3. On macOS, typecheck Swift helper when changed: `cd helpers/apple-photos && swiftc -typecheck Sources/main.swift`
-  4. Build/verify Tauri shell when `desktop/src-tauri` changes.
+  2. `make test-desktop` (Chrome shortcut tests + `pnpm typecheck` + `pnpm build`)
+  3. `make e2e-functional`
+  4. On macOS, verify Swift helper & Tauri shell (`make build-swift && make check-tauri`)
+  5. **Mandatory visual screenshot verification for ANY UI change**: rebuild & launch `/Applications/HomeRoll Dev.app`, invoke `homeroll_capture_window` via MCP at both standard width (`1120×740`) and minimum narrow width (`880×620`) across modified tabs, and inspect the resulting PNG images visually before claiming UI work is done.
 - See `.agents/skills/homeroll-verify/SKILL.md` for the project-local verification procedure.

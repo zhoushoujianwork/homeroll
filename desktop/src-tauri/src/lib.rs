@@ -1,11 +1,80 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
-use tauri::{Manager, RunEvent};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{LogicalSize, Manager, RunEvent, Size, WebviewWindow};
 
 struct ManagedCore(Mutex<Option<Child>>);
+
+#[derive(serde::Serialize)]
+struct CapturePayload {
+    path: String,
+    width: i32,
+    height: i32,
+    bytes: usize,
+    base64: String,
+}
+
+#[cfg(target_os = "macos")]
+mod macos_capture {
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::sync::mpsc;
+
+    extern "C" {
+        fn homeroll_capture_wkwebview(
+            wkwebview_ptr: *mut c_void,
+            out_path: *const c_char,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, c_int, c_int, *const c_char),
+        );
+    }
+
+    type SendResult = Result<(i32, i32), String>;
+
+    extern "C" fn capture_trampoline(
+        ctx: *mut c_void,
+        ok: c_int,
+        width: c_int,
+        height: c_int,
+        err_msg: *const c_char,
+    ) {
+        let tx = unsafe { Box::from_raw(ctx as *mut mpsc::Sender<SendResult>) };
+        if ok != 0 {
+            let _ = tx.send(Ok((width, height)));
+        } else {
+            let msg = if err_msg.is_null() {
+                "unknown capture error".to_string()
+            } else {
+                unsafe { CStr::from_ptr(err_msg) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let _ = tx.send(Err(msg));
+        }
+    }
+
+    pub fn snapshot_webview(window: &tauri::WebviewWindow, out_path: &str) -> Result<(i32, i32), String> {
+        let c_path = CString::new(out_path).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel::<SendResult>();
+
+        window
+            .with_webview(move |platform_webview| unsafe {
+                let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+                homeroll_capture_wkwebview(
+                    platform_webview.inner(),
+                    c_path.as_ptr(),
+                    ctx,
+                    capture_trampoline,
+                );
+            })
+            .map_err(|e| format!("with_webview failed: {e}"))?;
+
+        rx.recv_timeout(std::time::Duration::from_secs(8))
+            .map_err(|_| "window capture timed out".to_string())?
+    }
+}
 
 fn resolve_core_binary() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("HOMEROLL_CORE_BIN") {
@@ -59,6 +128,51 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+#[tauri::command]
+fn resize_window(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    if width < 640.0 || height < 420.0 {
+        return Err("window size below minimum".to_string());
+    }
+    window
+        .set_size(Size::Logical(LogicalSize { width, height }))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn capture_window(window: WebviewWindow) -> Result<CapturePayload, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let out_path = format!("/tmp/homeroll-capture-{ts}.png");
+        let path_clone = out_path.clone();
+        let (width, height) = tauri::async_runtime::spawn_blocking(move || {
+            macos_capture::snapshot_webview(&window, &path_clone)
+        })
+        .await
+        .map_err(|e| format!("capture task join error: {e}"))??;
+
+        let data = std::fs::read(&out_path).map_err(|e| format!("read capture png: {e}"))?;
+        let bytes = data.len();
+        let b64 = BASE64.encode(&data);
+        Ok(CapturePayload {
+            path: out_path,
+            width,
+            height,
+            bytes,
+            base64: b64,
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err("in-process zero-permission capture_window is currently implemented on macOS".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -71,7 +185,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
+        .invoke_handler(tauri::generate_handler![app_info, resize_window, capture_window])
         .build(tauri::generate_context!())
         .expect("error while building HomeRoll desktop shell");
 

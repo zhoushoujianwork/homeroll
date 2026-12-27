@@ -215,6 +215,15 @@ export const api = {
     request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
   syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
     request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
+  submitCaptureResult: (payload: {
+    request_id: string;
+    path?: string;
+    width?: number;
+    height?: number;
+    bytes?: number;
+    base64?: string;
+    error?: string;
+  }) => request<{ delivered: boolean }>("/api/capture/result", { method: "POST", body: JSON.stringify(payload) }),
   addMember: (payload: { name: string; role: string }) =>
     request<Member>("/api/members", { method: "POST", body: JSON.stringify(payload) }),
   setCategory: (payload: { asset_id: string; category: string }) =>

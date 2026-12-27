@@ -470,6 +470,16 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, st)
 	})
 
+	s.mux.HandleFunc("POST /api/capture/result", func(w http.ResponseWriter, r *http.Request) {
+		var res hruntime.CaptureResult
+		if err := json.NewDecoder(r.Body).Decode(&res); err != nil || res.RequestID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
+			return
+		}
+		ok := s.hub.CompleteWindowCapture(res)
+		writeJSON(w, http.StatusOK, map[string]any{"delivered": ok})
+	})
+
 	// Server-Sent Events stream so the Tauri/React shell reacts live to MCP tool calls.
 	s.mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)

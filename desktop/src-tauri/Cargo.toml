@@ -1,6 +1,6 @@
 [package]
 name = "homeroll-desktop"
-version = "0.5.0"
+version = "0.6.0"
 description = "HomeRoll cross-platform family photo aggregation desktop shell"
 authors = ["zhoushoujian"]
 edition = "2021"
@@ -11,8 +11,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"

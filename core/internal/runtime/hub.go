@@ -1,10 +1,23 @@
 package runtime
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
 )
+
+type CaptureResult struct {
+	RequestID string `json:"request_id"`
+	Path      string `json:"path"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Bytes     int    `json:"bytes"`
+	Base64    string `json:"base64,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
 
 type UIState struct {
 	ActiveTab       string    `json:"active_tab"`
@@ -34,9 +47,10 @@ var AllowedAppActions = map[string]string{
 }
 
 type Hub struct {
-	mu    sync.RWMutex
-	state UIState
-	subs  map[chan Event]struct{}
+	mu              sync.RWMutex
+	state           UIState
+	subs            map[chan Event]struct{}
+	pendingCaptures map[string]chan CaptureResult
 }
 
 func NewHub() *Hub {
@@ -46,7 +60,68 @@ func NewHub() *Hub {
 			WindowTitle: "HomeRoll",
 			UpdatedAt:   time.Now().UTC(),
 		},
-		subs: make(map[chan Event]struct{}),
+		subs:            make(map[chan Event]struct{}),
+		pendingCaptures: make(map[string]chan CaptureResult),
+	}
+}
+
+// RequestWindowCapture asks a connected desktop UI window to perform a zero-permission
+// in-process screenshot and awaits its POST /api/capture/result callback.
+func (h *Hub) RequestWindowCapture(ctx context.Context, tab string, width, height int) (CaptureResult, error) {
+	if h.State().ConnectedUI == 0 {
+		return CaptureResult{}, fmt.Errorf("no HomeRoll desktop window is currently connected; open HomeRoll Dev.app first")
+	}
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	reqID := "cap_" + hex.EncodeToString(b)
+
+	ch := make(chan CaptureResult, 1)
+	h.mu.Lock()
+	h.pendingCaptures[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingCaptures, reqID)
+		h.mu.Unlock()
+	}()
+
+	payload := map[string]any{"request_id": reqID}
+	if tab != "" {
+		payload["tab"] = tab
+	}
+	if width > 0 && height > 0 {
+		payload["width"] = width
+		payload["height"] = height
+	}
+	h.Broadcast(Event{
+		Type:    "capture_window",
+		Actor:   "mcp",
+		Payload: payload,
+	})
+
+	select {
+	case res := <-ch:
+		if res.Error != "" {
+			return res, fmt.Errorf("window capture failed: %s", res.Error)
+		}
+		return res, nil
+	case <-ctx.Done():
+		return CaptureResult{}, fmt.Errorf("window capture timed out waiting for desktop shell")
+	}
+}
+
+func (h *Hub) CompleteWindowCapture(res CaptureResult) bool {
+	h.mu.RLock()
+	ch, ok := h.pendingCaptures[res.RequestID]
+	h.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- res:
+		return true
+	default:
+		return false
 	}
 }
 

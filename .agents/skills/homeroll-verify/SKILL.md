@@ -39,6 +39,8 @@ cargo check
 swiftc -typecheck helpers/apple-photos/Sources/main.swift
 ```
 
-## 5. End-to-End Core Smoke Test
+## 5. End-to-End Core Smoke & Visual Window Capture Verification
 
-Run `make smoke-core` to execute a real temporary multi-source scan (exact duplicate + date recovery + dry-run plan) and verify JSON output against expected counts.
+Run `make e2e-functional` to execute the 8-stage real functional test suite.
+
+For ANY UI change, rebuild & launch `/Applications/HomeRoll Dev.app` (`make install-dev-app`), invoke the `homeroll_capture_window` MCP tool across standard (`1120×740`) and minimum narrow (`880×620`) window sizes, and visually inspect the captured PNG files with multimodal `read_file` before reporting completion.
