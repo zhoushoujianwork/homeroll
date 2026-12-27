@@ -1,6 +1,7 @@
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { MobileCompanionPanel } from "./MobileCompanionPanel";
 import { useArchive } from "./useArchive";
 import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
@@ -6144,6 +6145,13 @@ export function App() {
                   </button>
                 </form>
               </div>
+
+              <MobileCompanionPanel
+                online={coreOnline}
+                busy={busy}
+                notify={showToast}
+                onLedgerUpdated={scheduleRefresh}
+              />
 
               <FamilyCloud
                 state={archive}

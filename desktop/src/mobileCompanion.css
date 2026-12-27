@@ -1,0 +1,436 @@
+.mobile-companion .row-title,
+.mobile-companion .row-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mobile-status-row {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.mobile-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mobile-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.mobile-meta-grid {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+}
+
+.mobile-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mobile-meta-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mobile-meta-value {
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.mobile-inbox-path {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.mobile-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 0.5px solid var(--sep);
+  background: var(--orange-bg);
+}
+
+.mobile-error-text {
+  font-size: 12px;
+  color: var(--orange);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Live QR Pairing Stage */
+.mobile-qr-stage {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 18px;
+  padding: 16px;
+  border-top: 0.5px solid var(--sep);
+  background: var(--surface);
+  align-items: start;
+}
+
+/* Always crisp white even in Dark mode so phone cameras scan reliably */
+.mobile-qr-card {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mobile-qr-card.expired .mobile-qr-img {
+  opacity: 0.28;
+  filter: grayscale(1);
+}
+
+.mobile-qr-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.mobile-qr-fallback {
+  font-size: 11px;
+  color: #6e6e73;
+  text-align: center;
+  line-height: 1.45;
+  padding: 6px;
+}
+
+.mobile-qr-expired-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.65);
+  border-radius: 13px;
+}
+
+.mobile-qr-details {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-qr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-qr-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.mobile-qr-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-uri-box {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.mobile-qr-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mobile-qr-actions button {
+  white-space: nowrap;
+}
+
+/* Paired Devices List */
+.mobile-devices-subheader {
+  padding: 9px 16px 7px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.mobile-empty-devices {
+  padding: 12px 16px 14px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.mobile-device-row {
+  border-top: 0.5px solid var(--sep);
+  border-bottom: 0;
+}
+
+.mobile-device-row.revoked {
+  opacity: 0.65;
+}
+
+.mobile-device-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mobile-device-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mobile-device-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Open-Core Official Companion Showcase Card */
+.mobile-showcase-card {
+  background: var(--bg-subtle);
+  border-radius: 12px;
+  border: 0.5px solid var(--sep);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mobile-showcase-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mobile-showcase-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mobile-showcase-logo {
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
+}
+
+.mobile-showcase-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.mobile-showcase-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.mobile-buyout-pill {
+  white-space: nowrap;
+  align-self: center;
+}
+
+.mobile-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mobile-feature-item {
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  border-radius: 10px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mobile-feature-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.mobile-feature-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.mobile-protocol-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+}
+
+.mobile-protocol-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 300px;
+}
+
+.mobile-protocol-icon {
+  display: inline-flex;
+  color: var(--green);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mobile-protocol-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mobile-protocol-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.mobile-protocol-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.mobile-doc-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep-strong);
+  color: var(--text-secondary);
+  user-select: all;
+  white-space: nowrap;
+}
+
+/* Narrow Window Guardrails (880x620) */
+@media (max-width: 940px) {
+  .mobile-qr-stage {
+    grid-template-columns: 148px minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .mobile-qr-card {
+    width: 148px;
+    height: 148px;
+    padding: 10px;
+  }
+
+  .mobile-showcase-card {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .mobile-feature-grid {
+    gap: 8px;
+  }
+
+  .mobile-feature-item {
+    padding: 10px 11px;
+  }
+}
+
+@media (max-width: 700px) {
+  .mobile-qr-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-qr-card {
+    margin: 0 auto;
+  }
+
+  .mobile-feature-grid {
+    grid-template-columns: 1fr;
+  }
+}
