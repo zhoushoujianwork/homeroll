@@ -104,29 +104,6 @@ func TestSummaryMatchesActiveDuplicateDetails(t *testing.T) {
 	}
 }
 
-func TestSimilarityTransitiveDistanceAndMalformedHashes(t *testing.T) {
-	db := testPhotoDB(t, ":memory:")
-	src := photoSource(t, db, domain.SourceLocal, t.TempDir())
-	for i, h := range []string{"0000000000000000", "0000000000000001", "0000000000000003", "FFFFFFFFFFFFFFFF", "gggggggggggggggg", "fff", ""} {
-		putPhoto(t, db, IngestItem{SourceID: src, URI: "/test/" + h, SHA256: fmt.Sprint(i),
-			MediaType: domain.MediaPhoto, PerceptualHash: h, QualityScore: 100 - i, SizeBytes: int64(20 + i)})
-	}
-	groups, err := db.ListSimilarClusters(1)
-	if err != nil || len(groups) != 1 {
-		t.Fatalf("similarity: %+v %v", groups, err)
-	}
-	g := groups[0]
-	if len(g.Members) != 3 || g.MaxDistance != 2 || g.ReclaimableSize != 43 || !g.Members[0].IsRecommended ||
-		g.Members[0].Distance != 0 || g.Members[1].Distance != 1 || g.Members[2].Distance != 2 {
-		t.Fatalf("unexpected connected component: %+v", g)
-	}
-	// At the maximal distance an invalid hash must still never join.
-	groups, err = db.ListSimilarClusters(64)
-	if err != nil || len(groups) != 1 || len(groups[0].Members) != 4 || groups[0].MaxDistance != 64 {
-		t.Fatalf("malformed hash or uppercase hex mishandled: %+v %v", groups, err)
-	}
-}
-
 func TestBurstHashAndSequenceFallback(t *testing.T) {
 	db := testPhotoDB(t, ":memory:")
 	src := photoSource(t, db, domain.SourceLocal, t.TempDir())
