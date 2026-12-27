@@ -73,7 +73,7 @@ func (s *Server) photoReviewRoutes() {
 		if !decodeReview(w, r, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Query) != "" && !s.searchBeta {
+		if strings.TrimSpace(req.Query) != "" && !s.photoBeta {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": photoreview.SearchBetaOnly})
 			return
 		}

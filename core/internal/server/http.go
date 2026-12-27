@@ -61,7 +61,7 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
-	searchBeta         bool
+	photoBeta          bool
 	autoArchive        archiveScheduler
 	archivePreview     atomic.Pointer[archivePreview]
 	db                 *ledger.DB
@@ -133,7 +133,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	hub.SetUpdaterState(initState)
 
 	s := &Server{
-		searchBeta:       photoreview.SearchEnabled(initState.Channel),
+		photoBeta:        version.PhotoBetaEnabled(initState.Channel),
 		db:               db,
 		hub:              hub,
 		updater:          upd,
@@ -2097,6 +2097,10 @@ func (s *Server) routes() {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action is required"})
+			return
+		}
+		if req.Action == "navigate_dedupe" && !s.photoBeta {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": hruntime.DedupeBetaOnly})
 			return
 		}
 		actor := req.Actor
