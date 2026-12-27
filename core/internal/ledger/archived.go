@@ -45,15 +45,16 @@ func (db *DB) UpsertArchivedRecord(rec domain.ArchivedRecord) error {
 	_, err := db.sql.Exec(`
 		INSERT INTO archived_records(
 			id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-			dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+			dest_rel_path, dest_abs_path, storage_class, compressed, source_bytes, written_bytes,
 			saved_bytes, plan_id, archived_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(asset_id, target_location) DO UPDATE SET
 			replica_id = excluded.replica_id,
 			primary_sha256 = CASE WHEN excluded.primary_sha256 != '' THEN excluded.primary_sha256 ELSE archived_records.primary_sha256 END,
 			target_kind = excluded.target_kind,
 			dest_rel_path = excluded.dest_rel_path,
 			dest_abs_path = excluded.dest_abs_path,
+			storage_class = CASE WHEN excluded.storage_class != '' THEN excluded.storage_class ELSE archived_records.storage_class END,
 			compressed = excluded.compressed,
 			source_bytes = excluded.source_bytes,
 			written_bytes = excluded.written_bytes,
@@ -61,7 +62,7 @@ func (db *DB) UpsertArchivedRecord(rec domain.ArchivedRecord) error {
 			plan_id = CASE WHEN excluded.plan_id != '' THEN excluded.plan_id ELSE archived_records.plan_id END,
 			archived_at = excluded.archived_at
 	`, rec.ID, rec.AssetID, rec.ReplicaID, rec.PrimarySHA256, string(rec.TargetKind), rec.TargetLocation,
-		rec.DestRelPath, rec.DestAbsPath, compressedInt, rec.SourceBytes, rec.WrittenBytes,
+		rec.DestRelPath, rec.DestAbsPath, strings.TrimSpace(rec.StorageClass), compressedInt, rec.SourceBytes, rec.WrittenBytes,
 		rec.SavedBytes, rec.PlanID, rec.ArchivedAt.UTC().Format(time.RFC3339))
 	return err
 }
@@ -76,7 +77,7 @@ func scanArchivedRecord(scanner interface {
 	if err := scanner.Scan(
 		&rec.ID, &rec.AssetID, &rec.ReplicaID, &rec.PrimarySHA256,
 		&targetKind, &rec.TargetLocation, &rec.DestRelPath, &rec.DestAbsPath,
-		&compressedInt, &rec.SourceBytes, &rec.WrittenBytes, &rec.SavedBytes,
+		&rec.StorageClass, &compressedInt, &rec.SourceBytes, &rec.WrittenBytes, &rec.SavedBytes,
 		&rec.PlanID, &archivedStr,
 	); err != nil {
 		return domain.ArchivedRecord{}, err
@@ -100,7 +101,7 @@ func (db *DB) ListArchivedAssetIDsForTarget(targetLocation string) (map[string]d
 
 	rows, err := db.sql.Query(`
 		SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-		       dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+		       dest_rel_path, dest_abs_path, COALESCE(storage_class, ''), compressed, source_bytes, written_bytes,
 		       saved_bytes, plan_id, archived_at
 		FROM archived_records
 		WHERE target_location = ?
@@ -170,7 +171,7 @@ func (db *DB) GetArchivedInfoForAssets(assetIDs []string) (map[string]domain.Arc
 
 		rows, err := db.sql.Query(
 			`SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-			        dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+			        dest_rel_path, dest_abs_path, COALESCE(storage_class, ''), compressed, source_bytes, written_bytes,
 			        saved_bytes, plan_id, archived_at
 			 FROM completed_archive_records
 			 WHERE asset_id IN (`+placeholders+`)
@@ -220,7 +221,7 @@ func (db *DB) ListArchivedRecords(targetLocation string, limit int) ([]domain.Ar
 	if norm != "" {
 		query = `
 			SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-			       dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+			       dest_rel_path, dest_abs_path, COALESCE(storage_class, ''), compressed, source_bytes, written_bytes,
 			       saved_bytes, plan_id, archived_at
 			FROM archived_records
 			WHERE target_location = ?
@@ -231,7 +232,7 @@ func (db *DB) ListArchivedRecords(targetLocation string, limit int) ([]domain.Ar
 	} else {
 		query = `
 			SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-			       dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+			       dest_rel_path, dest_abs_path, COALESCE(storage_class, ''), compressed, source_bytes, written_bytes,
 			       saved_bytes, plan_id, archived_at
 			FROM archived_records
 			ORDER BY archived_at DESC, rowid DESC
@@ -268,7 +269,7 @@ func (db *DB) GetArchivedRecordForAssetAndPath(assetID, destAbsPath string) (dom
 
 	rows, err := db.sql.Query(`
 		SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
-		       dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
+		       dest_rel_path, dest_abs_path, COALESCE(storage_class, ''), compressed, source_bytes, written_bytes,
 		       saved_bytes, plan_id, archived_at
 		FROM archived_records
 		WHERE asset_id = ?
@@ -356,7 +357,8 @@ func (db *DB) ListActiveReplicasForAssets(assetIDs []string) (map[string][]domai
 
 		rRows, err := db.sql.Query(
 			`SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes,
-			        r.sha256, r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
+			        r.sha256, COALESCE(r.md5, ''), r.perceptual_hash, r.width, r.height, r.quality_score, r.status,
+			        COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''), r.discovered_at
 			 FROM replicas r
 			 JOIN sources s ON s.id = r.source_id
 			 WHERE r.asset_id IN (`+placeholders+`) AND r.status = 'active'
@@ -371,7 +373,8 @@ func (db *DB) ListActiveReplicasForAssets(assetIDs []string) (map[string][]domai
 			var discStr string
 			if err := rRows.Scan(
 				&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes,
-				&rep.SHA256, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+				&rep.SHA256, &rep.MD5, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status,
+				&rep.StorageClass, &rep.RestoreStatus, &discStr,
 			); err != nil {
 				_ = rRows.Close()
 				return nil, nil, err

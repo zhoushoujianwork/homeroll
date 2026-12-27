@@ -1,13 +1,18 @@
 package mcp_test
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
@@ -74,8 +79,8 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 35 {
-		t.Fatalf("expected 35 built-in MCP tools, got %d", len(tools))
+	if len(tools) != 37 {
+		t.Fatalf("expected 37 built-in MCP tools, got %d", len(tools))
 	}
 
 	// 3b. Verify new storage volume & archive config MCP tools
@@ -610,5 +615,135 @@ func TestMCPBurstRequiresExplicitCurrentGroup(t *testing.T) {
 	call("homeroll_trash_duplicates", args, &approved)
 	if approved.TrashedCount != 1 {
 		t.Fatalf("confirmed burst refused: %+v", approved)
+	}
+}
+
+func TestMCPS3AlignAndGooglePhotosStatus(t *testing.T) {
+	tmp := t.TempDir()
+	restoreSecret := connector.SetGoogleSecretPathForTest(filepath.Join(tmp, "google_photos.json"))
+	defer restoreSecret()
+
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Seed one local photo and matching ColdArchive OSS object.
+	photoBytes := []byte("mcp-oss-cold-archive-photo-payload")
+	photoPath := filepath.Join(tmp, "IMG_20250501_120000.jpg")
+	if err := os.WriteFile(photoPath, photoBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connector.ScanLocalDirectory(db, "LocalMac", domain.SourceLocal, tmp); err != nil {
+		t.Fatal(err)
+	}
+	md5Sum := md5.Sum(photoBytes)
+	md5Hex := hex.EncodeToString(md5Sum[:])
+
+	ossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("list-type") != "2" {
+			t.Errorf("unexpected non-list request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <IsTruncated>false</IsTruncated>
+  <Contents>
+    <Key>archive/IMG_20250501_120000.jpg</Key>
+    <LastModified>2025-05-01T12:00:00Z</LastModified>
+    <ETag>"%s"</ETag>
+    <Size>%d</Size>
+    <StorageClass>ColdArchive</StorageClass>
+  </Contents>
+</ListBucketResult>`, md5Hex, len(photoBytes))
+	}))
+	defer ossSrv.Close()
+
+	router := mcp.NewRouter(db, hruntime.NewHub())
+
+	// 1. Read-only alignment preview (confirm=false)
+	prevRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      100,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_align_s3_archive",
+			"arguments": map[string]any{
+				"endpoint":   ossSrv.URL,
+				"bucket":     "family-cold",
+				"path_style": true,
+				"confirm":    false,
+			},
+		},
+	})
+	prevText := prevRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var prevReport connector.S3AlignReport
+	if err := json.Unmarshal([]byte(prevText), &prevReport); err != nil {
+		t.Fatalf("unmarshal align preview: %v (%s)", err, prevText)
+	}
+	if prevReport.Applied || prevReport.MatchedExactMD5 != 1 || prevReport.ColdArchiveObjects != 1 {
+		t.Fatalf("unexpected MCP align preview: %+v", prevReport)
+	}
+
+	// 2. Confirmed apply (confirm=true)
+	applyRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      101,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "homeroll_align_s3_archive",
+			"arguments": map[string]any{
+				"endpoint":   ossSrv.URL,
+				"bucket":     "family-cold",
+				"path_style": true,
+				"confirm":    true,
+			},
+		},
+	})
+	applyText := applyRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var applyReport connector.S3AlignReport
+	if err := json.Unmarshal([]byte(applyText), &applyReport); err != nil {
+		t.Fatalf("unmarshal align apply: %v (%s)", err, applyText)
+	}
+	if !applyReport.Applied || applyReport.ArchivedRecordsAdded != 1 || applyReport.LocalNotInCloudCount != 0 {
+		t.Fatalf("unexpected MCP align apply: %+v", applyReport)
+	}
+
+	// 3. Google Photos status tool must report write_enabled and never leak secrets
+	store := &connector.GoogleSecretStore{}
+	if err := store.Save(connector.GoogleCredentials{
+		ClientID:     "1234567890-abcdefg.apps.googleusercontent.com",
+		ClientSecret: "super-secret-value-never-expose",
+		AccessToken:  "ya29.super-secret-access-token",
+		RefreshToken: "1//super-secret-refresh-token",
+		Scopes:       connector.GooglePhotosReadOnlyScopes,
+		AccountEmail: "family@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gpRes := callRPC(t, router, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      102,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "homeroll_google_photos_status",
+			"arguments": map[string]any{},
+		},
+	})
+	gpText := gpRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, secret := range []string{"super-secret-value-never-expose", "ya29.super-secret-access-token", "1//super-secret-refresh-token"} {
+		if strings.Contains(gpText, secret) {
+			t.Fatalf("MCP google photos status leaked secret %q: %s", secret, gpText)
+		}
+	}
+	var gpStatus connector.GooglePhotosStatus
+	if err := json.Unmarshal([]byte(gpText), &gpStatus); err != nil {
+		t.Fatalf("unmarshal google status: %v", err)
+	}
+	if !gpStatus.Configured || !gpStatus.Connected || gpStatus.WriteEnabled || gpStatus.AccountEmail != "family@example.com" {
+		t.Fatalf("unexpected MCP google photos status: %+v", gpStatus)
 	}
 }

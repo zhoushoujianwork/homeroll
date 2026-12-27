@@ -3,11 +3,15 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,9 +161,208 @@ type GooglePhotosSyncResult struct {
 	Errors             []string `json:"errors,omitempty"`
 }
 
+// BuildGooglePhotosArchivePreview builds a non-destructive dry-run archive plan targeting Google Photos
+// for all local canonical assets not already present in Google Photos sources or archived_records.
+// When screenshotMode/burstMode are empty, defaults to full-backup ("original" + "all") so every
+// unarchived local asset is preserved on this backup destination. limit <= 0 selects all eligible assets.
+func BuildGooglePhotosArchivePreview(db *ledger.DB, albumTitle, screenshotMode, burstMode string, limit int) (domain.SyncPlan, error) {
+	familyID, _, err := db.EnsureDefaultFamily()
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+	albumTitle = strings.TrimSpace(albumTitle)
+	targetLocation := "google-photos://library"
+	if albumTitle != "" {
+		targetLocation = "google-photos://album/" + albumTitle
+	}
+	ssMode := strings.ToLower(strings.TrimSpace(screenshotMode))
+	if ssMode == "" {
+		ssMode = "original"
+	}
+	bMode := strings.ToLower(strings.TrimSpace(burstMode))
+	if bMode == "" {
+		bMode = "all"
+	}
+
+	assets, err := db.ListAssets(math.MaxInt)
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+	inGoogleSource, err := db.ListAssetIDsWithSourceKind(domain.SourceGooglePhotos)
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+	archivedByAsset, archivedBySHA, err := db.ListArchivedAssetIDsForTargetKind(domain.SourceGooglePhotos)
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+
+	skipBurst := make(map[string]bool)
+	if bMode == "best_only" {
+		stacks, sErr := db.ListBurstStacks(8, 14)
+		if sErr != nil {
+			return domain.SyncPlan{}, sErr
+		}
+		for _, st := range stacks {
+			for _, a := range st.Assets {
+				if a.ID != st.CoverAssetID {
+					skipBurst[a.ID] = true
+				}
+			}
+		}
+	}
+
+	// Find local fallback replicas for assets whose canonical replica is non-local.
+	var nonLocalIDs []string
+	for _, a := range assets {
+		if a.CanonicalURI == "" || strings.Contains(a.CanonicalURI, "://") || !filepath.IsAbs(a.CanonicalURI) {
+			nonLocalIDs = append(nonLocalIDs, a.ID)
+		}
+	}
+	var fallbackReplicas map[string][]domain.Replica
+	if len(nonLocalIDs) > 0 {
+		fallbackReplicas, _, _ = db.ListActiveReplicasForAssets(nonLocalIDs)
+	}
+
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	plan := domain.SyncPlan{
+		ID:             "gpln_" + hex.EncodeToString(b),
+		FamilyID:       familyID,
+		TargetKind:     domain.SourceGooglePhotos,
+		TargetLocation: targetLocation,
+		Status:         "dry_run",
+		ScreenshotMode: ssMode,
+		BurstMode:      bMode,
+		CreatedAt:      time.Now().UTC(),
+		Items:          []domain.SyncPlanItem{},
+	}
+
+	for _, a := range assets {
+		if a.CanonicalReplicaID == "" {
+			continue
+		}
+		repID := a.CanonicalReplicaID
+		uri := a.CanonicalURI
+		origName := filepath.Base(a.OriginalName)
+		sizeBytes := a.SizeBytes
+
+		if uri == "" || strings.Contains(uri, "://") || !filepath.IsAbs(uri) {
+			foundLocal := false
+			for _, cand := range fallbackReplicas[a.ID] {
+				if !strings.Contains(cand.URI, "://") && filepath.IsAbs(cand.URI) && cand.SHA256 == a.PrimarySHA256 {
+					repID = cand.ID
+					uri = cand.URI
+					origName = filepath.Base(cand.OriginalName)
+					sizeBytes = cand.SizeBytes
+					foundLocal = true
+					break
+				}
+			}
+			if !foundLocal {
+				plan.NonLocalCount++
+				plan.Items = append(plan.Items, domain.SyncPlanItem{
+					AssetID:   a.ID,
+					ReplicaID: repID,
+					Action:    domain.ActionSkipNonLocal,
+					SourceURI: uri,
+					SizeBytes: sizeBytes,
+					Reason:    "no_local_replica",
+				})
+				continue
+			}
+		}
+
+		_, archAsset := archivedByAsset[a.ID]
+		_, archSHA := archivedBySHA[a.PrimarySHA256]
+		if inGoogleSource[a.ID] || archAsset || (a.PrimarySHA256 != "" && archSHA) {
+			plan.AlreadyArchivedCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{
+				AssetID:   a.ID,
+				ReplicaID: repID,
+				Action:    domain.ActionSkipArchived,
+				SourceURI: uri,
+				SizeBytes: sizeBytes,
+				Reason:    "already_in_google_photos",
+			})
+			continue
+		}
+
+		if skipBurst[a.ID] {
+			plan.BurstSkippedCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{
+				AssetID:   a.ID,
+				ReplicaID: repID,
+				Action:    domain.ActionSkipBurst,
+				SourceURI: uri,
+				SizeBytes: sizeBytes,
+				Reason:    "redundant_burst_frame_best_only",
+			})
+			continue
+		}
+
+		if a.Category == domain.CategoryScreenshot && ssMode == "skip" {
+			plan.SkipCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{
+				AssetID:   a.ID,
+				ReplicaID: repID,
+				Action:    domain.ActionSkipScreenshot,
+				SourceURI: uri,
+				SizeBytes: sizeBytes,
+				Reason:    "screenshot_skipped",
+			})
+			continue
+		}
+
+		if limit > 0 && plan.CopyCount >= limit {
+			continue
+		}
+
+		folder := "UnknownDate"
+		if a.CaptureTime != nil && !a.CaptureTime.IsZero() {
+			folder = fmt.Sprintf("%04d/%02d", a.CaptureTime.Year(), a.CaptureTime.Month())
+		}
+		relPath := filepath.ToSlash(filepath.Join("GooglePhotos", folder, origName))
+		plan.CopyCount++
+		plan.TotalCopyBytes += sizeBytes
+		plan.EstimatedWriteBytes += sizeBytes
+		plan.Items = append(plan.Items, domain.SyncPlanItem{
+			AssetID:       a.ID,
+			ReplicaID:     repID,
+			Action:        domain.ActionArchiveCopy,
+			SourceURI:     uri,
+			TargetRelPath: relPath,
+			SizeBytes:     sizeBytes,
+			Reason:        "google_photos_full_backup",
+		})
+	}
+
+	plan.TotalItems = len(plan.Items)
+	rawItems, _ := json.Marshal(plan.Items)
+	if err := db.SavePlan(plan, string(rawItems)); err != nil {
+		return plan, err
+	}
+	return plan, nil
+}
+
 // SyncPlanToGooglePhotos uploads canonical family assets from an approved plan via official
 // photoslibrary.appendonly + appcreateddata APIs, recording remote replicas for idempotency.
 func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotosSyncConfig) (GooglePhotosSyncResult, error) {
+	return SyncPlanToGooglePhotosWithProgress(ctx, db, cfg, nil)
+}
+
+// SyncPlanToGooglePhotosWithProgress uploads canonical family assets from an approved plan with
+// context cancellation, existing-album reuse (FindOrCreateGoogleAlbum), progress callbacks, and
+// dual persistence in both replicas and archived_records.
+func SyncPlanToGooglePhotosWithProgress(
+	ctx context.Context,
+	db *ledger.DB,
+	cfg GooglePhotosSyncConfig,
+	onProgress func(processed int, filename string, res GooglePhotosSyncResult),
+) (GooglePhotosSyncResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !cfg.Confirm {
 		return GooglePhotosSyncResult{}, fmt.Errorf("explicit confirm=true is required to upload to Google Photos")
 	}
@@ -188,19 +391,26 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 		return GooglePhotosSyncResult{}, err
 	}
 
+	archivedByAsset, archivedBySHA, _ := db.ListArchivedAssetIDsForTargetKind(domain.SourceGooglePhotos)
+
 	res := GooglePhotosSyncResult{
 		PlanID:     plan.ID,
 		AlbumTitle: cfg.AlbumTitle,
 		Status:     "synced",
 	}
 
-	// Optionally create a managed album when requested.
+	// Reuse an existing HomeRoll-created album with the same title before creating a new one.
 	if strings.TrimSpace(cfg.AlbumTitle) != "" {
-		albumID, err := createGoogleAlbum(ctx, client, baseURL, cfg.AccessToken, cfg.AlbumTitle)
+		albumID, err := FindOrCreateGoogleAlbum(ctx, client, baseURL, cfg.AccessToken, cfg.AlbumTitle)
 		if err != nil {
-			return res, fmt.Errorf("create album: %w", err)
+			return res, fmt.Errorf("find or create album: %w", err)
 		}
 		res.AlbumID = albumID
+	}
+
+	targetLocation := "google-photos://library"
+	if res.AlbumID != "" {
+		targetLocation = "google-photos://album/" + res.AlbumID
 	}
 
 	type pendingUpload struct {
@@ -211,6 +421,7 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 		size        int64
 	}
 	var batch []pendingUpload
+	processed := 0
 
 	flushBatch := func() {
 		if len(batch) == 0 {
@@ -242,7 +453,7 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 			if mt == "" {
 				mt = domain.MediaPhoto
 			}
-			_, _, _, _ = db.UpsertAssetReplica(ledger.IngestItem{
+			assetID, replicaID, _, _ := db.UpsertAssetReplica(ledger.IngestItem{
 				SourceID:     gpSrc.ID,
 				URI:          "google-photos://" + remoteID,
 				OriginDir:    ledger.NormalizeOriginDir(cfg.AlbumTitle),
@@ -254,23 +465,62 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 				Category:     domain.CategoryFamily,
 				QualityScore: media.ComputeQualityScore(domain.SourceGooglePhotos, mt, p.size, false),
 			})
+			if assetID == "" {
+				assetID = p.item.AssetID
+			}
+			destRel := p.item.TargetRelPath
+			if destRel == "" {
+				destRel = p.fileName
+			}
+			_ = db.UpsertArchivedRecord(domain.ArchivedRecord{
+				AssetID:        assetID,
+				ReplicaID:      replicaID,
+				PrimarySHA256:  p.sha256,
+				TargetKind:     domain.SourceGooglePhotos,
+				TargetLocation: targetLocation,
+				DestRelPath:    destRel,
+				DestAbsPath:    "google-photos://" + remoteID,
+				SourceBytes:    p.size,
+				WrittenBytes:   p.size,
+				PlanID:         plan.ID,
+			})
 			res.UploadedCount++
+			if onProgress != nil {
+				onProgress(processed, p.fileName, res)
+			}
 		}
 		batch = batch[:0]
 	}
 
 	for _, item := range plan.Items {
+		if err := ctx.Err(); err != nil {
+			res.Status = "cancelled"
+			_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			return res, err
+		}
+		processed++
 		if item.Action != domain.ActionArchiveCopy {
 			res.SkippedNonArchive++
+			if onProgress != nil {
+				onProgress(processed, filepath.Base(item.SourceURI), res)
+			}
 			continue
 		}
 		if strings.Contains(item.SourceURI, "://") {
 			res.Errors = append(res.Errors, fmt.Sprintf("cannot upload non-local source directly yet: %s", item.SourceURI))
+			if onProgress != nil {
+				onProgress(processed, item.SourceURI, res)
+			}
 			continue
 		}
-		// Idempotency: skip assets already present on any Google Photos source in the ledger.
-		if already, _ := db.AssetHasSourceKind(item.AssetID, domain.SourceGooglePhotos); already {
+		// Idempotency: skip assets already present on any Google Photos source or archived_records.
+		alreadySource, _ := db.AssetHasSourceKind(item.AssetID, domain.SourceGooglePhotos)
+		_, alreadyArchived := archivedByAsset[item.AssetID]
+		if alreadySource || alreadyArchived {
 			res.SkippedAlreadyInGP++
+			if onProgress != nil {
+				onProgress(processed, filepath.Base(item.SourceURI), res)
+			}
 			continue
 		}
 
@@ -284,9 +534,22 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 			res.Errors = append(res.Errors, fmt.Sprintf("hash %s: %v", item.SourceURI, err))
 			continue
 		}
+		if _, shaArchived := archivedBySHA[hash]; shaArchived {
+			res.SkippedAlreadyInGP++
+			if onProgress != nil {
+				onProgress(processed, filepath.Base(item.SourceURI), res)
+			}
+			continue
+		}
+
 		fileName := filepath.Base(item.SourceURI)
 		token, err := uploadGoogleBytes(ctx, client, baseURL, cfg.AccessToken, item.SourceURI, fileName)
 		if err != nil {
+			if ctx.Err() != nil {
+				res.Status = "cancelled"
+				_ = db.UpdatePlanStatus(plan.ID, res.Status)
+				return res, ctx.Err()
+			}
 			res.Errors = append(res.Errors, fmt.Sprintf("upload %s: %v", fileName, err))
 			continue
 		}
@@ -310,6 +573,73 @@ func SyncPlanToGooglePhotos(ctx context.Context, db *ledger.DB, cfg GooglePhotos
 	_ = db.MarkSourceScanned(gpSrc.ID)
 	_ = db.UpdatePlanStatus(plan.ID, res.Status)
 	return res, nil
+}
+
+// FindOrCreateGoogleAlbum lists HomeRoll's app-created albums first and reuses an existing album
+// with a matching title before calling POST /v1/albums.
+func FindOrCreateGoogleAlbum(ctx context.Context, client *http.Client, baseURL, token, title string) (string, error) {
+	want := strings.TrimSpace(title)
+	if want == "" {
+		return "", fmt.Errorf("album title is required")
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = DefaultGooglePhotosBaseURL
+	}
+
+	pageToken := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		q := url.Values{}
+		q.Set("excludeNonAppCreatedData", "true")
+		q.Set("pageSize", "50")
+		if pageToken != "" {
+			q.Set("pageToken", pageToken)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/albums?"+q.Encode(), nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+
+		// If the token lacks readonly.appcreateddata or backend doesn't support listing, fall back to create.
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			break
+		}
+		var page struct {
+			Albums []struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+			} `json:"albums"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			break
+		}
+		for _, alb := range page.Albums {
+			if strings.EqualFold(strings.TrimSpace(alb.Title), want) && strings.TrimSpace(alb.ID) != "" {
+				return alb.ID, nil
+			}
+		}
+		if strings.TrimSpace(page.NextPageToken) == "" {
+			break
+		}
+		pageToken = page.NextPageToken
+	}
+
+	return createGoogleAlbum(ctx, client, base, token, want)
 }
 
 func createGoogleAlbum(ctx context.Context, client *http.Client, baseURL, token, title string) (string, error) {

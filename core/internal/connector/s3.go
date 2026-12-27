@@ -46,10 +46,54 @@ type s3Object struct {
 	LastModified string `xml:"LastModified"`
 	ETag         string `xml:"ETag"`
 	Size         int64  `xml:"Size"`
+	StorageClass string `xml:"StorageClass"`
+	RestoreInfo  string `xml:"RestoreInfo"`
+}
+
+// IsColdStorageClass reports whether sc is an OSS/S3 cold or archive tier
+// whose object body cannot be read without an explicit restore operation.
+func IsColdStorageClass(sc string) bool {
+	switch strings.ToLower(strings.TrimSpace(sc)) {
+	case "archive", "coldarchive", "deepcoldarchive", "glacier", "deep_archive", "glacier_ir":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsRestoredInfo reports whether an OSS/S3 Restore header or XML RestoreInfo
+// indicates a completed restore (ongoing-request="false").
+func IsRestoredInfo(restoreHeaderOrInfo string) bool {
+	return strings.Contains(strings.ToLower(restoreHeaderOrInfo), `ongoing-request="false"`)
+}
+
+// IsSinglePartMD5ETag returns the lowercase 32-hex MD5 digest when etag is a
+// single-part MD5 ETag (no quotes, length 32, all hex chars, no '-').
+func IsSinglePartMD5ETag(etag string) (string, bool) {
+	cleaned := strings.ToLower(strings.TrimSpace(strings.Trim(etag, `"`)))
+	if len(cleaned) != 32 || strings.Contains(cleaned, "-") {
+		return "", false
+	}
+	for i := 0; i < len(cleaned); i++ {
+		c := cleaned[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", false
+		}
+	}
+	return cleaned, true
 }
 
 // ScanS3CompatibleBucket performs a strictly read-only ListObjectsV2 scan into the HomeRoll ledger.
 func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig) (ScanStats, error) {
+	return ScanS3CompatibleBucketWithProgress(ctx, db, cfg, nil)
+}
+
+// ScanS3CompatibleBucketWithProgress performs a strictly read-only ListObjectsV2 scan with optional
+// progress reporting, StorageClass/RestoreInfo recording, and lazy local MD5 deduplication.
+func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg S3ScanConfig, onProgress func(ScanProgress)) (ScanStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
 		return ScanStats{}, fmt.Errorf("endpoint and bucket are required")
 	}
@@ -76,13 +120,69 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 		Kind:       string(src.Kind),
 	}
 
+	// Lazy local MD5 cache keyed by file size so regular S3 scans deduplicate against local files without downloading.
+	localBySize := make(map[int64][]*localReplicaEntry)
+	md5LoadedSizes := make(map[int64]bool)
+	findLocalByMD5 := func(size int64, etagMD5 string) *localReplicaEntry {
+		if size <= 0 || etagMD5 == "" {
+			return nil
+		}
+		if !md5LoadedSizes[size] {
+			md5LoadedSizes[size] = true
+			reps, qErr := db.ListLocalReplicasBySizes([]int64{size})
+			if qErr == nil {
+				for _, r := range reps {
+					localBySize[size] = append(localBySize[size], &localReplicaEntry{Replica: r})
+				}
+			}
+		}
+		for _, cand := range localBySize[size] {
+			if cand.MD5 == "" && !cand.md5Tried {
+				cand.md5Tried = true
+				if computed, mErr := computeLocalFileMD5(cand.URI, cand.SizeBytes); mErr == nil {
+					cand.MD5 = computed
+					_ = db.UpdateReplicaMD5(cand.ID, computed)
+				}
+			}
+			if cand.MD5 != "" && strings.EqualFold(cand.MD5, etagMD5) {
+				return cand
+			}
+		}
+		return nil
+	}
+
+	var lastReport time.Time
+	reportProgress := func(currentName string, force bool) {
+		if onProgress == nil {
+			return
+		}
+		if !force && !lastReport.IsZero() && time.Since(lastReport) < 250*time.Millisecond {
+			return
+		}
+		lastReport = time.Now()
+		onProgress(ScanProgress{
+			ScannedFiles:  stats.ScannedFiles,
+			MediaIndexed:  stats.MediaIndexed,
+			NewAssets:     stats.NewAssets,
+			DuplicateHits: stats.DuplicateHits,
+			BytesHashed:   stats.TotalBytesHashed,
+			CurrentFile:   currentName,
+		})
+	}
+
 	continuation := ""
 	for {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
 		res, err := listS3Page(ctx, client, cfg, continuation)
 		if err != nil {
 			return stats, err
 		}
 		for _, obj := range res.Contents {
+			if err := ctx.Err(); err != nil {
+				return stats, err
+			}
 			if strings.HasSuffix(obj.Key, "/") {
 				continue
 			}
@@ -100,9 +200,21 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 			category := media.DetectCategory(baseName)
 			score := media.ComputeQualityScore(domain.SourceS3OSS, mediaType, obj.Size, reliable)
 
-			// Deterministic content identifier derived from cleaned ETag + size when remote body isn't downloaded.
+			storageClass := strings.TrimSpace(obj.StorageClass)
+			if storageClass == "" {
+				storageClass = "Standard"
+			}
+			restoreInfo := strings.TrimSpace(obj.RestoreInfo)
+
+			// Prefer exact local SHA-256 merge when single-part ETag matches a local file's MD5.
 			etag := strings.Trim(obj.ETag, `"`)
-			pseudoHash := sha256Hex(fmt.Sprintf("s3-etag:%s:%d", etag, obj.Size))
+			etagMD5, isMD5 := IsSinglePartMD5ETag(obj.ETag)
+			contentHash := sha256Hex(fmt.Sprintf("s3-etag:%s:%d", etag, obj.Size))
+			if isMD5 {
+				if matched := findLocalByMD5(obj.Size, etagMD5); matched != nil && matched.SHA256 != "" {
+					contentHash = matched.SHA256
+				}
+			}
 
 			relKey := strings.TrimPrefix(obj.Key, "/")
 			normPrefix := strings.Trim(strings.TrimSpace(cfg.Prefix), "/")
@@ -116,20 +228,23 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 
 			uri := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(obj.Key, "/"))
 			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
-				SourceID:     src.ID,
-				URI:          uri,
-				OriginDir:    relDir,
-				OriginalName: baseName,
-				SizeBytes:    obj.Size,
-				SHA256:       pseudoHash,
-				MediaType:    mediaType,
-				CaptureTime:  captureTime,
-				DateSource:   dateSource,
-				DateReliable: reliable,
-				PairGroup:    pairGroup,
-				PairRole:     pairRole,
-				Category:     category,
-				QualityScore: score,
+				SourceID:      src.ID,
+				URI:           uri,
+				OriginDir:     relDir,
+				OriginalName:  baseName,
+				SizeBytes:     obj.Size,
+				SHA256:        contentHash,
+				MD5:           etagMD5,
+				MediaType:     mediaType,
+				CaptureTime:   captureTime,
+				DateSource:    dateSource,
+				DateReliable:  reliable,
+				PairGroup:     pairGroup,
+				PairRole:      pairRole,
+				Category:      category,
+				QualityScore:  score,
+				StorageClass:  storageClass,
+				RestoreStatus: restoreInfo,
 			})
 			if err != nil {
 				return stats, err
@@ -142,7 +257,9 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 			} else {
 				stats.NewAssets++
 			}
+			reportProgress(baseName, false)
 			if cfg.MaxKeys > 0 && stats.MediaIndexed >= cfg.MaxKeys {
+				reportProgress(baseName, true)
 				_ = db.MarkSourceScanned(src.ID)
 				return stats, nil
 			}
@@ -154,6 +271,7 @@ func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig
 		continuation = res.NextContinuationToken
 	}
 
+	reportProgress("", true)
 	_ = db.MarkSourceScanned(src.ID)
 	return stats, nil
 }

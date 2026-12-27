@@ -1157,6 +1157,74 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			return st, nil
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_align_s3_archive",
+		Description: "Perform zero-download Aliyun OSS / S3 archive bucket alignment (safe for Archive & ColdArchive storage classes, never downloads or restores objects). When confirm=false (default), runs a strictly read-only preview; when confirm=true, writes matched replicas and archived_records so future archive plans skip already-backed-up assets.",
+		Properties: map[string]any{
+			"endpoint":                    map[string]any{"type": "string", "description": "S3-compatible endpoint URL, e.g. https://oss-cn-hangzhou.aliyuncs.com"},
+			"region":                      map[string]any{"type": "string"},
+			"bucket":                      map[string]any{"type": "string"},
+			"prefix":                      map[string]any{"type": "string"},
+			"access_key_id":               map[string]any{"type": "string"},
+			"secret_access_key":           map[string]any{"type": "string"},
+			"path_style":                  map[string]any{"type": "boolean"},
+			"source_name":                 map[string]any{"type": "string"},
+			"include_multipart_name_size": map[string]any{"type": "boolean", "description": "Also apply unique filename+size matches for multipart ETags when confirm=true."},
+			"index_cloud_only":            map[string]any{"type": "boolean", "description": "Also index unmatched cloud-only objects as S3/OSS replicas when confirm=true."},
+			"confirm":                     map[string]any{"type": "boolean", "description": "When false (default), strictly read-only preview; when true, applies alignment to the ledger."},
+		},
+		Required: []string{"endpoint", "bucket"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			cfg := connector.S3AlignConfig{
+				CloudSyncConfig: connector.CloudSyncConfig{
+					Endpoint:        strArg(args, "endpoint"),
+					Region:          strArg(args, "region"),
+					Bucket:          strArg(args, "bucket"),
+					Prefix:          strArg(args, "prefix"),
+					AccessKeyID:     strArg(args, "access_key_id"),
+					SecretAccessKey: strArg(args, "secret_access_key"),
+				},
+				SourceName: strArg(args, "source_name"),
+			}
+			if ps, ok := args["path_style"].(bool); ok {
+				cfg.PathStyle = ps
+			}
+			confirm, _ := args["confirm"].(bool)
+			includeMultipart, _ := args["include_multipart_name_size"].(bool)
+			indexCloudOnly, _ := args["index_cloud_only"].(bool)
+
+			report, items, err := connector.PreviewS3ArchiveAlignment(context.Background(), r.db, cfg)
+			if err != nil {
+				return nil, err
+			}
+			if !confirm {
+				return report, nil
+			}
+			applied, err := connector.ApplyS3ArchiveAlignment(r.db, cfg, report.TargetLocation, items, includeMultipart, indexCloudOnly)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("s3_archive_aligned", "mcp", map[string]any{
+				"bucket":                 applied.Bucket,
+				"target_location":        applied.TargetLocation,
+				"total_matched":          applied.TotalMatched,
+				"archived_records_added": applied.ArchivedRecordsAdded,
+				"replicas_indexed":       applied.ReplicasIndexed,
+			})
+			return applied, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_google_photos_status",
+		Description: "Inspect Google Photos OAuth configuration, read/write connection state, account identity, indexed count, and uploaded count without exposing any credentials or tokens.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			return connector.BuildGooglePhotosStatus(r.db, nil, ""), nil
+		},
+	})
 }
 
 func strArg(args map[string]any, key string) string {
