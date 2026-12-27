@@ -101,6 +101,9 @@
   .page-stack.archive-page { gap: 12px; }
   .archive-ready { padding: 8px 12px; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-icon[data-archiving=true] { animation: archive-turn 1.8s linear infinite; }
+}
 @media (prefers-reduced-motion: reduce) {
   .archive-ready[data-busy=true] > svg, .archive-ring[data-pending=true] svg,
   .archive-track[data-moving=true] > div::after, .archive-checkmark { animation: none; }

@@ -4528,7 +4528,9 @@ export function App() {
             onClick={() => navigateTab("plan")}
             title={tr("归档同步 (⌘4)")}
           >
-            <span className="nav-icon"><IconSync /></span>
+            <span className="nav-icon" data-archiving={coreOnline && runningAlignJobs.some(job => !job.queued)}>
+              <IconSync />
+            </span>
             <span className="nav-label">{tr("归档同步")}</span>
             {needsAlignConfig && <span className="pill warn nav-pill">{tr("待配置")}</span>}
           </button>
