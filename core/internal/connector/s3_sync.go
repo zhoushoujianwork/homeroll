@@ -86,6 +86,8 @@ func buildS3ObjectURL(cfg CloudSyncConfig, key string) (string, error) {
 		u.Host = cfg.Bucket + "." + u.Host
 		u.Path = "/" + cleanKey
 	}
+	// S3 requires every reserved character except slash to be encoded.
+	u.RawPath = strings.ReplaceAll(awsPercentEncode(u.Path), "%2F", "/")
 	return u.String(), nil
 }
 

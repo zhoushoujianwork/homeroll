@@ -207,10 +207,14 @@ func signS3V4(req *http.Request, region, accessKey, secretKey string, now time.T
 }
 
 func signS3V4WithPayload(req *http.Request, region, accessKey, secretKey string, payload []byte, now time.Time) {
+	sum := sha256.Sum256(payload)
+	signS3V4WithDigest(req, region, accessKey, secretKey, hex.EncodeToString(sum[:]), now)
+}
+
+// Use the digest of the streaming request body without loading the whole file.
+func signS3V4WithDigest(req *http.Request, region, accessKey, secretKey, payloadHash string, now time.Time) {
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
-	sum := sha256.Sum256(payload)
-	payloadHash := hex.EncodeToString(sum[:])
 
 	req.Header.Set("Host", req.URL.Host)
 	req.Header.Set("x-amz-date", amzDate)
