@@ -1,3 +1,5 @@
+import { windowDragProps, windowNoDragProps } from "./windowDrag";
+import "./windowDrag.css";
 import { tr, statusText, candidateLabel } from "./i18n";
 import { getAppearance, setAppearance, subscribeAppearance, type Theme } from "./appearance";
 import { SettingsDialog, type SettingsSection } from "./SettingsDialog";
@@ -457,13 +459,6 @@ function mergeAssetsById(...lists: Asset[][]): Asset[] {
     }
   }
   return out;
-}
-
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return Boolean(
-    target.closest("button, input, select, textarea, a, [role='button'], .no-drag")
-  );
 }
 
 function isTauriRuntime(): boolean {
@@ -1692,21 +1687,6 @@ export function App() {
     }
     if (coreOnline) {
       syncAppUIState({ active_tab: next });
-    }
-  }
-
-  function handleWindowDragMouseDown(e: React.MouseEvent) {
-    if (e.button !== 0 || e.detail > 1) return;
-    if (isInteractiveTarget(e.target)) return;
-    if (isTauriRuntime()) {
-      void getCurrentWindow().startDragging().catch(() => {});
-    }
-  }
-
-  function handleWindowDragDoubleClick(e: React.MouseEvent) {
-    if (isInteractiveTarget(e.target)) return;
-    if (isTauriRuntime()) {
-      void getCurrentWindow().toggleMaximize().catch(() => {});
     }
   }
 
@@ -4314,16 +4294,12 @@ export function App() {
       <aside className="mac-sidebar">
         <div
           className="traffic-spacer"
-          data-tauri-drag-region
-          onMouseDown={handleWindowDragMouseDown}
-          onDoubleClick={handleWindowDragDoubleClick}
+          {...windowDragProps}
         />
 
         <div
           className="sidebar-brand"
-          data-tauri-drag-region
-          onMouseDown={handleWindowDragMouseDown}
-          onDoubleClick={handleWindowDragDoubleClick}
+          {...windowDragProps}
         >
           <BrandLogo size={32} className="sidebar-brand-logo" />
           <div className="sidebar-brand-info">
@@ -4331,7 +4307,7 @@ export function App() {
               <span className="sidebar-brand-name">HomeRoll</span>
               {isDevBuild && <span className="sidebar-dev-badge">DEV</span>}
             </div>
-            <div className="version-badge-anchor no-drag" ref={versionPopoverWrapRef}>
+            <div className="version-badge-anchor no-drag" {...windowNoDragProps} ref={versionPopoverWrapRef}>
               <button
                 type="button"
                 className={`version-badge tone-${badgeView.tone}${updatePopoverOpen ? " open" : ""}`}
@@ -4797,15 +4773,13 @@ export function App() {
       <div className="mac-main">
         <header
           className="mac-toolbar"
-          data-tauri-drag-region
-          onMouseDown={handleWindowDragMouseDown}
-          onDoubleClick={handleWindowDragDoubleClick}
+          {...windowDragProps}
         >
           <div className="toolbar-left">
             <h1 className="page-title">{pageTitle[tab]}</h1>
 
             {tab === "timeline" && (
-              <div className="segmented no-drag">
+              <div className="segmented no-drag" {...windowNoDragProps}>
                 <button
                   className={timelineFilter === "all" ? "active" : ""}
                   onClick={() => {
@@ -4861,7 +4835,7 @@ export function App() {
             )}
 
             {tab === "dedupe" && (
-              <div className="segmented no-drag">
+              <div className="segmented no-drag" {...windowNoDragProps}>
                 <button
                   className={dedupeMode === "exact" ? "active" : ""}
                   onClick={() => setDedupeMode("exact")}
@@ -4878,8 +4852,8 @@ export function App() {
             )}
           </div>
 
-          <div className="toolbar-right no-drag">
-            <div className="search-wrap">
+          <div className="toolbar-right">
+            <div className="search-wrap" {...windowNoDragProps}>
               <input
                 ref={searchInputRef}
                 className="apple-search"

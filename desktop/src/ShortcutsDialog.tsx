@@ -1,3 +1,4 @@
+import { windowDragProps } from "./windowDrag";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAppearance, subscribeAppearance } from "./appearance";
 import {
@@ -243,7 +244,7 @@ export function ShortcutsDialog({
         pressedBackdrop.current = false;
       }}
     >
-      <header className="shortcuts-dialog-head">
+      <header className="shortcuts-dialog-head" {...windowDragProps}>
         <div className="shortcuts-dialog-title-wrap">
           <h2 id="shortcuts-dialog-title">
             {isEn ? "Keyboard Shortcuts & Suggested Actions" : "快捷键与推荐快捷操作"}
