@@ -62,6 +62,8 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 
 type Server struct {
 	photoBeta          bool
+	photoReviewTask    photoTaskSlot
+	photoIndexTask     photoTaskSlot
 	autoArchive        archiveScheduler
 	archivePreview     atomic.Pointer[archivePreview]
 	db                 *ledger.DB
@@ -240,6 +242,7 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 
 func (s *Server) routes() {
 	s.archiveRoutes()
+	s.photoTaskRoutes()
 	s.photoReviewRoutes()
 	s.discoveryRoutes()
 	s.mobileRoutes()

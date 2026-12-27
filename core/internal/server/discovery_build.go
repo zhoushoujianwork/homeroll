@@ -26,21 +26,12 @@ func (d *discovery) build(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	model, err := photomodel.Open(ctx)
-	if err != nil {
-		discoveryError(w, 503, photomodel.ErrModel.Error())
+	model, store, code, message := d.prepareBuild(ctx)
+	if code != 0 {
+		discoveryError(w, code, message)
 		return
 	}
 	defer model.Close()
-	if probe, err := model.Infer("status", ""); err != nil || !probe.Ready {
-		discoveryError(w, 503, photomodel.ErrModel.Error())
-		return
-	}
-	store, err := d.open(ctx, true)
-	if err != nil {
-		discoveryError(w, 500, indexError)
-		return
-	}
 	defer store.Close()
 	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
 	enc, ctrl := json.NewEncoder(w), http.NewResponseController(w)
@@ -49,16 +40,81 @@ func (d *discovery) build(w http.ResponseWriter, r *http.Request) {
 	if !emit(progress) {
 		return
 	}
-	progress.Stage = "progress"
+	done, message := d.indexPlan(ctx, model, store, plan, func(update discoveryProgress) bool { return emit(update) })
+	if message != "" {
+		emit(map[string]string{"stage": "error", "message": message})
+		return
+	}
+	emit(done)
+}
+
+func (d *discovery) buildBackground(w http.ResponseWriter, r *http.Request, slot *photoTaskSlot) {
+	if !localPhotoTaskRequest(w, r) {
+		return
+	}
+	if !d.write.TryLock() {
+		discoveryError(w, 409, "本机图片任务正在运行，请稍后重试")
+		return
+	}
+	plan, ok := d.consume(w, r, true)
+	if !ok {
+		d.write.Unlock()
+		return
+	}
+	start := discoveryProgress{Stage: "start", Total: len(plan.photos)}
+	task := slot.start(start, false, func(ctx context.Context, emit func(any) bool) photoTaskResult {
+		model, store, code, message := d.prepareBuild(ctx)
+		if code != 0 {
+			return indexBuildFailure(message)
+		}
+		defer model.Close()
+		defer store.Close()
+		done, message := d.indexPlan(ctx, model, store, plan, func(update discoveryProgress) bool { return emit(update) })
+		if message != "" {
+			return indexBuildFailure(message)
+		}
+		return photoTaskResult{event: done}
+	}, d.write.Unlock)
+	if task == nil {
+		discoveryError(w, 503, "暂时无法启动后台照片索引")
+		return
+	}
+	writeJSON(w, 202, task)
+}
+
+func indexBuildFailure(msg string) photoTaskResult {
+	return photoTaskResult{event: map[string]string{"stage": "error", "message": msg}, failed: true}
+}
+
+func (d *discovery) prepareBuild(ctx context.Context) (*photomodel.Model, *albums.Store, int, string) {
+	model, err := photomodel.Open(ctx)
+	if err != nil {
+		return nil, nil, 503, photomodel.ErrModel.Error()
+	}
+	if probe, err := model.Infer("status", ""); err != nil || !probe.Ready {
+		model.Close()
+		return nil, nil, 503, photomodel.ErrModel.Error()
+	}
+	store, err := d.open(ctx, true)
+	if err != nil {
+		model.Close()
+		return nil, nil, 500, indexError
+	}
+	return model, store, 0, ""
+}
+
+func (d *discovery) indexPlan(ctx context.Context, model *photomodel.Model, store *albums.Store, plan discoveryPreview, emit func(discoveryProgress) bool) (discoveryProgress, string) {
+	progress := discoveryProgress{Stage: "progress", Total: len(plan.photos)}
 	for _, c := range plan.photos {
+		if ctx.Err() != nil {
+			return progress, ""
+		}
 		saved, err := d.indexPhoto(ctx, store, model, c)
 		if err != nil {
-			msg := indexSaveError
 			if err == photomodel.ErrModel {
-				msg = photomodel.ErrModel.Error()
+				return progress, photomodel.ErrModel.Error()
 			}
-			emit(map[string]string{"stage": "error", "message": msg})
-			return
+			return progress, indexSaveError
 		}
 		if saved {
 			progress.Indexed++
@@ -66,11 +122,11 @@ func (d *discovery) build(w http.ResponseWriter, r *http.Request) {
 			progress.Skipped++
 		}
 		if !emit(progress) {
-			return
+			return progress, ""
 		}
 	}
 	progress.Stage = "done"
-	emit(progress)
+	return progress, ""
 }
 
 // A long-running build can overlap a rescan or removable-disk change. Re-read

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/albums"
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
@@ -36,6 +37,14 @@ func TestDiscoveryChild(t *testing.T) {
 		res := photomodel.Embedding{Ready: true}
 		switch req["op"] {
 		case "image":
+			if gate := os.Getenv("HR_DISCOVERY_TEST_GATE"); gate != "" {
+				for {
+					if _, err := os.Stat(gate); err == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			i := 0
 			switch filepath.Base(req["path"]) {
 			case "b.jpg":
@@ -111,7 +120,9 @@ func setupDiscovery(t *testing.T) *discoveryTest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &discoveryTest{t, dir, path, NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: "beta"})).Handler(), db}
+	server := NewWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: "beta"}))
+	t.Cleanup(func() { _ = server.Close() })
+	return &discoveryTest{t, dir, path, server.Handler(), db}
 }
 
 func (d *discoveryTest) post(endpoint string, payload any, code int) string {
