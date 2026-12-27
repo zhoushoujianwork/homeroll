@@ -218,6 +218,29 @@ fn app_info() -> serde_json::Value {
 }
 
 #[tauri::command]
+fn ensure_core_running(state: tauri::State<'_, ManagedCore>) -> Result<bool, String> {
+    if core_is_reachable() {
+        return Ok(true);
+    }
+    if let Some(child) = spawn_core_if_needed() {
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(mut prev) = guard.take() {
+                let _ = prev.kill();
+                let _ = prev.wait();
+            }
+            *guard = Some(child);
+        }
+    }
+    for _ in 0..25 {
+        if core_is_reachable() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    Err("本地引擎 homeroll-core 未响应，请检查 ~/.local/bin/homeroll-core 是否存在".to_string())
+}
+
+#[tauri::command]
 fn resize_window(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     if width < 640.0 || height < 420.0 {
         return Err("window size below minimum".to_string());
@@ -368,6 +391,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            ensure_core_running,
             resize_window,
             capture_window,
             apple_photos_status,

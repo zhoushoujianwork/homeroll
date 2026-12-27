@@ -107,74 +107,75 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 		Kind:       string(src.Kind),
 	}
 
-	for _, rec := range records {
-		stats.ScannedFiles++
-		if rec.LocalIdentifier == "" {
-			stats.SkippedNonMedia++
-			continue
-		}
-		name := rec.OriginalFilename
-		if name == "" {
-			name = rec.LocalIdentifier
-		}
+	err = db.WithBatchTx(func() error {
+		for _, rec := range records {
+			stats.ScannedFiles++
+			if rec.LocalIdentifier == "" {
+				stats.SkippedNonMedia++
+				continue
+			}
+			name := rec.OriginalFilename
+			if name == "" {
+				name = rec.LocalIdentifier
+			}
 
-		mt := domain.MediaPhoto
-		if rec.MediaType == "video" {
-			mt = domain.MediaVideo
-		} else if classified, ok := media.ClassifyMedia(name); ok {
-			mt = classified
-		}
+			mt := domain.MediaPhoto
+			if rec.MediaType == "video" {
+				mt = domain.MediaVideo
+			} else if classified, ok := media.ClassifyMedia(name); ok {
+				mt = classified
+			}
 
-		var capTime time.Time
-		dateSource := domain.DateSourceUnknown
-		reliable := false
-		if rec.CreationDate != "" {
-			if parsed, err := time.Parse(time.RFC3339, rec.CreationDate); err == nil {
-				capTime = parsed.UTC()
-				dateSource = domain.DateSourceEXIF
-				reliable = true
+			var capTime time.Time
+			dateSource := domain.DateSourceUnknown
+			reliable := false
+			if rec.CreationDate != "" {
+				if parsed, err := time.Parse(time.RFC3339, rec.CreationDate); err == nil {
+					capTime = parsed.UTC()
+					dateSource = domain.DateSourceEXIF
+					reliable = true
+				}
+			}
+			if !reliable {
+				capTime, dateSource, reliable = media.ExtractCaptureDate(name, time.Time{})
+			}
+
+			category := media.DetectCategory(name)
+			// Estimated uncompressed size proxy when only PhotoKit metadata is fetched (exact hash upgraded on export).
+			estSize := int64(rec.PixelWidth * rec.PixelHeight / 2)
+			if estSize < 0 {
+				estSize = 0
+			}
+			score := media.ComputeQualityScoreWithDims(domain.SourceApplePhotos, mt, estSize, reliable, rec.PixelWidth, rec.PixelHeight)
+			metaHash := sha256Hex("apple-photos:" + rec.LocalIdentifier)
+
+			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
+				SourceID:     src.ID,
+				URI:          "apple-photos://" + rec.LocalIdentifier,
+				OriginalName: name,
+				SizeBytes:    estSize,
+				SHA256:       metaHash,
+				Width:        rec.PixelWidth,
+				Height:       rec.PixelHeight,
+				MediaType:    mt,
+				CaptureTime:  capTime,
+				DateSource:   dateSource,
+				DateReliable: reliable,
+				Category:     category,
+				QualityScore: score,
+			})
+			if err != nil {
+				return err
+			}
+
+			stats.MediaIndexed++
+			if isDup {
+				stats.DuplicateHits++
+			} else {
+				stats.NewAssets++
 			}
 		}
-		if !reliable {
-			capTime, dateSource, reliable = media.ExtractCaptureDate(name, time.Time{})
-		}
-
-		category := media.DetectCategory(name)
-		// Estimated uncompressed size proxy when only PhotoKit metadata is fetched (exact hash upgraded on export).
-		estSize := int64(rec.PixelWidth * rec.PixelHeight / 2)
-		if estSize < 0 {
-			estSize = 0
-		}
-		score := media.ComputeQualityScoreWithDims(domain.SourceApplePhotos, mt, estSize, reliable, rec.PixelWidth, rec.PixelHeight)
-		metaHash := sha256Hex("apple-photos:" + rec.LocalIdentifier)
-
-		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
-			SourceID:     src.ID,
-			URI:          "apple-photos://" + rec.LocalIdentifier,
-			OriginalName: name,
-			SizeBytes:    estSize,
-			SHA256:       metaHash,
-			Width:        rec.PixelWidth,
-			Height:       rec.PixelHeight,
-			MediaType:    mt,
-			CaptureTime:  capTime,
-			DateSource:   dateSource,
-			DateReliable: reliable,
-			Category:     category,
-			QualityScore: score,
-		})
-		if err != nil {
-			return stats, err
-		}
-
-		stats.MediaIndexed++
-		if isDup {
-			stats.DuplicateHits++
-		} else {
-			stats.NewAssets++
-		}
-	}
-
-	_ = db.MarkSourceScanned(src.ID)
-	return stats, nil
+		return db.MarkSourceScanned(src.ID)
+	})
+	return stats, err
 }

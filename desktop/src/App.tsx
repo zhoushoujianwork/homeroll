@@ -246,6 +246,7 @@ export function App() {
   // Add Source Sheet Modal
   const [activeSheet, setActiveSheet] = useState<BuiltinSourceKind | null>(null);
   const [sheetError, setSheetError] = useState<string>("");
+  const [sheetProgress, setSheetProgress] = useState<string>("");
   const [appleAuthStatus, setAppleAuthStatus] = useState<string>("");
   const [scanName, setScanName] = useState("");
   const [scanPath, setScanPath] = useState("");
@@ -347,6 +348,7 @@ export function App() {
     setScanPath("");
     setPickedPaths([]);
     setSheetError("");
+    setSheetProgress("");
     setActiveSheet(kind);
     if (kind === "apple") {
       if (isTauriRuntime()) {
@@ -863,28 +865,46 @@ export function App() {
         setActiveSheet(null);
       } else if (activeSheet === "apple") {
         setSheetError("");
+        setSheetProgress("");
         if (isTauriRuntime()) {
+          let records: unknown[] = [];
           try {
-            const records = await invoke<unknown[]>("apple_photos_authorize_and_list", { limit: 2000 });
+            setSheetProgress("正在通过 macOS 原生 PhotoKit 读取相册元数据...");
+            records = await invoke<unknown[]>("apple_photos_authorize_and_list", { limit: 5000 });
             const st = await invoke<{ authorizationStatus: string }>("apple_photos_status").catch(() => ({
               authorizationStatus: "authorized",
             }));
             setAppleAuthStatus(st.authorizationStatus);
+          } catch (appleErr) {
+            setSheetProgress("");
+            const msg = appleErr instanceof Error ? appleErr.message : String(appleErr);
+            if (msg.includes("status:denied") || msg.includes("status:restricted")) {
+              setAppleAuthStatus("denied");
+              setSheetError("照片访问权限已被拒绝，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。");
+            } else {
+              setSheetError(`读取 Mac 苹果相册失败：${msg}`);
+            }
+            return;
+          }
+
+          try {
+            setSheetProgress(`已从系统相册读取 ${records.length} 项，正在写入本地台账...`);
+            await invoke("ensure_core_running").catch(() => {});
             const res = await api.ingestApplePhotos({
               source_name: "Mac 苹果相册",
               records,
             });
+            setSheetProgress("");
             showToast(`Mac 苹果相册索引完成：${res.media_indexed} 项（新增 ${res.new_assets}）`);
             setActiveSheet(null);
             navigateTab("timeline", true);
-          } catch (appleErr) {
-            const msg = appleErr instanceof Error ? appleErr.message : String(appleErr);
-            if (msg.includes("status:denied") || msg.includes("status:restricted")) {
-              setAppleAuthStatus("denied");
-              setSheetError("你之前拒绝了照片权限，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。");
-            } else {
-              setSheetError(`苹果相册授权未完成：${msg}`);
-            }
+            await runDiscoverLocal(true);
+          } catch (ingestErr) {
+            setSheetProgress("");
+            const msg = ingestErr instanceof Error ? ingestErr.message : String(ingestErr);
+            setSheetError(
+              `相册已授权并读取 ${records.length} 项，但写入本地台账时连接中断（${msg}），请直接再点一次「开始只读扫描」重试。`
+            );
             return;
           }
         } else {
@@ -1974,6 +1994,7 @@ export function App() {
                 </>
               )}
 
+              {sheetProgress && <div className="sheet-note">{sheetProgress}</div>}
               {sheetError && <div className="sheet-error">{sheetError}</div>}
 
               {activeSheet === "s3" && (
