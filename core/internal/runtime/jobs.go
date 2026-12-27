@@ -36,6 +36,7 @@ type ArchiveTarget struct {
 }
 
 type ScanJob struct {
+	ArchiveTrial     bool            `json:"archive_trial,omitempty"`
 	ArchiveTargets   []ArchiveTarget `json:"archive_targets,omitempty"`
 	ID               string          `json:"id"`
 	Kind             string          `json:"kind"`
@@ -85,6 +86,12 @@ func newJobID() string {
 // StartJob registers a new background scan job and returns its cancellable context.
 // If a running job already exists for the same (kind, location), it returns that job and alreadyRunning=true.
 func (h *Hub) StartJob(kind, sourceName, location string) (ScanJob, context.Context, bool) {
+	return h.StartJobWithProgress(kind, sourceName, location, nil)
+}
+
+// StartJobWithProgress initializes all progress fields before the job becomes
+// visible in the list or the first event. The initializer must not call the hub.
+func (h *Hub) StartJobWithProgress(kind, sourceName, location string, initialize func(*ScanJob)) (ScanJob, context.Context, bool) {
 	h.mu.Lock()
 	if h.jobs == nil {
 		h.jobs = make(map[string]*managedJob)
@@ -107,6 +114,9 @@ func (h *Hub) StartJob(kind, sourceName, location string) (ScanJob, context.Cont
 		Status:     JobRunning,
 		StartedAt:  now,
 		UpdatedAt:  now,
+	}
+	if initialize != nil {
+		initialize(&job)
 	}
 	h.jobs[job.ID] = &managedJob{job: job, cancel: cancel}
 	h.mu.Unlock()

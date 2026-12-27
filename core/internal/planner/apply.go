@@ -81,12 +81,14 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 
 	total := len(plan.Items)
 	lastEmit := time.Time{}
+	processedItems := 0
 	emitProgress := func(processed int, currentFile string, force bool) {
+		processedItems = processed
 		if onProgress == nil {
 			return
 		}
 		now := time.Now()
-		if !force && total > 50 && now.Sub(lastEmit) < 120*time.Millisecond {
+		if !force && (total > 50 || currentFile == "") && now.Sub(lastEmit) < 120*time.Millisecond {
 			return
 		}
 		lastEmit = now
@@ -103,6 +105,9 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 			CurrentFile:     currentFile,
 		})
 	}
+
+	// Flush throttled counts on all exits, including cancellation during a copy.
+	defer func() { emitProgress(processedItems, "", true) }()
 
 	recordTargetLoc := plan.TargetLocation
 	recordArchived := func(item domain.SyncPlanItem, primarySHA, destRelPath, destAbsPath string, compressed bool, writtenBytes, savedBytes int64) {
@@ -126,6 +131,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 	}
 
 	writtenOps := 0
+	startedWrite := false
 	for idx, item := range plan.Items {
 		if ctx != nil && ctx.Err() != nil {
 			res.Status = "cancelled"
@@ -135,33 +141,28 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 			return res, ctx.Err()
 		}
 
-		currentName := filepath.Base(item.SourceURI)
-		if item.TargetRelPath != "" {
-			currentName = filepath.Base(item.TargetRelPath)
-		}
-
 		switch item.Action {
 		case domain.ActionSkipDuplicate:
 			res.SkippedDuplicates++
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		case domain.ActionSkipBurst:
 			res.SkippedBurst++
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		case domain.ActionSkipScreenshot:
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		case domain.ActionSkipArchived:
 			res.SkippedArchived++
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		}
 
 		// Non-local URIs (e.g. apple-photos://, s3://) are cleanly skipped rather than polluting Errors.
 		if strings.Contains(item.SourceURI, "://") {
 			res.SkippedNonLocal++
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		}
 
@@ -172,6 +173,10 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		if err != nil || rep.Status != "active" || rep.URI != item.SourceURI || rep.AssetID != item.AssetID || !filepath.IsAbs(rep.URI) {
 			return res, fmt.Errorf("archive source changed, rescan before continuing")
 		}
+		// A long copy must not look like it is still working on the previous file.
+		currentName := filepath.Base(item.TargetRelPath)
+		emitProgress(idx, currentName, !startedWrite || item.SizeBytes >= 32<<20)
+		startedWrite = true
 		destPath := filepath.Join(absTarget, filepath.FromSlash(item.TargetRelPath))
 		output, err := writeLocalArchive(ctx, absTarget, destPath, item, rep)
 		if err != nil {
@@ -183,7 +188,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 				return res, ctx.Err()
 			}
 			res.Errors = append(res.Errors, fmt.Sprintf("archive %s: %v", currentName, err))
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		}
 		saved := max(int64(0), item.SizeBytes-output.bytes)
@@ -194,7 +199,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		recordArchived(item, rep.SHA256, filepath.ToSlash(rel), output.path, output.compressed, output.bytes, saved)
 		if output.existing {
 			res.SkippedExisting++
-			emitProgress(idx+1, currentName, false)
+			emitProgress(idx+1, "", false)
 			continue
 		}
 		res.BytesWritten += output.bytes
@@ -207,7 +212,7 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 		default:
 			res.CopiedCount++
 		}
-		emitProgress(idx+1, currentName, false)
+		emitProgress(idx+1, "", false)
 		writtenOps++
 		if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
 			res.Status = "cancelled"
@@ -217,8 +222,6 @@ func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persis
 			return res, ctx.Err()
 		}
 	}
-
-	emitProgress(total, "", true)
 
 	if len(res.Errors) > 0 {
 		res.Status = "applied_with_warnings"

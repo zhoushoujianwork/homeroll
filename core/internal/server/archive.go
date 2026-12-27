@@ -78,6 +78,7 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 // The full plans stay here and cannot be edited by a client or individually
 // applied using legacy plan IDs. No credentials are retained with a preview.
 type archivePreview struct {
+	Trial    bool              `json:"trial,omitempty"`
 	ID       string            `json:"preview_id"`
 	Plans    []domain.SyncPlan `json:"plans"`
 	settings domain.ArchiveConfig
@@ -90,6 +91,7 @@ func (s *Server) archiveRoutes() {
 
 func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Trial  bool                 `json:"trial,omitempty"`
 		Config domain.ArchiveConfig `json:"config"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -101,6 +103,10 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if req.Trial && cfg.TargetKind != domain.SourceLocal {
+		writeJSON(w, 400, map[string]string{"error": "trial requires a local archive destination"})
+		return
+	}
 	if !cfg.Configured || !sameArchiveSettings(req.Config, cfg) {
 		writeJSON(w, 409, map[string]string{"error": "save the current archive settings before previewing"})
 		return
@@ -109,7 +115,11 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	plans, err := planner.BuildArchiveTargets(s.db, cfg)
+	build := planner.BuildArchiveTargets
+	if req.Trial {
+		build = planner.BuildLocalArchiveTrial
+	}
+	plans, err := build(s.db, cfg)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -121,7 +131,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	preview := &archivePreview{ID: plans[0].ID, Plans: plans, settings: cfg}
+	preview := &archivePreview{ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
 	if eligible == 0 {
 		// An empty or fully skipped preview has no write authorization.
 		preview.ID = ""
@@ -130,7 +140,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		s.archivePreview.Store(preview)
 	}
 	// Bound JSON size and show actual transfers before skipped items.
-	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans)}
+	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
 	for i, plan := range plans {
 		sample := make([]domain.SyncPlanItem, 0, min(100, len(plan.Items)))
 		for _, item := range plan.Items {
@@ -151,6 +161,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Trial           bool   `json:"trial,omitempty"`
 		ID              string `json:"preview_id"`
 		Confirm         bool   `json:"confirm"`
 		AccessKeyID     string `json:"access_key_id"`
@@ -166,7 +177,7 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	if preview == nil || preview.ID != req.ID || !sameArchiveSettings(preview.settings, cfg) {
+	if preview == nil || preview.ID != req.ID || preview.Trial != req.Trial || !sameArchiveSettings(preview.settings, cfg) {
 		writeJSON(w, 409, map[string]string{"error": "archive preview expired or settings changed; preview again"})
 		return
 	}
@@ -182,18 +193,19 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "archive preview already used; preview again"})
 		return
 	}
-	job, ctx, already := s.hub.StartJob("archive_align", "归档同步", "archive-targets")
-	if already {
-		writeJSON(w, 409, map[string]string{"error": "an archive job is already running"})
-		return
-	}
 	targets := make([]hruntime.ArchiveTarget, len(preview.Plans))
 	for i, p := range preview.Plans {
 		targets[i] = hruntime.ArchiveTarget{TargetKind: string(p.TargetKind), TargetLocation: p.TargetLocation, TotalItems: len(p.Items), Status: "pending"}
 	}
-	initialize := func(j *hruntime.ScanJob) { j.PlanID = preview.ID; updateTargets(j, targets) }
-	s.hub.UpdateJob(job.ID, initialize)
-	initialize(&job)
+	job, ctx, already := s.hub.StartJobWithProgress("archive_align", "归档同步", "archive-targets", func(j *hruntime.ScanJob) {
+		j.PlanID = preview.ID
+		j.ArchiveTrial = preview.Trial
+		updateTargets(j, targets)
+	})
+	if already {
+		writeJSON(w, 409, map[string]string{"error": "an archive job is already running"})
+		return
+	}
 	go s.runArchive(ctx, job.ID, preview, targets, dest)
 	writeJSON(w, http.StatusAccepted, job)
 }
@@ -284,7 +296,7 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 			}
 		}
 	}
-	if final == hruntime.JobCompleted {
+	if final == hruntime.JobCompleted && !preview.Trial {
 		if err := s.db.MarkTargetsAligned(preview.settings, preview.ID); err != nil {
 			final = hruntime.JobFailed
 			failures = append(failures, err.Error())
