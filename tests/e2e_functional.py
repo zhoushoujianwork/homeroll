@@ -271,6 +271,24 @@ def main() -> int:
             compressed_jpg = aligned_out / "Screenshots" / "2025" / "06" / "Screenshot_20250602.jpg"
             assert compressed_jpg.exists() and compressed_jpg.read_bytes().startswith(b"\xff\xd8\xff"), f"missing compressed JPEG: {compressed_jpg}"
 
+            # 8a-2. Verify SQLite archive index prevents duplicate processing & supports exclude_archived=1
+            code, arch_recs = http_json(base, "GET", "/api/archive/records")
+            assert code == 200 and arch_recs.get("archived_assets_count", 0) == 3, arch_recs
+
+            code, comp_plan2 = http_json(base, "POST", "/api/plans/preview", {
+                "target_kind": "local",
+                "target_location": str(aligned_out),
+                "persist": True,
+                "screenshot_mode": "compress",
+                "screenshot_quality": 78,
+                "screenshot_max_edge": 1920,
+                "burst_mode": "best_only",
+            })
+            assert code == 200 and comp_plan2.get("already_archived_count") == 3 and comp_plan2.get("copy_count") == 0 and comp_plan2.get("compress_count", 0) == 0, comp_plan2
+
+            code, unarchived = http_json(base, "GET", "/api/assets?limit=50&exclude_archived=1")
+            assert code == 200 and len(unarchived["assets"]) == 0, f"expected 0 unarchived assets after full archive, got {unarchived}"
+
             # 8b. Clutter exclusion + App-Level Smart Tags + Full-Library Search
             code, clean_assets = http_json(base, "GET", "/api/assets?limit=50&exclude_clutter=1")
             assert code == 200 and len(clean_assets["assets"]) == 2, f"exclude_clutter failed: {clean_assets}"

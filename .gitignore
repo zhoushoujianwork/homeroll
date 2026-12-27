@@ -28,6 +28,7 @@ desktop/src-tauri/binaries/
 
 # Swift Helper
 helpers/apple-photos/.build/
+helpers/vision-tagger/.build/
 
 # Local test fixtures & runtime data
 .homeroll/
