@@ -118,8 +118,8 @@ def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
       <stop offset="100%" stop-color="#9A265E" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="glassM2" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFF5F7"/>
     </linearGradient>
     <linearGradient id="rimM2" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
@@ -134,22 +134,22 @@ def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
   <g clip-path="url(#clipM2)">
     <path d="{SQ_ICON}" fill="url(#topBloomM2)"/>
 
-    <!-- Airy, ultra-crisp Swiss Geometric 'HR' Monogram (aligned baseline y=330..694) -->
-    <g filter="url(#glyphShadowM2)">
+    <!-- Airy, ultra-crisp Swiss Geometric 'HR' Monogram (aligned baseline y=330..694, zero overlap seams) -->
+    <g filter="url(#glyphShadowM2)" opacity="0.97">
       <!-- H: left stem, crossbar, center stem -->
-      <rect x="240" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
-      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.80"/>
-      <rect x="458" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
+      <rect x="240" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
+      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF"/>
+      <rect x="458" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
 
       <!-- R: sleek geometric ring + baseline-aligned diagonal leg -->
-      <path fill-rule="evenodd" fill="url(#glassM2)"
+      <path fill-rule="evenodd" fill="#FFFFFF"
             d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z
                M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"/>
-      <rect x="560" y="330" width="66" height="364" rx="20" fill="url(#glassM2)"/>
-      <path d="M 672 524 L 758 661" stroke="url(#glassM2)" stroke-width="66" stroke-linecap="round"/>
+      <rect x="560" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
+      <path d="M 672 524 L 758 661" stroke="#FFFFFF" stroke-width="66" stroke-linecap="round"/>
 
       <!-- Tiny pure-white luminous dot inside R aperture -->
-      <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94"/>
+      <circle cx="670" cy="438" r="18" fill="#FFFFFF"/>
     </g>{dev_layer}
 
     <path d="{SQ_INNER}" fill="none" stroke="url(#rimM2)" stroke-width="5"/>
@@ -178,8 +178,8 @@ def build_favicon_svg() -> str:
       <stop offset="100%" stop-color="#9A265E" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="favGlass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
     </linearGradient>
     <linearGradient id="favRim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.44"/>

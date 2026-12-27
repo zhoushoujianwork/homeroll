@@ -43,8 +43,8 @@ export function BrandLogo({
           <stop offset="100%" stopColor="#9A265E" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={glassId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
-          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.90" />
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#FFFFFF" />
         </linearGradient>
         <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.44" />
@@ -56,23 +56,23 @@ export function BrandLogo({
       <path d={SQUIRCLE_128} fill={`url(#${bgId})`} />
       <g clipPath={`url(#${clipId})`}>
         <path d={SQUIRCLE_128} fill={`url(#${bloomId})`} />
-        <g transform="translate(-8.0777 -8.0777) scale(0.140777)">
-          <rect x="240" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
-          <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.82" />
-          <rect x="458" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
+        <g transform="translate(-8.0777 -8.0777) scale(0.140777)" opacity="0.97">
+          <rect x="240" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
+          <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" />
+          <rect x="458" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
           <path
             fillRule="evenodd"
-            fill={`url(#${glassId})`}
+            fill="#FFFFFF"
             d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"
           />
-          <rect x="560" y="330" width="66" height="364" rx="20" fill={`url(#${glassId})`} />
+          <rect x="560" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
           <path
             d="M 672 524 L 758 661"
-            stroke={`url(#${glassId})`}
+            stroke="#FFFFFF"
             strokeWidth="66"
             strokeLinecap="round"
           />
-          <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94" />
+          <circle cx="670" cy="438" r="18" fill="#FFFFFF" />
         </g>
         <path d={SQUIRCLE_128_INNER} fill="none" stroke={`url(#${rimId})`} strokeWidth="1.5" />
       </g>
