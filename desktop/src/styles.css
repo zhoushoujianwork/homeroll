@@ -1411,26 +1411,6 @@ body,
 }
 
 /* Apple Photos-Style Burst Stacks & Filmstrip Picker */
-.burst-strip-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 14px;
-  border-radius: 11px;
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep);
-  font-size: 12px;
-}
-
-.burst-strip-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
 .single-frame-shell {
   padding-top: 12px;
 }

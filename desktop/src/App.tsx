@@ -49,6 +49,7 @@ interface GlobalSettings {
   autoScanEnabled: boolean;
   autoScanMinutes: number;
   autoDiscoverOnLaunch: boolean;
+  collapseBursts: boolean;
   appleAutoConnectOptOut: boolean;
   applePhotosLimit: number;
   deviceName: string;
@@ -67,6 +68,7 @@ function loadGlobalSettings(): GlobalSettings {
     autoScanEnabled: true,
     autoScanMinutes: 10,
     autoDiscoverOnLaunch: true,
+    collapseBursts: true,
     appleAutoConnectOptOut: false,
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
@@ -406,7 +408,6 @@ export function App() {
 
   // Filters, search, zoom & overlays
   const [timelineFilter, setTimelineFilter] = useState<"all" | "bursts" | "family" | "clutter">("all");
-  const [collapseBursts, setCollapseBursts] = useState(true);
   const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
@@ -436,6 +437,7 @@ export function App() {
   const appleAutoSyncStartedRef = useRef(false);
 
   const autoScanEnabled = globalSettings.autoScanEnabled;
+  const collapseBursts = globalSettings.collapseBursts;
 
   function updateGlobalSettings(patch: Partial<GlobalSettings>) {
     setGlobalSettings((prev) => {
@@ -1329,11 +1331,6 @@ export function App() {
     return out;
   }, [filteredAssets, filteredBurstStacks, timelineFilter, collapseBursts, burstByAssetId]);
 
-  const totalBurstCollapsedSaved = useMemo(
-    () => burstStacks.reduce((acc, st) => acc + Math.max(0, st.count - 1), 0),
-    [burstStacks]
-  );
-
   function openBurstPicker(stack: BurstStack) {
     const coverIdx = Math.max(
       0,
@@ -1997,35 +1994,6 @@ export function App() {
           {/* 主页：聚合照片浏览（含连拍组图自动折叠与组图精选） */}
           {tab === "timeline" && (
             <div className="page-stack">
-              {burstStacks.length > 0 && timelineFilter !== "clutter" && (
-                <div className="burst-strip-bar">
-                  <div className="burst-strip-left">
-                    <span className="pill info">连拍聚合</span>
-                    <span>
-                      已自动聚合 <strong>{burstStacks.length}</strong> 组连拍（{collapseBursts ? `已折叠 ${totalBurstCollapsedSaved} 张重复瞬间` : "当前展开平铺"}），点击带「连拍」角标的卡片即可挑精选。
-                    </span>
-                  </div>
-                  <div className="header-actions">
-                    {timelineFilter !== "bursts" && (
-                      <button
-                        className={`mini-btn ${collapseBursts ? "active-toggle" : ""}`}
-                        onClick={() => setCollapseBursts((v) => !v)}
-                      >
-                        {collapseBursts ? "连拍折叠：开" : "连拍折叠：关"}
-                      </button>
-                    )}
-                    <button
-                      className="mini-btn"
-                      onClick={() =>
-                        setTimelineFilter(timelineFilter === "bursts" ? "all" : "bursts")
-                      }
-                    >
-                      {timelineFilter === "bursts" ? "返回全部照片" : `只看连拍 (${burstStacks.length})`}
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {displayTimelineEntries.length === 0 ? (
                 <div className="empty-card hero-empty">
                   <div className="empty-icon"><IconPhotos /></div>
@@ -3070,6 +3038,27 @@ export function App() {
                         }
                       >
                         {globalSettings.autoDiscoverOnLaunch ? "已开启" : "已关闭"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">照片墙自动折叠连拍组图</div>
+                      <div className="row-sub">
+                        {`开启后在「照片」页自动将连拍折叠为叠层卡片${burstStacks.length > 0 ? `（当前已聚合 ${burstStacks.length} 组）` : ""}。`}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        className={`mini-btn ${globalSettings.collapseBursts ? "active-toggle" : ""}`}
+                        onClick={() =>
+                          updateGlobalSettings({
+                            collapseBursts: !globalSettings.collapseBursts,
+                          })
+                        }
+                      >
+                        {globalSettings.collapseBursts ? "已开启" : "已关闭"}
                       </button>
                     </div>
                   </div>
