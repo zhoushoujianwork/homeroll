@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -47,7 +48,7 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|summary|dedupe|plan|connectors|serve|mcp> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|summary|dedupe|similar|plan|apply|connectors|serve|mcp> [flags]")
 		os.Exit(2)
 	}
 
@@ -116,6 +117,81 @@ func main() {
 			os.Exit(1)
 		}
 		printJSON(clusters)
+
+	case "similar":
+		fs := flag.NewFlagSet("similar", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		maxDist := fs.Int("max-distance", 8, "Max perceptual Hamming distance")
+		_ = fs.Parse(args)
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		clusters, err := db.ListSimilarClusters(*maxDist)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "similar failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(clusters)
+
+	case "scan-s3":
+		fs := flag.NewFlagSet("scan-s3", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		sourceName := fs.String("source-name", "", "Display name of S3/OSS bucket")
+		endpoint := fs.String("endpoint", "", "S3-compatible endpoint URL")
+		region := fs.String("region", "oss-cn-hangzhou", "Region")
+		bucket := fs.String("bucket", "", "Bucket name")
+		prefix := fs.String("prefix", "", "Optional key prefix")
+		ak := fs.String("ak", os.Getenv("HOMEROLL_S3_AK"), "Access Key ID")
+		sk := fs.String("sk", os.Getenv("HOMEROLL_S3_SK"), "Secret Access Key")
+		pathStyle := fs.Bool("path-style", false, "Use path-style URLs")
+		_ = fs.Parse(args)
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		stats, err := connector.ScanS3CompatibleBucket(context.Background(), db, connector.S3ScanConfig{
+			SourceName:      *sourceName,
+			Endpoint:        *endpoint,
+			Region:          *region,
+			Bucket:          *bucket,
+			Prefix:          *prefix,
+			AccessKeyID:     *ak,
+			SecretAccessKey: *sk,
+			PathStyle:       *pathStyle,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scan-s3 failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(stats)
+
+	case "apply":
+		fs := flag.NewFlagSet("apply", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		planID := fs.String("plan-id", "", "Dry-run plan ID to apply")
+		confirm := fs.Bool("confirm", false, "Explicitly confirm non-destructive archive copy")
+		_ = fs.Parse(args)
+		if *planID == "" {
+			fmt.Fprintln(os.Stderr, "--plan-id is required")
+			os.Exit(2)
+		}
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		res, err := planner.ApplyLocalPlan(db, *planID, *confirm)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "apply failed: %v\n", err)
+			os.Exit(1)
+		}
+		printJSON(res)
 
 	case "plan":
 		fs := flag.NewFlagSet("plan", flag.ExitOnError)

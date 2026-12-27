@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.2.0"
+const ServerVersion = "0.3.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -265,6 +266,101 @@ func (r *Router) registerBuiltins() {
 			return r.hub.TriggerAppAction(action, "mcp", params)
 		},
 	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_similar",
+		Description: "Find visually similar photos across sources (e.g. high-res original vs compressed YiKe/WeChat copy) using 64-bit perceptual dHash.",
+		Properties: map[string]any{
+			"max_distance": map[string]any{"type": "integer", "minimum": 1, "maximum": 24, "description": "Maximum Hamming distance (default 8)."},
+		},
+		ReadOnly: true,
+		Handler: func(args map[string]any) (any, error) {
+			maxDist := 8
+			if v, ok := args["max_distance"].(float64); ok && v > 0 {
+				maxDist = int(v)
+			}
+			clusters, err := r.db.ListSimilarClusters(maxDist)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"max_distance": maxDist, "cluster_count": len(clusters), "clusters": clusters}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_scan_s3",
+		Description: "Perform a strictly read-only scan of an Aliyun OSS, Tencent COS, or S3-compatible bucket into the family ledger via SigV4 ListObjectsV2.",
+		Properties: map[string]any{
+			"source_name":       map[string]any{"type": "string"},
+			"endpoint":          map[string]any{"type": "string", "description": "S3-compatible endpoint URL, e.g. https://oss-cn-hangzhou.aliyuncs.com"},
+			"region":            map[string]any{"type": "string"},
+			"bucket":            map[string]any{"type": "string"},
+			"prefix":            map[string]any{"type": "string"},
+			"access_key_id":     map[string]any{"type": "string"},
+			"secret_access_key": map[string]any{"type": "string"},
+			"path_style":        map[string]any{"type": "boolean"},
+			"max_keys":          map[string]any{"type": "integer", "minimum": 1, "maximum": 50000},
+		},
+		Required: []string{"endpoint", "bucket"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			cfg := connector.S3ScanConfig{
+				SourceName:      strArg(args, "source_name"),
+				Endpoint:        strArg(args, "endpoint"),
+				Region:          strArg(args, "region"),
+				Bucket:          strArg(args, "bucket"),
+				Prefix:          strArg(args, "prefix"),
+				AccessKeyID:     strArg(args, "access_key_id"),
+				SecretAccessKey: strArg(args, "secret_access_key"),
+			}
+			if ps, ok := args["path_style"].(bool); ok {
+				cfg.PathStyle = ps
+			}
+			if mk, ok := args["max_keys"].(float64); ok && mk > 0 {
+				cfg.MaxKeys = int(mk)
+			}
+			stats, err := connector.ScanS3CompatibleBucket(context.Background(), r.db, cfg)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
+				"source_id":     stats.SourceID,
+				"source_name":   stats.SourceName,
+				"media_indexed": stats.MediaIndexed,
+			})
+			return stats, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_apply_plan",
+		Description: "Execute an approved Dry-Run archive plan to a local/staging directory idempotently without modifying or deleting source files. Requires explicit confirm=true.",
+		Properties: map[string]any{
+			"plan_id": map[string]any{"type": "string"},
+			"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit user confirmation."},
+		},
+		Required: []string{"plan_id", "confirm"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			planID := strArg(args, "plan_id")
+			confirm, _ := args["confirm"].(bool)
+			res, err := planner.ApplyLocalPlan(r.db, planID, confirm)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("plan_applied", "mcp", map[string]any{
+				"plan_id":      res.PlanID,
+				"copied_count": res.CopiedCount,
+				"status":       res.Status,
+			})
+			return res, nil
+		},
+	})
+}
+
+func strArg(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return v
 }
 
 type rpcRequest struct {

@@ -65,7 +65,7 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
 			"service":     "homeroll-core",
-			"version":     "0.2.0",
+			"version":     "0.3.0",
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
 		})
@@ -130,6 +130,60 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{"clusters": clusters})
 	})
 
+	s.mux.HandleFunc("GET /api/similar", func(w http.ResponseWriter, r *http.Request) {
+		maxDist := 8
+		if q := r.URL.Query().Get("max_distance"); q != "" {
+			if n, err := strconv.Atoi(q); err == nil && n > 0 {
+				maxDist = n
+			}
+		}
+		clusters, err := s.db.ListSimilarClusters(maxDist)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"max_distance": maxDist, "clusters": clusters})
+	})
+
+	s.mux.HandleFunc("POST /api/scan/s3", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceName      string `json:"source_name"`
+			Endpoint        string `json:"endpoint"`
+			Region          string `json:"region"`
+			Bucket          string `json:"bucket"`
+			Prefix          string `json:"prefix"`
+			AccessKeyID     string `json:"access_key_id"`
+			SecretAccessKey string `json:"secret_access_key"`
+			PathStyle       bool   `json:"path_style"`
+			MaxKeys         int    `json:"max_keys"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		stats, err := connector.ScanS3CompatibleBucket(r.Context(), s.db, connector.S3ScanConfig{
+			SourceName:      req.SourceName,
+			Endpoint:        req.Endpoint,
+			Region:          req.Region,
+			Bucket:          req.Bucket,
+			Prefix:          req.Prefix,
+			AccessKeyID:     req.AccessKeyID,
+			SecretAccessKey: req.SecretAccessKey,
+			PathStyle:       req.PathStyle,
+			MaxKeys:         req.MaxKeys,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"source_id":     stats.SourceID,
+			"source_name":   stats.SourceName,
+			"media_indexed": stats.MediaIndexed,
+		})
+		writeJSON(w, http.StatusOK, stats)
+	})
+
 	s.mux.HandleFunc("POST /api/scan/local", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SourceName string            `json:"source_name"`
@@ -181,6 +235,28 @@ func (s *Server) routes() {
 		}
 		s.hub.RecordPlan(plan.ID, "ui")
 		writeJSON(w, http.StatusOK, plan)
+	})
+
+	s.mux.HandleFunc("POST /api/plans/apply", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PlanID  string `json:"plan_id"`
+			Confirm bool   `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlanID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan_id and confirm=true are required"})
+			return
+		}
+		res, err := planner.ApplyLocalPlan(s.db, req.PlanID, req.Confirm)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{
+			"plan_id":      res.PlanID,
+			"copied_count": res.CopiedCount,
+			"status":       res.Status,
+		})
+		writeJSON(w, http.StatusOK, res)
 	})
 
 	// DeskLoop AI-Native UI state & App Actions control plane

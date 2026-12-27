@@ -109,6 +109,34 @@ type DedupeCluster struct {
 	Replicas        []Replica `json:"replicas"`
 }
 
+type SimilarMember struct {
+	AssetID      string  `json:"asset_id"`
+	Replica      Replica `json:"replica"`
+	Distance     int     `json:"hamming_distance"`
+	IsRecommended bool   `json:"is_recommended_master"`
+}
+
+type SimilarCluster struct {
+	ClusterID          string          `json:"cluster_id"`
+	CanonicalAssetID   string          `json:"canonical_asset_id"`
+	CanonicalReplicaID string          `json:"canonical_replica_id"`
+	MaxDistance        int             `json:"max_distance"`
+	ReclaimableSize    int64           `json:"reclaimable_bytes"`
+	Members            []SimilarMember `json:"members"`
+}
+
+type ApplyResult struct {
+	PlanID            string   `json:"plan_id"`
+	TargetLocation    string   `json:"target_location"`
+	Status            string   `json:"status"`
+	CopiedCount       int      `json:"copied_count"`
+	QuarantinedCount  int      `json:"quarantined_count"`
+	SkippedExisting   int      `json:"skipped_existing"`
+	SkippedDuplicates int      `json:"skipped_duplicates"`
+	BytesWritten      int64    `json:"bytes_written"`
+	Errors            []string `json:"errors,omitempty"`
+}
+
 type PlanActionKind string
 
 const (

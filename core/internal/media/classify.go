@@ -108,6 +108,11 @@ func PairSignature(path string) (pairGroup string, pairRole string) {
 
 // ComputeQualityScore ranks replicas so HomeRoll automatically picks the highest-fidelity canonical master.
 func ComputeQualityScore(kind domain.SourceKind, mediaType domain.MediaType, sizeBytes int64, dateReliable bool) int {
+	return ComputeQualityScoreWithDims(kind, mediaType, sizeBytes, dateReliable, 0, 0)
+}
+
+// ComputeQualityScoreWithDims extends ComputeQualityScore with resolution preference so high-res originals outrank compressed copies.
+func ComputeQualityScoreWithDims(kind domain.SourceKind, mediaType domain.MediaType, sizeBytes int64, dateReliable bool, width int, height int) int {
 	score := 0
 	switch kind {
 	case domain.SourceApplePhotos:
@@ -143,6 +148,18 @@ func ComputeQualityScore(kind domain.SourceKind, mediaType domain.MediaType, siz
 		sizeMB = 20
 	}
 	score += sizeMB
+
+	// Higher pixel count strongly favors uncompressed originals over thumbnails/compressed copies (capped at +25).
+	if width > 0 && height > 0 {
+		megapixels := (width * height) / 1_000_000
+		if megapixels > 25 {
+			megapixels = 25
+		}
+		if megapixels == 0 && width*height >= 200_000 {
+			megapixels = 1
+		}
+		score += megapixels
+	}
 	return score
 }
 

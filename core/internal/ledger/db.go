@@ -4,14 +4,17 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 )
 
 type DB struct {
@@ -227,19 +230,22 @@ func (db *DB) MarkSourceScanned(sourceID string) error {
 }
 
 type IngestItem struct {
-	SourceID     string
-	URI          string
-	OriginalName string
-	SizeBytes    int64
-	SHA256       string
-	MediaType    domain.MediaType
-	CaptureTime  time.Time
-	DateSource   domain.DateSource
-	DateReliable bool
-	PairGroup    string
-	PairRole     string
-	Category     domain.AssetCategory
-	QualityScore int
+	SourceID       string
+	URI            string
+	OriginalName   string
+	SizeBytes      int64
+	SHA256         string
+	PerceptualHash string
+	Width          int
+	Height         int
+	MediaType      domain.MediaType
+	CaptureTime    time.Time
+	DateSource     domain.DateSource
+	DateReliable   bool
+	PairGroup      string
+	PairRole       string
+	Category       domain.AssetCategory
+	QualityScore   int
 }
 
 // UpsertAssetReplica deduplicates exact SHA-256 assets across sources and maintains canonical_replica_id.
@@ -287,18 +293,18 @@ func (db *DB) UpsertAssetReplica(item IngestItem) (assetID string, replicaID str
 		_, err = db.sql.Exec(`
 			INSERT INTO replicas(
 				id, asset_id, source_id, uri, original_name, size_bytes,
-				sha256, quality_score, status, discovered_at
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+				sha256, perceptual_hash, width, height, quality_score, status, discovered_at
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
 		`, replicaID, assetID, item.SourceID, item.URI, item.OriginalName, item.SizeBytes,
-			item.SHA256, item.QualityScore, now)
+			item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now)
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
 		}
 	} else if err == nil {
 		_, err = db.sql.Exec(`
-			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, quality_score = ?, discovered_at = ?
+			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, perceptual_hash = ?, width = ?, height = ?, quality_score = ?, discovered_at = ?
 			WHERE id = ?
-		`, assetID, item.SizeBytes, item.SHA256, item.QualityScore, now, replicaID)
+		`, assetID, item.SizeBytes, item.SHA256, item.PerceptualHash, item.Width, item.Height, item.QualityScore, now, replicaID)
 		if err != nil {
 			return "", "", false, fmt.Errorf("update replica: %w", err)
 		}
@@ -555,4 +561,157 @@ func (db *DB) SavePlan(plan domain.SyncPlan, itemsJSON string) error {
 		plan.TotalItems, plan.CopyCount, plan.SkipCount, plan.QuarantineCount, plan.TotalCopyBytes,
 		itemsJSON, plan.CreatedAt.UTC().Format(time.RFC3339))
 	return err
+}
+
+func (db *DB) GetPlanByID(planID string) (domain.SyncPlan, error) {
+	var p domain.SyncPlan
+	var targetKind, itemsJSON, createdStr string
+	err := db.sql.QueryRow(`
+		SELECT id, family_id, target_kind, target_location, status,
+		       total_items, copy_count, skip_count, quarantine_count, total_copy_bytes,
+		       items_json, created_at
+		FROM sync_plans WHERE id = ?
+	`, planID).Scan(
+		&p.ID, &p.FamilyID, &targetKind, &p.TargetLocation, &p.Status,
+		&p.TotalItems, &p.CopyCount, &p.SkipCount, &p.QuarantineCount, &p.TotalCopyBytes,
+		&itemsJSON, &createdStr,
+	)
+	if err != nil {
+		return domain.SyncPlan{}, err
+	}
+	p.TargetKind = domain.SourceKind(targetKind)
+	p.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+	_ = json.Unmarshal([]byte(itemsJSON), &p.Items)
+	return p, nil
+}
+
+func (db *DB) UpdatePlanStatus(planID, status string) error {
+	_, err := db.sql.Exec(`UPDATE sync_plans SET status = ? WHERE id = ?`, status, planID)
+	return err
+}
+
+// ListSimilarClusters finds distinct assets whose canonical replicas are visually similar by 64-bit dHash.
+func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, error) {
+	if maxDistance <= 0 {
+		maxDistance = 8
+	}
+	rows, err := db.sql.Query(`
+		SELECT r.id, r.asset_id, r.source_id, r.uri, r.original_name, r.size_bytes, r.sha256,
+		       r.perceptual_hash, r.width, r.height, r.quality_score, r.status, r.discovered_at
+		FROM assets a
+		JOIN replicas r ON r.id = a.canonical_replica_id
+		WHERE r.status = 'active' AND length(r.perceptual_hash) = 16
+		ORDER BY r.quality_score DESC, r.size_bytes DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var reps []domain.Replica
+	for rows.Next() {
+		var rep domain.Replica
+		var discStr string
+		if err := rows.Scan(
+			&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginalName, &rep.SizeBytes, &rep.SHA256,
+			&rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status, &discStr,
+		); err != nil {
+			return nil, err
+		}
+		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
+		reps = append(reps, rep)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	n := len(reps)
+	if n < 2 {
+		return []domain.SimilarCluster{}, nil
+	}
+
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[rb] = ra
+		}
+	}
+
+	for i := 0; i < n; i++ {
+		for j := i + 1; j < n; j++ {
+			if reps[i].AssetID == reps[j].AssetID {
+				continue
+			}
+			d, err := media.HammingDistanceHex(reps[i].PerceptualHash, reps[j].PerceptualHash)
+			if err == nil && d <= maxDistance {
+				union(i, j)
+			}
+		}
+	}
+
+	groups := map[int][]domain.Replica{}
+	for i := 0; i < n; i++ {
+		r := find(i)
+		groups[r] = append(groups[r], reps[i])
+	}
+
+	clusters := []domain.SimilarCluster{}
+	for _, list := range groups {
+		if len(list) < 2 {
+			continue
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].QualityScore != list[j].QualityScore {
+				return list[i].QualityScore > list[j].QualityScore
+			}
+			pixI := list[i].Width * list[i].Height
+			pixJ := list[j].Width * list[j].Height
+			if pixI != pixJ {
+				return pixI > pixJ
+			}
+			return list[i].SizeBytes > list[j].SizeBytes
+		})
+
+		master := list[0]
+		cluster := domain.SimilarCluster{
+			ClusterID:          "sim_" + master.PerceptualHash[:10],
+			CanonicalAssetID:   master.AssetID,
+			CanonicalReplicaID: master.ID,
+			Members:            make([]domain.SimilarMember, 0, len(list)),
+		}
+		for idx, rep := range list {
+			dist := 0
+			if idx > 0 {
+				dist, _ = media.HammingDistanceHex(master.PerceptualHash, rep.PerceptualHash)
+				if dist > cluster.MaxDistance {
+					cluster.MaxDistance = dist
+				}
+				cluster.ReclaimableSize += rep.SizeBytes
+			}
+			cluster.Members = append(cluster.Members, domain.SimilarMember{
+				AssetID:       rep.AssetID,
+				Replica:       rep,
+				Distance:      dist,
+				IsRecommended: idx == 0,
+			})
+		}
+		clusters = append(clusters, cluster)
+	}
+
+	sort.Slice(clusters, func(i, j int) bool {
+		return clusters[i].ReclaimableSize > clusters[j].ReclaimableSize
+	})
+	return clusters, nil
 }

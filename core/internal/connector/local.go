@@ -91,22 +91,32 @@ func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind
 		captureTime, dateSource, reliable := media.ExtractCaptureDate(name, fInfo.ModTime())
 		pairGroup, pairRole := media.PairSignature(path)
 		category := media.DetectCategory(name)
-		score := media.ComputeQualityScore(kind, mediaType, fInfo.Size(), reliable)
+
+		var fp media.ImageFingerprint
+		if mediaType == domain.MediaPhoto {
+			if computed, fpErr := media.ComputeImageFingerprint(path); fpErr == nil {
+				fp = computed
+			}
+		}
+		score := media.ComputeQualityScoreWithDims(kind, mediaType, fInfo.Size(), reliable, fp.Width, fp.Height)
 
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
-			SourceID:     src.ID,
-			URI:          path,
-			OriginalName: name,
-			SizeBytes:    fInfo.Size(),
-			SHA256:       hash,
-			MediaType:    mediaType,
-			CaptureTime:  captureTime,
-			DateSource:   dateSource,
-			DateReliable: reliable,
-			PairGroup:    pairGroup,
-			PairRole:     pairRole,
-			Category:     category,
-			QualityScore: score,
+			SourceID:       src.ID,
+			URI:            path,
+			OriginalName:   name,
+			SizeBytes:      fInfo.Size(),
+			SHA256:         hash,
+			PerceptualHash: fp.PerceptualHash,
+			Width:          fp.Width,
+			Height:         fp.Height,
+			MediaType:      mediaType,
+			CaptureTime:    captureTime,
+			DateSource:     dateSource,
+			DateReliable:   reliable,
+			PairGroup:      pairGroup,
+			PairRole:       pairRole,
+			Category:       category,
+			QualityScore:   score,
 		})
 		if err != nil {
 			return err

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import {
   api,
+  ApplyResult,
   Asset,
   ConnectorSpec,
   DedupeCluster,
   LedgerSummary,
+  SimilarCluster,
   SyncPlan,
 } from "./api";
 
@@ -29,32 +31,42 @@ export function App() {
   const [connectors, setConnectors] = useState<ConnectorSpec[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [clusters, setClusters] = useState<DedupeCluster[]>([]);
+  const [similarClusters, setSimilarClusters] = useState<SimilarCluster[]>([]);
   const [plan, setPlan] = useState<SyncPlan | null>(null);
+  const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [mcpBanner, setMcpBanner] = useState<string>("");
 
   const [scanName, setScanName] = useState("外接硬盘归档");
   const [scanKind, setScanKind] = useState("local");
   const [scanPath, setScanPath] = useState("");
+  const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
+  const [s3Region, setS3Region] = useState("oss-cn-hangzhou");
+  const [s3Bucket, setS3Bucket] = useState("");
+  const [s3Prefix, setS3Prefix] = useState("");
+  const [s3AK, setS3AK] = useState("");
+  const [s3SK, setS3SK] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const [targetKind, setTargetKind] = useState("google-photos");
-  const [targetLoc, setTargetLoc] = useState("GooglePhotos/FamilyArchive");
+  const [targetKind, setTargetKind] = useState("local");
+  const [targetLoc, setTargetLoc] = useState("/Volumes/1TB/HomeRoll-Archive");
 
   async function refreshAll() {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, conn, assetRes, dupRes] = await Promise.all([
+      const [sum, conn, assetRes, dupRes, simRes] = await Promise.all([
         api.summary(),
         api.connectors(),
         api.assets(120),
         api.duplicates(),
+        api.similar(8),
       ]);
       setSummary(sum);
       setConnectors(conn.connectors);
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
+      setSimilarClusters(simRes.clusters ?? []);
     } catch {
       setCoreOnline(false);
     }
@@ -86,7 +98,7 @@ export function App() {
         // ignore malformed SSE event
       }
     });
-    for (const evName of ["scan_completed", "plan_generated", "asset_categorized"]) {
+    for (const evName of ["scan_completed", "plan_generated", "plan_applied", "asset_categorized"]) {
       es.addEventListener(evName, (e) => {
         try {
           const ev = JSON.parse((e as MessageEvent).data) as { actor: string };
@@ -122,9 +134,36 @@ export function App() {
     }
   }
 
+  async function handleScanS3(e: React.FormEvent) {
+    e.preventDefault();
+    if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const res = await api.scanS3({
+        source_name: `OSS/S3: ${s3Bucket.trim()}`,
+        endpoint: s3Endpoint.trim(),
+        region: s3Region.trim() || "oss-cn-hangzhou",
+        bucket: s3Bucket.trim(),
+        prefix: s3Prefix.trim(),
+        access_key_id: s3AK.trim(),
+        secret_access_key: s3SK.trim(),
+      });
+      setStatusMsg(
+        `对象存储只读扫描完成：索引 ${res.media_indexed} 个媒体对象（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
+      );
+      await refreshAll();
+    } catch (err) {
+      setStatusMsg(`对象存储扫描失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePreviewPlan() {
     setBusy(true);
     setStatusMsg("");
+    setApplyRes(null);
     try {
       const p = await api.previewPlan({
         target_kind: targetKind,
@@ -135,6 +174,24 @@ export function App() {
       setStatusMsg(`已生成 Dry-Run 计划 ${p.id}（未写入任何源文件）`);
     } catch (err) {
       setStatusMsg(`生成计划失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyPlan() {
+    if (!plan) return;
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const res = await api.applyPlan({ plan_id: plan.id, confirm: true });
+      setApplyRes(res);
+      setStatusMsg(
+        `归档执行完成（${res.status}）：拷贝 ${res.copied_count} · 隔离 ${res.quarantined_count} · 幂等跳过 ${res.skipped_existing}`
+      );
+      await refreshAll();
+    } catch (err) {
+      setStatusMsg(`执行归档失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -159,7 +216,7 @@ export function App() {
             统一时间线 ({summary?.assets_count ?? 0})
           </button>
           <button className={tab === "dedupe" ? "active" : ""} onClick={() => switchTab("dedupe")}>
-            去重审阅 ({summary?.duplicate_groups ?? 0})
+            去重审阅 ({(summary?.duplicate_groups ?? 0) + similarClusters.length})
           </button>
           <button className={tab === "plan" ? "active" : ""} onClick={() => switchTab("plan")}>
             Plan / 归档同步
@@ -240,6 +297,47 @@ export function App() {
             </section>
 
             <section className="card">
+              <h2>只读扫描阿里云 OSS / 腾讯云 COS / S3 兼容桶</h2>
+              <form className="scan-form" onSubmit={handleScanS3}>
+                <input
+                  className="grow"
+                  value={s3Endpoint}
+                  onChange={(e) => setS3Endpoint(e.target.value)}
+                  placeholder="https://oss-cn-hangzhou.aliyuncs.com"
+                />
+                <input
+                  value={s3Region}
+                  onChange={(e) => setS3Region(e.target.value)}
+                  placeholder="Region (oss-cn-hangzhou)"
+                />
+                <input
+                  value={s3Bucket}
+                  onChange={(e) => setS3Bucket(e.target.value)}
+                  placeholder="Bucket 名称"
+                />
+                <input
+                  value={s3Prefix}
+                  onChange={(e) => setS3Prefix(e.target.value)}
+                  placeholder="可选前缀（如 photos/）"
+                />
+                <input
+                  value={s3AK}
+                  onChange={(e) => setS3AK(e.target.value)}
+                  placeholder="AccessKey ID"
+                />
+                <input
+                  type="password"
+                  value={s3SK}
+                  onChange={(e) => setS3SK(e.target.value)}
+                  placeholder="SecretAccessKey"
+                />
+                <button className="btn-primary" type="submit" disabled={busy || !coreOnline}>
+                  {busy ? "扫描中..." : "只读扫描桶"}
+                </button>
+              </form>
+            </section>
+
+            <section className="card">
               <h2>多源连接器架构（5 大首批源）</h2>
               <div className="connector-grid">
                 {connectors.map((c) => (
@@ -300,37 +398,75 @@ export function App() {
         )}
 
         {tab === "dedupe" && (
-          <section className="card">
-            <h2>跨源重复簇审阅（自动择优保留主原件）</h2>
-            {clusters.length === 0 ? (
-              <p className="muted">暂未发现跨源重复照片。</p>
-            ) : (
-              clusters.map((c) => (
-                <div className="cluster" key={c.asset_id}>
-                  <div className="cluster-head">
-                    <span>
-                      SHA-256 <code>{c.sha256.slice(0, 12)}</code> · {c.replica_count} 份副本
-                    </span>
-                    <span>可节省 {formatBytes(c.reclaimable_bytes)}</span>
+          <>
+            <section className="card">
+              <h2>精确重复簇（SHA-256 完全一致 · {clusters.length} 组）</h2>
+              {clusters.length === 0 ? (
+                <p className="muted">暂未发现字节完全一致的跨源重复照片。</p>
+              ) : (
+                clusters.map((c) => (
+                  <div className="cluster" key={c.asset_id}>
+                    <div className="cluster-head">
+                      <span>
+                        SHA-256 <code>{c.sha256.slice(0, 12)}</code> · {c.replica_count} 份副本
+                      </span>
+                      <span>可节省 {formatBytes(c.reclaimable_bytes)}</span>
+                    </div>
+                    {c.replicas.map((r) => {
+                      const isMaster = r.id === c.canonical_replica_id;
+                      return (
+                        <div className={`replica-row ${isMaster ? "master" : ""}`} key={r.id}>
+                          <span className={`badge ${isMaster ? "ready" : "planned"}`}>
+                            {isMaster ? "主原件（保留）" : "冗余副本"}
+                          </span>
+                          <span className="mono">{r.uri}</span>
+                          <span>
+                            {formatBytes(r.size_bytes)} · 评分 {r.quality_score}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  {c.replicas.map((r) => {
-                    const isMaster = r.id === c.canonical_replica_id;
-                    return (
-                      <div className={`replica-row ${isMaster ? "master" : ""}`} key={r.id}>
-                        <span className={`badge ${isMaster ? "ready" : "planned"}`}>
-                          {isMaster ? "主原件（保留）" : "冗余副本"}
+                ))
+              )}
+            </section>
+
+            <section className="card">
+              <h2>视觉相似簇（dHash 跨画质匹配：原图 vs 压缩版 · {similarClusters.length} 组）</h2>
+              {similarClusters.length === 0 ? (
+                <p className="muted">暂未发现跨画质视觉相似照片（支持 JPEG/PNG/GIF 压缩图对比）。</p>
+              ) : (
+                similarClusters.map((sc) => (
+                  <div className="cluster" key={sc.cluster_id}>
+                    <div className="cluster-head">
+                      <span>
+                        视觉簇 <code>{sc.cluster_id}</code> · {sc.members.length} 张相似图 · 最大汉明距离{" "}
+                        <strong>{sc.max_distance}</strong>
+                      </span>
+                      <span>预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
+                    </div>
+                    {sc.members.map((m) => (
+                      <div
+                        className={`replica-row ${m.is_recommended_master ? "master" : ""}`}
+                        key={m.replica.id}
+                      >
+                        <span className={`badge ${m.is_recommended_master ? "ready" : "planned"}`}>
+                          {m.is_recommended_master ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
                         </span>
-                        <span className="mono">{r.uri}</span>
+                        <span className="mono">{m.replica.uri}</span>
                         <span>
-                          {formatBytes(r.size_bytes)} · 评分 {r.quality_score}
+                          {m.replica.width && m.replica.height
+                            ? `${m.replica.width}×${m.replica.height} · `
+                            : ""}
+                          {formatBytes(m.replica.size_bytes)} · 评分 {m.replica.quality_score}
                         </span>
                       </div>
-                    );
-                  })}
-                </div>
-              ))
-            )}
-          </section>
+                    ))}
+                  </div>
+                ))
+              )}
+            </section>
+          </>
         )}
 
         {tab === "plan" && (
@@ -358,12 +494,31 @@ export function App() {
 
             {plan && (
               <div className="plan-box">
-                <p>
-                  计划 <code>{plan.id}</code> · 归档主原件 <strong>{plan.copy_count}</strong> ·
-                  跳过重复 <strong>{plan.skip_count}</strong> · 隔离杂图/截图{" "}
-                  <strong>{plan.quarantine_count}</strong> · 预计传输{" "}
-                  <strong>{formatBytes(plan.total_copy_bytes)}</strong>
-                </p>
+                <div className="topbar">
+                  <p>
+                    计划 <code>{plan.id}</code> · 归档主原件 <strong>{plan.copy_count}</strong> ·
+                    跳过重复 <strong>{plan.skip_count}</strong> · 隔离杂图/截图{" "}
+                    <strong>{plan.quarantine_count}</strong> · 预计传输{" "}
+                    <strong>{formatBytes(plan.total_copy_bytes)}</strong>
+                  </p>
+                  {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
+                    <button
+                      className="btn-primary"
+                      onClick={() => void handleApplyPlan()}
+                      disabled={busy || !coreOnline}
+                    >
+                      确认执行幂等归档（不删源文件）
+                    </button>
+                  )}
+                </div>
+                {applyRes && (
+                  <div className="banner info">
+                    ✅ 已执行计划 <code>{applyRes.plan_id}</code> →{" "}
+                    <code>{applyRes.target_location}</code>：新写入 {applyRes.copied_count}、隔离{" "}
+                    {applyRes.quarantined_count}、已存在跳过 {applyRes.skipped_existing}、写入{" "}
+                    {formatBytes(applyRes.bytes_written)}
+                  </div>
+                )}
                 <table className="table">
                   <thead>
                     <tr>

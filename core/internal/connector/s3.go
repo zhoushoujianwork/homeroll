@@ -1,0 +1,283 @@
+package connector
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+)
+
+// S3ScanConfig configures read-only scanning of Aliyun OSS (S3-compatible endpoint),
+// Tencent COS (S3-compatible endpoint), AWS S3, Cloudflare R2, or MinIO.
+type S3ScanConfig struct {
+	SourceName      string
+	Endpoint        string // e.g. https://oss-cn-hangzhou.aliyuncs.com or https://s3.amazonaws.com
+	Region          string // e.g. oss-cn-hangzhou or us-east-1
+	Bucket          string
+	Prefix          string
+	AccessKeyID     string
+	SecretAccessKey string
+	PathStyle       bool // true for MinIO / test servers / custom path-style endpoints
+	MaxKeys         int
+	HTTPClient      *http.Client
+}
+
+type listBucketResultV2 struct {
+	IsTruncated           bool       `xml:"IsTruncated"`
+	NextContinuationToken string     `xml:"NextContinuationToken"`
+	Contents              []s3Object `xml:"Contents"`
+}
+
+type s3Object struct {
+	Key          string `xml:"Key"`
+	LastModified string `xml:"LastModified"`
+	ETag         string `xml:"ETag"`
+	Size         int64  `xml:"Size"`
+}
+
+// ScanS3CompatibleBucket performs a strictly read-only ListObjectsV2 scan into the HomeRoll ledger.
+func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig) (ScanStats, error) {
+	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
+		return ScanStats{}, fmt.Errorf("endpoint and bucket are required")
+	}
+	if cfg.Region == "" {
+		cfg.Region = "us-east-1"
+	}
+	if cfg.SourceName == "" {
+		cfg.SourceName = fmt.Sprintf("S3/OSS: %s", cfg.Bucket)
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+
+	location := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(cfg.Prefix, "/"))
+	src, err := db.UpsertSource(cfg.SourceName, domain.SourceS3OSS, location, 50)
+	if err != nil {
+		return ScanStats{}, err
+	}
+
+	stats := ScanStats{
+		SourceID:   src.ID,
+		SourceName: src.Name,
+		Kind:       string(src.Kind),
+	}
+
+	continuation := ""
+	for {
+		res, err := listS3Page(ctx, client, cfg, continuation)
+		if err != nil {
+			return stats, err
+		}
+		for _, obj := range res.Contents {
+			if strings.HasSuffix(obj.Key, "/") {
+				continue
+			}
+			stats.ScannedFiles++
+			baseName := path.Base(obj.Key)
+			mediaType, ok := media.ClassifyMedia(baseName)
+			if !ok {
+				stats.SkippedNonMedia++
+				continue
+			}
+
+			modTime, _ := time.Parse(time.RFC3339, obj.LastModified)
+			captureTime, dateSource, reliable := media.ExtractCaptureDate(baseName, modTime)
+			pairGroup, pairRole := media.PairSignature(obj.Key)
+			category := media.DetectCategory(baseName)
+			score := media.ComputeQualityScore(domain.SourceS3OSS, mediaType, obj.Size, reliable)
+
+			// Deterministic content identifier derived from cleaned ETag + size when remote body isn't downloaded.
+			etag := strings.Trim(obj.ETag, `"`)
+			pseudoHash := sha256Hex(fmt.Sprintf("s3-etag:%s:%d", etag, obj.Size))
+
+			uri := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(obj.Key, "/"))
+			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
+				SourceID:     src.ID,
+				URI:          uri,
+				OriginalName: baseName,
+				SizeBytes:    obj.Size,
+				SHA256:       pseudoHash,
+				MediaType:    mediaType,
+				CaptureTime:  captureTime,
+				DateSource:   dateSource,
+				DateReliable: reliable,
+				PairGroup:    pairGroup,
+				PairRole:     pairRole,
+				Category:     category,
+				QualityScore: score,
+			})
+			if err != nil {
+				return stats, err
+			}
+
+			stats.MediaIndexed++
+			stats.TotalBytesHashed += obj.Size
+			if isDup {
+				stats.DuplicateHits++
+			} else {
+				stats.NewAssets++
+			}
+			if cfg.MaxKeys > 0 && stats.MediaIndexed >= cfg.MaxKeys {
+				_ = db.MarkSourceScanned(src.ID)
+				return stats, nil
+			}
+		}
+
+		if !res.IsTruncated || res.NextContinuationToken == "" {
+			break
+		}
+		continuation = res.NextContinuationToken
+	}
+
+	_ = db.MarkSourceScanned(src.ID)
+	return stats, nil
+}
+
+func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, continuation string) (listBucketResultV2, error) {
+	u, err := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
+	if err != nil {
+		return listBucketResultV2{}, fmt.Errorf("invalid endpoint: %w", err)
+	}
+	if cfg.PathStyle {
+		u.Path = "/" + cfg.Bucket
+	} else {
+		u.Host = cfg.Bucket + "." + u.Host
+		u.Path = "/"
+	}
+
+	q := url.Values{}
+	q.Set("list-type", "2")
+	if cfg.Prefix != "" {
+		q.Set("prefix", cfg.Prefix)
+	}
+	if continuation != "" {
+		q.Set("continuation-token", continuation)
+	}
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return listBucketResultV2{}, err
+	}
+	if cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
+		signS3V4(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, time.Now().UTC())
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return listBucketResultV2{}, fmt.Errorf("s3 list request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return listBucketResultV2{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := string(body)
+		if len(snippet) > 300 {
+			snippet = snippet[:300]
+		}
+		return listBucketResultV2{}, fmt.Errorf("s3 list failed (HTTP %d): %s", resp.StatusCode, snippet)
+	}
+
+	var parsed listBucketResultV2
+	if err := xml.Unmarshal(body, &parsed); err != nil {
+		return listBucketResultV2{}, fmt.Errorf("parse s3 xml: %w", err)
+	}
+	return parsed, nil
+}
+
+func signS3V4(req *http.Request, region, accessKey, secretKey string, now time.Time) {
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+	payloadHash := sha256Hex("")
+
+	req.Header.Set("Host", req.URL.Host)
+	req.Header.Set("x-amz-date", amzDate)
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+
+	canonicalURI := req.URL.EscapedPath()
+	if canonicalURI == "" {
+		canonicalURI = "/"
+	}
+	canonicalQuery := canonicalizeQuery(req.URL.Query())
+	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", req.URL.Host, payloadHash, amzDate)
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	canonicalReq := strings.Join([]string{
+		req.Method,
+		canonicalURI,
+		canonicalQuery,
+		canonicalHeaders,
+		signedHeaders,
+		payloadHash,
+	}, "\n")
+
+	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, region)
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256",
+		amzDate,
+		scope,
+		sha256Hex(canonicalReq),
+	}, "\n")
+
+	kDate := hmacSHA256([]byte("AWS4"+secretKey), dateStamp)
+	kRegion := hmacSHA256(kDate, region)
+	kService := hmacSHA256(kRegion, "s3")
+	kSigning := hmacSHA256(kService, "aws4_request")
+	signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+
+	auth := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		accessKey, scope, signedHeaders, signature)
+	req.Header.Set("Authorization", auth)
+}
+
+func canonicalizeQuery(v url.Values) string {
+	keys := make([]string, 0, len(v))
+	for k := range v {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		vals := append([]string(nil), v[k]...)
+		sort.Strings(vals)
+		for _, val := range vals {
+			parts = append(parts, awsPercentEncode(k)+"="+awsPercentEncode(val))
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+func awsPercentEncode(s string) string {
+	esc := url.QueryEscape(s)
+	esc = strings.ReplaceAll(esc, "+", "%20")
+	esc = strings.ReplaceAll(esc, "*", "%2A")
+	esc = strings.ReplaceAll(esc, "%7E", "~")
+	return esc
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func hmacSHA256(key []byte, data string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(data))
+	return mac.Sum(nil)
+}

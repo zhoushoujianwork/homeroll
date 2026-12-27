@@ -52,6 +52,9 @@ export interface Replica {
   original_name: string;
   size_bytes: number;
   sha256: string;
+  perceptual_hash?: string;
+  width?: number;
+  height?: number;
   quality_score: number;
   status: string;
 }
@@ -63,6 +66,34 @@ export interface DedupeCluster {
   replica_count: number;
   reclaimable_bytes: number;
   replicas: Replica[];
+}
+
+export interface SimilarMember {
+  asset_id: string;
+  replica: Replica;
+  hamming_distance: number;
+  is_recommended_master: boolean;
+}
+
+export interface SimilarCluster {
+  cluster_id: string;
+  canonical_asset_id: string;
+  canonical_replica_id: string;
+  max_distance: number;
+  reclaimable_bytes: number;
+  members: SimilarMember[];
+}
+
+export interface ApplyResult {
+  plan_id: string;
+  target_location: string;
+  status: string;
+  copied_count: number;
+  quarantined_count: number;
+  skipped_existing: number;
+  skipped_duplicates: number;
+  bytes_written: number;
+  errors?: string[];
 }
 
 export interface SyncPlanItem {
@@ -122,6 +153,8 @@ export const api = {
   summary: () => request<LedgerSummary>("/api/summary"),
   assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
   duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),
+  similar: (maxDistance = 8) =>
+    request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`),
   scanLocal: (payload: { source_name: string; kind: string; path: string }) =>
     request<{
       source_id: string;
@@ -129,8 +162,26 @@ export const api = {
       new_assets: number;
       duplicate_hits: number;
     }>("/api/scan/local", { method: "POST", body: JSON.stringify(payload) }),
+  scanS3: (payload: {
+    source_name: string;
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix: string;
+    access_key_id: string;
+    secret_access_key: string;
+    path_style?: boolean;
+  }) =>
+    request<{
+      source_id: string;
+      media_indexed: number;
+      new_assets: number;
+      duplicate_hits: number;
+    }>("/api/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
   previewPlan: (payload: { target_kind: string; target_location: string; persist: boolean }) =>
     request<SyncPlan>("/api/plans/preview", { method: "POST", body: JSON.stringify(payload) }),
+  applyPlan: (payload: { plan_id: string; confirm: boolean }) =>
+    request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
   syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
     request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
   eventsURL: () => `${CORE_BASE}/api/events`,

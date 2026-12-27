@@ -41,10 +41,10 @@ func BuiltinSpecs() []ConnectorSpec {
 		{
 			Kind:         domain.SourceS3OSS,
 			DisplayName:  "阿里云 OSS / 腾讯云 COS / S3 对象存储",
-			Status:       "planned",
+			Status:       "ready",
 			Platforms:    []string{"macos", "windows", "linux"},
 			Capabilities: []Capability{CapReadOnlyScan, CapArchiveWrite, CapCloudSync},
-			Description:  "兼容 S3/OSS 协议的对象存储桶并发扫描、冷备归档与家庭 BYOS 台账同步。",
+			Description:  "原生纯 Go S3 SigV4 协议只读扫描对象存储桶（兼容阿里云 OSS / 腾讯云 COS / R2 / MinIO），支持断点冷备与 BYOS 台账同步。",
 		},
 		{
 			Kind:         domain.SourceGooglePhotos,

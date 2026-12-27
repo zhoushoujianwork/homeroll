@@ -1,0 +1,132 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"runtime"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+)
+
+type ApplePhotoRecord struct {
+	LocalIdentifier  string `json:"localIdentifier"`
+	MediaType        string `json:"mediaType"`
+	CreationDate     string `json:"creationDate"`
+	PixelWidth       int    `json:"pixelWidth"`
+	PixelHeight      int    `json:"pixelHeight"`
+	IsFavorite       bool   `json:"isFavorite"`
+	OriginalFilename string `json:"originalFilename"`
+}
+
+type ApplePhotosStatus struct {
+	Platform            string `json:"platform"`
+	AuthorizationStatus string `json:"authorizationStatus"`
+}
+
+// CheckApplePhotosStatus invokes the macOS Swift PhotoKit helper to inspect Photos permission status.
+func CheckApplePhotosStatus(ctx context.Context, helperBin string) (ApplePhotosStatus, error) {
+	if runtime.GOOS != "darwin" {
+		return ApplePhotosStatus{Platform: runtime.GOOS, AuthorizationStatus: "unsupported_platform"}, nil
+	}
+	out, err := exec.CommandContext(ctx, helperBin, "status").CombinedOutput()
+	if err != nil {
+		return ApplePhotosStatus{}, fmt.Errorf("apple-photos helper status failed: %v (%s)", err, string(out))
+	}
+	var st ApplePhotosStatus
+	if err := json.Unmarshal(out, &st); err != nil {
+		return ApplePhotosStatus{}, fmt.Errorf("parse apple-photos status: %w", err)
+	}
+	return st, nil
+}
+
+// IngestApplePhotosRecords ingests PhotoKit JSON metadata into the SQLite ledger (cross-platform testable).
+func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []ApplePhotoRecord) (ScanStats, error) {
+	if sourceName == "" {
+		sourceName = "Mac Apple Photos"
+	}
+	src, err := db.UpsertSource(sourceName, domain.SourceApplePhotos, "apple-photos://system-library", 80)
+	if err != nil {
+		return ScanStats{}, err
+	}
+	stats := ScanStats{
+		SourceID:   src.ID,
+		SourceName: src.Name,
+		Kind:       string(src.Kind),
+	}
+
+	for _, rec := range records {
+		stats.ScannedFiles++
+		if rec.LocalIdentifier == "" {
+			stats.SkippedNonMedia++
+			continue
+		}
+		name := rec.OriginalFilename
+		if name == "" {
+			name = rec.LocalIdentifier
+		}
+
+		mt := domain.MediaPhoto
+		if rec.MediaType == "video" {
+			mt = domain.MediaVideo
+		} else if classified, ok := media.ClassifyMedia(name); ok {
+			mt = classified
+		}
+
+		var capTime time.Time
+		dateSource := domain.DateSourceUnknown
+		reliable := false
+		if rec.CreationDate != "" {
+			if parsed, err := time.Parse(time.RFC3339, rec.CreationDate); err == nil {
+				capTime = parsed.UTC()
+				dateSource = domain.DateSourceEXIF
+				reliable = true
+			}
+		}
+		if !reliable {
+			capTime, dateSource, reliable = media.ExtractCaptureDate(name, time.Time{})
+		}
+
+		category := media.DetectCategory(name)
+		// Estimated uncompressed size proxy when only PhotoKit metadata is fetched (exact hash upgraded on export).
+		estSize := int64(rec.PixelWidth * rec.PixelHeight / 2)
+		if estSize < 0 {
+			estSize = 0
+		}
+		score := media.ComputeQualityScoreWithDims(domain.SourceApplePhotos, mt, estSize, reliable, rec.PixelWidth, rec.PixelHeight)
+		metaHash := sha256Hex("apple-photos:" + rec.LocalIdentifier)
+
+		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
+			SourceID:     src.ID,
+			URI:          "apple-photos://" + rec.LocalIdentifier,
+			OriginalName: name,
+			SizeBytes:    estSize,
+			SHA256:       metaHash,
+			Width:        rec.PixelWidth,
+			Height:       rec.PixelHeight,
+			MediaType:    mt,
+			CaptureTime:  capTime,
+			DateSource:   dateSource,
+			DateReliable: reliable,
+			Category:     category,
+			QualityScore: score,
+		})
+		if err != nil {
+			return stats, err
+		}
+
+		stats.MediaIndexed++
+		if isDup {
+			stats.DuplicateHits++
+		} else {
+			stats.NewAssets++
+		}
+	}
+
+	_ = db.MarkSourceScanned(src.ID)
+	return stats, nil
+}
