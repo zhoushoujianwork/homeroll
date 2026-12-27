@@ -1,5 +1,8 @@
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
+import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { useArchive } from "./useArchive";
+import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -16,8 +19,6 @@ import {
   AIProviderPreset,
   api,
   AppInfo,
-  ApplyResult,
-  ArchiveConfig,
   Asset,
   BurstStack,
   CleanupActionItem,
@@ -35,8 +36,6 @@ import {
   setCoreBase,
   SimilarCluster,
   StorageVolume,
-  SyncPlan,
-  SyncPlanItem,
   TagListResponse,
   TagSummary,
   UpdateState,
@@ -471,18 +470,6 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
-}
-
 function sourceKindLabel(kind: string): string {
   switch (kind) {
     case "local":
@@ -497,29 +484,6 @@ function sourceKindLabel(kind: string): string {
       return tr("一刻相册");
     default:
       return kind;
-  }
-}
-
-function planItemActionMeta(
-  action: SyncPlanItem["action"]
-): { label: string; tone: "ok" | "info" | "warn" | "subtle" } {
-  switch (action) {
-    case "archive_copy":
-      return { label: tr("归档原片"), tone: "ok" };
-    case "archive_compress":
-      return { label: tr("压缩截图"), tone: "info" };
-    case "skip_burst":
-      return { label: tr("跳过连拍"), tone: "subtle" };
-    case "skip_duplicate":
-      return { label: tr("跳过重复"), tone: "subtle" };
-    case "skip_screenshot":
-      return { label: tr("跳过截图"), tone: "subtle" };
-    case "skip_archived":
-      return { label: tr("已归档跳过"), tone: "ok" };
-    case "quarantine_nonphoto":
-      return { label: tr("隔离杂图"), tone: "warn" };
-    default:
-      return { label: action, tone: "subtle" };
   }
 }
 
@@ -1065,8 +1029,6 @@ export function App() {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [groupRevision, setGroupRevision] = useState(0);
-  const [plan, setPlan] = useState<SyncPlan | null>(null);
-  const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
   const [toast, setToast] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<ScanJob[]>([]);
@@ -1221,39 +1183,28 @@ export function App() {
   // Plan, Aligned Storage & Family controls
   const [storageVolumes, setStorageVolumes] = useState<StorageVolume[]>([]);
   const [loadingVolumes, setLoadingVolumes] = useState(false);
-  const [archiveConfig, setArchiveConfig] = useState<ArchiveConfig | null>(null);
-  const [targetKind, setTargetKind] = useState("local");
-  const [targetLoc, setTargetLoc] = useState(() => loadGlobalSettings().defaultArchiveDir);
-  const [volumeName, setVolumeName] = useState("");
-  const [screenshotMode, setScreenshotMode] = useState<"compress" | "original" | "skip">("compress");
-  const [screenshotQuality, setScreenshotQuality] = useState<number>(78);
-  const [screenshotMaxEdge, setScreenshotMaxEdge] = useState<number>(1920);
-  const [burstMode, setBurstMode] = useState<"best_only" | "all">("best_only");
-  const [keepOneSource, setKeepOneSource] = useState<boolean>(true);
+  const archive = useArchive({
+    defaultFolder: globalSettings.defaultArchiveDir,
+    onFolder: path => updateGlobalSettings({ defaultArchiveDir: path }),
+    onSaved: scheduleRefresh,
+    onJob: upsertJobState,
+    notify: showToast,
+  });
+  const archiveConfig = archive.saved;
+  const { target_location: targetLoc, keep_one_source: keepOneSource } = archive.draft;
   const [postAlignCleanup, setPostAlignCleanup] = useState<CleanupPlan | null>(null);
   const [postAlignPreviewBusy, setPostAlignPreviewBusy] = useState<boolean>(false);
   const keepOneSourceRef = useRef(keepOneSource);
   keepOneSourceRef.current = keepOneSource;
   const targetLocRef = useRef(targetLoc);
   targetLocRef.current = targetLoc;
-  const archiveConfigRef = useRef(archiveConfig);
-  archiveConfigRef.current = archiveConfig;
   const postAlignReqIdRef = useRef(0);
   const postAlignAutoLoadedKeyRef = useRef("");
   const [alignNudgeDismissed, setAlignNudgeDismissed] = useState(false);
-  const [savingArchiveConfig, setSavingArchiveConfig] = useState(false);
-  const archiveConfigHydratedRef = useRef(false);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
   const [cloudDevice, setCloudDevice] = useState(() => loadGlobalSettings().deviceName);
-  const [cloudEndpoint, setCloudEndpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
-  const [cloudRegion, setCloudRegion] = useState("oss-cn-hangzhou");
-  const [cloudBucket, setCloudBucket] = useState("");
-  const [cloudPrefix, setCloudPrefix] = useState("family");
-  const [cloudAK, setCloudAK] = useState("");
-  const [cloudSK, setCloudSK] = useState("");
-
   function showToast(msg: string) {
     setToast(msg);
   }
@@ -1309,29 +1260,10 @@ export function App() {
     config => hydrateAIConfig(config, aiProvidersRef.current, true)
   );
 
-  function hydrateArchiveConfig(cfg: ArchiveConfig, vols: StorageVolume[], force = false) {
-    setArchiveConfig(cfg);
-    if (force || !archiveConfigHydratedRef.current) {
-      archiveConfigHydratedRef.current = true;
-      if (cfg.target_kind) setTargetKind(cfg.target_kind);
-      if (cfg.configured && cfg.target_location) {
-        setTargetLoc(cfg.target_location);
-        setVolumeName(cfg.volume_name || "");
-      } else if (!cfg.configured && vols.length > 0 && !force) {
-        const topVol = vols.find((v) => v.writable) ?? vols[0];
-        if (topVol?.suggested_path) {
-          setTargetLoc(topVol.suggested_path);
-          setVolumeName(topVol.name);
-        }
-      }
-      if (cfg.screenshot_mode) setScreenshotMode(cfg.screenshot_mode);
-      if (cfg.screenshot_quality) setScreenshotQuality(cfg.screenshot_quality);
-      if (typeof cfg.screenshot_max_edge === "number") {
-        setScreenshotMaxEdge(cfg.screenshot_max_edge);
-      }
-      if (cfg.burst_mode) setBurstMode(cfg.burst_mode);
-      setKeepOneSource(cfg.keep_one_source ?? true);
-    }
+  function reloadArchive() {
+    void archive.reload().then(volumes => {
+      if (volumes) setStorageVolumes(volumes);
+    });
   }
 
   async function refreshStorageVolumes(announce = false) {
@@ -1387,15 +1319,7 @@ export function App() {
     void api.harnesses(false).then(report => {
       if (extrasRead.current === id && report) setHarnessReport(report);
     }).catch(() => {});
-    void Promise.all([
-      api.storageVolumes().catch(() => null),
-      api.getArchiveConfig().catch(() => null),
-    ]).then(([volumes, cfg]) => {
-      if (extrasRead.current !== id) return;
-      const vols = volumes?.volumes ?? [];
-      if (volumes) setStorageVolumes(vols);
-      if (cfg) hydrateArchiveConfig(cfg, vols, false);
-    });
+    reloadArchive();
     void Promise.all([
       api.aiProviders().catch(() => null),
       api.getAIConfig().catch(() => null),
@@ -2711,7 +2635,7 @@ export function App() {
             if (job.kind === "archive_align") {
               if (job.status === "completed") {
                 showToast(
-                  tr("后台对齐完成：写入原片 {0}，压缩截图 {1}{2}，跳过已有 {3}", job.copied_count ?? 0, job.compressed_count ?? 0, job.bytes_saved ? tr("（已省 {0}）", formatBytes(job.bytes_saved)) : "", job.skipped_existing ?? 0)
+                  tr("归档完成 · 共写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                 );
                 void loadPostAlignCleanupPreview({ silent: true });
               } else if (job.status === "cancelled") {
@@ -2719,7 +2643,7 @@ export function App() {
                   tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
                 );
               } else if (job.status === "failed") {
-                showToast(tr("后台对齐失败：{0}", job.error || tr("未知错误")));
+                showToast(tr("后台对齐失败：{0}", archiveMessage(job.error || tr("未知错误"))));
               }
             } else if (job.kind === "cleanup_trash") {
               finishedCleanupRef.current = job.id;
@@ -2799,25 +2723,7 @@ export function App() {
             // ignore
           }
         });
-        es.addEventListener("archive_config_updated", () => {
-          void Promise.all([
-            api.getArchiveConfig().catch(() => null),
-            api.storageVolumes().catch(() => ({ count: 0, volumes: [] })),
-          ]).then(([cfg, volRes]) => {
-            const vols = volRes.volumes ?? [];
-            setStorageVolumes(vols);
-            if (cfg) {
-              hydrateArchiveConfig(cfg, vols, true);
-              if (cfg.configured) {
-                void loadPostAlignCleanupPreview({
-                  targetLocation: cfg.target_location,
-                  keepOneSourceOverride: cfg.keep_one_source ?? true,
-                  silent: true,
-                });
-              }
-            }
-          });
-        });
+        es.addEventListener("archive_config_updated", scheduleRefresh);
         es.addEventListener("harnesses_updated", () => {
           void api
             .harnesses(false)
@@ -3909,17 +3815,13 @@ export function App() {
   }
 
   async function loadPostAlignCleanupPreview(opts?: {
-    targetLocation?: string;
-    keepOneSourceOverride?: boolean;
     openModalIfFound?: boolean;
     silent?: boolean;
   }) {
+    const target = targetLocRef.current.trim();
+    if (!archive.localCleanupRef.current || !target) return null;
     const reqId = ++postAlignReqIdRef.current;
-    const target = (
-      opts?.targetLocation ??
-      (targetLocRef.current.trim() || archiveConfigRef.current?.target_location || "")
-    ).trim();
-    const keepOne = opts?.keepOneSourceOverride ?? keepOneSourceRef.current;
+    const keepOne = keepOneSourceRef.current;
     setPostAlignPreviewBusy(true);
     try {
       const res = await api.previewCleanup({
@@ -4049,115 +3951,6 @@ export function App() {
     });
   }
 
-  async function handleToggleKeepOneSource(next: boolean) {
-    setKeepOneSource(next);
-    keepOneSourceRef.current = next;
-    if (archiveConfig?.configured && coreOnline) {
-      setSavingArchiveConfig(true);
-      try {
-        const saved = await api.saveArchiveConfig({ keep_one_source: next });
-        setArchiveConfig(saved);
-        if ((summary?.archived_assets_count ?? 0) > 0) {
-          void loadPostAlignCleanupPreview({
-            targetLocation: saved.target_location || targetLoc.trim() || archiveConfig?.target_location || "",
-            keepOneSourceOverride: next,
-            silent: true,
-          });
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSavingArchiveConfig(false);
-      }
-    }
-  }
-
-  async function handleSaveArchiveConfig(announce = true) {
-    if (!targetLoc.trim()) {
-      if (announce) showToast(tr("请先选择或填写对齐存储目标路径"));
-      return null;
-    }
-    setSavingArchiveConfig(true);
-    try {
-      const saved = await api.saveArchiveConfig({
-        configured: true,
-        target_kind: targetKind,
-        target_location: targetLoc.trim(),
-        volume_name: targetKind === "local" ? volumeName : "",
-        screenshot_mode: screenshotMode,
-        screenshot_quality: screenshotQuality,
-        screenshot_max_edge: screenshotMaxEdge,
-        burst_mode: burstMode,
-        keep_one_source: keepOneSource,
-      });
-      setArchiveConfig(saved);
-      if (targetKind === "local") {
-        updateGlobalSettings({ defaultArchiveDir: targetLoc.trim() });
-      }
-      void refreshStorageVolumes(false);
-      if ((summary?.archived_assets_count ?? 0) > 0) {
-        void loadPostAlignCleanupPreview({
-          targetLocation: saved.target_location,
-          keepOneSourceOverride: saved.keep_one_source ?? keepOneSource,
-          silent: true,
-        });
-      }
-      if (announce) {
-        showToast(tr("已保存对齐存储配置：{0}", saved.target_location));
-      }
-      return saved;
-    } catch (err) {
-      if (announce) showToast(err instanceof Error ? err.message : String(err));
-      return null;
-    } finally {
-      setSavingArchiveConfig(false);
-    }
-  }
-
-  async function handlePreviewPlan() {
-    if (!targetLoc.trim()) {
-      showToast(tr("请先选择外接磁盘或填写对齐存储目录"));
-      return;
-    }
-    setBusy(true);
-    setApplyRes(null);
-    try {
-      await handleSaveArchiveConfig(false);
-      const p = await api.previewPlan({
-        target_kind: targetKind,
-        target_location: targetLoc.trim(),
-        persist: true,
-        screenshot_mode: screenshotMode,
-        screenshot_quality: screenshotQuality,
-        screenshot_max_edge: screenshotMaxEdge,
-        burst_mode: burstMode,
-      });
-      setPlan(p);
-      showToast(
-        tr("已生成对齐预览 · 原片 {0} 项{1}", p.copy_count, p.compress_count ? tr(" · 压缩截图 {0} 项", p.compress_count) : "")
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleStartApplyPlanJob() {
-    if (!plan) return;
-    setBusy(true);
-    try {
-      const job = await api.startApplyPlanJob({ plan_id: plan.id, confirm: true });
-      upsertJobState(job);
-      setApplyRes(null);
-      showToast(tr("已启动后台对齐归档（源目录只读），可自由切换页面浏览照片"));
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
     if (!newMemberName.trim()) return;
@@ -4178,7 +3971,7 @@ export function App() {
     if (!snapshotPath.trim()) return;
     setBusy(true);
     try {
-      await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
+      await api.syncSnapshot({ mode, file_path: snapshotPath.trim(), device_name: cloudDevice.trim() });
       showToast(mode === "export" ? tr("家庭台账快照已导出") : tr("已合并跨设备家庭台账"));
       await refreshAll();
     } catch (err) {
@@ -4189,20 +3982,14 @@ export function App() {
   }
 
   async function handleCloudSync(action: "push" | "pull" | "both") {
-    if (!cloudEndpoint.trim() || !cloudBucket.trim()) {
-      showToast(tr("请先填写云端同步桶的 Endpoint 和 Bucket"));
-      return;
-    }
+    if (!archiveConfig?.cloud || !hasKeys(archive.familyKeys) || !cloudDevice.trim()) return;
     setBusy(true);
     try {
       const res = await api.cloudSync({
         action,
-        endpoint: cloudEndpoint.trim(),
-        region: cloudRegion.trim() || "oss-cn-hangzhou",
-        bucket: cloudBucket.trim(),
-        prefix: cloudPrefix.trim(),
-        access_key_id: cloudAK.trim(),
-        secret_access_key: cloudSK.trim(),
+        use_archive_cloud: true,
+        ...archiveConfig.cloud,
+        ...archive.familyKeys,
         device_name: cloudDevice.trim(),
       });
       showToast(
@@ -4210,7 +3997,7 @@ export function App() {
       );
       await refreshAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      showToast(archiveMessage(err));
     } finally {
       setBusy(false);
     }
@@ -4295,19 +4082,27 @@ export function App() {
     [runningJobs]
   );
 
-  const archivedAssetsCount = summary?.archived_assets_count ?? 0;
+  const archivedAssetsCount = archiveConfig?.local_archived_count ?? 0;
+  useEffect(() => {
+    ++postAlignReqIdRef.current;
+    postAlignAutoLoadedKeyRef.current = "";
+    setPostAlignCleanup(null);
+    setPostAlignPreviewBusy(false);
+    setPendingCleanup(previous => previous?.strategyBadge ? null : previous);
+  }, [archive.localCleanup, targetLoc, keepOneSource]);
+
   useEffect(() => {
     if (tab !== "plan") {
       postAlignAutoLoadedKeyRef.current = "";
       return;
     }
-    if (!coreOnline || !archiveConfig?.configured || archivedAssetsCount <= 0) {
+    if (!coreOnline || !archive.localCleanup || archivedAssetsCount <= 0 || runningAlignJobs.length) {
       return;
     }
     if (postAlignCleanup || postAlignPreviewBusy) {
       return;
     }
-    const effectiveTarget = (targetLoc.trim() || archiveConfig.target_location || "").trim();
+    const effectiveTarget = targetLoc.trim();
     const key = `${effectiveTarget}|${archivedAssetsCount}|${keepOneSource ? "1" : "0"}`;
     if (postAlignAutoLoadedKeyRef.current === key) {
       return;
@@ -4317,8 +4112,8 @@ export function App() {
   }, [
     tab,
     coreOnline,
-    archiveConfig?.configured,
-    archiveConfig?.target_location,
+    archive.localCleanup,
+    runningAlignJobs.length,
     archivedAssetsCount,
     targetLoc,
     keepOneSource,
@@ -4345,21 +4140,6 @@ export function App() {
       ),
     [cleanBurstStacks]
   );
-  const selectedVolume = useMemo(
-    () =>
-      storageVolumes.find(
-        (v) =>
-          targetLoc === v.suggested_path ||
-          (v.mount_path && targetLoc.startsWith(v.mount_path))
-      ) ?? null,
-    [storageVolumes, targetLoc]
-  );
-  const effectiveFreeBytes = selectedVolume
-    ? selectedVolume.free_bytes
-    : archiveConfig?.volume_online
-    ? archiveConfig.free_bytes
-    : 0;
-
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
   return (
@@ -4898,7 +4678,7 @@ export function App() {
                 title={
                   globalSettings.hideArchived
                     ? tr("已隐藏已归档照片（点击恢复显示全部）")
-                    : tr("一键隐藏已归档到外接盘的照片，仅观察未归档新照片")
+                    : tr("隐藏已归档的照片，仅展示待归档照片")
                 }
               >
                 <IconArchiveCheck />
@@ -5252,7 +5032,7 @@ export function App() {
                               {searchQuery.trim()
                                 ? tr("可清除顶部搜索词查看该标签下的全部照片。")
                                 : globalSettings.hideArchived
-                                ? tr("当前已开启「隐藏已归档」，该标签下的照片可能均已归档至外接盘。")
+                                ? tr("当前已开启「隐藏已归档」，该标签下的照片可能均已归档。")
                                 : tr("在任意照片灯箱中均可随时添加或移除标签。")}
                             </p>
                             {globalSettings.hideArchived && !queryLoading && (
@@ -5509,7 +5289,7 @@ export function App() {
                           </div>
                           <p className="empty-desc">
                             {allHiddenByArchive
-                              ? tr("当前已开启「隐藏已归档」，已归档至外接盘的照片已从全局照片流中隐去；新拍摄或新接入的待归档照片会自动出现在此处。")
+                              ? tr("当前已开启「隐藏已归档」，新拍摄或新接入的待归档照片会自动出现在此处。")
                               : timelineFilter === "bursts"
                               ? tr("接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。")
                               : timelineFilter === "clutter"
@@ -5578,13 +5358,9 @@ export function App() {
                       <IconDrive />
                     </div>
                     <div className="row-main">
-                      <div className="row-title">{tr("下一步：配置本地外接磁盘作为对齐存储")}</div>
+                      <div className="row-title">{tr("选择照片归档位置")}</div>
                       <div className="align-nudge-sub">
-                        {storageVolumes.length > 0
-                          ? tr("已检测到 {0} 块外接磁盘（如「{1}」剩余 {2}），开启归档对齐可自动去重、按年月整理，并在写入时压缩截图节省空间。", storageVolumes.length, storageVolumes[0].name, formatBytes(
-                              storageVolumes[0].free_bytes
-                            ))
-                          : tr("插入外接硬盘或选择本地冷备目录作为对齐存储，开启后可自动去重、按年月整理，并在写入时压缩截图节省空间。")}
+                        {tr("可归档到本地或云端，也可在两边各保留一份。先看预览，确认后再写入。")}
                       </div>
                     </div>
                   </div>
@@ -5594,7 +5370,7 @@ export function App() {
                       type="button"
                       onClick={() => navigateTab("plan", true)}
                     >
-                      {tr("去配置外接盘")}
+                      {tr("设置归档")}
                     </button>
                     <button
                       className="banner-close"
@@ -6168,418 +5944,22 @@ export function App() {
             </div>
           )}
 
-          {/* 归档同步：对齐存储目标 (v1 外接盘) + 后台存储压缩策略 + 后台对齐进度与计划预览 */}
           {tab === "plan" && (
-            <div className="page-stack">
-              {/* Section 1 · 对齐存储目标（首个版本：本地外接磁盘） */}
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">{tr("对齐存储目标 · 本地外接磁盘 (v1)")}</span>
-                  <div className="header-actions">
-                    <div className="segmented compact-seg">
-                      <button
-                        type="button"
-                        className={targetKind === "local" ? "active" : ""}
-                        onClick={() => setTargetKind("local")}
-                      >
-                        {tr("本地外接盘")}
-                      </button>
-                      <button
-                        type="button"
-                        className={targetKind === "google-photos" ? "active" : ""}
-                        onClick={() => setTargetKind("google-photos")}
-                      >
-                        Google Photos
-                      </button>
-                      <button
-                        type="button"
-                        className={targetKind === "s3-oss" ? "active" : ""}
-                        onClick={() => setTargetKind("s3-oss")}
-                      >
-                        {tr("阿里云 OSS")}
-                      </button>
-                    </div>
-                    {targetKind === "local" && (
-                      <button
-                        className="mini-btn"
-                        type="button"
-                        onClick={() => void refreshStorageVolumes(true)}
-                        disabled={loadingVolumes || !coreOnline}
-                      >
-                        {loadingVolumes ? tr("检测中...") : tr("重新检测外接盘")}
-                      </button>
-                    )}
-                  </div>
-                </div>
+            <div className="page-stack archive-page">
+              <ArchivePanel
+                state={archive}
+                online={coreOnline}
+                busy={busy || runningCleanupJobs.length > 0}
+                volumes={storageVolumes}
+                detecting={loadingVolumes}
+                refresh={() => void refreshStorageVolumes(true)}
+                choose={() => pickNativeFolders(false, true, tr("选择对齐归档写入的目标文件夹（支持新建文件夹）"))}
+                running={runningAlignJobs}
+                last={latestFinishedAlignJob}
+                cancel={id => void handleCancelJob(id)}
+              />
 
-                <div className="inset-panel">
-                  {targetKind === "local" ? (
-                    <>
-                      {storageVolumes.length > 0 ? (
-                        <div className="volume-cards">
-                          {storageVolumes.map((vol) => {
-                            const usedPct =
-                              vol.total_bytes > 0
-                                ? Math.min(100, Math.round((vol.used_bytes / vol.total_bytes) * 100))
-                                : 0;
-                            const isSelected =
-                              targetLoc === vol.suggested_path ||
-                              (Boolean(vol.mount_path) && targetLoc.startsWith(vol.mount_path));
-                            return (
-                              <button
-                                key={vol.mount_path}
-                                type="button"
-                                className={`volume-card ${isSelected ? "selected" : ""}`}
-                                onClick={() => {
-                                  setTargetLoc(vol.suggested_path);
-                                  setVolumeName(vol.name);
-                                }}
-                              >
-                                <div className="volume-card-top">
-                                  <span className="volume-name" title={vol.name}>
-                                    {vol.name}
-                                  </span>
-                                  <span
-                                    className={`pill ${
-                                      vol.already_configured
-                                        ? "ok"
-                                        : vol.writable
-                                        ? "info"
-                                        : "warn"
-                                    }`}
-                                  >
-                                    {vol.already_configured
-                                      ? tr("已配置")
-                                      : vol.writable
-                                      ? tr("已挂载")
-                                      : tr("只读")}
-                                  </span>
-                                </div>
-                                <div className="volume-bar" aria-hidden="true">
-                                  <div
-                                    className="volume-bar-fill"
-                                    style={{ width: `${usedPct}%` }}
-                                  />
-                                </div>
-                                <div className="volume-space">
-                                  {tr("剩余")} {formatBytes(vol.free_bytes)} {tr("/ 共")} {formatBytes(vol.total_bytes)}
-                                </div>
-                                <div className="volume-path mono" title={vol.suggested_path}>
-                                  {vol.suggested_path}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="volume-empty-hint">
-                          {tr("未检测到已挂载的外接磁盘 · 插入 USB / 雷雳移动硬盘后点右上角「重新检测外接盘」，或直接选择下方自定义目录。")}
-                        </div>
-                      )}
-
-                      <div className="form-row" style={{ marginTop: 12 }}>
-                        <input
-                          className="apple-input grow"
-                          value={targetLoc}
-                          onChange={(e) => {
-                            setTargetLoc(e.target.value);
-                            const matched = storageVolumes.find(
-                              (v) => v.mount_path && e.target.value.startsWith(v.mount_path)
-                            );
-                            setVolumeName(matched?.name ?? "");
-                          }}
-                          placeholder="/Volumes/1TB/HomeRoll-Archive"
-                        />
-                        <button
-                          className="apple-btn secondary"
-                          type="button"
-                          onClick={() => {
-                            void pickNativeFolders(
-                              false,
-                              true,
-                              tr("选择对齐归档写入的目标文件夹（支持新建文件夹）")
-                            ).then((paths) => {
-                              if (paths[0]) {
-                                setTargetLoc(paths[0]);
-                                const matched = storageVolumes.find(
-                                  (v) => v.mount_path && paths[0].startsWith(v.mount_path)
-                                );
-                                setVolumeName(matched?.name ?? "");
-                              }
-                            });
-                          }}
-                        >
-                          {tr("选择自定义目录…")}
-                        </button>
-                        <button
-                          className="apple-btn primary"
-                          type="button"
-                          onClick={() => void handleSaveArchiveConfig(true)}
-                          disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
-                        >
-                          {savingArchiveConfig ? tr("保存中...") : tr("保存为对齐目标")}
-                        </button>
-                      </div>
-
-                      {archiveConfig?.configured && (
-                        <div className="align-status-line">
-                          <span
-                            className={`status-dot ${
-                              archiveConfig.volume_online ? "online" : "offline"
-                            }`}
-                          />
-                          <span className="align-status-text">
-                            {tr("当前对齐目标：")}<code className="mono">{archiveConfig.target_location}</code>
-                            {" · "}
-                            {archiveConfig.volume_online
-                              ? tr("外接盘在线 · 剩余 {0}", formatBytes(archiveConfig.free_bytes))
-                              : tr("外接盘未连接，请插入后同步")}
-                            {archiveConfig.last_aligned_at
-                              ? tr(" · 上次对齐 {0}", archiveConfig.last_aligned_at.slice(0, 16).replace("T", " "))
-                              : ""}
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="form-row">
-                      <input
-                        className="apple-input grow"
-                        value={targetLoc}
-                        onChange={(e) => setTargetLoc(e.target.value)}
-                        placeholder={
-                          targetKind === "google-photos"
-                            ? "HomeRoll Family Archive"
-                            : "s3://your-bucket/homeroll-archive"
-                        }
-                      />
-                      <button
-                        className="apple-btn primary"
-                        type="button"
-                        onClick={() => void handleSaveArchiveConfig(true)}
-                        disabled={savingArchiveConfig || !coreOnline || !targetLoc.trim()}
-                      >
-                        {savingArchiveConfig ? tr("保存中...") : tr("保存为对齐目标")}
-                      </button>
-                    </div>
-                  )}
-
-                  {(() => {
-                    const archivedCount = summary?.archived_assets_count ?? 0;
-                    const pendingCount = Math.max(0, (summary?.assets_count ?? 0) - archivedCount);
-                    return (
-                      <div className="align-status-line archive-index-strip">
-                        <span className={`status-dot ${archivedCount > 0 ? "online" : "idle"}`} />
-                        <span className="align-status-text">
-                          {tr("归档索引台账：已归档")} {archivedCount} {tr("张 · 待归档")} {pendingCount} {tr("张（再次对齐将自动毫秒级跳过已归档项，不重复处理）")}
-                        </span>
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
-
-              {/* Section 2 · 后台存储策略（截图压缩与连拍筛选） */}
-              <div className="group-section archive-options">
-                <div className="group-header">{tr("后台存储策略 · 截图压缩与连拍筛选")}</div>
-                <div className="inset-list">
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">{tr("截图归档压缩（后台写入时压缩，不改源文件）")}</div>
-                      <div className="row-sub">
-                        {archiveConfig && archiveConfig.screenshot_count > 0
-                          ? tr("当前已识别 {0} 张截图（共 {1}），开启压缩预计可省 {2}", archiveConfig.screenshot_count, formatBytes(
-                              archiveConfig.screenshot_bytes
-                            ), formatBytes(
-                              archiveConfig.estimated_screenshot_savings
-                            ))
-                          : tr("后台写入对齐磁盘时自动将大体积 PNG 截图转为紧凑 JPG，原始目录保持只读不变。")}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <select
-                        className="apple-input compact-select"
-                        value={screenshotMode}
-                        onChange={(e) =>
-                          setScreenshotMode(e.target.value as "compress" | "original" | "skip")
-                        }
-                      >
-                        <option value="compress">{tr("压缩为紧凑 JPG（推荐）")}</option>
-                        <option value="original">{tr("原样归档")}</option>
-                        <option value="skip">{tr("跳过不归档")}</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {screenshotMode === "compress" && (
-                    <div className="list-row">
-                      <div className="row-main">
-                        <div className="row-title">{tr("压缩画质与分辨率上限")}</div>
-                        <div className="row-sub">
-                          {tr("平衡截图文字锐度与外接盘空间占用，仅对归档副本生效。")}
-                        </div>
-                      </div>
-                      <div className="row-meta">
-                        <select
-                          className="apple-input compact-select"
-                          value={screenshotQuality}
-                          onChange={(e) => setScreenshotQuality(Number(e.target.value))}
-                        >
-                          <option value={70}>{tr("70% 极致省空间")}</option>
-                          <option value={78}>{tr("78% 清晰平衡（推荐）")}</option>
-                          <option value={85}>{tr("85% 高画质")}</option>
-                        </select>
-                        <select
-                          className="apple-input compact-select"
-                          value={screenshotMaxEdge}
-                          onChange={(e) => setScreenshotMaxEdge(Number(e.target.value))}
-                        >
-                          <option value={1920}>{tr("1920px（推荐）")}</option>
-                          <option value={2560}>2560px 2K</option>
-                          <option value={0}>{tr("保持原尺寸")}</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">{tr("连拍组图归档策略")}</div>
-                      <div className="row-sub">
-                        {tr("仅归档每组连拍推荐最佳封面（兼容只读苹果相册与本地目录），避免外接盘堆积重复连拍。")}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <button
-                        type="button"
-                        className={`mini-btn ${burstMode === "best_only" ? "active-toggle" : ""}`}
-                        onClick={() =>
-                          setBurstMode((m) => (m === "best_only" ? "all" : "best_only"))
-                        }
-                      >
-                        {burstMode === "best_only" ? tr("仅归档最佳张（推荐）") : tr("归档全部连拍")}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="list-row">
-                    <div className="row-main">
-                      <div className="row-title">{tr("对齐后自动保留一份源（其他地方做清理）")}</div>
-                      <div className="row-sub">
-                        {keepOneSource
-                          ? tr("默认开启：对齐到归档盘后，仍原地保留 1 份主原件源，其余地方的本地重复副本在对齐完成后生成可清理清单。")
-                          : tr("已关闭：归档盘写入并校验落盘后，其他所有本地源副本都可移入可恢复废纸篓，仅保留归档盘一份。")}
-                      </div>
-                    </div>
-                    <div className="row-meta">
-                      <label
-                        className={`archive-check-toggle ${keepOneSource ? "checked" : ""} ${!coreOnline || savingArchiveConfig ? "disabled" : ""}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={keepOneSource}
-                          onChange={(e) => void handleToggleKeepOneSource(e.target.checked)}
-                          disabled={!coreOnline || savingArchiveConfig}
-                        />
-                        <span>{keepOneSource ? tr("保留 1 份源") : tr("仅留归档盘")}</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="plan-strategy-actions">
-                  <span className="muted">{tr("源目录始终只读，先预览再执行后台对齐")}</span>
-                  <div className="header-actions">
-                    <button
-                      className="apple-btn secondary"
-                      type="button"
-                      onClick={() => void handleSaveArchiveConfig(true)}
-                      disabled={savingArchiveConfig || busy || !coreOnline || !targetLoc.trim()}
-                    >
-                      {tr("保存存储配置")}
-                    </button>
-                    <button
-                      className="apple-btn primary"
-                      type="button"
-                      onClick={() => void handlePreviewPlan()}
-                      disabled={busy || !coreOnline || !targetLoc.trim()}
-                    >
-                      {busy ? tr("计算中...") : tr("预览对齐计划 (Dry-Run)")}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3 · 后台对齐任务进度 & 计划预览明细 */}
-              {runningAlignJobs.length > 0 && (
-                <div className="group-section">
-                  <div className="group-header">{tr("后台对齐进度 · 不阻塞界面，可随时停止")}</div>
-                  {runningAlignJobs.map((job) => {
-                    const total = job.total_items ?? 0;
-                    const done = job.processed_items ?? 0;
-                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                    return (
-                      <div className="align-job-card" key={job.id}>
-                        <div className="align-job-top">
-                          <div className="job-title-row">
-                            <span className="status-dot scanning" />
-                            <span className="row-title">
-                              {tr("后台对齐 ·")} {job.source_name || job.location}
-                            </span>
-                            <span className="pill info">
-                              {total > 0 ? `${pct}%` : tr("准备中")}
-                            </span>
-                          </div>
-                          <button
-                            className="mini-btn danger"
-                            type="button"
-                            onClick={() => void handleCancelJob(job.id)}
-                          >
-                            {tr("停止对齐")}
-                          </button>
-                        </div>
-                        <div className="align-progress-track">
-                          <div
-                            className={`align-progress-fill ${total === 0 ? "indeterminate" : ""}`}
-                            style={{ width: total > 0 ? `${pct}%` : "38%" }}
-                          />
-                        </div>
-                        <div className="row-sub mono">
-                          {tr("已处理")} {done} / {total} {tr("· 写入原片")} {job.copied_count ?? 0} {tr("· 压缩截图")}{" "}
-                          {job.compressed_count ?? 0}
-                          {job.bytes_saved ? tr("（已省 {0}）", formatBytes(job.bytes_saved)) : ""} {tr("· 跳过已有")}{" "}
-                          {job.skipped_existing ?? 0}
-                        </div>
-                        {job.current_file && (
-                          <div className="row-sub mono">{tr("当前文件：")}{job.current_file}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {runningAlignJobs.length === 0 && latestFinishedAlignJob && (
-                <div
-                  className={
-                    latestFinishedAlignJob.status === "completed"
-                      ? "result-pill"
-                      : "align-warn-pill"
-                  }
-                >
-                  {latestFinishedAlignJob.status === "completed"
-                    ? tr("最近后台对齐完成：写入原片 {0} · 压缩截图 {1}{2} · 跳过已有 {3}{4}（共写入 {5}）", latestFinishedAlignJob.copied_count ?? 0, latestFinishedAlignJob.compressed_count ?? 0, latestFinishedAlignJob.bytes_saved
-                          ? tr("（已省 {0}）", formatBytes(latestFinishedAlignJob.bytes_saved))
-                          : "", latestFinishedAlignJob.skipped_existing ?? 0, latestFinishedAlignJob.skipped_non_local
-                          ? tr(" · 只读跳过 {0}", latestFinishedAlignJob.skipped_non_local)
-                          : "", formatBytes(latestFinishedAlignJob.bytes_written ?? 0))
-                    : latestFinishedAlignJob.status === "cancelled"
-                    ? tr("最近后台对齐已停止（已处理 {0} / {1} 项）", latestFinishedAlignJob.processed_items ?? 0, latestFinishedAlignJob.total_items ?? 0)
-                    : tr("最近后台对齐失败：{0}", latestFinishedAlignJob.error || tr("请检查外接盘连接状态"))}
-                </div>
-              )}
-
-              {archiveConfig?.configured && (summary?.archived_assets_count ?? 0) > 0 && (
+              {archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
                 <div className="group-section archive-options">
                   <div className="group-header-row">
                     <span className="group-header">{tr("对齐后源清理 · 可逆废纸篓")}</span>
@@ -6719,115 +6099,6 @@ export function App() {
                 </div>
               )}
 
-              {plan && (() => {
-                const compressCount = plan.compress_count ?? plan.quarantine_count;
-                const alreadyArchivedCount = plan.already_archived_count ?? 0;
-                const skippedTotal =
-                  alreadyArchivedCount +
-                  (plan.skip_count ?? 0) +
-                  (plan.burst_skipped_count ?? 0);
-                const writeBytes = plan.estimated_write_bytes ?? plan.total_copy_bytes;
-                const hasFreeInfo = targetKind === "local" && effectiveFreeBytes > 0;
-                const enoughSpace = !hasFreeInfo || writeBytes <= effectiveFreeBytes;
-                return (
-                  <>
-                    <div className="metrics-strip four-col">
-                      <div className="metric-cell">
-                        <div className="metric-num">{plan.copy_count}</div>
-                        <div className="metric-label">{tr("归档原片")}</div>
-                      </div>
-                      <div className="metric-divider" />
-                      <div className="metric-cell">
-                        <div className="metric-num">{compressCount}</div>
-                        <div className="metric-label">{tr("压缩截图")}</div>
-                        {(plan.estimated_saved_bytes ?? 0) > 0 && (
-                          <div className="metric-sub ok">
-                            {tr("预计省")} {formatBytes(plan.estimated_saved_bytes ?? 0)}
-                          </div>
-                        )}
-                      </div>
-                      <div className="metric-divider" />
-                      <div className="metric-cell">
-                        <div className="metric-num">{skippedTotal}</div>
-                        <div className="metric-label">{tr("跳过冗余与已归档")}</div>
-                        {alreadyArchivedCount > 0 && (
-                          <div className="metric-sub ok">
-                            {tr("含已归档跳过")} {alreadyArchivedCount}
-                          </div>
-                        )}
-                      </div>
-                      <div className="metric-divider" />
-                      <div className="metric-cell">
-                        <div className="metric-num">{formatBytes(writeBytes)}</div>
-                        <div className="metric-label">{tr("预计写入")}</div>
-                        {hasFreeInfo && (
-                          <div className={`metric-sub ${enoughSpace ? "ok" : "warn"}`}>
-                            {enoughSpace
-                              ? tr("空间充足（余 {0}）", formatBytes(effectiveFreeBytes))
-                              : tr("空间不足（余 {0}）", formatBytes(effectiveFreeBytes))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="group-section">
-                      <div className="group-header-row">
-                        <span className="group-header">{tr("计划预览明细 ·")} {plan.id}</span>
-                        {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
-                          <button
-                            className="apple-btn success"
-                            type="button"
-                            onClick={() => void handleStartApplyPlanJob()}
-                            disabled={busy || runningAlignJobs.length > 0 || !coreOnline}
-                          >
-                            {runningAlignJobs.length > 0
-                              ? tr("后台对齐执行中...")
-                              : tr("开始后台对齐归档（源目录只读）")}
-                          </button>
-                        )}
-                      </div>
-
-                      {applyRes && (
-                        <div className="result-pill">
-                          {tr("已安全写入")} {applyRes.copied_count} {tr("项、压缩")}{" "}
-                          {applyRes.compressed_count ?? applyRes.quarantined_count} {tr("项、幂等跳过")}{" "}
-                          {applyRes.skipped_existing} {tr("项")}
-                          {(applyRes.skipped_archived ?? 0) > 0
-                            ? tr("、已归档跳过 {0} 项", applyRes.skipped_archived)
-                            : ""}
-                          {tr("（共")} {formatBytes(applyRes.bytes_written)}{tr("）")}
-                        </div>
-                      )}
-
-                      <div className="inset-list">
-                        {plan.items.slice(0, 60).map((it, i) => {
-                          const badge = planItemActionMeta(it.action);
-                          return (
-                            <div className="list-row" key={`${it.replica_id}-${i}`}>
-                              <div className="row-main">
-                                <div className="row-title mono">
-                                  {it.target_rel_path || it.reason || badge.label}
-                                </div>
-                                <div className="row-sub mono">{it.source_uri}</div>
-                              </div>
-                              <div className="row-meta">
-                                {it.action === "archive_compress" &&
-                                  it.estimated_bytes &&
-                                  it.estimated_bytes < it.size_bytes && (
-                                    <span className="muted mono">
-                                      {formatBytes(it.size_bytes)} → ~{formatBytes(it.estimated_bytes)}
-                                    </span>
-                                  )}
-                                <span className={`pill ${badge.tone}`}>{badge.label}</span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
             </div>
           )}
 
@@ -6874,87 +6145,20 @@ export function App() {
                 </form>
               </div>
 
-              <div className="group-section">
-                <div className="group-header">{tr("云端同步后端（将阿里云 OSS / 腾讯云 COS / R2 / S3 设为多端同步中枢）")}</div>
-                <div className="inset-panel">
-                  <p className="panel-hint">
-                    {tr("将本机整理好的台账推送到你的云端桶，家人手机或其他 Mac / Windows 接入同一个桶即可自动合并查看，无需自建服务器。")}
-                  </p>
-                  <div className="form-row" style={{ marginBottom: 8 }}>
-                    <input
-                      className="apple-input grow"
-                      value={cloudEndpoint}
-                      onChange={(e) => setCloudEndpoint(e.target.value)}
-                      placeholder="https://oss-cn-hangzhou.aliyuncs.com"
-                    />
-                    <input
-                      className="apple-input"
-                      value={cloudRegion}
-                      onChange={(e) => setCloudRegion(e.target.value)}
-                      placeholder="Region"
-                    />
-                    <input
-                      className="apple-input"
-                      value={cloudBucket}
-                      onChange={(e) => setCloudBucket(e.target.value)}
-                      placeholder={tr("Bucket 名称")}
-                    />
-                  </div>
-                  <div className="form-row" style={{ marginBottom: 10 }}>
-                    <input
-                      className="apple-input"
-                      value={cloudDevice}
-                      onChange={(e) => setCloudDevice(e.target.value)}
-                      placeholder={tr("本机设备名（如 dad-mac）")}
-                    />
-                    <input
-                      className="apple-input"
-                      value={cloudPrefix}
-                      onChange={(e) => setCloudPrefix(e.target.value)}
-                      placeholder={tr("目录前缀（如 family）")}
-                    />
-                    <input
-                      className="apple-input"
-                      value={cloudAK}
-                      onChange={(e) => setCloudAK(e.target.value)}
-                      placeholder="AccessKey ID"
-                    />
-                    <input
-                      className="apple-input"
-                      type="password"
-                      value={cloudSK}
-                      onChange={(e) => setCloudSK(e.target.value)}
-                      placeholder="SecretAccessKey"
-                    />
-                  </div>
-                  <div className="form-row">
-                    <button
-                      className="apple-btn secondary"
-                      type="button"
-                      onClick={() => void handleCloudSync("push")}
-                      disabled={busy || !coreOnline}
-                    >
-                      {tr("推送本机到云端")}
-                    </button>
-                    <button
-                      className="apple-btn secondary"
-                      type="button"
-                      onClick={() => void handleCloudSync("pull")}
-                      disabled={busy || !coreOnline}
-                    >
-                      {tr("从云端拉取合并")}
-                    </button>
-                    <button
-                      className="apple-btn primary"
-                      type="button"
-                      onClick={() => void handleCloudSync("both")}
-                      disabled={busy || !coreOnline}
-                    >
-                      {tr("双向云端同步")}
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <FamilyCloud
+                state={archive}
+                device={cloudDevice}
+                setDevice={name => {
+                  setCloudDevice(name);
+                  updateGlobalSettings({ deviceName: name });
+                }}
+                configure={() => {
+                  archive.setShowCloud(true);
+                  navigateTab("plan", true);
+                }}
+                sync={action => void handleCloudSync(action)}
+                disabled={busy || !coreOnline || archive.phase !== "idle"}
+              />
 
               <div className="group-section">
                 <div className="group-header">{tr("离线快照文件同步（适合 U 盘 / 共享盘手动交换）")}</div>
@@ -8045,7 +7249,7 @@ export function App() {
                   <div className="row-main">
                     <div className="row-title">{tr("全局照片流默认隐藏已归档照片")}</div>
                     <div className="row-sub">
-                      {tr("开启后在「照片」页自动隐藏已归档至外接盘的照片，仅展示待归档新照片{0}。", (summary?.archived_assets_count ?? 0) > 0
+                      {tr("开启后在「照片」页自动隐藏已归档的照片，仅展示待归档新照片{0}。", (summary?.archived_assets_count ?? 0) > 0
                           ? tr("（当前已归档 {0} 张）", summary?.archived_assets_count)
                           : "")}
                     </div>
@@ -8099,26 +7303,28 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="list-row">
-                  <div className="row-main">
-                    <div className="row-title">{tr("对齐归档后自动保留一份源")}</div>
-                    <div className="row-sub">
-                      {keepOneSource
-                        ? tr("默认开启：归档盘保留 1 份，原地再保留 1 份主原件源，其余地方本地重复副本可安全移入废纸篓。")
-                        : tr("已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。")}
+                {archive.localCleanup && (
+                  <div className="list-row">
+                    <div className="row-main">
+                      <div className="row-title">{tr("对齐归档后自动保留一份源")}</div>
+                      <div className="row-sub">
+                        {keepOneSource
+                          ? tr("默认开启：归档盘保留 1 份，原地再保留 1 份主原件源，其余地方本地重复副本可安全移入废纸篓。")
+                          : tr("已关闭：归档盘落盘校验通过后，所有本地源副本都可安全移入废纸篓，仅保留归档盘一份。")}
+                      </div>
+                    </div>
+                    <div className="row-meta">
+                      <button
+                        type="button"
+                        className={`mini-btn ${keepOneSource ? "active-toggle" : ""}`}
+                        disabled={!coreOnline || archive.phase !== "idle" || !!runningAlignJobs.length || !!runningCleanupJobs.length}
+                        onClick={() => void archive.save(false, { ...archive.draft, keep_one_source: !keepOneSource })}
+                      >
+                        {keepOneSource ? tr("保留 1 份源") : tr("仅留归档盘")}
+                      </button>
                     </div>
                   </div>
-                  <div className="row-meta">
-                    <button
-                      type="button"
-                      className={`mini-btn ${keepOneSource ? "active-toggle" : ""}`}
-                      disabled={!coreOnline || savingArchiveConfig}
-                      onClick={() => void handleToggleKeepOneSource(!keepOneSource)}
-                    >
-                      {keepOneSource ? tr("保留 1 份源") : tr("仅留归档盘")}
-                    </button>
-                  </div>
-                </div>
+                )}
 
                 <div className="list-row">
                   <div className="row-main">
@@ -8132,7 +7338,10 @@ export function App() {
                         void pickNativeFolders(false, true, tr("选择默认本地冷备归档目录")).then((paths) => {
                           if (paths[0]) {
                             updateGlobalSettings({ defaultArchiveDir: paths[0] });
-                            setTargetLoc(paths[0]);
+                            archive.edit({
+                              target_location: paths[0],
+                              volume_name: matchingVolume(paths[0], storageVolumes)?.name ?? "",
+                            });
                             showToast(tr("已更新默认归档目录：{0}", paths[0]));
                           }
                         });

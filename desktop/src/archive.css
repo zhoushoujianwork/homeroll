@@ -1,0 +1,257 @@
+.page-stack.archive-page,
+.archive-editor {
+  gap: 18px;
+}
+
+.archive-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.archive-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.archive-modes button,
+.archive-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.archive-modes button {
+  border: 1px solid var(--sep-strong);
+  border-radius: 11px;
+  padding: 11px 12px;
+}
+
+.archive-modes button:hover:enabled,
+.archive-disclosure:hover:enabled {
+  background: var(--hover);
+}
+
+.archive-modes button[aria-pressed="true"],
+.archive-modes button[aria-pressed="true"]:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.archive-modes strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.archive-tick {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.archive-mode-icon {
+  display: flex;
+  color: var(--accent);
+  flex: none;
+}
+
+.archive-mode-icon svg {
+  height: 20px;
+  width: 20px;
+}
+
+.archive-modes small,
+.archive-disclosure small,
+.archive-count,
+.archive-path {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.archive-folder,
+.archive-cloud,
+.archive-summary {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.archive-cloud:not(:first-child),
+.archive-summary + .archive-summary {
+  border-top: 1px solid var(--sep);
+}
+
+.archive-disclosure {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--sep);
+  padding: 9px 14px;
+}
+
+.archive-disclosure small {
+  margin-left: auto;
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.archive-page > div {
+  scroll-margin-block: 16px;
+}
+
+.archive-rules {
+  border: 1px solid var(--sep);
+  background: var(--bg-subtle);
+  border-radius: 10px;
+}
+
+.archive-rules small {
+  max-width: none;
+  white-space: normal;
+  text-align: end;
+}
+
+.archive-folder select {
+  max-width: 240px;
+}
+
+.archive-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 9px 12px;
+}
+
+.archive-fields label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.archive-fields input {
+  margin-top: 3px;
+  width: 100%;
+}
+
+.archive-check {
+  display: flex;
+  gap: 4px;
+  font-size: 12px;
+  align-items: center;
+}
+
+.archive-editor input[type="checkbox"] {
+  accent-color: var(--accent);
+  height: 15px;
+  width: 15px;
+}
+
+.archive-editor :disabled:not(fieldset) {
+  cursor: default;
+  opacity: .65;
+}
+
+.archive-editor .list-row {
+  padding: 9px 14px;
+}
+
+.archive-rule-inputs {
+  justify-content: end;
+}
+
+.archive-page .row-sub:not(.mono),
+.family-cloud .row-title,
+.family-cloud .row-sub,
+.archive-path,
+.archive-warning {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.archive-path,
+.archive-warning {
+  user-select: text;
+}
+
+.archive-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.archive-actions button,
+.archive-cloud button {
+  flex: none;
+}
+
+.archive-page input.grow,
+.family-cloud input.grow {
+  min-width: 0;
+}
+
+.archive-summary {
+  gap: 4px;
+}
+
+.archive-summary progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.archive-summary summary {
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+  padding-top: 5px;
+}
+
+.archive-lines {
+  margin-top: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.archive-warning {
+  color: var(--orange);
+  font-size: 12px;
+}
+
+@media (max-width: 940px) {
+  .archive-modes button {
+    gap: 7px;
+    padding: 9px;
+  }
+  .archive-editor {
+    gap: 12px;
+  }
+  .archive-folder, .archive-cloud {
+    padding-block: 9px;
+    gap: 6px;
+  }
+  .archive-fields {
+    row-gap: 6px;
+  }
+  .archive-rule-inputs {
+    gap: 5px;
+  }
+  .archive-rule-inputs select {
+    padding: 0 5px;
+  }
+  .family-cloud .list-row {
+    gap: 9px;
+  }
+}

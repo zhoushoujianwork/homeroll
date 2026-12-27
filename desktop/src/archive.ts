@@ -1,0 +1,154 @@
+import type { ArchiveCloud, ArchiveConfig, ArchiveKeys, ArchiveMode, StorageVolume, SyncPlan } from "./api";
+import { tr } from "./i18n.ts";
+
+export type ArchiveDraft = Pick<ArchiveConfig, "target_location" | "volume_name" | "screenshot_mode"
+  | "screenshot_quality" | "screenshot_max_edge" | "burst_mode"> & {
+  target_kind: ArchiveMode;
+  keep_one_source: boolean;
+  cloud: ArchiveCloud;
+};
+
+export const emptyCloud: ArchiveCloud = {
+  endpoint: "", region: "oss-cn-hangzhou", bucket: "", prefix: "family", path_style: false,
+};
+
+export const emptyKeys: ArchiveKeys = { access_key_id: "", secret_access_key: "" };
+
+export function normalizedCloud(cloud: ArchiveCloud): ArchiveCloud {
+  return {
+    endpoint: cloud.endpoint.trim().replace(/\/+$/, ""),
+    bucket: cloud.bucket.trim(),
+    prefix: cloud.prefix.trim().replace(/^\/+|\/+$/g, ""),
+    region: cloud.region.trim() || emptyCloud.region,
+    path_style: Boolean(cloud.path_style),
+  };
+}
+
+export function cloudKey(cloud?: ArchiveCloud) {
+  return cloud?.bucket && cloud.endpoint ? JSON.stringify(normalizedCloud(cloud)) : "";
+}
+
+export function keysFor(cloud: ArchiveCloud | undefined, credentials: { destination: string; keys: ArchiveKeys }) {
+  const key = cloudKey(cloud);
+  return key && key === credentials.destination ? credentials.keys : emptyKeys;
+}
+
+export function hasKeys(keys: ArchiveKeys) {
+  return !!(keys.access_key_id.trim() && keys.secret_access_key.trim());
+}
+
+export function archiveDraft(config: ArchiveConfig | null, fallback: string, volumes: StorageVolume[] = []): ArchiveDraft {
+  const kind = config?.target_kind;
+  const volume = !config?.configured && !config?.target_location && !config?.cloud?.bucket
+    ? volumes.find(v => v.writable) : undefined;
+  // Legacy cloud values (including Google album names) are not local paths.
+  const legacy = kind === "google-photos" || config?.target_location.includes("://");
+  return {
+    target_kind: kind === "s3-oss" || kind === "both" ? kind : "local",
+    target_location: legacy ? "" : (config?.target_location || volume?.suggested_path || fallback),
+    volume_name: legacy ? "" : (config?.volume_name || volume?.name || ""),
+    screenshot_mode: config?.screenshot_mode ?? "compress",
+    screenshot_quality: config?.screenshot_quality ?? 78,
+    screenshot_max_edge: config?.screenshot_max_edge ?? 1920,
+    burst_mode: config?.burst_mode ?? "best_only",
+    keep_one_source: config?.keep_one_source ?? true,
+    cloud: config?.cloud?.bucket ? normalizedCloud(config.cloud) : emptyCloud,
+  };
+}
+
+export function settings(draft: ArchiveDraft) {
+  return {
+    target_kind: draft.target_kind,
+    volume_name: draft.volume_name,
+    screenshot_mode: draft.screenshot_mode,
+    screenshot_quality: draft.screenshot_quality,
+    screenshot_max_edge: draft.screenshot_max_edge,
+    burst_mode: draft.burst_mode,
+    keep_one_source: draft.keep_one_source,
+    target_location: draft.target_location.trim(),
+    cloud: normalizedCloud(draft.cloud),
+  };
+}
+
+export function settingsKey(draft: ArchiveDraft) {
+  const data = settings(draft);
+  return JSON.stringify({ ...data, cloud: data.cloud.bucket || data.cloud.endpoint ? data.cloud : null });
+}
+
+export function configKey(config: ArchiveConfig | null) {
+  return config ? settingsKey(archiveDraft(config, "")) : "";
+}
+
+export function hasCloud(cloud: ArchiveCloud) {
+  return !!(cloud.bucket.trim() && cloud.endpoint.trim());
+}
+
+export function archiveError(draft: ArchiveDraft, preview: boolean) {
+  const cloud = normalizedCloud(draft.cloud);
+  if (draft.target_kind !== "local" || cloud.endpoint || cloud.bucket) {
+    if (!hasCloud(cloud)) return tr("请填写服务地址和存储桶名称");
+  }
+  if ((draft.target_kind === "both" || (preview && draft.target_kind === "local")) && !draft.target_location.trim()) {
+    return tr("请先选择本地归档目录");
+  }
+  return "";
+}
+
+export function archiveRequest(previewId: string, mode: ArchiveMode, keys: ArchiveKeys) {
+  const request = { preview_id: previewId, confirm: true as const };
+  if (mode === "local") return request;
+  if (!hasKeys(keys)) return null;
+  return { ...request, access_key_id: keys.access_key_id.trim(), secret_access_key: keys.secret_access_key.trim() };
+}
+
+export function cloudPath(cloud: ArchiveCloud, ledger = false) {
+  return [cloud.bucket, cloud.prefix, ledger ? "homeroll-sync/devices" : "homeroll-archive"].filter(Boolean).join("/") + "/";
+}
+
+export function previewWrites(plan: SyncPlan) {
+  return plan.copy_count + (plan.compress_count ?? 0) + plan.quarantine_count;
+}
+
+export function matchingVolume(location: string, volumes: StorageVolume[]) {
+  return volumes.find(v => location === v.mount_path || location === v.suggested_path ||
+    (v.mount_path && location.startsWith(v.mount_path + "/")));
+}
+
+export function formatBytes(bytes: number): string {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+// Translate stable Core validation errors. Keep unfamiliar diagnostics intact.
+export function archiveMessage(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  switch (text) {
+    case "invalid S3 endpoint: use the service origin without credentials or path":
+      return tr("请填写服务地址，不含密钥、路径或参数。");
+    case "S3 requires HTTPS except for path-style loopback testing":
+      return tr("请使用 HTTPS 服务地址。本机测试可使用路径式寻址。");
+    case "an S3 IP endpoint requires path-style addressing":
+      return tr("使用 IP 地址时请开启路径式寻址。");
+    case "invalid S3 bucket name": return tr("请检查存储桶名称。");
+    case "invalid S3 region": return tr("请检查云端区域名称。");
+    case "invalid S3 prefix: use a relative folder path": return tr("目录前缀需使用相对路径。");
+    case "S3 credentials are required": return tr("请先填写本次会话的云端密钥");
+    case "local archive volume is offline": return tr("请检查目录或磁盘连接");
+    case "choose an absolute local archive directory": return tr("请选择本地目录或填写完整路径。");
+    case "archive preview expired or settings changed; preview again":
+    case "archive preview already used; preview again":
+    case "save the current archive settings before previewing":
+      return tr("预览已失效，请重新预览并确认。");
+    case "cloud destination changed; reload archive settings":
+      return tr("云端设置已更改，请刷新后重试。");
+    case "an archive job is already running": return tr("已有归档任务在运行。");
+    default: return text;
+  }
+}

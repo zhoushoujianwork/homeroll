@@ -204,7 +204,43 @@ export interface SyncPlanItem {
   estimated_bytes?: number;
 }
 
+export type ArchiveMode = "local" | "s3-oss" | "both";
+
+export interface ArchiveCloud {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  path_style: boolean;
+}
+
+export interface ArchiveKeys {
+  access_key_id: string;
+  secret_access_key: string;
+}
+
+export interface ArchivePreview {
+  preview_id: string;
+  plans: SyncPlan[];
+}
+
+export interface ArchiveTarget {
+  target_kind: Exclude<ArchiveMode, "both">;
+  target_location: string;
+  status: ScanJob["status"] | "pending";
+  total_items: number;
+  processed_items: number;
+  copied_count: number;
+  compressed_count: number;
+  skipped_existing: number;
+  skipped_archived: number;
+  skipped_non_local: number;
+  bytes_written: number;
+  error?: string;
+}
+
 export interface SyncPlan {
+  non_local_count?: number;
   id: string;
   target_kind: string;
   target_location: string;
@@ -255,6 +291,10 @@ export interface StorageVolume {
 }
 
 export interface ArchiveConfig {
+  cloud?: ArchiveCloud;
+  local_archived_count: number;
+  cloud_archived_count: number;
+  both_archived_count: number;
   configured: boolean;
   target_kind: string;
   target_location: string;
@@ -344,6 +384,7 @@ export interface RescanReport {
 }
 
 export interface ScanJob {
+  archive_targets?: ArchiveTarget[];
   id: string;
   kind: string;
   source_name: string;
@@ -366,6 +407,7 @@ export interface ScanJob {
   copied_count?: number;
   compressed_count?: number;
   skipped_existing?: number;
+  skipped_archived?: number;
   skipped_non_local?: number;
   bytes_written?: number;
   bytes_saved?: number;
@@ -907,6 +949,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewArchive: (config: ArchiveConfig) =>
+    request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config }) }),
+  startArchiveJob: (payload: { preview_id: string; confirm: true } & Partial<ArchiveKeys>) =>
+    request<ScanJob>("/api/jobs/archive", { method: "POST", body: JSON.stringify(payload) }),
   archiveRecords: (targetLocation = "", limit = 100) => {
     const params = new URLSearchParams();
     if (targetLocation) params.set("target_location", targetLocation);
@@ -1011,6 +1057,7 @@ export const api = {
   syncSnapshot: (payload: { mode: "export" | "import"; file_path: string; device_name?: string }) =>
     request<Record<string, unknown>>("/api/sync/snapshot", { method: "POST", body: JSON.stringify(payload) }),
   cloudSync: (payload: {
+    use_archive_cloud: true;
     action: "push" | "pull" | "both";
     endpoint: string;
     region: string;
