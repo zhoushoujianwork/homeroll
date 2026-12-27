@@ -252,6 +252,7 @@ export function App() {
   const [pickedPaths, setPickedPaths] = useState<string[]>([]);
   const [candidates, setCandidates] = useState<LocalCandidate[]>([]);
   const [discovering, setDiscovering] = useState(false);
+  const [showAllCandidates, setShowAllCandidates] = useState(false);
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, boolean>>({});
   const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(() => {
     try {
@@ -1393,7 +1394,7 @@ export function App() {
                   </div>
                 ) : (
                   <div className="inset-list">
-                    {candidates.map((c) => {
+                    {(showAllCandidates ? candidates : candidates.slice(0, 5)).map((c) => {
                       const isApple = c.kind === "apple-photos";
                       const checked = Boolean(selectedCandidates[c.path]);
                       return (
@@ -1442,6 +1443,15 @@ export function App() {
                         </div>
                       );
                     })}
+                    {candidates.length > 5 && (
+                      <button
+                        className="list-expand-btn"
+                        type="button"
+                        onClick={() => setShowAllCandidates((v) => !v)}
+                      >
+                        {showAllCandidates ? "收起候选列表" : `展开其余 ${candidates.length - 5} 个候选目录`}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
