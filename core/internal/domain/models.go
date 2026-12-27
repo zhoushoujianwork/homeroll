@@ -81,6 +81,11 @@ type Asset struct {
 	Category           AssetCategory `json:"category"`
 	CanonicalReplicaID string        `json:"canonical_replica_id,omitempty"`
 	PrimarySHA256      string        `json:"primary_sha256"`
+	OriginalName       string        `json:"original_name,omitempty"`
+	CanonicalURI       string        `json:"canonical_uri,omitempty"`
+	SizeBytes          int64         `json:"size_bytes,omitempty"`
+	Width              int           `json:"width,omitempty"`
+	Height             int           `json:"height,omitempty"`
 	CreatedAt          time.Time     `json:"created_at"`
 }
 

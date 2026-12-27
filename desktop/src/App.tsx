@@ -1,16 +1,71 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   api,
   ApplyResult,
   Asset,
-  ConnectorSpec,
   DedupeCluster,
   LedgerSummary,
   SimilarCluster,
   SyncPlan,
 } from "./api";
+import {
+  IconCopy,
+  IconDrive,
+  IconPhotos,
+  IconPlus,
+  IconRefresh,
+  IconSync,
+  IconUsers,
+} from "./icons";
 
-type Tab = "overview" | "timeline" | "dedupe" | "plan";
+type Tab = "timeline" | "dedupe" | "overview" | "plan" | "family";
+type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
+
+interface BuiltinSourceCard {
+  id: BuiltinSourceKind;
+  title: string;
+  subtitle: string;
+  tag: string;
+  accent: string;
+}
+
+const BUILTIN_SOURCE_CARDS: BuiltinSourceCard[] = [
+  {
+    id: "apple",
+    title: "Mac 苹果相册",
+    subtitle: "原生 PhotoKit 只读索引系统图库，不碰私有数据库",
+    tag: "macOS 原生",
+    accent: "#ff2d55",
+  },
+  {
+    id: "local",
+    title: "本地文件夹 / 外接硬盘",
+    subtitle: "只读扫描电脑目录、旧移动硬盘或相机存储卡",
+    tag: "全平台",
+    accent: "#007aff",
+  },
+  {
+    id: "s3",
+    title: "阿里云 OSS / 腾讯云 COS / S3",
+    subtitle: "S3 SigV4 协议只读扫描云端对象存储桶",
+    tag: "对象存储",
+    accent: "#ff9500",
+  },
+  {
+    id: "yike",
+    title: "一刻相册",
+    subtitle: "导入一刻导出目录，自动降权压缩版并补全日期",
+    tag: "导出导入",
+    accent: "#5856d6",
+  },
+  {
+    id: "takeout",
+    title: "Google Photos Takeout",
+    subtitle: "解析 sidecar JSON 恢复拍摄时间，与本地存量去重对齐",
+    tag: "存量对齐",
+    accent: "#34c759",
+  },
+];
 
 function formatBytes(bytes: number): string {
   if (!bytes) return "0 B";
@@ -24,21 +79,89 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
+function sourceKindLabel(kind: string): string {
+  switch (kind) {
+    case "local":
+      return "本地 / 外接盘";
+    case "apple-photos":
+      return "苹果相册";
+    case "s3-oss":
+      return "OSS / S3";
+    case "google-photos":
+      return "Google Photos";
+    case "yike-import":
+      return "一刻相册";
+    default:
+      return kind;
+  }
+}
+
+function canRenderImage(name?: string, uri?: string): boolean {
+  if (!uri || uri.includes("://")) return false;
+  const lower = (name || uri).toLowerCase();
+  return [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].some((ext) => lower.endsWith(ext));
+}
+
+function MediaThumb({
+  replicaId,
+  name,
+  uri,
+  mediaType,
+}: {
+  replicaId?: string;
+  name?: string;
+  uri?: string;
+  mediaType?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const showImg = !failed && replicaId && canRenderImage(name, uri);
+  if (showImg) {
+    return (
+      <img
+        className="thumb-img"
+        src={api.mediaFileURL(replicaId)}
+        alt={name || "photo"}
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  const badge =
+    mediaType === "video"
+      ? "VIDEO"
+      : mediaType === "raw"
+      ? "RAW"
+      : mediaType === "panorama360"
+      ? "360°"
+      : "MEDIA";
+  return (
+    <div className="thumb-placeholder">
+      <span className="thumb-kind">{badge}</span>
+      <span className="thumb-ext">{name ? name.split(".").pop()?.toUpperCase() : "FILE"}</span>
+    </div>
+  );
+}
+
 export function App() {
-  const [tab, setTab] = useState<Tab>("overview");
+  // Default home page: aggregated Photos stream ("timeline")
+  const [tab, setTab] = useState<Tab>("timeline");
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
-  const [connectors, setConnectors] = useState<ConnectorSpec[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [clusters, setClusters] = useState<DedupeCluster[]>([]);
   const [similarClusters, setSimilarClusters] = useState<SimilarCluster[]>([]);
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [applyRes, setApplyRes] = useState<ApplyResult | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string>("");
-  const [mcpBanner, setMcpBanner] = useState<string>("");
+  const [toast, setToast] = useState<string>("");
+  const [busy, setBusy] = useState(false);
 
-  const [scanName, setScanName] = useState("外接硬盘归档");
-  const [scanKind, setScanKind] = useState("local");
+  // Apple Segmented Controls
+  const [timelineFilter, setTimelineFilter] = useState<"all" | "family" | "clutter">("all");
+  const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
+
+  // Add Source Sheet Modal (triggered from built-in source cards or "+ 新增")
+  const [activeSheet, setActiveSheet] = useState<BuiltinSourceKind | null>(null);
+  const [scanName, setScanName] = useState("");
   const [scanPath, setScanPath] = useState("");
   const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
   const [s3Region, setS3Region] = useState("oss-cn-hangzhou");
@@ -46,27 +169,35 @@ export function App() {
   const [s3Prefix, setS3Prefix] = useState("");
   const [s3AK, setS3AK] = useState("");
   const [s3SK, setS3SK] = useState("");
-  const [busy, setBusy] = useState(false);
 
+  // Plan & Family controls
   const [targetKind, setTargetKind] = useState("local");
   const [targetLoc, setTargetLoc] = useState("/Volumes/1TB/HomeRoll-Archive");
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
 
+  function showToast(msg: string) {
+    setToast(msg);
+  }
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(""), 4500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
   async function refreshAll() {
     try {
       await api.health();
       setCoreOnline(true);
-      const [sum, conn, assetRes, dupRes, simRes] = await Promise.all([
+      const [sum, assetRes, dupRes, simRes] = await Promise.all([
         api.summary(),
-        api.connectors(),
-        api.assets(120),
+        api.assets(300),
         api.duplicates(),
         api.similar(8),
       ]);
       setSummary(sum);
-      setConnectors(conn.connectors);
       setAssets(assetRes.assets ?? []);
       setClusters(dupRes.clusters ?? []);
       setSimilarClusters(simRes.clusters ?? []);
@@ -80,6 +211,12 @@ export function App() {
     if (coreOnline) {
       void api.syncUIState({ active_tab: next }).catch(() => {});
     }
+  }
+
+  function openSourceConfig(kind: BuiltinSourceKind) {
+    setScanName("");
+    setScanPath("");
+    setActiveSheet(kind);
   }
 
   useEffect(() => {
@@ -100,13 +237,19 @@ export function App() {
               payload?: { action?: string; active_tab?: Tab };
             };
             const nextTab = ev.payload?.active_tab;
-            if (nextTab === "overview" || nextTab === "timeline" || nextTab === "dedupe" || nextTab === "plan") {
+            if (
+              nextTab === "overview" ||
+              nextTab === "timeline" ||
+              nextTab === "dedupe" ||
+              nextTab === "plan" ||
+              nextTab === "family"
+            ) {
               setTab(nextTab);
             }
-            setMcpBanner(`AI (${ev.actor}) 触发桌面动作：${ev.payload?.action ?? "sync"}`);
+            showToast(`AI 协同 · ${ev.payload?.action ?? "已更新视图"}`);
             void refreshAll();
           } catch {
-            // ignore malformed SSE event
+            // ignore
           }
         });
         for (const evName of [
@@ -117,14 +260,9 @@ export function App() {
           "member_added",
           "snapshot_merged",
         ]) {
-          es.addEventListener(evName, (e) => {
-            try {
-              const ev = JSON.parse((e as MessageEvent).data) as { actor: string };
-              setMcpBanner(`收到 ${ev.actor} 实时事件：${evName}，台账已自动刷新`);
-              void refreshAll();
-            } catch {
-              // ignore
-            }
+          es.addEventListener(evName, () => {
+            showToast("照片台账已同步");
+            void refreshAll();
           });
         }
       } catch {
@@ -143,78 +281,115 @@ export function App() {
     };
   }, []);
 
-  async function handleScan(e: React.FormEvent) {
-    e.preventDefault();
-    if (!scanPath.trim()) return;
-    setBusy(true);
-    setStatusMsg("");
-    try {
-      const res =
-        scanKind === "google-takeout"
-          ? await api.scanTakeout({
-              source_name: scanName.trim() || "Google Takeout",
-              path: scanPath.trim(),
-            })
-          : await api.scanLocal({
-              source_name: scanName.trim() || scanPath.trim(),
-              kind: scanKind,
-              path: scanPath.trim(),
-            });
-      setStatusMsg(
-        `扫描完成：索引 ${res.media_indexed} 个媒体文件（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
-      );
-      await refreshAll();
-    } catch (err) {
-      setStatusMsg(`扫描失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy(false);
+  const filteredAssets = useMemo(() => {
+    if (timelineFilter === "clutter") {
+      return assets.filter((a) => a.category === "screenshot" || a.category === "non_photo");
     }
-  }
+    if (timelineFilter === "family") {
+      return assets.filter((a) => a.category !== "screenshot" && a.category !== "non_photo");
+    }
+    return assets;
+  }, [assets, timelineFilter]);
 
-  async function handleApplePhotosScan() {
+  const totalDupCount = (summary?.duplicate_groups ?? 0) + similarClusters.length;
+
+  async function handleSubmitSource(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSheet) return;
     setBusy(true);
-    setStatusMsg("");
     try {
-      const st = await api.applePhotosStatus();
-      if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
-        setStatusMsg(
-          `Apple Photos 权限状态：${st.authorizationStatus}。请在 macOS「系统设置 → 隐私与安全性 → 照片」授权后再扫描。`
-        );
-        return;
+      if (activeSheet === "local" || activeSheet === "yike") {
+        if (!scanPath.trim()) return;
+        const kind = activeSheet === "yike" ? "yike-import" : "local";
+        const fallbackName =
+          activeSheet === "yike"
+            ? "一刻相册导出"
+            : scanPath.trim().split("/").pop() || "本地文件夹";
+        const res = await api.scanLocal({
+          source_name: scanName.trim() || fallbackName,
+          kind,
+          path: scanPath.trim(),
+        });
+        showToast(`已索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+        setActiveSheet(null);
+      } else if (activeSheet === "takeout") {
+        if (!scanPath.trim()) return;
+        const res = await api.scanTakeout({
+          source_name: scanName.trim() || "Google Takeout",
+          path: scanPath.trim(),
+        });
+        showToast(`Takeout 导入完成：${res.media_indexed} 项`);
+        setActiveSheet(null);
+      } else if (activeSheet === "s3") {
+        if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
+        const res = await api.scanS3({
+          source_name: scanName.trim() || `OSS · ${s3Bucket.trim()}`,
+          endpoint: s3Endpoint.trim(),
+          region: s3Region.trim() || "oss-cn-hangzhou",
+          bucket: s3Bucket.trim(),
+          prefix: s3Prefix.trim(),
+          access_key_id: s3AK.trim(),
+          secret_access_key: s3SK.trim(),
+        });
+        showToast(`对象存储扫描完成：${res.media_indexed} 项`);
+        setActiveSheet(null);
+      } else if (activeSheet === "apple") {
+        const st = await api.applePhotosStatus();
+        if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
+          showToast(`请在「系统设置 → 隐私与安全性 → 照片」授权（当前：${st.authorizationStatus}）`);
+          return;
+        }
+        const res = await api.scanApplePhotos({ source_name: "Mac 苹果相册", limit: 2000 });
+        showToast(`苹果相册索引完成：${res.media_indexed} 项`);
+        setActiveSheet(null);
       }
-      const res = await api.scanApplePhotos({ source_name: "Mac Apple Photos", limit: 2000 });
-      setStatusMsg(
-        `Apple Photos 扫描完成：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
-      );
       await refreshAll();
     } catch (err) {
-      setStatusMsg(`Apple Photos 扫描失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleScanS3(e: React.FormEvent) {
-    e.preventDefault();
-    if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
-    setBusy(true);
-    setStatusMsg("");
+  async function handleToggleCategory(asset: Asset) {
+    const next = asset.category === "screenshot" || asset.category === "non_photo" ? "family" : "screenshot";
     try {
-      const res = await api.scanS3({
-        source_name: `OSS/S3: ${s3Bucket.trim()}`,
-        endpoint: s3Endpoint.trim(),
-        region: s3Region.trim() || "oss-cn-hangzhou",
-        bucket: s3Bucket.trim(),
-        prefix: s3Prefix.trim(),
-        access_key_id: s3AK.trim(),
-        secret_access_key: s3SK.trim(),
-      });
-      setStatusMsg(
-        `对象存储只读扫描完成：索引 ${res.media_indexed} 个媒体对象（新增 ${res.new_assets}，命中重复 ${res.duplicate_hits}）`
-      );
+      await api.setCategory({ asset_id: asset.id, category: next });
+      showToast(next === "family" ? "已移回家庭照片" : "已归入截图杂图");
       await refreshAll();
     } catch (err) {
-      setStatusMsg(`对象存储扫描失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handlePreviewPlan() {
+    setBusy(true);
+    setApplyRes(null);
+    try {
+      const p = await api.previewPlan({
+        target_kind: targetKind,
+        target_location: targetLoc,
+        persist: true,
+      });
+      setPlan(p);
+      showToast(`已生成预览计划 · 归档 ${p.copy_count} 项`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyPlan() {
+    if (!plan) return;
+    setBusy(true);
+    try {
+      const res = await api.applyPlan({ plan_id: plan.id, confirm: true });
+      setApplyRes(res);
+      showToast(`归档完成：写入 ${res.copied_count}，跳过 ${res.skipped_existing}`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -227,10 +402,10 @@ export function App() {
     try {
       const m = await api.addMember({ name: newMemberName.trim(), role: newMemberRole });
       setNewMemberName("");
-      setStatusMsg(`已添加家庭成员：${m.name} (${m.role})`);
+      showToast(`已添加成员「${m.name}」`);
       await refreshAll();
     } catch (err) {
-      setStatusMsg(`添加成员失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -240,467 +415,698 @@ export function App() {
     if (!snapshotPath.trim()) return;
     setBusy(true);
     try {
-      const res = await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
-      setStatusMsg(
-        mode === "export"
-          ? `已导出 BYOS 家庭台账快照 → ${snapshotPath.trim()}`
-          : `已合并跨设备台账快照：${JSON.stringify(res)}`
-      );
+      await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
+      showToast(mode === "export" ? "家庭台账快照已导出" : "已合并跨设备家庭台账");
       await refreshAll();
     } catch (err) {
-      setStatusMsg(`台账快照操作失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
   }
 
-  async function handlePreviewPlan() {
-    setBusy(true);
-    setStatusMsg("");
-    setApplyRes(null);
-    try {
-      const p = await api.previewPlan({
-        target_kind: targetKind,
-        target_location: targetLoc,
-        persist: true,
-      });
-      setPlan(p);
-      setStatusMsg(`已生成 Dry-Run 计划 ${p.id}（未写入任何源文件）`);
-    } catch (err) {
-      setStatusMsg(`生成计划失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const pageTitle: Record<Tab, string> = {
+    timeline: "照片",
+    dedupe: "重复项目",
+    overview: "输入源",
+    plan: "归档同步",
+    family: "家庭空间",
+  };
 
-  async function handleApplyPlan() {
-    if (!plan) return;
-    setBusy(true);
-    setStatusMsg("");
-    try {
-      const res = await api.applyPlan({ plan_id: plan.id, confirm: true });
-      setApplyRes(res);
-      setStatusMsg(
-        `归档执行完成（${res.status}）：拷贝 ${res.copied_count} · 隔离 ${res.quarantined_count} · 幂等跳过 ${res.skipped_existing}`
-      );
-      await refreshAll();
-    } catch (err) {
-      setStatusMsg(`执行归档失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">HR</div>
-          <div>
-            <div className="brand-title">HomeRoll</div>
-            <div className="brand-sub">家庭照片归巢中枢</div>
-          </div>
+    <div className="mac-app">
+      <aside className="mac-sidebar">
+        <div className="traffic-spacer" data-tauri-drag-region />
+
+        <div className="sidebar-section">
+          <button
+            className={`nav-item ${tab === "timeline" ? "active" : ""}`}
+            onClick={() => switchTab("timeline")}
+          >
+            <span className="nav-icon"><IconPhotos /></span>
+            <span className="nav-label">照片</span>
+            <span className="nav-count">{summary?.assets_count ?? 0}</span>
+          </button>
+          <button
+            className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
+            onClick={() => switchTab("dedupe")}
+          >
+            <span className="nav-icon"><IconCopy /></span>
+            <span className="nav-label">重复项目</span>
+            {totalDupCount > 0 && <span className="nav-count">{totalDupCount}</span>}
+          </button>
         </div>
 
-        <nav className="nav">
-          <button className={tab === "overview" ? "active" : ""} onClick={() => switchTab("overview")}>
-            家庭总览 & 源管理
+        <div className="sidebar-section">
+          <div className="sidebar-heading">数据源与同步</div>
+          <button
+            className={`nav-item ${tab === "overview" ? "active" : ""}`}
+            onClick={() => switchTab("overview")}
+          >
+            <span className="nav-icon"><IconDrive /></span>
+            <span className="nav-label">输入源</span>
+            <span className="nav-count">{summary?.sources_count ?? 0}</span>
           </button>
-          <button className={tab === "timeline" ? "active" : ""} onClick={() => switchTab("timeline")}>
-            统一时间线 ({summary?.assets_count ?? 0})
+          <button
+            className={`nav-item ${tab === "plan" ? "active" : ""}`}
+            onClick={() => switchTab("plan")}
+          >
+            <span className="nav-icon"><IconSync /></span>
+            <span className="nav-label">归档同步</span>
           </button>
-          <button className={tab === "dedupe" ? "active" : ""} onClick={() => switchTab("dedupe")}>
-            去重审阅 ({(summary?.duplicate_groups ?? 0) + similarClusters.length})
+          <button
+            className={`nav-item ${tab === "family" ? "active" : ""}`}
+            onClick={() => switchTab("family")}
+          >
+            <span className="nav-icon"><IconUsers /></span>
+            <span className="nav-label">家庭空间</span>
+            <span className="nav-count">{summary?.members_count ?? 1}</span>
           </button>
-          <button className={tab === "plan" ? "active" : ""} onClick={() => switchTab("plan")}>
-            Plan / 归档同步
-          </button>
-        </nav>
+        </div>
 
-        <div className="core-pill">
-          <span className={`dot ${coreOnline ? "ok" : "err"}`} />
-          <span>{coreOnline ? "Go Core + MCP 就绪" : "Go Core 未启动"}</span>
+        <div className="sidebar-footer">
+          <span className={`status-dot ${coreOnline ? "online" : "offline"}`} />
+          <span>{coreOnline ? "HomeRoll · MCP 就绪" : "正在连接核心..."}</span>
         </div>
       </aside>
 
-      <main className="content">
-        <header className="topbar">
-          <div>
-            <h1>{summary?.family_name || "我的家庭"}</h1>
-            <p className="muted">本地优先 · BYOS 多源聚合 · AI-Native MCP 协同控制台</p>
+      <div className="mac-main">
+        <header className="mac-toolbar" data-tauri-drag-region>
+          <div className="toolbar-left">
+            <h1 className="page-title">{pageTitle[tab]}</h1>
+
+            {tab === "timeline" && (
+              <div className="segmented">
+                <button
+                  className={timelineFilter === "all" ? "active" : ""}
+                  onClick={() => setTimelineFilter("all")}
+                >
+                  全部
+                </button>
+                <button
+                  className={timelineFilter === "family" ? "active" : ""}
+                  onClick={() => setTimelineFilter("family")}
+                >
+                  家庭
+                </button>
+                <button
+                  className={timelineFilter === "clutter" ? "active" : ""}
+                  onClick={() => setTimelineFilter("clutter")}
+                >
+                  截图杂图
+                </button>
+              </div>
+            )}
+
+            {tab === "dedupe" && (
+              <div className="segmented">
+                <button
+                  className={dedupeMode === "exact" ? "active" : ""}
+                  onClick={() => setDedupeMode("exact")}
+                >
+                  精确重复 ({clusters.length})
+                </button>
+                <button
+                  className={dedupeMode === "similar" ? "active" : ""}
+                  onClick={() => setDedupeMode("similar")}
+                >
+                  视觉相似 ({similarClusters.length})
+                </button>
+              </div>
+            )}
           </div>
-          <button className="btn-secondary" onClick={() => void refreshAll()}>
-            刷新台账
-          </button>
+
+          <div className="toolbar-right">
+            <button
+              className="icon-btn"
+              title="刷新"
+              onClick={() => void refreshAll()}
+            >
+              <IconRefresh />
+            </button>
+            <button
+              className="apple-btn primary"
+              onClick={() => switchTab("overview")}
+              disabled={!coreOnline}
+            >
+              <IconPlus />
+              <span>新增输入源</span>
+            </button>
+          </div>
         </header>
 
-        {!coreOnline && (
-          <div className="banner warn">
-            未检测到本地 <code>homeroll-core</code> 服务（127.0.0.1:47891）。请先运行{" "}
-            <code>make serve-core</code> 或通过 Tauri 启动。
+        {toast && (
+          <div className="apple-toast" onClick={() => setToast("")}>
+            {toast}
           </div>
         )}
-        {mcpBanner && <div className="banner info">🤖 {mcpBanner}</div>}
-        {statusMsg && <div className="banner info">{statusMsg}</div>}
 
-        {tab === "overview" && (
-          <>
-            <section className="kpi-grid">
-              <div className="card kpi">
-                <div className="kpi-label">家庭成员 / 数据源</div>
-                <div className="kpi-val">
-                  {summary?.members_count ?? 1} / {summary?.sources_count ?? 0}
+        <main className="mac-scroll">
+          {/* 主页：聚合照片浏览 */}
+          {tab === "timeline" && (
+            <div className="page-stack">
+              {filteredAssets.length === 0 ? (
+                <div className="empty-card hero-empty">
+                  <div className="empty-icon"><IconPhotos /></div>
+                  <div className="empty-title">所有分散的照片，聚合在这里</div>
+                  <p className="empty-desc">
+                    添加 Mac 苹果相册、本地硬盘、阿里云 OSS、一刻或 Google Takeout 输入源后，这里会自动按时间聚合展示并剔除重复。
+                  </p>
+                  <button
+                    className="apple-btn primary"
+                    onClick={() => switchTab("overview")}
+                    disabled={!coreOnline}
+                  >
+                    <IconPlus />
+                    <span>配置输入源</span>
+                  </button>
                 </div>
-              </div>
-              <div className="card kpi">
-                <div className="kpi-label">去重后逻辑资产</div>
-                <div className="kpi-val">{summary?.assets_count ?? 0}</div>
-              </div>
-              <div className="card kpi">
-                <div className="kpi-label">跨源物理副本</div>
-                <div className="kpi-val">{summary?.replicas_count ?? 0}</div>
-              </div>
-              <div className="card kpi">
-                <div className="kpi-label">重复簇 / 可省空间</div>
-                <div className="kpi-val">
-                  {summary?.duplicate_groups ?? 0} / {formatBytes(summary?.reclaimable_bytes ?? 0)}
-                </div>
-              </div>
-            </section>
-
-            <section className="card">
-              <div className="topbar">
-                <h2>只读扫描本地目录 / 一刻导出 / Google Takeout / Apple Photos</h2>
-                <button
-                  className="btn-secondary"
-                  type="button"
-                  onClick={() => void handleApplePhotosScan()}
-                  disabled={busy || !coreOnline}
-                >
-                  扫描 Mac 苹果相册 (PhotoKit)
-                </button>
-              </div>
-              <form className="scan-form" onSubmit={handleScan}>
-                <input
-                  value={scanName}
-                  onChange={(e) => setScanName(e.target.value)}
-                  placeholder="数据源名称（如：妈妈的一刻导出）"
-                />
-                <select value={scanKind} onChange={(e) => setScanKind(e.target.value)}>
-                  <option value="local">本地目录 / 外接盘</option>
-                  <option value="yike-import">一刻相册导出包</option>
-                  <option value="google-takeout">Google Photos Takeout 导出包</option>
-                </select>
-                <input
-                  className="grow"
-                  value={scanPath}
-                  onChange={(e) => setScanPath(e.target.value)}
-                  placeholder="/Volumes/1TB/媒体库"
-                />
-                <button className="btn-primary" type="submit" disabled={busy || !coreOnline}>
-                  {busy ? "扫描中..." : "只读扫描"}
-                </button>
-              </form>
-            </section>
-
-            <section className="card">
-              <h2>只读扫描阿里云 OSS / 腾讯云 COS / S3 兼容桶</h2>
-              <form className="scan-form" onSubmit={handleScanS3}>
-                <input
-                  className="grow"
-                  value={s3Endpoint}
-                  onChange={(e) => setS3Endpoint(e.target.value)}
-                  placeholder="https://oss-cn-hangzhou.aliyuncs.com"
-                />
-                <input
-                  value={s3Region}
-                  onChange={(e) => setS3Region(e.target.value)}
-                  placeholder="Region (oss-cn-hangzhou)"
-                />
-                <input
-                  value={s3Bucket}
-                  onChange={(e) => setS3Bucket(e.target.value)}
-                  placeholder="Bucket 名称"
-                />
-                <input
-                  value={s3Prefix}
-                  onChange={(e) => setS3Prefix(e.target.value)}
-                  placeholder="可选前缀（如 photos/）"
-                />
-                <input
-                  value={s3AK}
-                  onChange={(e) => setS3AK(e.target.value)}
-                  placeholder="AccessKey ID"
-                />
-                <input
-                  type="password"
-                  value={s3SK}
-                  onChange={(e) => setS3SK(e.target.value)}
-                  placeholder="SecretAccessKey"
-                />
-                <button className="btn-primary" type="submit" disabled={busy || !coreOnline}>
-                  {busy ? "扫描中..." : "只读扫描桶"}
-                </button>
-              </form>
-            </section>
-
-            <section className="card">
-              <h2>家庭成员 & BYOS 跨端台账同步（Mac / Windows 零服务器协同）</h2>
-              <div className="tags" style={{ marginBottom: 10 }}>
-                {(summary?.members ?? []).map((m) => (
-                  <span className="badge ready" key={m.id}>
-                    {m.name} ({m.role})
-                  </span>
-                ))}
-              </div>
-              <form className="scan-form" onSubmit={handleAddMember} style={{ marginBottom: 10 }}>
-                <input
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  placeholder="新成员名称（如：妈妈 / 爷爷）"
-                />
-                <select value={newMemberRole} onChange={(e) => setNewMemberRole(e.target.value)}>
-                  <option value="member">家庭成员</option>
-                  <option value="owner">管理员</option>
-                  <option value="viewer">只读查看</option>
-                </select>
-                <button className="btn-secondary" type="submit" disabled={busy || !coreOnline}>
-                  添加成员
-                </button>
-              </form>
-              <div className="scan-form">
-                <input
-                  className="grow"
-                  value={snapshotPath}
-                  onChange={(e) => setSnapshotPath(e.target.value)}
-                  placeholder="BYOS 快照文件路径（可放在 OSS/iCloud/共享盘）"
-                />
-                <button
-                  className="btn-secondary"
-                  type="button"
-                  onClick={() => void handleSnapshot("export")}
-                  disabled={busy || !coreOnline}
-                >
-                  导出本机快照
-                </button>
-                <button
-                  className="btn-primary"
-                  type="button"
-                  onClick={() => void handleSnapshot("import")}
-                  disabled={busy || !coreOnline}
-                >
-                  合并他机快照
-                </button>
-              </div>
-            </section>
-
-            <section className="card">
-              <h2>多源连接器架构（5 大首批源）</h2>
-              <div className="connector-grid">
-                {connectors.map((c) => (
-                  <div className="connector-item" key={c.kind}>
-                    <div className="connector-head">
-                      <strong>{c.display_name}</strong>
-                      <span className={`badge ${c.status}`}>{c.status}</span>
-                    </div>
-                    <p className="muted small">{c.description}</p>
-                    <div className="tags">
-                      {c.platforms.map((p) => (
-                        <span className="tag" key={p}>
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </>
-        )}
-
-        {tab === "timeline" && (
-          <section className="card">
-            <h2>统一逻辑资产（按拍摄时间排序）</h2>
-            {assets.length === 0 ? (
-              <p className="muted">尚无索引资产，请先在「家庭总览」中只读扫描任意照片目录。</p>
-            ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>类型</th>
-                    <th>拍摄时间</th>
-                    <th>日期来源</th>
-                    <th>分类</th>
-                    <th>SHA-256（前 12 位）</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assets.map((a) => (
-                    <tr key={a.id}>
-                      <td>{a.media_type}</td>
-                      <td>{a.capture_time ? a.capture_time.slice(0, 10) : "未知"}</td>
-                      <td>
-                        {a.date_source} {a.date_reliable ? "✓" : "⚠"}
-                      </td>
-                      <td>{a.category}</td>
-                      <td>
-                        <code>{a.primary_sha256.slice(0, 12)}</code>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
-
-        {tab === "dedupe" && (
-          <>
-            <section className="card">
-              <h2>精确重复簇（SHA-256 完全一致 · {clusters.length} 组）</h2>
-              {clusters.length === 0 ? (
-                <p className="muted">暂未发现字节完全一致的跨源重复照片。</p>
               ) : (
-                clusters.map((c) => (
-                  <div className="cluster" key={c.asset_id}>
-                    <div className="cluster-head">
-                      <span>
-                        SHA-256 <code>{c.sha256.slice(0, 12)}</code> · {c.replica_count} 份副本
-                      </span>
-                      <span>可节省 {formatBytes(c.reclaimable_bytes)}</span>
-                    </div>
-                    {c.replicas.map((r) => {
-                      const isMaster = r.id === c.canonical_replica_id;
-                      return (
-                        <div className={`replica-row ${isMaster ? "master" : ""}`} key={r.id}>
-                          <span className={`badge ${isMaster ? "ready" : "planned"}`}>
-                            {isMaster ? "主原件（保留）" : "冗余副本"}
-                          </span>
-                          <span className="mono">{r.uri}</span>
-                          <span>
-                            {formatBytes(r.size_bytes)} · 评分 {r.quality_score}
+                <div className="photo-grid">
+                  {filteredAssets.map((a) => {
+                    const isClutter = a.category === "screenshot" || a.category === "non_photo";
+                    return (
+                      <div className="photo-tile" key={a.id}>
+                        <div className="photo-frame">
+                          <MediaThumb
+                            replicaId={a.canonical_replica_id}
+                            name={a.original_name}
+                            uri={a.canonical_uri}
+                            mediaType={a.media_type}
+                          />
+                          <button
+                            className="tile-action"
+                            onClick={() => void handleToggleCategory(a)}
+                          >
+                            {isClutter ? "移回家庭" : "标为杂图"}
+                          </button>
+                          <span className="tile-date">
+                            {a.capture_time ? a.capture_time.slice(0, 10) : "未知日期"}
                           </span>
                         </div>
-                      );
-                    })}
-                  </div>
-                ))
+                        <div className="tile-caption">
+                          <span className="tile-name">{a.original_name || a.primary_sha256.slice(0, 10)}</span>
+                          <span className="tile-size">
+                            {a.size_bytes ? formatBytes(a.size_bytes) : a.media_type}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </section>
+            </div>
+          )}
 
-            <section className="card">
-              <h2>视觉相似簇（dHash 跨画质匹配：原图 vs 压缩版 · {similarClusters.length} 组）</h2>
-              {similarClusters.length === 0 ? (
-                <p className="muted">暂未发现跨画质视觉相似照片（支持 JPEG/PNG/GIF 压缩图对比）。</p>
-              ) : (
-                similarClusters.map((sc) => (
-                  <div className="cluster" key={sc.cluster_id}>
-                    <div className="cluster-head">
-                      <span>
-                        视觉簇 <code>{sc.cluster_id}</code> · {sc.members.length} 张相似图 · 最大汉明距离{" "}
-                        <strong>{sc.max_distance}</strong>
-                      </span>
-                      <span>预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
-                    </div>
-                    {sc.members.map((m) => (
-                      <div
-                        className={`replica-row ${m.is_recommended_master ? "master" : ""}`}
-                        key={m.replica.id}
-                      >
-                        <span className={`badge ${m.is_recommended_master ? "ready" : "planned"}`}>
-                          {m.is_recommended_master ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
-                        </span>
-                        <span className="mono">{m.replica.uri}</span>
-                        <span>
-                          {m.replica.width && m.replica.height
-                            ? `${m.replica.width}×${m.replica.height} · `
-                            : ""}
-                          {formatBytes(m.replica.size_bytes)} · 评分 {m.replica.quality_score}
-                        </span>
+          {/* 输入源配置页：已接入数量 + 内置各种数据源卡片 */}
+          {tab === "overview" && (
+            <div className="page-stack">
+              <div className="metrics-strip">
+                <div className="metric-cell">
+                  <div className="metric-num">{summary?.sources_count ?? 0}</div>
+                  <div className="metric-label">已接入输入源</div>
+                </div>
+                <div className="metric-divider" />
+                <div className="metric-cell">
+                  <div className="metric-num">{summary?.assets_count ?? 0}</div>
+                  <div className="metric-label">聚合后唯一照片</div>
+                </div>
+                <div className="metric-divider" />
+                <div className="metric-cell">
+                  <div className="metric-num">{formatBytes(summary?.reclaimable_bytes ?? 0)}</div>
+                  <div className="metric-label">可释放重复空间</div>
+                </div>
+              </div>
+
+              {(summary?.sources?.length ?? 0) > 0 && (
+                <div className="group-section">
+                  <div className="group-header">已接入 ({summary?.sources?.length ?? 0})</div>
+                  <div className="inset-list">
+                    {(summary?.sources ?? []).map((s) => (
+                      <div className="list-row" key={s.id}>
+                        <div className="row-main">
+                          <div className="row-title">{s.name}</div>
+                          <div className="row-sub mono">{s.location}</div>
+                        </div>
+                        <div className="row-meta">
+                          <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
+                          <span className="pill ok">只读</span>
+                        </div>
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              <div className="group-section">
+                <div className="group-header">新增输入源 · 选择内置数据源</div>
+                <div className="source-card-grid">
+                  {BUILTIN_SOURCE_CARDS.map((card) => (
+                    <button
+                      key={card.id}
+                      className="source-card"
+                      onClick={() => openSourceConfig(card.id)}
+                      disabled={!coreOnline}
+                    >
+                      <div className="source-card-top">
+                        <span
+                          className="source-dot-badge"
+                          style={{ background: card.accent }}
+                        />
+                        <span className="pill subtle">{card.tag}</span>
+                      </div>
+                      <div className="source-card-title">{card.title}</div>
+                      <div className="source-card-desc">{card.subtitle}</div>
+                      <div className="source-card-cta">
+                        <IconPlus />
+                        <span>配置接入</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 重复项目 */}
+          {tab === "dedupe" && (
+            <div className="page-stack">
+              {dedupeMode === "exact" ? (
+                clusters.length === 0 ? (
+                  <div className="empty-card">
+                    <div className="empty-icon"><IconCopy /></div>
+                    <div className="empty-title">没有发现完全重复的照片</div>
+                    <p className="empty-desc">接入多个输入源后，字节完全一致的跨源副本会自动聚合在此并标出主原件。</p>
+                  </div>
+                ) : (
+                  clusters.map((c) => (
+                    <div className="dedupe-card" key={c.asset_id}>
+                      <div className="dedupe-card-head">
+                        <span>{c.replica_count} 份完全一致副本</span>
+                        <span className="muted">可节省 {formatBytes(c.reclaimable_bytes)}</span>
+                      </div>
+                      <div className="dedupe-grid">
+                        {c.replicas.map((r) => {
+                          const isMaster = r.id === c.canonical_replica_id;
+                          return (
+                            <div className={`dedupe-item ${isMaster ? "master" : ""}`} key={r.id}>
+                              <div className="dedupe-thumb">
+                                <MediaThumb replicaId={r.id} name={r.original_name} uri={r.uri} />
+                              </div>
+                              <div className="dedupe-info">
+                                <div className="dedupe-top">
+                                  <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
+                                    {isMaster ? "主原件" : "冗余副本"}
+                                  </span>
+                                  <span className="muted">{formatBytes(r.size_bytes)}</span>
+                                </div>
+                                <div className="row-title">{r.original_name}</div>
+                                <div className="row-sub mono">{r.uri}</div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )
+              ) : similarClusters.length === 0 ? (
+                <div className="empty-card">
+                  <div className="empty-icon"><IconCopy /></div>
+                  <div className="empty-title">没有发现视觉相似照片</div>
+                  <p className="empty-desc">当高清原图与一刻/微信压缩缩放图同时存在时，系统会用感知哈希自动配对并排展示。</p>
+                </div>
+              ) : (
+                similarClusters.map((sc) => (
+                  <div className="dedupe-card" key={sc.cluster_id}>
+                    <div className="dedupe-card-head">
+                      <span>{sc.members.length} 张视觉相似照片 · 汉明距离 ≤ {sc.max_distance}</span>
+                      <span className="muted">预计可省 {formatBytes(sc.reclaimable_bytes)}</span>
+                    </div>
+                    <div className="dedupe-grid">
+                      {sc.members.map((m) => (
+                        <div
+                          className={`dedupe-item ${m.is_recommended_master ? "master" : ""}`}
+                          key={m.replica.id}
+                        >
+                          <div className="dedupe-thumb">
+                            <MediaThumb
+                              replicaId={m.replica.id}
+                              name={m.replica.original_name}
+                              uri={m.replica.uri}
+                            />
+                          </div>
+                          <div className="dedupe-info">
+                            <div className="dedupe-top">
+                              <span className={`pill ${m.is_recommended_master ? "ok" : "warn"}`}>
+                                {m.is_recommended_master ? "推荐保留原图" : `相似距离 ${m.hamming_distance}`}
+                              </span>
+                              <span className="muted">
+                                {m.replica.width && m.replica.height
+                                  ? `${m.replica.width}×${m.replica.height} · `
+                                  : ""}
+                                {formatBytes(m.replica.size_bytes)}
+                              </span>
+                            </div>
+                            <div className="row-title">{m.replica.original_name}</div>
+                            <div className="row-sub mono">{m.replica.uri}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 ))
               )}
-            </section>
-          </>
-        )}
+            </div>
+          )}
 
-        {tab === "plan" && (
-          <section className="card">
-            <h2>Plan → Review → Apply 安全归档</h2>
-            <div className="scan-form">
-              <select value={targetKind} onChange={(e) => setTargetKind(e.target.value)}>
-                <option value="google-photos">Google Photos（官方 appendonly 归档）</option>
-                <option value="local">本地 / 外接硬盘冷备目录</option>
-                <option value="s3-oss">阿里云 OSS / S3 冷备桶</option>
-              </select>
-              <input
-                className="grow"
-                value={targetLoc}
-                onChange={(e) => setTargetLoc(e.target.value)}
-              />
-              <button
-                className="btn-primary"
-                onClick={() => void handlePreviewPlan()}
-                disabled={busy || !coreOnline}
-              >
-                生成 Dry-Run 计划
+          {/* 归档同步 */}
+          {tab === "plan" && (
+            <div className="page-stack">
+              <div className="group-section">
+                <div className="group-header">归档目标（先预览计划，再确认执行）</div>
+                <div className="inset-panel">
+                  <div className="form-row">
+                    <select
+                      className="apple-input"
+                      value={targetKind}
+                      onChange={(e) => setTargetKind(e.target.value)}
+                    >
+                      <option value="local">外接硬盘 / 本地冷备目录</option>
+                      <option value="google-photos">Google Photos（合规 appendonly 归档）</option>
+                      <option value="s3-oss">阿里云 OSS / S3 归档桶</option>
+                    </select>
+                    <input
+                      className="apple-input grow"
+                      value={targetLoc}
+                      onChange={(e) => setTargetLoc(e.target.value)}
+                      placeholder="/Volumes/1TB/HomeRoll-Archive"
+                    />
+                    <button
+                      className="apple-btn primary"
+                      onClick={() => void handlePreviewPlan()}
+                      disabled={busy || !coreOnline}
+                    >
+                      {busy ? "计算中..." : "预览归档计划"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {plan && (
+                <>
+                  <div className="metrics-strip">
+                    <div className="metric-cell">
+                      <div className="metric-num">{plan.copy_count}</div>
+                      <div className="metric-label">归档主原件 ({formatBytes(plan.total_copy_bytes)})</div>
+                    </div>
+                    <div className="metric-divider" />
+                    <div className="metric-cell">
+                      <div className="metric-num">{plan.skip_count}</div>
+                      <div className="metric-label">自动跳过重复副本</div>
+                    </div>
+                    <div className="metric-divider" />
+                    <div className="metric-cell">
+                      <div className="metric-num">{plan.quarantine_count}</div>
+                      <div className="metric-label">隔离截图/杂图</div>
+                    </div>
+                  </div>
+
+                  <div className="group-section">
+                    <div className="group-header-row">
+                      <span className="group-header">计划明细 · {plan.id}</span>
+                      {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
+                        <button
+                          className="apple-btn success"
+                          onClick={() => void handleApplyPlan()}
+                          disabled={busy || !coreOnline}
+                        >
+                          确认执行幂等归档（不删源文件）
+                        </button>
+                      )}
+                    </div>
+
+                    {applyRes && (
+                      <div className="result-pill">
+                        已安全写入 {applyRes.copied_count} 项、隔离 {applyRes.quarantined_count} 项、幂等跳过{" "}
+                        {applyRes.skipped_existing} 项（共 {formatBytes(applyRes.bytes_written)}）
+                      </div>
+                    )}
+
+                    <div className="inset-list">
+                      {plan.items.slice(0, 60).map((it, i) => (
+                        <div className="list-row" key={`${it.replica_id}-${i}`}>
+                          <div className="row-main">
+                            <div className="row-title mono">{it.target_rel_path || "跳过重复项"}</div>
+                            <div className="row-sub mono">{it.source_uri}</div>
+                          </div>
+                          <div className="row-meta">
+                            <span
+                              className={`pill ${
+                                it.action === "archive_copy"
+                                  ? "ok"
+                                  : it.action === "quarantine_nonphoto"
+                                  ? "warn"
+                                  : "subtle"
+                              }`}
+                            >
+                              {it.action === "archive_copy"
+                                ? "归档主原件"
+                                : it.action === "quarantine_nonphoto"
+                                ? "隔离杂图"
+                                : "跳过重复"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* 家庭空间 */}
+          {tab === "family" && (
+            <div className="page-stack">
+              <div className="group-section">
+                <div className="group-header">家庭成员</div>
+                <div className="inset-list">
+                  {(summary?.members ?? []).map((m) => (
+                    <div className="list-row" key={m.id}>
+                      <div className="member-row-left">
+                        <div className="avatar">{m.name.slice(0, 1)}</div>
+                        <div className="row-main">
+                          <div className="row-title">{m.name}</div>
+                          <div className="row-sub">
+                            {m.role === "owner" ? "家庭管理员" : m.role === "viewer" ? "只读查看" : "家庭成员"}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="pill subtle">{m.role}</span>
+                    </div>
+                  ))}
+                </div>
+                <form className="inset-panel form-row" style={{ marginTop: 10 }} onSubmit={handleAddMember}>
+                  <input
+                    className="apple-input grow"
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    placeholder="添加家人姓名（如：妈妈 / 爷爷）"
+                  />
+                  <select
+                    className="apple-input"
+                    value={newMemberRole}
+                    onChange={(e) => setNewMemberRole(e.target.value)}
+                  >
+                    <option value="member">家庭成员</option>
+                    <option value="owner">管理员</option>
+                    <option value="viewer">只读查看</option>
+                  </select>
+                  <button className="apple-btn secondary" type="submit" disabled={busy || !coreOnline}>
+                    添加
+                  </button>
+                </form>
+              </div>
+
+              <div className="group-section">
+                <div className="group-header">BYOS 跨设备台账同步（Mac / Windows 零服务器）</div>
+                <div className="inset-panel">
+                  <p className="panel-hint">
+                    将本机台账导出为轻量化 JSON 快照放到共享网盘或 OSS，另一台电脑导入后会自动按哈希跨设备去重合并。
+                  </p>
+                  <div className="form-row">
+                    <input
+                      className="apple-input grow"
+                      value={snapshotPath}
+                      onChange={(e) => setSnapshotPath(e.target.value)}
+                      placeholder="/Volumes/1TB/family-snapshot.json"
+                    />
+                    <button
+                      className="apple-btn secondary"
+                      type="button"
+                      onClick={() => void handleSnapshot("export")}
+                      disabled={busy || !coreOnline}
+                    >
+                      导出快照
+                    </button>
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => void handleSnapshot("import")}
+                      disabled={busy || !coreOnline}
+                    >
+                      合并快照
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* 点击内置数据源卡片弹出的极简配置 Sheet */}
+      {activeSheet && activeCardMeta && (
+        <div className="sheet-backdrop" onClick={() => setActiveSheet(null)}>
+          <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2>接入 · {activeCardMeta.title}</h2>
+              <button className="sheet-close" onClick={() => setActiveSheet(null)}>
+                ✕
               </button>
             </div>
 
-            {plan && (
-              <div className="plan-box">
-                <div className="topbar">
-                  <p>
-                    计划 <code>{plan.id}</code> · 归档主原件 <strong>{plan.copy_count}</strong> ·
-                    跳过重复 <strong>{plan.skip_count}</strong> · 隔离杂图/截图{" "}
-                    <strong>{plan.quarantine_count}</strong> · 预计传输{" "}
-                    <strong>{formatBytes(plan.total_copy_bytes)}</strong>
-                  </p>
-                  {(plan.target_kind === "local" || plan.target_kind === "google-photos") && (
-                    <button
-                      className="btn-primary"
-                      onClick={() => void handleApplyPlan()}
-                      disabled={busy || !coreOnline}
-                    >
-                      确认执行幂等归档（不删源文件）
-                    </button>
-                  )}
+            <form className="sheet-form" onSubmit={handleSubmitSource}>
+              {(activeSheet === "local" || activeSheet === "yike") && (
+                <>
+                  <label className="field">
+                    <span>名称（可选）</span>
+                    <input
+                      className="apple-input"
+                      value={scanName}
+                      onChange={(e) => setScanName(e.target.value)}
+                      placeholder={activeSheet === "yike" ? "例如：妈妈的一刻导出" : "例如：1TB 媒体库"}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>目录路径（只读扫描）</span>
+                    <input
+                      className="apple-input"
+                      value={scanPath}
+                      onChange={(e) => setScanPath(e.target.value)}
+                      placeholder={activeSheet === "yike" ? "/Volumes/1TB/一刻导出" : "/Volumes/1TB/媒体库"}
+                      required
+                    />
+                  </label>
+                </>
+              )}
+
+              {activeSheet === "apple" && (
+                <div className="sheet-note">
+                  通过 macOS 原生 <code>PhotoKit</code> 只读读取系统图库元数据，绝不触碰私有数据库文件。
+                  点击下方按钮即可检查授权并索引。
                 </div>
-                {applyRes && (
-                  <div className="banner info">
-                    ✅ 已执行计划 <code>{applyRes.plan_id}</code> →{" "}
-                    <code>{applyRes.target_location}</code>：新写入 {applyRes.copied_count}、隔离{" "}
-                    {applyRes.quarantined_count}、已存在跳过 {applyRes.skipped_existing}、写入{" "}
-                    {formatBytes(applyRes.bytes_written)}
+              )}
+
+              {activeSheet === "s3" && (
+                <>
+                  <label className="field">
+                    <span>Endpoint</span>
+                    <input
+                      className="apple-input"
+                      value={s3Endpoint}
+                      onChange={(e) => setS3Endpoint(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <div className="field-pair">
+                    <label className="field">
+                      <span>Region</span>
+                      <input
+                        className="apple-input"
+                        value={s3Region}
+                        onChange={(e) => setS3Region(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Bucket</span>
+                      <input
+                        className="apple-input"
+                        value={s3Bucket}
+                        onChange={(e) => setS3Bucket(e.target.value)}
+                        placeholder="family-photos"
+                        required
+                      />
+                    </label>
                   </div>
-                )}
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>动作</th>
-                      <th>源文件</th>
-                      <th>目标路径</th>
-                      <th>原因</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {plan.items.slice(0, 50).map((it, i) => (
-                      <tr key={`${it.replica_id}-${i}`}>
-                        <td>{it.action}</td>
-                        <td className="mono">{it.source_uri}</td>
-                        <td className="mono">{it.target_rel_path || "—"}</td>
-                        <td>{it.reason}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  <label className="field">
+                    <span>前缀（可选）</span>
+                    <input
+                      className="apple-input"
+                      value={s3Prefix}
+                      onChange={(e) => setS3Prefix(e.target.value)}
+                      placeholder="photos/2025/"
+                    />
+                  </label>
+                  <div className="field-pair">
+                    <label className="field">
+                      <span>AccessKey ID</span>
+                      <input
+                        className="apple-input"
+                        value={s3AK}
+                        onChange={(e) => setS3AK(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>SecretAccessKey</span>
+                      <input
+                        className="apple-input"
+                        type="password"
+                        value={s3SK}
+                        onChange={(e) => setS3SK(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+
+              {activeSheet === "takeout" && (
+                <>
+                  <div className="sheet-note">
+                    自动解析 Google Takeout 解压目录中的 <code>.supplemental-metadata.json</code>，恢复精确拍摄时间并与本地照片去重对齐。
+                  </div>
+                  <label className="field">
+                    <span>Takeout 解压目录</span>
+                    <input
+                      className="apple-input"
+                      value={scanPath}
+                      onChange={(e) => setScanPath(e.target.value)}
+                      placeholder="/Volumes/1TB/Takeout/Google Photos"
+                      required
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="sheet-actions">
+                <button
+                  className="apple-btn secondary"
+                  type="button"
+                  onClick={() => setActiveSheet(null)}
+                >
+                  取消
+                </button>
+                <button className="apple-btn primary" type="submit" disabled={busy}>
+                  {busy ? "正在只读扫描..." : "开始只读扫描"}
+                </button>
               </div>
-            )}
-          </section>
-        )}
-      </main>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

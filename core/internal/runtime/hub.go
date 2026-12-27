@@ -42,8 +42,8 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{
 		state: UIState{
-			ActiveTab:   "overview",
-			WindowTitle: "HomeRoll — 家庭多源照片聚合中枢",
+			ActiveTab:   "timeline",
+			WindowTitle: "HomeRoll",
 			UpdatedAt:   time.Now().UTC(),
 		},
 		subs: make(map[chan Event]struct{}),

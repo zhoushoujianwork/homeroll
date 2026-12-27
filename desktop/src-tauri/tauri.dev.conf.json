@@ -4,7 +4,9 @@
   "app": {
     "windows": [
       {
-        "title": "HomeRoll Dev — 家庭多源照片聚合中枢"
+        "title": "HomeRoll Dev",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ]
   }

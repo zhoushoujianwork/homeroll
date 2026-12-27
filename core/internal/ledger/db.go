@@ -431,12 +431,15 @@ func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) (
 		limit = 200
 	}
 	query := `
-		SELECT id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable,
-		       pair_group, pair_role, category, canonical_replica_id, primary_sha256, created_at
-		FROM assets
-		WHERE (? = '' OR media_type = ?)
-		  AND (? = '' OR category = ?)
-		ORDER BY COALESCE(capture_time, created_at) DESC
+		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
+		       a.pair_group, a.pair_role, a.category, a.canonical_replica_id, a.primary_sha256,
+		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
+		       COALESCE(r.width, 0), COALESCE(r.height, 0), a.created_at
+		FROM assets a
+		LEFT JOIN replicas r ON r.id = a.canonical_replica_id
+		WHERE (? = '' OR a.media_type = ?)
+		  AND (? = '' OR a.category = ?)
+		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
 		LIMIT ?
 	`
 	rows, err := db.sql.Query(query, mediaType, mediaType, category, category, limit)
@@ -453,7 +456,8 @@ func (db *DB) ListAssetsFiltered(mediaType string, category string, limit int) (
 		var createdStr string
 		if err := rows.Scan(
 			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
-			&a.PairGroup, &a.PairRole, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256, &createdStr,
+			&a.PairGroup, &a.PairRole, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
+			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &createdStr,
 		); err != nil {
 			return nil, err
 		}

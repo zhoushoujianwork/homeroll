@@ -52,6 +52,11 @@ export interface Asset {
   category: string;
   canonical_replica_id?: string;
   primary_sha256: string;
+  original_name?: string;
+  canonical_uri?: string;
+  size_bytes?: number;
+  width?: number;
+  height?: number;
 }
 
 export interface Replica {
@@ -212,7 +217,11 @@ export const api = {
     request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
   addMember: (payload: { name: string; role: string }) =>
     request<Member>("/api/members", { method: "POST", body: JSON.stringify(payload) }),
+  setCategory: (payload: { asset_id: string; category: string }) =>
+    request<{ ok: boolean }>("/api/assets/category", { method: "POST", body: JSON.stringify(payload) }),
   syncSnapshot: (payload: { mode: "export" | "import"; file_path: string; device_name?: string }) =>
     request<Record<string, unknown>>("/api/sync/snapshot", { method: "POST", body: JSON.stringify(payload) }),
+  mediaFileURL: (replicaId?: string) =>
+    replicaId ? `${CORE_BASE}/api/media/file?replica_id=${encodeURIComponent(replicaId)}` : "",
   eventsURL: () => `${CORE_BASE}/api/events`,
 };

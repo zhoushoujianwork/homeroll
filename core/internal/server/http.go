@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
@@ -187,6 +189,27 @@ func (s *Server) routes() {
 			"category": req.Category,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	s.mux.HandleFunc("GET /api/media/file", func(w http.ResponseWriter, r *http.Request) {
+		replicaID := r.URL.Query().Get("replica_id")
+		if replicaID == "" {
+			http.NotFound(w, r)
+			return
+		}
+		rep, err := s.db.GetReplicaByID(replicaID)
+		if err != nil || rep.URI == "" || strings.Contains(rep.URI, "://") {
+			http.NotFound(w, r)
+			return
+		}
+		ext := strings.ToLower(filepath.Ext(rep.URI))
+		switch ext {
+		case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp":
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+			http.ServeFile(w, r, rep.URI)
+		default:
+			http.NotFound(w, r)
+		}
 	})
 
 	s.mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
