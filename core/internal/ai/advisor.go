@@ -152,9 +152,13 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 		return CleanupAdviceResponse{}, err
 	}
 	if len(plan.Groups) == 0 {
+		emptyMsg := "当前没有检测到重复或视觉相似照片，无需清理。"
+		if strings.EqualFold(strings.TrimSpace(scope), "bursts") {
+			emptyMsg = "当前没有检测到连拍照片组，无需精选封面。"
+		}
 		return CleanupAdviceResponse{
 			Model:   cfg.Model,
-			Summary: "当前没有检测到重复或视觉相似照片，无需清理。",
+			Summary: emptyMsg,
 			Advices: []ClusterAdvice{},
 		}, nil
 	}
@@ -166,6 +170,7 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 	subset := plan.Groups[:limit]
 	compactJSON, _ := json.MarshalIndent(subset, "", "  ")
 
+	isBursts := strings.EqualFold(strings.TrimSpace(scope), "bursts")
 	sysPrompt := `你是 HomeRoll 家庭照片整理参谋。根据提供的重复/视觉相似照片分组信息（及可选缩略图），为每组挑选最值得保留的 1 张主原件，并给出简短中文理由。
 规则：
 1. 必须仅返回合法 JSON，不要输出多余说明。
@@ -173,6 +178,18 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 3. 优先保留分辨率更高、体积更大、未压缩的原图；如果两张内容明显不同（误判），请设 suggest_trash_redundant=false 并说明。`
 
 	userText := fmt.Sprintf("以下是 %d 组待审核的重复/相似照片（共 %d 组）：\n%s", limit, len(plan.Groups), string(compactJSON))
+	keepLabel := "候选主原件"
+	redundantLabel := "冗余候选"
+	if isBursts {
+		sysPrompt = `你是 HomeRoll 家庭照片连拍精选参谋。根据提供的连拍照片组信息（及可选缩略图），为每组连拍挑选最值得保留的 1 张最佳封面，并给出简短中文理由。
+规则：
+1. 必须仅返回合法 JSON，不要输出多余说明。
+2. JSON 结构严格为：{"summary":"一句中文总结","advices":[{"cluster_id":"...","recommended_keep_replica_id":"...","confidence":"high|medium|low","reason":"简短中文理由（20字以内）","suggest_trash_redundant":true}]}
+3. 优先挑选构图更稳、人物未闭眼/更清晰、分辨率更高的一张作为最佳封面；如果多张各有不可替代的瞬间，请设 suggest_trash_redundant=false 并说明。`
+		userText = fmt.Sprintf("以下是 %d 组待精选的连拍照片（共 %d 组）：\n%s", limit, len(plan.Groups), string(compactJSON))
+		keepLabel = "候选最佳封面"
+		redundantLabel = "连拍同组帧"
+	}
 
 	var userMsg map[string]any
 	if cfg.SendThumbnails {
@@ -184,7 +201,7 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 			}
 			if du := readSmallImageDataURL(g.KeepURI, g.KeepReplicaID); du != "" {
 				parts = append(parts,
-					map[string]any{"type": "text", "text": fmt.Sprintf("[组 %s 候选主原件 %s: %s]", g.ClusterID, g.KeepReplicaID, g.KeepOriginalName)},
+					map[string]any{"type": "text", "text": fmt.Sprintf("[组 %s %s %s: %s]", g.ClusterID, keepLabel, g.KeepReplicaID, g.KeepOriginalName)},
 					map[string]any{"type": "image_url", "image_url": map[string]any{"url": du}},
 				)
 				attached++
@@ -195,7 +212,7 @@ func AdviseCleanup(ctx context.Context, db *ledger.DB, cfg BYOKConfig, scope str
 				}
 				if du := readSmallImageDataURL(r.URI, r.ReplicaID); du != "" {
 					parts = append(parts,
-						map[string]any{"type": "text", "text": fmt.Sprintf("[组 %s 冗余候选 %s: %s]", g.ClusterID, r.ReplicaID, r.OriginalName)},
+						map[string]any{"type": "text", "text": fmt.Sprintf("[组 %s %s %s: %s]", g.ClusterID, redundantLabel, r.ReplicaID, r.OriginalName)},
 						map[string]any{"type": "image_url", "image_url": map[string]any{"url": du}},
 					)
 					attached++

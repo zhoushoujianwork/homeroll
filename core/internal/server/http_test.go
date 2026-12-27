@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -593,5 +594,232 @@ func TestAIHarnessHTTPEndpoints(t *testing.T) {
 	_ = resp.Body.Close()
 	if !launchRes.OK || !launched || launchRes.HarnessID != "codex" || launchRes.Terminal != "Terminal.app" {
 		t.Fatalf("unexpected launch response: %+v launched=%v", launchRes, launched)
+	}
+}
+
+func TestAIProvidersConfigModelsAndConsoleHTTP(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Mock Ollama tags server
+	mockOllama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tags" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{
+					{"name": "qwen2.5vl:7b"},
+					{"name": "llama3.2:latest"},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockOllama.Close()
+
+	// Mock OpenAI-compatible server for /v1/models and /v1/chat/completions
+	mockOpenAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-super-secret-9999" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{
+					{"id": "qwen-vl-max-latest"},
+					{"id": "qwen-plus"},
+				},
+			})
+		case "/v1/chat/completions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": "OK · connected"}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockOpenAI.Close()
+
+	var openedURLs []string
+	restoreOpener := ai.SetURLOpenerForTest(func(_ context.Context, targetURL string) error {
+		openedURLs = append(openedURLs, targetURL)
+		return nil
+	})
+	defer restoreOpener()
+
+	hub := hruntime.NewHub()
+	evCh, unsub := hub.Subscribe()
+	defer unsub()
+
+	srv := server.New(db, hub)
+	srv.SetOllamaHost(mockOllama.URL)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postJSON := func(path string, body any) *http.Response {
+		raw, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// 1. GET /api/ai/providers
+	resp, err := http.Get(ts.URL + "/api/ai/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/ai/providers status=%d", resp.StatusCode)
+	}
+	var provResp struct {
+		Providers []ai.AIProviderPreset `json:"providers"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&provResp); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(provResp.Providers) != 9 || provResp.Providers[0].ID != "qwen" || !provResp.Providers[7].LocalDetected {
+		t.Fatalf("unexpected GET /api/ai/providers response: %+v", provResp)
+	}
+
+	// 2. POST /api/ai/providers/open-console (valid provider ID + rejected file://)
+	resp = postJSON("/api/ai/providers/open-console", map[string]any{"provider_id": "gemini"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/providers/open-console status=%d", resp.StatusCode)
+	}
+	var openResp struct {
+		OK         bool   `json:"ok"`
+		ProviderID string `json:"provider_id"`
+		URL        string `json:"url"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&openResp)
+	_ = resp.Body.Close()
+	if !openResp.OK || openResp.ProviderID != "gemini" || openResp.URL != "https://aistudio.google.com/apikey" || len(openedURLs) != 1 {
+		t.Fatalf("unexpected open-console response: %+v opened=%+v", openResp, openedURLs)
+	}
+
+	resp = postJSON("/api/ai/providers/open-console", map[string]any{"url": "file:///etc/passwd"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for file:// URL, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	if len(openedURLs) != 1 {
+		t.Fatalf("rejected file:// URL must not open browser")
+	}
+
+	// 3. GET /api/ai/config (defaults)
+	resp, err = http.Get(ts.URL + "/api/ai/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfgResp domain.SavedAIConfig
+	_ = json.NewDecoder(resp.Body).Decode(&cfgResp)
+	_ = resp.Body.Close()
+	if cfgResp.Configured || cfgResp.ProviderID != "ollama" {
+		t.Fatalf("unexpected default GET /api/ai/config: %+v", cfgResp)
+	}
+
+	// 4. POST /api/ai/config -> saves & emits sanitized SSE (NO api_key!)
+	resp = postJSON("/api/ai/config", map[string]any{
+		"provider_id":     "qwen",
+		"base_url":        mockOpenAI.URL + "/v1",
+		"api_key":         "sk-super-secret-9999",
+		"model":           "qwen-plus",
+		"send_thumbnails": true,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/config status=%d", resp.StatusCode)
+	}
+	var savedCfg domain.SavedAIConfig
+	_ = json.NewDecoder(resp.Body).Decode(&savedCfg)
+	_ = resp.Body.Close()
+	if !savedCfg.Configured || !savedCfg.HasAPIKey || savedCfg.APIKeyMasked != "sk-su...9999" {
+		t.Fatalf("unexpected saved AI config: %+v", savedCfg)
+	}
+
+	select {
+	case ev := <-evCh:
+		if ev.Type != "ai_config_updated" {
+			t.Fatalf("expected ai_config_updated SSE event, got %s", ev.Type)
+		}
+		evJSON, _ := json.Marshal(ev)
+		if strings.Contains(string(evJSON), "sk-super-secret-9999") || strings.Contains(string(evJSON), `"api_key"`) {
+			t.Fatalf("SSE event must NEVER leak api_key: %s", string(evJSON))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for ai_config_updated SSE event")
+	}
+
+	// 5. POST /api/ai/models -> live discovery
+	resp = postJSON("/api/ai/models", map[string]any{
+		"base_url": mockOpenAI.URL + "/v1",
+		"api_key":  "sk-super-secret-9999",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/models status=%d", resp.StatusCode)
+	}
+	var modelsResp struct {
+		Count  int      `json:"count"`
+		Models []string `json:"models"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&modelsResp)
+	_ = resp.Body.Close()
+	if modelsResp.Count != 2 || modelsResp.Models[0] != "qwen-plus" || modelsResp.Models[1] != "qwen-vl-max-latest" {
+		t.Fatalf("unexpected POST /api/ai/models response: %+v", modelsResp)
+	}
+
+	// 6. POST /api/ai/test with save_on_success=true persists config & marks verified_at
+	resp = postJSON("/api/ai/test", map[string]any{
+		"provider_id":     "qwen",
+		"base_url":        mockOpenAI.URL + "/v1",
+		"api_key":         "sk-super-secret-9999",
+		"model":           "qwen-vl-max-latest",
+		"save_on_success": true,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/test status=%d", resp.StatusCode)
+	}
+	var testResp struct {
+		OK     bool                 `json:"ok"`
+		Model  string               `json:"model"`
+		Reply  string               `json:"reply"`
+		Saved  bool                 `json:"saved"`
+		Config domain.SavedAIConfig `json:"config"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&testResp)
+	_ = resp.Body.Close()
+	if !testResp.OK || !testResp.Saved || testResp.Reply != "OK · connected" || testResp.Config.VerifiedAt == nil || testResp.Config.Model != "qwen-vl-max-latest" {
+		t.Fatalf("unexpected POST /api/ai/test response: %+v", testResp)
+	}
+
+	// Drain SSE event from save_on_success and verify no api_key leak
+	select {
+	case ev := <-evCh:
+		evJSON, _ := json.Marshal(ev)
+		if strings.Contains(string(evJSON), "sk-super-secret-9999") || strings.Contains(string(evJSON), `"api_key"`) {
+			t.Fatalf("save_on_success SSE event leaked api_key: %s", string(evJSON))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for save_on_success ai_config_updated SSE event")
+	}
+
+	// Confirm GET /api/ai/config reflects verified state
+	resp, err = http.Get(ts.URL + "/api/ai/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finalCfg domain.SavedAIConfig
+	_ = json.NewDecoder(resp.Body).Decode(&finalCfg)
+	_ = resp.Body.Close()
+	if finalCfg.VerifiedAt == nil || finalCfg.LastTestReply != "OK · connected" || finalCfg.Model != "qwen-vl-max-latest" {
+		t.Fatalf("expected persisted verified config, got %+v", finalCfg)
 	}
 }
