@@ -13,7 +13,9 @@ import (
 
 // Extraction progress is per replica, since e.g. only the Takeout copy may
 // have a sidecar. The merged fields belong to the asset, independent of which
-// copy wins canonical selection. An empty successful read is still indexed.
+// copy wins canonical selection. metadata_indexed = 0 means pending, 1 means
+// read (even if empty), and -1 excludes legacy links until a regular file
+// replaces them. GetReplicaQuickCheck must not reuse a link's stored size.
 func (db *DB) migratePhotoMetadata() error {
 	return db.WithBatchTx(func() error {
 		var legacy bool
@@ -75,6 +77,15 @@ func (db *DB) PendingPhotoMetadataCount() (int, error) {
 	var n int
 	err := db.sql.QueryRow(`SELECT COUNT(*)` + pendingMetadataSQL()).Scan(&n)
 	return n, err
+}
+
+// SkipMetadataLink retires only the observed pending replica. An intervening
+// scan that indexed a replacement file takes precedence over this update.
+func (db *DB) SkipMetadataLink(c MetadataCandidate) error {
+	_, err := db.sql.Exec(`UPDATE replicas SET metadata_indexed=-1 WHERE id=(SELECT r.id`+
+		pendingMetadataSQL()+` AND r.id=? AND r.asset_id=? AND r.uri=? AND r.sha256=? AND r.size_bytes=? AND s.kind=?)`,
+		c.ReplicaID, c.AssetID, c.URI, c.SHA256, c.SizeBytes, c.Kind)
+	return err
 }
 
 func (db *DB) PendingAppleMetadataCount() (int, error) {

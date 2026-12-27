@@ -131,7 +131,7 @@ func ScanLocalDirectoryWithProgress(
 		}
 
 		fInfo, err := d.Info()
-		if err != nil {
+		if err != nil || !fInfo.Mode().IsRegular() || dataless(fInfo) {
 			return nil
 		}
 		if prevSize, prevSHA, ok := db.GetReplicaQuickCheck(src.ID, path); ok && prevSize == fInfo.Size() && prevSHA != "" {

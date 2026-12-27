@@ -69,7 +69,7 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 		}
 
 		fInfo, err := d.Info()
-		if err != nil {
+		if err != nil || !fInfo.Mode().IsRegular() || dataless(fInfo) {
 			return nil
 		}
 		hash, err := media.HashFileSHA256(path)

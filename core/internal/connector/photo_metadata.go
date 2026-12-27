@@ -181,6 +181,14 @@ func BackfillPhotoMetadata(ctx context.Context, db *ledger.DB, report func(Metad
 				last = time.Now()
 			}
 			info, err := os.Lstat(c.URI)
+			// Previous scans could register a link with its target's hash.
+			// Never follow it or keep offering a retry on every app launch.
+			if err == nil && info.Mode()&os.ModeSymlink != 0 {
+				if err := db.SkipMetadataLink(c); err != nil {
+					return progress, err
+				}
+				continue
+			}
 			if err != nil || !info.Mode().IsRegular() || info.Size() != c.SizeBytes || dataless(info) {
 				continue
 			}

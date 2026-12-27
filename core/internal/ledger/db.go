@@ -366,6 +366,7 @@ func (db *DB) MarkSourceScanned(sourceID string) error {
 func (db *DB) GetReplicaQuickCheck(sourceID, uri string) (sizeBytes int64, sha string, found bool) {
 	err := db.sql.QueryRow(`
 		SELECT size_bytes, sha256 FROM replicas WHERE source_id = ? AND uri = ? AND status = 'active'
+			AND metadata_indexed >= 0
 	`, sourceID, uri).Scan(&sizeBytes, &sha)
 	if err != nil {
 		return 0, "", false
