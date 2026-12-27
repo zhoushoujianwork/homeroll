@@ -135,6 +135,29 @@ export interface SyncPlan {
   items: SyncPlanItem[];
 }
 
+export interface LocalCandidate {
+  path: string;
+  name: string;
+  kind: string;
+  tag: string;
+  media_count: number;
+  total_bytes: number;
+  has_more: boolean;
+  sample_names?: string[];
+  already_connected: boolean;
+  source_id?: string;
+  note?: string;
+}
+
+export interface RescanReport {
+  sources_rescanned: number;
+  media_indexed: number;
+  new_assets: number;
+  duplicate_hits: number;
+  skipped_unchanged: number;
+  errors?: string[];
+}
+
 export interface UIState {
   active_tab: string;
   selected_asset_id?: string;
@@ -165,6 +188,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: string; version: string; mcp_enabled?: boolean }>("/health"),
   connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
+  discoverLocal: () => request<{ count: number; candidates: LocalCandidate[] }>("/api/discover/local"),
+  rescanSources: (sourceId = "") =>
+    request<RescanReport>("/api/sources/rescan", {
+      method: "POST",
+      body: JSON.stringify({ source_id: sourceId }),
+    }),
+  deleteSource: (sourceId: string) =>
+    request<{ ok: boolean; source_id: string; removed_replicas: number; removed_orphan_assets: number }>(
+      "/api/sources/delete",
+      {
+        method: "POST",
+        body: JSON.stringify({ source_id: sourceId }),
+      }
+    ),
   summary: () => request<LedgerSummary>("/api/summary"),
   assets: (limit = 100) => request<{ assets: Asset[] }>(`/api/assets?limit=${limit}`),
   duplicates: () => request<{ clusters: DedupeCluster[] }>("/api/duplicates"),

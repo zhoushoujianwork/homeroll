@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
@@ -67,9 +67,65 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
 			"service":     "homeroll-core",
-			"version":     "0.5.0",
+			"version":     "0.8.0",
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
+		})
+	})
+
+	s.mux.HandleFunc("GET /api/discover/local", func(w http.ResponseWriter, r *http.Request) {
+		candidates, err := connector.DiscoverLocalCandidates(s.db, nil)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":      len(candidates),
+			"candidates": candidates,
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/sources/rescan", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceID string `json:"source_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		report, err := connector.RescanLocalSources(s.db, req.SourceID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
+			"sources_rescanned": report.SourcesRescanned,
+			"new_assets":        report.NewAssets,
+			"skipped_unchanged": report.SkippedUnchanged,
+		})
+		writeJSON(w, http.StatusOK, report)
+	})
+
+	s.mux.HandleFunc("POST /api/sources/delete", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceID string `json:"source_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SourceID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source_id is required"})
+			return
+		}
+		remRep, remOrphans, err := s.db.DeleteSource(req.SourceID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("source_removed", "ui", map[string]any{
+			"source_id":             req.SourceID,
+			"removed_replicas":      remRep,
+			"removed_orphan_assets": remOrphans,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":                    true,
+			"source_id":             req.SourceID,
+			"removed_replicas":      remRep,
+			"removed_orphan_assets": remOrphans,
 		})
 	})
 
@@ -239,14 +295,16 @@ func (s *Server) routes() {
 			http.NotFound(w, r)
 			return
 		}
-		ext := strings.ToLower(filepath.Ext(rep.URI))
-		switch ext {
-		case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp":
-			w.Header().Set("Cache-Control", "private, max-age=3600")
-			http.ServeFile(w, r, rep.URI)
-		default:
+		servePath, contentType, err := media.ResolveDisplayMedia(rep.URI, rep.SHA256)
+		if err != nil {
 			http.NotFound(w, r)
+			return
 		}
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		http.ServeFile(w, r, servePath)
 	})
 
 	s.mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {

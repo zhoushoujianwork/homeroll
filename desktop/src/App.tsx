@@ -7,6 +7,7 @@ import {
   Asset,
   DedupeCluster,
   LedgerSummary,
+  LocalCandidate,
   SimilarCluster,
   SyncPlan,
 } from "./api";
@@ -117,7 +118,26 @@ function sourceKindLabel(kind: string): string {
 function canRenderImage(name?: string, uri?: string): boolean {
   if (!uri || uri.includes("://")) return false;
   const lower = (name || uri).toLowerCase();
-  return [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].some((ext) => lower.endsWith(ext));
+  return [
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".heic",
+    ".heif",
+    ".tif",
+    ".tiff",
+    ".dng",
+    ".cr2",
+    ".cr3",
+    ".nef",
+    ".arw",
+    ".raf",
+    ".orf",
+    ".rw2",
+  ].some((ext) => lower.endsWith(ext));
 }
 
 const appleThumbCache = new Map<string, string>();
@@ -229,6 +249,18 @@ export function App() {
   const [appleAuthStatus, setAppleAuthStatus] = useState<string>("");
   const [scanName, setScanName] = useState("");
   const [scanPath, setScanPath] = useState("");
+  const [pickedPaths, setPickedPaths] = useState<string[]>([]);
+  const [candidates, setCandidates] = useState<LocalCandidate[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [selectedCandidates, setSelectedCandidates] = useState<Record<string, boolean>>({});
+  const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("homeroll_auto_scan");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
   const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
   const [s3Region, setS3Region] = useState("oss-cn-hangzhou");
   const [s3Bucket, setS3Bucket] = useState("");
@@ -312,6 +344,7 @@ export function App() {
   function openSourceConfig(kind: BuiltinSourceKind) {
     setScanName("");
     setScanPath("");
+    setPickedPaths([]);
     setSheetError("");
     setActiveSheet(kind);
     if (kind === "apple") {
@@ -323,6 +356,172 @@ export function App() {
         setAppleAuthStatus("desktop_required");
       }
     }
+  }
+
+  async function runDiscoverLocal(silent = false) {
+    setDiscovering(true);
+    try {
+      const res = await api.discoverLocal();
+      const list = res.candidates ?? [];
+      setCandidates(list);
+      setSelectedCandidates((prev) => {
+        const next: Record<string, boolean> = {};
+        for (const c of list) {
+          if (c.already_connected || c.kind === "apple-photos") continue;
+          if (prev[c.path] !== undefined) {
+            next[c.path] = prev[c.path];
+          }
+        }
+        return next;
+      });
+      if (!silent) {
+        showToast(list.length > 0 ? `自动发现 ${list.length} 个本机/外接盘候选源` : "未自动探测到新的照片目录，可手动选择目录");
+      }
+    } catch (err) {
+      if (!silent) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function pickNativeFolders(allowMultiple: boolean, allowCreate: boolean, message: string): Promise<string[]> {
+    if (!isTauriRuntime()) {
+      showToast("原生系统目录选择器仅在 macOS 桌面端可用，请直接输入路径");
+      return [];
+    }
+    try {
+      return await invoke<string[]>("pick_folders", {
+        allowMultiple,
+        allowCreate,
+        message,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+      return [];
+    }
+  }
+
+  async function handlePickSourceFolders() {
+    const multi = activeSheet === "local";
+    const msg =
+      activeSheet === "takeout"
+        ? "选择 Google Takeout 解压目录（HomeRoll 仅只读扫描）"
+        : activeSheet === "yike"
+        ? "选择一刻相册导出目录（HomeRoll 仅只读扫描）"
+        : "选择一个或多个照片目录 / 外接硬盘（HomeRoll 仅只读扫描）";
+    const paths = await pickNativeFolders(multi, false, msg);
+    if (paths.length === 0) return;
+    if (multi && paths.length > 1) {
+      setPickedPaths(paths);
+      setScanPath(paths[0]);
+    } else {
+      setPickedPaths([]);
+      setScanPath(paths[0]);
+    }
+  }
+
+  async function handleScanSingleCandidate(c: LocalCandidate) {
+    if (c.kind === "apple-photos") {
+      openSourceConfig("apple");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (c.kind === "google-photos") {
+        const res = await api.scanTakeout({ source_name: c.name, path: c.path });
+        showToast(`已接入「${c.name}」：索引 ${res.media_indexed} 项`);
+      } else {
+        const res = await api.scanLocal({ source_name: c.name, kind: c.kind, path: c.path });
+        showToast(`已接入「${c.name}」：索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+      }
+      await refreshAll();
+      await runDiscoverLocal(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleScanSelectedCandidates() {
+    const chosen = candidates.filter(
+      (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
+    );
+    if (chosen.length === 0) return;
+    setBusy(true);
+    let totalIndexed = 0;
+    let totalNew = 0;
+    let totalDup = 0;
+    try {
+      for (const c of chosen) {
+        if (c.kind === "google-photos") {
+          const res = await api.scanTakeout({ source_name: c.name, path: c.path });
+          totalIndexed += res.media_indexed;
+          totalNew += res.new_assets;
+          totalDup += res.duplicate_hits;
+        } else {
+          const res = await api.scanLocal({ source_name: c.name, kind: c.kind, path: c.path });
+          totalIndexed += res.media_indexed;
+          totalNew += res.new_assets;
+          totalDup += res.duplicate_hits;
+        }
+      }
+      showToast(`批量接入 ${chosen.length} 个目录完成：索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`);
+      await refreshAll();
+      await runDiscoverLocal(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRescanSources(sourceId = "", silent = false) {
+    setBusy(true);
+    try {
+      const report = await api.rescanSources(sourceId);
+      if (!silent) {
+        showToast(
+          `增量扫描完成（${report.sources_rescanned} 个源）：新增 ${report.new_assets}，去重 ${report.duplicate_hits}，极速跳过未变更 ${report.skipped_unchanged}`
+        );
+      } else if (report.new_assets > 0) {
+        showToast(`后台自动扫描发现 ${report.new_assets} 张新照片`);
+      }
+      await refreshAll();
+    } catch (err) {
+      if (!silent) showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSource(sourceId: string, sourceName: string) {
+    setBusy(true);
+    try {
+      const res = await api.deleteSource(sourceId);
+      showToast(`已从台账移除「${sourceName}」（清理 ${res.removed_replicas} 条索引，未改动磁盘原文件）`);
+      await refreshAll();
+      await runDiscoverLocal(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleAutoScan() {
+    setAutoScanEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("homeroll_auto_scan", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      showToast(next ? "已开启自动增量扫描（每 10 分钟检查新照片）" : "已关闭自动增量扫描");
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -415,6 +614,7 @@ export function App() {
         });
         for (const evName of [
           "scan_completed",
+          "source_removed",
           "plan_generated",
           "plan_applied",
           "asset_categorized",
@@ -441,6 +641,25 @@ export function App() {
       es?.close();
     };
   }, []);
+
+  // Auto-discover local photo candidates once core is online
+  useEffect(() => {
+    if (!coreOnline) return;
+    void runDiscoverLocal(true);
+  }, [coreOnline]);
+
+  // Periodic background incremental rescan when enabled and local sources exist
+  useEffect(() => {
+    if (!coreOnline || !autoScanEnabled) return;
+    const hasLocal = (summary?.sources ?? []).some(
+      (s) => s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos"
+    );
+    if (!hasLocal) return;
+    const timer = window.setInterval(() => {
+      void handleRescanSources("", true);
+    }, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [coreOnline, autoScanEnabled, summary?.sources_count]);
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -586,19 +805,39 @@ export function App() {
     setBusy(true);
     try {
       if (activeSheet === "local" || activeSheet === "yike") {
-        if (!scanPath.trim()) return;
+        const pathsToScan =
+          activeSheet === "local" && pickedPaths.length > 0
+            ? pickedPaths
+            : scanPath.trim()
+            ? [scanPath.trim()]
+            : [];
+        if (pathsToScan.length === 0) return;
         const kind = activeSheet === "yike" ? "yike-import" : "local";
-        const fallbackName =
-          activeSheet === "yike"
-            ? "一刻相册导出"
-            : scanPath.trim().split("/").pop() || "本地文件夹";
-        const res = await api.scanLocal({
-          source_name: scanName.trim() || fallbackName,
-          kind,
-          path: scanPath.trim(),
-        });
-        showToast(`已索引 ${res.media_indexed} 项（新增 ${res.new_assets}，去重 ${res.duplicate_hits}）`);
+        let totalIndexed = 0;
+        let totalNew = 0;
+        let totalDup = 0;
+        for (const p of pathsToScan) {
+          const fallbackName =
+            activeSheet === "yike"
+              ? "一刻相册导出"
+              : p.split("/").filter(Boolean).pop() || "本地文件夹";
+          const res = await api.scanLocal({
+            source_name: pathsToScan.length === 1 && scanName.trim() ? scanName.trim() : fallbackName,
+            kind,
+            path: p,
+          });
+          totalIndexed += res.media_indexed;
+          totalNew += res.new_assets;
+          totalDup += res.duplicate_hits;
+        }
+        showToast(
+          pathsToScan.length > 1
+            ? `已批量接入 ${pathsToScan.length} 个目录：索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`
+            : `已索引 ${totalIndexed} 项（新增 ${totalNew}，去重 ${totalDup}）`
+        );
+        setPickedPaths([]);
         setActiveSheet(null);
+        await runDiscoverLocal(true);
       } else if (activeSheet === "takeout") {
         if (!scanPath.trim()) return;
         const res = await api.scanTakeout({
@@ -607,6 +846,7 @@ export function App() {
         });
         showToast(`Takeout 导入完成：${res.media_indexed} 项`);
         setActiveSheet(null);
+        await runDiscoverLocal(true);
       } else if (activeSheet === "s3") {
         if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
         const res = await api.scanS3({
@@ -1046,23 +1286,165 @@ export function App() {
 
               {filteredSources.length > 0 && (
                 <div className="group-section">
-                  <div className="group-header">已接入 ({filteredSources.length})</div>
+                  <div className="group-header-row">
+                    <span className="group-header">已接入 ({filteredSources.length})</span>
+                    <div className="header-actions">
+                      <button
+                        className={`mini-btn ${autoScanEnabled ? "active-toggle" : ""}`}
+                        onClick={toggleAutoScan}
+                        title="开启后每 10 分钟自动增量扫描已接入的本地目录"
+                      >
+                        {autoScanEnabled ? "自动增量扫描：开" : "自动增量扫描：关"}
+                      </button>
+                      <button
+                        className="mini-btn"
+                        onClick={() => void handleRescanSources("")}
+                        disabled={busy || !coreOnline}
+                      >
+                        全部重扫
+                      </button>
+                    </div>
+                  </div>
                   <div className="inset-list">
-                    {filteredSources.map((s) => (
-                      <div className="list-row" key={s.id}>
-                        <div className="row-main">
-                          <div className="row-title">{s.name}</div>
-                          <div className="row-sub mono">{s.location}</div>
+                    {filteredSources.map((s) => {
+                      const canRescan =
+                        s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
+                      return (
+                        <div className="list-row" key={s.id}>
+                          <div className="row-main">
+                            <div className="row-title">{s.name}</div>
+                            <div className="row-sub mono">
+                              {s.location}
+                              {s.last_scan_at ? ` · 更新于 ${s.last_scan_at.slice(0, 16).replace("T", " ")}` : ""}
+                            </div>
+                          </div>
+                          <div className="row-meta">
+                            <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
+                            <span className="pill ok">只读</span>
+                            {canRescan && (
+                              <button
+                                className="mini-btn"
+                                onClick={() => void handleRescanSources(s.id)}
+                                disabled={busy || !coreOnline}
+                              >
+                                重扫
+                              </button>
+                            )}
+                            <button
+                              className="mini-btn danger"
+                              onClick={() => void handleDeleteSource(s.id, s.name)}
+                              disabled={busy || !coreOnline}
+                              title="仅移除台账索引，不删除磁盘原文件"
+                            >
+                              移除
+                            </button>
+                          </div>
                         </div>
-                        <div className="row-meta">
-                          <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
-                          <span className="pill ok">只读</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
+
+              {/* 自动发现本机与外接盘照片目录 */}
+              <div className="group-section">
+                <div className="group-header-row">
+                  <span className="group-header">
+                    自动发现本机照片源 {candidates.length > 0 ? `(${candidates.length})` : ""}
+                  </span>
+                  <div className="header-actions">
+                    <button
+                      className="mini-btn"
+                      onClick={() => void runDiscoverLocal(false)}
+                      disabled={discovering || busy || !coreOnline}
+                    >
+                      {discovering ? "探测中..." : "重新探测"}
+                    </button>
+                    {candidates.some(
+                      (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
+                    ) && (
+                      <button
+                        className="apple-btn primary compact-btn"
+                        onClick={() => void handleScanSelectedCandidates()}
+                        disabled={busy || !coreOnline}
+                      >
+                        一键接入选中 (
+                        {
+                          candidates.filter(
+                            (c) =>
+                              !c.already_connected &&
+                              c.kind !== "apple-photos" &&
+                              selectedCandidates[c.path]
+                          ).length
+                        }
+                        )
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {candidates.length === 0 ? (
+                  <div className="inset-panel discover-empty">
+                    <span className="muted">
+                      {discovering
+                        ? "正在只读探测图片目录、桌面、下载及外接硬盘..."
+                        : "暂未自动探测到待接入目录，你可点击「重新探测」或下方「本地文件夹」用系统选择器挑选任意目录。"}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="inset-list">
+                    {candidates.map((c) => {
+                      const isApple = c.kind === "apple-photos";
+                      const checked = Boolean(selectedCandidates[c.path]);
+                      return (
+                        <div className="list-row" key={c.path}>
+                          <div className="discover-left">
+                            {!isApple && !c.already_connected ? (
+                              <input
+                                type="checkbox"
+                                className="discover-check"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedCandidates((prev) => ({
+                                    ...prev,
+                                    [c.path]: e.target.checked,
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <span className="discover-dot" />
+                            )}
+                            <div className="row-main">
+                              <div className="row-title">{c.name}</div>
+                              <div className="row-sub mono">
+                                {c.note
+                                  ? c.note
+                                  : `${c.path} · 约 ${c.media_count}${c.has_more ? "+" : ""} 项 (${formatBytes(
+                                      c.total_bytes
+                                    )})`}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="row-meta">
+                            <span className="pill subtle">{c.tag}</span>
+                            {c.already_connected ? (
+                              <span className="pill ok">已接入</span>
+                            ) : (
+                              <button
+                                className="mini-btn primary-lite"
+                                onClick={() => void handleScanSingleCandidate(c)}
+                                disabled={busy || !coreOnline}
+                              >
+                                {isApple ? "去授权" : "一键接入"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <div className="group-section">
                 <div className="group-header">新增输入源 · 选择内置数据源</div>
@@ -1208,6 +1590,21 @@ export function App() {
                       onChange={(e) => setTargetLoc(e.target.value)}
                       placeholder="/Volumes/1TB/HomeRoll-Archive"
                     />
+                    {targetKind === "local" && (
+                      <button
+                        className="apple-btn secondary"
+                        type="button"
+                        onClick={() => {
+                          void pickNativeFolders(false, true, "选择归档写入的目标文件夹（支持新建文件夹）").then(
+                            (paths) => {
+                              if (paths[0]) setTargetLoc(paths[0]);
+                            }
+                          );
+                        }}
+                      >
+                        选择目录…
+                      </button>
+                    )}
                     <button
                       className="apple-btn primary"
                       onClick={() => void handlePreviewPlan()}
@@ -1478,15 +1875,50 @@ export function App() {
                     />
                   </label>
                   <label className="field">
-                    <span>目录路径（只读扫描）</span>
-                    <input
-                      className="apple-input"
-                      value={scanPath}
-                      onChange={(e) => setScanPath(e.target.value)}
-                      placeholder={activeSheet === "yike" ? "/Volumes/1TB/一刻导出" : "/Volumes/1TB/媒体库"}
-                      required
-                    />
+                    <span>目录路径（只读扫描，支持系统选择器{activeSheet === "local" ? "多选目录" : ""}）</span>
+                    <div className="path-picker-row">
+                      <input
+                        className="apple-input grow"
+                        value={scanPath}
+                        onChange={(e) => {
+                          setPickedPaths([]);
+                          setScanPath(e.target.value);
+                        }}
+                        placeholder={activeSheet === "yike" ? "/Volumes/1TB/一刻导出" : "/Volumes/1TB/媒体库"}
+                        required={pickedPaths.length === 0}
+                      />
+                      <button
+                        className="apple-btn secondary"
+                        type="button"
+                        onClick={() => void handlePickSourceFolders()}
+                      >
+                        选择目录…
+                      </button>
+                    </div>
                   </label>
+                  {pickedPaths.length > 1 && (
+                    <div className="picked-chips">
+                      <div className="picked-chips-title">已选择 {pickedPaths.length} 个目录（将自动批量扫描）：</div>
+                      {pickedPaths.map((p) => (
+                        <div className="picked-chip" key={p}>
+                          <span className="mono">{p}</span>
+                          <button
+                            type="button"
+                            className="chip-del"
+                            onClick={() =>
+                              setPickedPaths((prev) => {
+                                const next = prev.filter((x) => x !== p);
+                                setScanPath(next[0] ?? "");
+                                return next;
+                              })
+                            }
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
 
@@ -1603,13 +2035,22 @@ export function App() {
                   </div>
                   <label className="field">
                     <span>Takeout 解压目录</span>
-                    <input
-                      className="apple-input"
-                      value={scanPath}
-                      onChange={(e) => setScanPath(e.target.value)}
-                      placeholder="/Volumes/1TB/Takeout/Google Photos"
-                      required
-                    />
+                    <div className="path-picker-row">
+                      <input
+                        className="apple-input grow"
+                        value={scanPath}
+                        onChange={(e) => setScanPath(e.target.value)}
+                        placeholder="/Volumes/1TB/Takeout/Google Photos"
+                        required
+                      />
+                      <button
+                        className="apple-btn secondary"
+                        type="button"
+                        onClick={() => void handlePickSourceFolders()}
+                      >
+                        选择目录…
+                      </button>
+                    </div>
                   </label>
                 </>
               )}

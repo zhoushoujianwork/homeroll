@@ -89,6 +89,13 @@ mod macos_capture {
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
+        fn homeroll_pick_folders(
+            allow_multiple: c_int,
+            allow_create: c_int,
+            message: *const c_char,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
     }
 
     extern "C" fn string_trampoline(ctx: *mut c_void, ok: c_int, payload: *const c_char) {
@@ -134,6 +141,27 @@ mod macos_capture {
         unsafe { homeroll_photos_thumbnail_b64(c_id.as_ptr(), max_px as c_int, ctx, string_trampoline) };
         rx.recv_timeout(std::time::Duration::from_secs(6))
             .map_err(|_| "thumbnail fetch timed out".to_string())?
+    }
+
+    pub fn pick_folders(allow_multiple: bool, allow_create: bool, message: &str) -> Result<Vec<String>, String> {
+        let c_msg = CString::new(message).unwrap_or_else(|_| CString::new("").unwrap());
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe {
+            homeroll_pick_folders(
+                if allow_multiple { 1 } else { 0 },
+                if allow_create { 1 } else { 0 },
+                c_msg.as_ptr(),
+                ctx,
+                string_trampoline,
+            );
+        }
+        let raw_json = rx
+            .recv_timeout(std::time::Duration::from_secs(300))
+            .map_err(|_| "folder picker timed out".to_string())??;
+        let parsed: Vec<String> =
+            serde_json::from_str(&raw_json).map_err(|e| format!("parse picked folders json: {e}"))?;
+        Ok(parsed)
     }
 }
 
@@ -302,6 +330,30 @@ async fn apple_photos_thumbnail(local_identifier: String) -> Result<String, Stri
     }
 }
 
+#[tauri::command]
+async fn pick_folders(
+    allow_multiple: Option<bool>,
+    allow_create: Option<bool>,
+    message: Option<String>,
+) -> Result<Vec<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let multi = allow_multiple.unwrap_or(false);
+        let create = allow_create.unwrap_or(false);
+        let msg = message.unwrap_or_default();
+        tauri::async_runtime::spawn_blocking(move || {
+            macos_capture::pick_folders(multi, create, &msg)
+        })
+        .await
+        .map_err(|e| format!("picker task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (allow_multiple, allow_create, message);
+        Err("native folder picker is currently implemented on macOS".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -321,7 +373,8 @@ pub fn run() {
             apple_photos_status,
             open_photos_privacy_settings,
             apple_photos_authorize_and_list,
-            apple_photos_thumbnail
+            apple_photos_thumbnail,
+            pick_folders
         ])
         .build(tauri::generate_context!())
         .expect("error while building HomeRoll desktop shell");

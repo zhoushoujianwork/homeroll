@@ -229,6 +229,94 @@ func (db *DB) MarkSourceScanned(sourceID string) error {
 	return err
 }
 
+// GetReplicaQuickCheck checks whether (source_id, uri) is already indexed with its stored size and sha256.
+func (db *DB) GetReplicaQuickCheck(sourceID, uri string) (sizeBytes int64, sha string, found bool) {
+	err := db.sql.QueryRow(`
+		SELECT size_bytes, sha256 FROM replicas WHERE source_id = ? AND uri = ? AND status = 'active'
+	`, sourceID, uri).Scan(&sizeBytes, &sha)
+	if err != nil {
+		return 0, "", false
+	}
+	return sizeBytes, sha, true
+}
+
+func (db *DB) GetSourceByID(sourceID string) (domain.Source, error) {
+	var s domain.Source
+	var readOnlyInt int
+	var lastScan sql.NullString
+	var createdStr string
+	err := db.sql.QueryRow(`
+		SELECT id, family_id, member_id, name, kind, location, priority, read_only, config_json, last_scan_at, created_at
+		FROM sources WHERE id = ?
+	`, sourceID).Scan(
+		&s.ID, &s.FamilyID, &s.MemberID, &s.Name, &s.Kind, &s.Location,
+		&s.Priority, &readOnlyInt, &s.ConfigJSON, &lastScan, &createdStr,
+	)
+	if err != nil {
+		return domain.Source{}, err
+	}
+	s.ReadOnly = readOnlyInt == 1
+	s.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
+	if lastScan.Valid && lastScan.String != "" {
+		t, _ := time.Parse(time.RFC3339, lastScan.String)
+		s.LastScanAt = &t
+	}
+	return s, nil
+}
+
+// DeleteSource removes a source and its indexed replicas from the SQLite ledger ONLY (never touches user files),
+// cleans up orphaned assets, and recalculates canonical replicas for any remaining shared assets.
+func (db *DB) DeleteSource(sourceID string) (removedReplicas int, removedOrphanAssets int, err error) {
+	rows, err := db.sql.Query(`SELECT DISTINCT asset_id FROM replicas WHERE source_id = ?`, sourceID)
+	if err != nil {
+		return 0, 0, err
+	}
+	var affectedAssets []string
+	for rows.Next() {
+		var aid string
+		if rows.Scan(&aid) == nil {
+			affectedAssets = append(affectedAssets, aid)
+		}
+	}
+	_ = rows.Close()
+
+	res, err := db.sql.Exec(`DELETE FROM replicas WHERE source_id = ?`, sourceID)
+	if err != nil {
+		return 0, 0, err
+	}
+	nRep, _ := res.RowsAffected()
+	removedReplicas = int(nRep)
+
+	srcRes, err := db.sql.Exec(`DELETE FROM sources WHERE id = ?`, sourceID)
+	if err != nil {
+		return removedReplicas, 0, err
+	}
+	nSrc, _ := srcRes.RowsAffected()
+	if nSrc == 0 {
+		return 0, 0, fmt.Errorf("source not found: %s", sourceID)
+	}
+
+	for _, aid := range affectedAssets {
+		var bestReplicaID string
+		qErr := db.sql.QueryRow(`
+			SELECT r.id
+			FROM replicas r
+			JOIN sources s ON s.id = r.source_id
+			WHERE r.asset_id = ? AND r.status = 'active'
+			ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+			LIMIT 1
+		`, aid).Scan(&bestReplicaID)
+		if qErr == sql.ErrNoRows {
+			if _, delErr := db.sql.Exec(`DELETE FROM assets WHERE id = ?`, aid); delErr == nil {
+				removedOrphanAssets++
+			}
+		} else if qErr == nil && bestReplicaID != "" {
+			_, _ = db.sql.Exec(`UPDATE assets SET canonical_replica_id = ? WHERE id = ?`, bestReplicaID, aid)
+		}
+	}
+	return removedReplicas, removedOrphanAssets, nil
+}
+
 type IngestItem struct {
 	SourceID       string
 	URI            string

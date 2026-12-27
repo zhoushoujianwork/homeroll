@@ -2,14 +2,14 @@
 name: homeroll
 description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # HomeRoll AI-Native Workflow
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (20)
+## Available MCP Tools (22)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -22,7 +22,9 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_list_assets` | Read-only | Query deduplicated logical assets filtered by `media_type` or `category` |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
 | `homeroll_list_similar` | Read-only | Find visually similar photos across qualities (original vs compressed copy) via 64-bit dHash |
-| `homeroll_scan_local` | Read-only scan | Index a local folder, external drive, or YiKe export directory into the SQLite ledger |
+| `homeroll_scan_local` | Read-only scan | Index a local folder, external drive, or YiKe export directory into the SQLite ledger (with fast incremental skip on rescan) |
+| `homeroll_discover_local` | Read-only discovery | Safely probe standard local photo folders (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) |
+| `homeroll_rescan_sources` | Incremental scan | Fast incremental read-only rescan of one or all connected local/Takeout/YiKe sources, skipping unchanged files |
 | `homeroll_scan_s3` | Read-only scan | Index an Aliyun OSS / Tencent COS / S3-compatible bucket via SigV4 ListObjectsV2 |
 | `homeroll_scan_takeout` | Read-only scan | Index an extracted Google Photos Takeout directory, recovering timestamps from sidecar JSON |
 | `homeroll_scan_apple_photos` | Read-only scan | Index Mac Apple Photos metadata safely through the native Swift PhotoKit helper |

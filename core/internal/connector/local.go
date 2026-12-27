@@ -20,6 +20,7 @@ type ScanStats struct {
 	MediaIndexed     int    `json:"media_indexed"`
 	NewAssets        int    `json:"new_assets"`
 	DuplicateHits    int    `json:"duplicate_hits"`
+	SkippedUnchanged int    `json:"skipped_unchanged"`
 	SkippedNonMedia  int    `json:"skipped_non_media"`
 	TotalBytesHashed int64  `json:"total_bytes_hashed"`
 }
@@ -81,6 +82,11 @@ func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind
 
 		fInfo, err := d.Info()
 		if err != nil {
+			return nil
+		}
+		if prevSize, prevSHA, ok := db.GetReplicaQuickCheck(src.ID, path); ok && prevSize == fInfo.Size() && prevSHA != "" {
+			stats.MediaIndexed++
+			stats.SkippedUnchanged++
 			return nil
 		}
 		hash, err := media.HashFileSHA256(path)

@@ -221,10 +221,21 @@ def main() -> int:
             code, imp = http_json(base, "POST", "/api/sync/snapshot", {"mode": "import", "file_path": snap_file})
             assert code == 200 and imp["cross_device_duplicates"] == 4 and imp["new_family_assets"] == 0, imp
 
-            # 8. Live DeskLoop MCP Unix socket verification
+            # 8. Live DeskLoop MCP Unix socket + incremental rescan & local discovery verification
+            code, rescan = http_json(base, "POST", "/api/sources/rescan", {})
+            assert code == 200 and rescan["sources_rescanned"] == 3 and rescan["skipped_unchanged"] == 3 and rescan["new_assets"] == 0, rescan
+
             r_list = mcp_unix_call(sock_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools_cnt = len(r_list["result"]["tools"])
-            assert tools_cnt == 20, f"expected 20 MCP tools, got {tools_cnt}"
+            assert tools_cnt == 22, f"expected 22 MCP tools, got {tools_cnt}"
+
+            r_disc = mcp_unix_call(sock_path, {
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {"name": "homeroll_discover_local", "arguments": {}},
+            })
+            assert "error" not in r_disc, r_disc
 
             r_nav = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",

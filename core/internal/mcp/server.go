@@ -19,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.7.0"
+const ServerVersion = "0.8.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -610,6 +610,40 @@ func (r *Router) registerBuiltins() {
 				"merged_assets":  res.MergedAssets,
 			})
 			return res, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_discover_local",
+		Description: "Safely probe common local photo directories (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) read-only to discover candidate sources.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			candidates, err := connector.DiscoverLocalCandidates(r.db, nil)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"count": len(candidates), "candidates": candidates}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_rescan_sources",
+		Description: "Perform a fast incremental read-only rescan on one connected local source (by source_id) or all connected local/Takeout/YiKe sources, skipping unchanged files.",
+		Properties: map[string]any{
+			"source_id": map[string]any{"type": "string", "description": "Optional specific source ID to rescan; omit to rescan all local sources."},
+		},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			report, err := connector.RescanLocalSources(r.db, strArg(args, "source_id"))
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
+				"sources_rescanned": report.SourcesRescanned,
+				"new_assets":        report.NewAssets,
+				"skipped_unchanged": report.SkippedUnchanged,
+			})
+			return report, nil
 		},
 	})
 }

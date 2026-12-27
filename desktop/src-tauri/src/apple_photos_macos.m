@@ -144,3 +144,40 @@ void homeroll_photos_thumbnail_b64(const char *local_id_cstr, int max_px, void *
         cb(ctx, 1, [b64 UTF8String]);
     }];
 }
+
+void homeroll_pick_folders(int allow_multiple, int allow_create, const char *message_cstr, void *ctx, HomeRollStringCallback cb) {
+    NSString *msg = (message_cstr != NULL && message_cstr[0] != '\0')
+        ? [NSString stringWithUTF8String:message_cstr]
+        : @"选择包含照片或导出的文件夹（HomeRoll 仅只读扫描）";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            NSOpenPanel *panel = [NSOpenPanel openPanel];
+            panel.canChooseFiles = NO;
+            panel.canChooseDirectories = YES;
+            panel.allowsMultipleSelection = (allow_multiple != 0);
+            panel.canCreateDirectories = (allow_create != 0);
+            panel.resolvesAliases = YES;
+            panel.prompt = @"选择目录";
+            panel.message = msg;
+
+            NSModalResponse resp = [panel runModal];
+            NSMutableArray<NSString *> *paths = [NSMutableArray array];
+            if (resp == NSModalResponseOK) {
+                for (NSURL *url in panel.URLs) {
+                    if (url.path != nil && url.path.length > 0) {
+                        [paths addObject:url.path];
+                    }
+                }
+            }
+            NSError *jsonErr = nil;
+            NSData *data = [NSJSONSerialization dataWithJSONObject:paths options:0 error:&jsonErr];
+            if (data == nil) {
+                const char *errText = jsonErr ? [[jsonErr localizedDescription] UTF8String] : "json serialize failed";
+                cb(ctx, 0, errText ? errText : "json error");
+                return;
+            }
+            NSString *jsonStr = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            cb(ctx, 1, [jsonStr UTF8String]);
+        }
+    });
+}
