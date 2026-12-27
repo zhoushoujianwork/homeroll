@@ -102,6 +102,301 @@
   border-color: rgba(255, 159, 10, 0.42);
 }
 
+/* Two-Stage Mobile Storage Pipeline & Safe Inbox Staging Release */
+.mobile-pipeline-section {
+  padding: 13px 16px 14px;
+  border-top: 0.5px solid var(--sep);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mobile-pipeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-pipeline-heading {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.01em;
+}
+
+.mobile-pipeline-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.mobile-pipeline-stage {
+  min-width: 0;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mobile-stage-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mobile-stage-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-stage-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.mobile-stage-stat {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mobile-stage-head .pill {
+  white-space: nowrap;
+}
+
+.mobile-pipeline-path {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+  color: var(--text);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.mobile-pipeline-empty {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--orange-bg);
+  color: var(--orange);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.mobile-stage-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.mobile-pipeline-connector {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  align-self: center;
+}
+
+.mobile-pipeline-connector.active {
+  color: var(--green);
+}
+
+.mobile-release-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-release-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+}
+
+.mobile-release-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.mobile-release-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mobile-release-metric {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-release-metric.muted {
+  color: var(--text-secondary);
+}
+
+.mobile-release-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.mobile-release-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mobile-release-error {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--orange-bg);
+  color: var(--orange);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.mobile-release-confirm {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid rgba(0, 122, 255, 0.24);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+:root[data-theme="dark"] .mobile-release-confirm {
+  border-color: rgba(10, 132, 255, 0.34);
+}
+
+.mobile-release-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-release-confirm-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mobile-release-confirm-count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-release-skipped {
+  font-size: 11.5px;
+  color: var(--orange);
+  line-height: 1.4;
+}
+
+.mobile-release-target {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mobile-release-safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--green-bg);
+  color: var(--green);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.mobile-release-safety-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mobile-release-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.mobile-release-success {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--green-bg);
+  color: var(--green);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mobile-release-success-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.mobile-release-success-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 500;
+}
+
 /* Live LAN Auto-Discovery Approval Banner */
 .mobile-discovery-banner {
   padding: 14px 16px;
@@ -573,6 +868,28 @@
 
 /* Narrow Window Guardrails (880x620) */
 @media (max-width: 940px) {
+  .mobile-pipeline-section {
+    padding: 11px 14px 12px;
+    gap: 8px;
+  }
+
+  .mobile-pipeline-flow {
+    grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .mobile-pipeline-stage {
+    padding: 9px 10px;
+  }
+
+  .mobile-release-row {
+    padding: 9px 11px;
+  }
+
+  .mobile-release-confirm {
+    padding: 11px 12px;
+  }
+
   .mobile-discovery-banner {
     padding: 12px 14px;
   }
@@ -615,6 +932,15 @@
 }
 
 @media (max-width: 700px) {
+  .mobile-pipeline-flow {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-pipeline-connector {
+    transform: rotate(90deg);
+    padding: 2px 0;
+  }
+
   .mobile-qr-stage {
     grid-template-columns: 1fr;
   }

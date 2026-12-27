@@ -5,14 +5,17 @@ import {
   type MobilePairingSession,
   type PendingMobileRequest,
 } from "./api";
+import { formatBytes } from "./archive";
 import { tr } from "./i18n";
 import {
+  mobileArchiveStagePill,
+  mobileInboxSummary,
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
   type MobileReceiver,
 } from "./useMobileReceiver";
-import { BrandLogo, IconCopy, IconRefresh, IconShield } from "./icons";
+import { BrandLogo, IconArchiveCheck, IconCopy, IconRefresh, IconShield } from "./icons";
 import "./mobileCompanion.css";
 
 export function SmartphoneIcon() {
@@ -71,6 +74,25 @@ function WifiSignalIcon() {
       <path d="M5 12.55a11 11 0 0 1 14.08 0" />
       <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
       <circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function PipelineArrowIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="4" y1="12" x2="19" y2="12" />
+      <polyline points="13 6 19 12 13 18" />
     </svg>
   );
 }
@@ -195,7 +217,18 @@ export function MobileCompanionPanel({
   notify,
   receiver,
 }: MobileCompanionPanelProps) {
-  const { status, loading, action, error, pairing, pairedName } = receiver;
+  const {
+    status,
+    loading,
+    action,
+    error,
+    pairing,
+    pairedName,
+    releasePreview,
+    releaseResult,
+    releaseBusy,
+    releaseError,
+  } = receiver;
   const pairingLoading = action === "pairing";
   const [remainingSec, setRemainingSec] = useState(0);
   const [copiedTarget, setCopiedTarget] = useState<"uri" | "doc" | null>(null);
@@ -324,6 +357,25 @@ export function MobileCompanionPanel({
     }
   }
 
+  async function handlePreviewRelease() {
+    if (!online || busy || releaseBusy) return;
+    await receiver.previewInboxRelease();
+  }
+
+  async function handleApplyRelease() {
+    if (!online || busy || releaseBusy || !releasePreview) return;
+    const res = await receiver.applyInboxRelease(true);
+    if (res) {
+      notify?.(
+        tr(
+          "已将 {0} 项已归档暂存移入废纸篓，释放 {1}，可在废纸篓或清理记录撤销",
+          res.trashed_count,
+          formatBytes(res.reclaimed_bytes)
+        )
+      );
+    }
+  }
+
   const qrDataUrl = useMemo(
     () => (pairing?.qr_svg ? qrSvgToDataUrl(pairing.qr_svg) : ""),
     [pairing?.qr_svg]
@@ -349,6 +401,10 @@ export function MobileCompanionPanel({
   const canGenerateQr = online && Boolean(status?.running) && !busy && !action;
   const receiverTone = mobileReceiverTone(online, status);
   const receiverNotice = mobileReceiverNotice(online, status, error);
+  const archiveStagePill = mobileArchiveStagePill(status);
+  const inbox = mobileInboxSummary(status);
+  const showReleaseSection =
+    inbox.hasStagingOrReleasable || Boolean(releasePreview) || Boolean(releaseResult) || Boolean(releaseError);
 
   return (
     <>
@@ -399,12 +455,6 @@ export function MobileCompanionPanel({
                   </strong>
                 </span>
               </div>
-              {status?.inbox_dir && (
-                <div className="mobile-inbox-path">
-                  <span>{tr("收件目录")}：</span>
-                  <code className="mono">{status.inbox_dir}</code>
-                </div>
-              )}
             </div>
             <button type="button" role="switch" aria-labelledby="mobile-receiver-label"
               aria-checked={Boolean(status?.enabled)} className="mobile-receiver-switch"
@@ -426,6 +476,224 @@ export function MobileCompanionPanel({
                 >
                   {action === "listener" ? tr("启动中…") : tr("重试监听")}
                 </button>
+              )}
+            </div>
+          )}
+
+          {status && (
+            <div className="mobile-pipeline-section" role="region" aria-label={tr("双阶段存储流转")}>
+              <div className="mobile-pipeline-header">
+                <span className="mobile-pipeline-heading">{tr("双阶段存储流转")}</span>
+              </div>
+
+              <div className="mobile-pipeline-flow">
+                <div className="mobile-pipeline-stage">
+                  <div className="mobile-stage-head">
+                    <span className="mobile-stage-title-group">
+                      <span className="mobile-stage-index">1</span>
+                      <span className="mobile-stage-title">{tr("分设备暂存")}</span>
+                    </span>
+                    <span className="pill subtle mobile-stage-stat">
+                      {inbox.stagingCount > 0
+                        ? tr("{0} 项 · {1}", inbox.stagingCount, formatBytes(inbox.stagingBytes))
+                        : tr("暂无暂存")}
+                    </span>
+                  </div>
+                  <code className="mono mobile-pipeline-path" title={status.inbox_dir || ""}>
+                    {status.inbox_dir || "—"}
+                  </code>
+                  <div className="mobile-stage-sub">
+                    {tr("手机原片先按设备落盘暂存，自动入库去重。")}
+                  </div>
+                </div>
+
+                <div
+                  className={`mobile-pipeline-connector ${
+                    status.archive_configured && status.auto_archive_enabled ? "active" : ""
+                  }`}
+                  aria-hidden="true"
+                >
+                  <PipelineArrowIcon />
+                </div>
+
+                <div className="mobile-pipeline-stage">
+                  <div className="mobile-stage-head">
+                    <span className="mobile-stage-title-group">
+                      <span className="mobile-stage-index">2</span>
+                      <span className="mobile-stage-title">{tr("统一聚合归档")}</span>
+                    </span>
+                    <span className={`pill ${archiveStagePill.tone}`}>
+                      {archiveStagePill.label}
+                    </span>
+                  </div>
+                  {status.archive_configured && status.archive_target_label ? (
+                    <code
+                      className="mono mobile-pipeline-path"
+                      title={status.archive_target_label}
+                    >
+                      {status.archive_target_label}
+                    </code>
+                  ) : (
+                    <div className="mobile-pipeline-empty">{tr("未配置归档目录")}</div>
+                  )}
+                  <div className="mobile-stage-sub">
+                    {status.archive_configured
+                      ? tr("统一聚合写入家庭归档目录，原片安全留档。")
+                      : tr("在「归档同步」配置目录后，即可统一归档手机原片。")}
+                  </div>
+                </div>
+              </div>
+
+              {showReleaseSection && (
+                <div className="mobile-release-stack">
+                  {inbox.hasStagingOrReleasable && (
+                    <div className="mobile-release-row">
+                      <div className="mobile-release-summary">
+                        <div className="mobile-release-primary">
+                          {inbox.releasableCount > 0 ? (
+                            <span className="mobile-release-metric">
+                              {tr(
+                                "可释放 {0} 项 · {1}",
+                                inbox.releasableCount,
+                                formatBytes(inbox.releasableBytes)
+                              )}
+                            </span>
+                          ) : (
+                            <span className="mobile-release-metric muted">
+                              {tr("待归档 {0} 项 · 暂不可释放", inbox.stagingCount)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mobile-release-sub">
+                          {inbox.releasableCount > 0
+                            ? inbox.pendingArchiveCount > 0
+                              ? tr("另有 {0} 项待归档，完成后可释放", inbox.pendingArchiveCount)
+                              : tr("暂存原片均已确认写入统一归档")
+                            : tr("完成统一归档校验后，即可安全释放本机暂存空间。")}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="apple-btn secondary mobile-release-btn"
+                        disabled={
+                          !online ||
+                          busy ||
+                          inbox.releasableCount === 0 ||
+                          releaseBusy !== null
+                        }
+                        onClick={() => void handlePreviewRelease()}
+                      >
+                        {releaseBusy === "preview"
+                          ? tr("正在生成预览…")
+                          : tr("预览释放已归档暂存")}
+                      </button>
+                    </div>
+                  )}
+
+                  {releaseError && (
+                    <div className="mobile-release-error" role="alert">
+                      {releaseError}
+                    </div>
+                  )}
+
+                  {releasePreview && (
+                    <div
+                      className="mobile-release-confirm"
+                      role="region"
+                      aria-label={tr("释放已归档暂存预览")}
+                    >
+                      <div className="mobile-release-confirm-head">
+                        <span className="row-title">{tr("释放已归档暂存预览")}</span>
+                        <span className="pill info">{tr("Dry-Run 预览")}</span>
+                      </div>
+
+                      <div className="mobile-release-confirm-metrics">
+                        <div className="mobile-release-confirm-count">
+                          {releasePreview.trashable_count > 0
+                            ? tr(
+                                "可移入废纸篓 {0} 项 · 预计释放 {1}",
+                                releasePreview.trashable_count,
+                                formatBytes(releasePreview.reclaimable_bytes)
+                              )
+                            : tr("当前没有可移入废纸篓的已归档暂存文件")}
+                        </div>
+                        {(releasePreview.skipped_offline_count ?? 0) > 0 && (
+                          <div className="mobile-release-skipped">
+                            {tr(
+                              "另有 {0} 项因归档目录离线或未校验已安全跳过",
+                              releasePreview.skipped_offline_count ?? 0
+                            )}
+                          </div>
+                        )}
+                        {releasePreview.target_location && (
+                          <div className="mobile-release-target">
+                            <span>{tr("已核验归档目录")}：</span>
+                            <code className="mono">{releasePreview.target_location}</code>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mobile-release-safety">
+                        <span className="mobile-release-safety-icon">
+                          <IconShield />
+                        </span>
+                        <span>
+                          {tr(
+                            "仅将已确认写入统一归档目录的手机暂存文件移入系统废纸篓（可随时撤销），统一归档副本不受影响，手机端也不会重复上传。"
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="mobile-release-confirm-actions">
+                        <button
+                          type="button"
+                          className="apple-btn secondary"
+                          disabled={releaseBusy === "apply"}
+                          onClick={receiver.clearReleasePreview}
+                        >
+                          {tr("取消")}
+                        </button>
+                        <button
+                          type="button"
+                          className="apple-btn danger"
+                          disabled={
+                            !online ||
+                            busy ||
+                            releaseBusy !== null ||
+                            releasePreview.trashable_count === 0
+                          }
+                          onClick={() => void handleApplyRelease()}
+                        >
+                          {releaseBusy === "apply"
+                            ? tr("移入废纸篓中…")
+                            : tr("确认移入废纸篓")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {releaseResult && (
+                    <div className="mobile-release-success" role="status">
+                      <span className="mobile-release-success-icon">
+                        <IconArchiveCheck />
+                      </span>
+                      <span className="mobile-release-success-text">
+                        {tr(
+                          "已将 {0} 项已归档暂存移入废纸篓，释放 {1}，可在废纸篓或清理记录撤销",
+                          releaseResult.trashed_count,
+                          formatBytes(releaseResult.reclaimed_bytes)
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={receiver.clearReleaseResult}
+                      >
+                        {tr("收起")}
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

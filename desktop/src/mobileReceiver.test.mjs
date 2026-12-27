@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   isMobileListenerStalled,
+  mobileArchiveStagePill,
+  mobileInboxSummary,
   mobileReceiverLabel,
   mobileReceiverNotice,
   mobileReceiverTone,
@@ -126,4 +128,70 @@ assert.equal(
   "局域网端口（48000）被占用，未能自动启动。请关闭冲突进程后重试。"
 );
 
-console.log("Mobile receiver status, tone, notice, and retry checks passed");
+// Two-stage storage pipeline status pills
+assert.deepEqual(mobileArchiveStagePill(null), {
+  label: "未配置归档目录",
+  tone: "warn",
+});
+assert.deepEqual(mobileArchiveStagePill({ archive_configured: false }), {
+  label: "未配置归档目录",
+  tone: "warn",
+});
+assert.deepEqual(
+  mobileArchiveStagePill({ archive_configured: true, auto_archive_enabled: false }),
+  {
+    label: "手动归档",
+    tone: "subtle",
+  }
+);
+assert.deepEqual(
+  mobileArchiveStagePill({ archive_configured: true, auto_archive_enabled: true }),
+  {
+    label: "自动归档已开启",
+    tone: "ok",
+  }
+);
+
+// Inbox staging & releasable counters
+assert.deepEqual(mobileInboxSummary(null), {
+  stagingCount: 0,
+  stagingBytes: 0,
+  releasableCount: 0,
+  releasableBytes: 0,
+  pendingArchiveCount: 0,
+  hasStagingOrReleasable: false,
+});
+assert.deepEqual(
+  mobileInboxSummary({
+    inbox_staging_count: 14,
+    inbox_staging_bytes: 52_000_000,
+    inbox_releasable_count: 9,
+    inbox_releasable_bytes: 34_000_000,
+  }),
+  {
+    stagingCount: 14,
+    stagingBytes: 52_000_000,
+    releasableCount: 9,
+    releasableBytes: 34_000_000,
+    pendingArchiveCount: 5,
+    hasStagingOrReleasable: true,
+  }
+);
+assert.deepEqual(
+  mobileInboxSummary({
+    inbox_staging_count: 3,
+    inbox_staging_bytes: 9_000_000,
+    inbox_releasable_count: 5,
+    inbox_releasable_bytes: 12_000_000,
+  }),
+  {
+    stagingCount: 3,
+    stagingBytes: 9_000_000,
+    releasableCount: 5,
+    releasableBytes: 12_000_000,
+    pendingArchiveCount: 0,
+    hasStagingOrReleasable: true,
+  }
+);
+
+console.log("Mobile receiver status, tone, notice, pipeline, and retry checks passed");

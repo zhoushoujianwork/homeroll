@@ -686,6 +686,15 @@ export interface MobileStatus {
   total_ingested: number;
   devices: MobileDeviceInfo[];
   pending_requests?: PendingMobileRequest[];
+  storage_pipeline?: string;
+  archive_configured?: boolean;
+  archive_target_label?: string;
+  auto_archive_enabled?: boolean;
+  auto_archive_state?: string;
+  inbox_staging_count?: number;
+  inbox_staging_bytes?: number;
+  inbox_releasable_count?: number;
+  inbox_releasable_bytes?: number;
 }
 
 export interface MobilePairingSession {
@@ -1196,6 +1205,18 @@ export const api = {
     request<{ ok: boolean; request_id?: string }>("/api/mobile/discovery/reject", {
       method: "POST",
       body: JSON.stringify({ request_id: requestId }),
+    }),
+  previewMobileInboxRelease: (deviceId?: string) =>
+    request<CleanupPlan>("/api/mobile/inbox/release/preview", {
+      method: "POST",
+      body: JSON.stringify(deviceId ? { device_id: deviceId } : {}),
+    }),
+  applyMobileInboxRelease: (confirm: boolean, deviceId?: string) =>
+    request<CleanupResult>("/api/mobile/inbox/release/apply", {
+      method: "POST",
+      body: JSON.stringify(
+        deviceId ? { confirm, device_id: deviceId } : { confirm }
+      ),
     }),
   eventsURL: () => `${runtimeCoreBase}/api/events`,
 };

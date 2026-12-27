@@ -2571,10 +2571,22 @@ export function App() {
           }
           void mobileReceiver.refresh();
         });
-        for (const name of ["mobile_listener_changed", "mobile_device_revoked", "mobile_ingest_completed"]) {
+        for (const name of [
+          "mobile_listener_changed",
+          "mobile_device_revoked",
+          "mobile_ingest_completed",
+          "mobile_inbox_released",
+          "archive_applied",
+        ]) {
           es.addEventListener(name, () => {
             void mobileReceiver.refresh();
-            if (name === "mobile_ingest_completed") scheduleRefresh();
+            if (
+              name === "mobile_ingest_completed" ||
+              name === "mobile_inbox_released" ||
+              name === "archive_applied"
+            ) {
+              scheduleRefresh();
+            }
           });
         }
         es.addEventListener("update_state", (e) => {
@@ -2779,6 +2791,7 @@ export function App() {
             // source discovery, a cleanup preview or a notification per batch.
             if (job.archive_auto) {
               void archive.reload(true);
+              void mobileReceiver.refresh();
               if (hideArchivedRef.current) {
                 void refreshAll(false, "progress");
               } else {
@@ -2790,6 +2803,7 @@ export function App() {
               return;
             }
             if (job.kind === "archive_align") {
+              void mobileReceiver.refresh();
               if (job.status === "completed") {
                 showToast(
                   job.archive_trial
@@ -2868,7 +2882,10 @@ export function App() {
             // ignore
           }
         });
-        es.addEventListener("archive_config_updated", scheduleRefresh);
+        es.addEventListener("archive_config_updated", () => {
+          scheduleRefresh();
+          void mobileReceiver.refresh();
+        });
         es.addEventListener("harnesses_updated", () => {
           void api
             .harnesses(false)
@@ -2931,7 +2948,12 @@ export function App() {
           "member_added",
           "snapshot_merged",
         ]) {
-          es.addEventListener(evName, scheduleRefresh);
+          es.addEventListener(evName, () => {
+            scheduleRefresh();
+            if (evName === "plan_applied" || evName === "cleanup_restored") {
+              void mobileReceiver.refresh();
+            }
+          });
         }
       } catch {
         if (active) {
