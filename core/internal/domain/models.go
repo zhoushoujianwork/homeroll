@@ -175,7 +175,25 @@ type StorageVolume struct {
 	AlreadyConfigured bool   `json:"already_configured"`
 }
 
+// ArchiveBoth selects two destinations; it is never a replica source kind.
+const ArchiveBoth SourceKind = "both"
+
+// ArchiveCloud stores only the public routing information. Per-session
+// credentials are supplied when the user confirms a transfer.
+type ArchiveCloud struct {
+ Endpoint string `json:"endpoint"`
+ Region string `json:"region"`
+ Bucket string `json:"bucket"`
+ Prefix string `json:"prefix"`
+ PathStyle bool `json:"path_style"`
+}
+
 type ArchiveConfig struct {
+ Cloud *ArchiveCloud `json:"cloud,omitempty"`
+ CloudLocation string `json:"-"`
+ LocalArchivedCount int `json:"local_archived_count"`
+ CloudArchivedCount int `json:"cloud_archived_count"`
+ BothArchivedCount int `json:"both_archived_count"`
 	Configured                 bool       `json:"configured"`
 	TargetKind                 SourceKind `json:"target_kind"`
 	TargetLocation             string     `json:"target_location"`
@@ -240,6 +258,7 @@ type SyncPlanItem struct {
 }
 
 type SyncPlan struct {
+ NonLocalCount int `json:"non_local_count,omitempty"`
 	ID                  string         `json:"id"`
 	FamilyID            string         `json:"family_id"`
 	TargetKind          SourceKind     `json:"target_kind"`

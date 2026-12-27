@@ -43,6 +43,19 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 	if err != nil {
 		return domain.ApplyResult{}, fmt.Errorf("load plan %s: %w", planID, err)
 	}
+	return applyLocal(ctx, db, plan, true, onProgress)
+}
+
+// ApplyLocalTarget is one leg of a confirmed archive. The batch owner marks
+// the configuration aligned only after all destinations succeed.
+func ApplyLocalTarget(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, confirm bool, onProgress func(ApplyProgress)) (domain.ApplyResult, error) {
+	if !confirm || plan.TargetKind != domain.SourceLocal || plan.ID == "" {
+		return domain.ApplyResult{}, fmt.Errorf("a confirmed local preview is required")
+	}
+	return applyLocal(ctx, db, plan, false, onProgress)
+}
+
+func applyLocal(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, persisted bool, onProgress func(ApplyProgress)) (domain.ApplyResult, error) {
 	if plan.TargetKind != domain.SourceLocal && plan.TargetKind != domain.SourceGooglePhotos {
 		return domain.ApplyResult{}, fmt.Errorf("direct apply currently supports local/staging targets, got %s", plan.TargetKind)
 	}
@@ -99,7 +112,7 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		if savedBytes < 0 {
 			savedBytes = 0
 		}
-		_ = db.UpsertArchivedRecord(domain.ArchivedRecord{
+		if err := db.UpsertArchivedRecord(domain.ArchivedRecord{
 			AssetID:        item.AssetID,
 			ReplicaID:      item.ReplicaID,
 			PrimarySHA256:  primarySHA,
@@ -113,14 +126,18 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			SavedBytes:     savedBytes,
 			PlanID:         plan.ID,
 			ArchivedAt:     time.Now().UTC(),
-		})
+		}); err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("record archive: %v", err))
+		}
 	}
 
 	writtenOps := 0
 	for idx, item := range plan.Items {
 		if ctx != nil && ctx.Err() != nil {
 			res.Status = "cancelled"
-			_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			if persisted {
+				_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			}
 			return res, ctx.Err()
 		}
 
@@ -147,11 +164,6 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			continue
 		}
 
-		if item.TargetRelPath == "" {
-			emitProgress(idx+1, currentName, false)
-			continue
-		}
-
 		// Non-local URIs (e.g. apple-photos://, s3://) are cleanly skipped rather than polluting Errors.
 		if strings.Contains(item.SourceURI, "://") {
 			res.SkippedNonLocal++
@@ -159,6 +171,27 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			continue
 		}
 
+		if !filepath.IsLocal(filepath.FromSlash(item.TargetRelPath)) {
+			return res, fmt.Errorf("invalid archive path")
+		}
+		var expected string
+		if !persisted {
+			rep, err := db.GetReplicaByID(item.ReplicaID)
+			if err != nil || rep.Status != "active" || rep.URI != item.SourceURI || rep.AssetID != item.AssetID || !filepath.IsAbs(rep.URI) {
+				return res, fmt.Errorf("archive source changed, rescan before continuing")
+			}
+			expected = rep.SHA256
+			info, err := os.Lstat(rep.URI)
+			if err != nil || !info.Mode().IsRegular() || info.Size() != item.SizeBytes {
+				return res, fmt.Errorf("source missing or changed: %s", currentName)
+			}
+			if item.Action == domain.ActionArchiveCompress {
+				hash, err := media.HashFileSHA256(rep.URI)
+				if err != nil || hash != rep.SHA256 {
+					return res, fmt.Errorf("source changed: %s", currentName)
+				}
+			}
+		}
 		destPath := filepath.Join(absTarget, filepath.FromSlash(item.TargetRelPath))
 		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("mkdir %s: %v", filepath.Dir(destPath), err))
@@ -193,7 +226,9 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			writtenOps++
 			if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
 				res.Status = "cancelled"
-				_ = db.UpdatePlanStatus(plan.ID, res.Status)
+				if persisted {
+					_ = db.UpdatePlanStatus(plan.ID, res.Status)
+				}
 				return res, ctx.Err()
 			}
 			continue
@@ -204,6 +239,10 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 			res.Errors = append(res.Errors, fmt.Sprintf("hash source %s: %v", item.SourceURI, err))
 			emitProgress(idx+1, currentName, false)
 			continue
+		}
+
+		if expected != "" && expected != srcHash {
+			return res, fmt.Errorf("source changed: %s", currentName)
 		}
 
 		// Idempotency & collision safety check: never overwrite a different file.
@@ -254,7 +293,9 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 		writtenOps++
 		if writtenOps%16 == 0 && !waitWithContext(ctx, 15*time.Millisecond) {
 			res.Status = "cancelled"
-			_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			if persisted {
+				_ = db.UpdatePlanStatus(plan.ID, res.Status)
+			}
 			return res, ctx.Err()
 		}
 	}
@@ -264,8 +305,12 @@ func ApplyLocalPlanWithProgress(ctx context.Context, db *ledger.DB, planID strin
 	if len(res.Errors) > 0 {
 		res.Status = "applied_with_warnings"
 	}
-	_ = db.UpdatePlanStatus(plan.ID, res.Status)
-	_ = db.MarkArchiveAligned(plan.ID)
+	if persisted {
+		_ = db.UpdatePlanStatus(plan.ID, res.Status)
+		if len(res.Errors) == 0 {
+			_ = db.MarkArchiveAligned(plan.ID)
+		}
+	}
 	return res, nil
 }
 

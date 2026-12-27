@@ -1,0 +1,287 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+)
+
+func cloudConnection(cloud *domain.ArchiveCloud, id, secret string) connector.CloudSyncConfig {
+	if cloud == nil {
+		return connector.CloudSyncConfig{}
+	}
+	return connector.CloudSyncConfig{Endpoint: cloud.Endpoint, Region: cloud.Region, Bucket: cloud.Bucket,
+		Prefix: cloud.Prefix, PathStyle: cloud.PathStyle, AccessKeyID: id, SecretAccessKey: secret}
+}
+
+func validateDestinations(cfg *domain.ArchiveConfig) error {
+	cfg.CloudLocation = ""
+	if c := cfg.Cloud; c != nil {
+		c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
+		c.Bucket = strings.TrimSpace(c.Bucket)
+		c.Region = strings.TrimSpace(c.Region)
+		if c.Endpoint == "" && c.Bucket == "" {
+			cfg.Cloud = nil
+		} else {
+			if c.Region == "" {
+				c.Region = "oss-cn-hangzhou"
+			}
+			location, err := connector.ArchiveS3Location(cloudConnection(c, "", ""))
+			if err != nil {
+				return err
+			}
+			c.Prefix = strings.TrimSuffix(c.Prefix, "/")
+			cfg.CloudLocation = location
+		}
+	}
+	cfg.TargetLocation = strings.TrimSpace(cfg.TargetLocation)
+	switch cfg.TargetKind {
+	case domain.SourceLocal:
+		// Saving only the family ledger's destination is also allowed.
+	case domain.ArchiveBoth, domain.SourceS3OSS:
+		if cfg.Cloud == nil {
+			return errors.New("set up a cloud destination first")
+		}
+		if cfg.TargetKind == domain.ArchiveBoth && cfg.TargetLocation == "" {
+			return errors.New("choose a local directory for dual backup")
+		}
+	default:
+		return errors.New("unsupported archive destination")
+	}
+	if cfg.TargetLocation != "" && (!filepath.IsAbs(cfg.TargetLocation) || strings.Contains(cfg.TargetLocation, "://")) {
+		return errors.New("choose an absolute local archive directory")
+	}
+	return nil
+}
+
+// Equality checks only confirmed settings. Counts, mount status and timestamps
+// can legitimately change while the user examines a preview.
+func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
+	return a.TargetKind == b.TargetKind && a.TargetLocation == b.TargetLocation &&
+		a.ScreenshotMode == b.ScreenshotMode && a.ScreenshotMaxEdge == b.ScreenshotMaxEdge &&
+		a.ScreenshotQuality == b.ScreenshotQuality && a.BurstMode == b.BurstMode &&
+		a.KeepOneSource == b.KeepOneSource &&
+		(a.Cloud == nil && b.Cloud == nil || a.Cloud != nil && b.Cloud != nil && *a.Cloud == *b.Cloud)
+}
+
+// One replaceable dry-run per desktop Core bounds memory for large libraries.
+// The full plans stay here and cannot be edited by a client or individually
+// applied using legacy plan IDs. No credentials are retained with a preview.
+type archivePreview struct {
+	ID       string            `json:"preview_id"`
+	Plans    []domain.SyncPlan `json:"plans"`
+	settings domain.ArchiveConfig
+}
+
+func (s *Server) archiveRoutes() {
+	s.mux.HandleFunc("POST /api/archive/preview", s.previewArchive)
+	s.mux.HandleFunc("POST /api/jobs/archive", s.startArchive)
+}
+
+func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Config domain.ArchiveConfig `json:"config"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "archive config is required"})
+		return
+	}
+	cfg, err := s.db.GetArchiveConfig()
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if !cfg.Configured || !sameArchiveSettings(req.Config, cfg) {
+		writeJSON(w, 409, map[string]string{"error": "save the current archive settings before previewing"})
+		return
+	}
+	if err := validateDestinations(&cfg); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	plans, err := planner.BuildArchiveTargets(s.db, cfg)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	preview := &archivePreview{ID: plans[0].ID, Plans: plans, settings: cfg}
+	s.archivePreview.Store(preview)
+	// Bound JSON size and show actual transfers before skipped items.
+	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans)}
+	for i, plan := range plans {
+		sample := make([]domain.SyncPlanItem, 0, min(100, len(plan.Items)))
+		for _, item := range plan.Items {
+			if (item.Action == domain.ActionArchiveCopy || item.Action == domain.ActionArchiveCompress || item.Action == domain.ActionQuarantine) && item.TargetRelPath != "" {
+				sample = append(sample, item)
+				if len(sample) == 100 {
+					break
+				}
+			}
+		}
+		if len(sample) == 0 {
+			sample = plan.Items[:min(100, len(plan.Items))]
+		}
+		summary.Plans[i].Items = sample
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID              string `json:"preview_id"`
+		Confirm         bool   `json:"confirm"`
+		AccessKeyID     string `json:"access_key_id"`
+		SecretAccessKey string `json:"secret_access_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm || req.ID == "" {
+		writeJSON(w, 400, map[string]string{"error": "preview_id and confirm=true are required"})
+		return
+	}
+	preview := s.archivePreview.Load()
+	cfg, err := s.db.GetArchiveConfig()
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if preview == nil || preview.ID != req.ID || !sameArchiveSettings(preview.settings, cfg) {
+		writeJSON(w, 409, map[string]string{"error": "archive preview expired or settings changed; preview again"})
+		return
+	}
+	var dest connector.CloudSyncConfig
+	if cfg.TargetKind != domain.SourceLocal {
+		if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+			writeJSON(w, 400, map[string]string{"error": "S3 credentials are required"})
+			return
+		}
+		dest = cloudConnection(cfg.Cloud, req.AccessKeyID, req.SecretAccessKey)
+	}
+	if !s.archivePreview.CompareAndSwap(preview, nil) {
+		writeJSON(w, 409, map[string]string{"error": "archive preview already used; preview again"})
+		return
+	}
+	job, ctx, already := s.hub.StartJob("archive_align", "归档同步", "archive-targets")
+	if already {
+		writeJSON(w, 409, map[string]string{"error": "an archive job is already running"})
+		return
+	}
+	targets := make([]hruntime.ArchiveTarget, len(preview.Plans))
+	for i, p := range preview.Plans {
+		targets[i] = hruntime.ArchiveTarget{TargetKind: string(p.TargetKind), TargetLocation: p.TargetLocation, TotalItems: len(p.Items), Status: "pending"}
+	}
+	initialize := func(j *hruntime.ScanJob) { j.PlanID = preview.ID; updateTargets(j, targets) }
+	s.hub.UpdateJob(job.ID, initialize)
+	initialize(&job)
+	go s.runArchive(ctx, job.ID, preview, targets, dest)
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func updateTargets(job *hruntime.ScanJob, targets []hruntime.ArchiveTarget) {
+	// Hub readers and SSE consumers retain snapshots after the lock is released.
+	job.ArchiveTargets = slices.Clone(targets)
+	job.TotalItems, job.ProcessedItems, job.CopiedCount, job.CompressedCount = 0, 0, 0, 0
+	job.SkippedExisting, job.SkippedArchived, job.SkippedNonLocal, job.BytesWritten, job.BytesSaved = 0, 0, 0, 0, 0
+	for _, t := range targets {
+		job.TotalItems += t.TotalItems
+		job.ProcessedItems += t.ProcessedItems
+		job.CopiedCount += t.CopiedCount
+		job.CompressedCount += t.CompressedCount
+		job.SkippedExisting += t.SkippedExisting
+		job.SkippedArchived += t.SkippedArchived
+		job.SkippedNonLocal += t.SkippedNonLocal
+		job.BytesWritten += t.BytesWritten
+		job.BytesSaved += t.BytesSaved
+	}
+}
+
+func (s *Server) runArchive(ctx context.Context, id string, preview *archivePreview, targets []hruntime.ArchiveTarget, dest connector.CloudSyncConfig) {
+	final := hruntime.JobCompleted
+	var failures []string
+	publish := func(name string) {
+		s.hub.UpdateJob(id, func(j *hruntime.ScanJob) { updateTargets(j, targets); j.CurrentFile = name })
+	}
+	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
+		defer func() { <-s.ioSem }()
+		for i, p := range preview.Plans {
+			if ctx.Err() != nil {
+				break
+			}
+			target := &targets[i]
+			target.Status = hruntime.JobRunning
+			publish("")
+			progress := func(n int, name string, res domain.ApplyResult) {
+				target.ProcessedItems = n
+				target.CopiedCount = res.CopiedCount + res.QuarantinedCount
+				target.CompressedCount = res.CompressedCount
+				target.SkippedArchived = res.SkippedArchived
+				target.SkippedExisting = res.SkippedExisting
+				target.SkippedNonLocal = res.SkippedNonLocal
+				target.BytesWritten = res.BytesWritten
+				target.BytesSaved = res.BytesSaved
+				publish(name)
+			}
+			var result domain.ApplyResult
+			var err error
+			switch p.TargetKind {
+			case domain.SourceLocal:
+				if online, _, _ := connector.VolumeSpaceForPath(p.TargetLocation); !online {
+					err = errors.New("local archive volume is offline")
+					break
+				}
+				result, err = planner.ApplyLocalTarget(ctx, s.db, p, true, func(v planner.ApplyProgress) {
+					progress(v.ProcessedItems, v.CurrentFile, domain.ApplyResult{CopiedCount: v.CopiedCount, CompressedCount: v.CompressedCount,
+						SkippedArchived: v.SkippedArchived, SkippedExisting: v.SkippedExisting, SkippedNonLocal: v.SkippedNonLocal,
+						BytesWritten: v.BytesWritten, BytesSaved: v.BytesSaved})
+				})
+			case domain.SourceS3OSS:
+				result, err = connector.ArchiveToS3(ctx, s.db, p, dest, true, progress)
+			}
+			if err == nil && len(result.Errors) > 0 {
+				err = errors.New(result.Errors[0])
+			}
+			switch {
+			case ctx.Err() != nil:
+				target.Status = hruntime.JobCancelled
+			case err != nil:
+				target.Status = hruntime.JobFailed
+				target.Error = err.Error()
+				failures = append(failures, fmt.Sprintf("%s: %s", p.TargetKind, err))
+				final = hruntime.JobFailed
+			default:
+				target.Status = hruntime.JobCompleted
+				target.ProcessedItems = len(p.Items)
+			}
+			progress(target.ProcessedItems, "", result)
+		}
+	}
+	if ctx.Err() != nil {
+		final = hruntime.JobCancelled
+		for i := range targets {
+			if targets[i].Status == "pending" {
+				targets[i].Status = hruntime.JobCancelled
+			}
+		}
+	}
+	if final == hruntime.JobCompleted {
+		if err := s.db.MarkTargetsAligned(preview.settings, preview.ID); err != nil {
+			final = hruntime.JobFailed
+			failures = append(failures, err.Error())
+		}
+	}
+	s.hub.FinishJob(id, final, strings.Join(failures, "; "), func(j *hruntime.ScanJob) { updateTargets(j, targets) })
+	if final == hruntime.JobCompleted {
+		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{"job_id": id, "plan_id": preview.ID, "status": final, "archive_targets": targets})
+	}
+}

@@ -259,6 +259,9 @@ CREATE INDEX IF NOT EXISTS idx_archived_records_sha ON archived_records(primary_
 	if err := db.ensureColumn("archive_configs", "keep_one_source", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
+	if err := db.migrateArchiveTargets(); err != nil {
+		return err
+	}
 	return db.migratePhotoMetadata()
 }
 

@@ -172,7 +172,7 @@ func (db *DB) GetArchivedInfoForAssets(assetIDs []string) (map[string]domain.Arc
 			`SELECT id, asset_id, replica_id, primary_sha256, target_kind, target_location,
 			        dest_rel_path, dest_abs_path, compressed, source_bytes, written_bytes,
 			        saved_bytes, plan_id, archived_at
-			 FROM archived_records
+			 FROM completed_archive_records
 			 WHERE asset_id IN (`+placeholders+`)
 			 ORDER BY archived_at DESC, rowid DESC`,
 			args...,
@@ -199,10 +199,10 @@ func (db *DB) GetArchivedInfoForAssets(assetIDs []string) (map[string]domain.Arc
 	return out, nil
 }
 
-// CountArchivedAssets returns the number of distinct logical assets present in archived_records.
+// CountArchivedAssets counts assets that have reached every selected destination.
 func (db *DB) CountArchivedAssets() (int, error) {
 	var cnt int
-	err := db.sql.QueryRow(`SELECT COUNT(DISTINCT asset_id) FROM archived_records`).Scan(&cnt)
+	err := db.sql.QueryRow(`SELECT COUNT(DISTINCT asset_id) FROM completed_archive_records`).Scan(&cnt)
 	return cnt, err
 }
 

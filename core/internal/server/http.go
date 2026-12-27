@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
@@ -57,6 +58,7 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
+	archivePreview     atomic.Pointer[archivePreview]
 	db                 *ledger.DB
 	hub                *hruntime.Hub
 	updater            *updater.Manager
@@ -204,6 +206,7 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 }
 
 func (s *Server) routes() {
+	s.archiveRoutes()
 	s.photoReviewRoutes()
 	s.discoveryRoutes()
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -350,14 +353,15 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/archive/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			TargetKind        *domain.SourceKind `json:"target_kind"`
-			TargetLocation    *string            `json:"target_location"`
-			VolumeName        *string            `json:"volume_name"`
-			ScreenshotMode    *string            `json:"screenshot_mode"`
-			ScreenshotQuality *int               `json:"screenshot_quality"`
-			ScreenshotMaxEdge *int               `json:"screenshot_max_edge"`
-			BurstMode         *string            `json:"burst_mode"`
-			KeepOneSource     *bool              `json:"keep_one_source"`
+			Cloud             *domain.ArchiveCloud `json:"cloud"`
+			TargetKind        *domain.SourceKind   `json:"target_kind"`
+			TargetLocation    *string              `json:"target_location"`
+			VolumeName        *string              `json:"volume_name"`
+			ScreenshotMode    *string              `json:"screenshot_mode"`
+			ScreenshotQuality *int                 `json:"screenshot_quality"`
+			ScreenshotMaxEdge *int                 `json:"screenshot_max_edge"`
+			BurstMode         *string              `json:"burst_mode"`
+			KeepOneSource     *bool                `json:"keep_one_source"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
@@ -391,6 +395,13 @@ func (s *Server) routes() {
 		}
 		if req.KeepOneSource != nil {
 			cur.KeepOneSource = *req.KeepOneSource
+		}
+		if req.Cloud != nil {
+			cur.Cloud = req.Cloud
+		}
+		if err := validateDestinations(&cur); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
 		saved, err := s.db.SaveArchiveConfig(cur)
 		if err != nil {
@@ -816,30 +827,30 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/sync/cloud", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			connector.CloudSyncConfig
 			Action          string `json:"action"`
-			Endpoint        string `json:"endpoint"`
-			Region          string `json:"region"`
-			Bucket          string `json:"bucket"`
-			Prefix          string `json:"prefix"`
-			AccessKeyID     string `json:"access_key_id"`
-			SecretAccessKey string `json:"secret_access_key"`
-			DeviceName      string `json:"device_name"`
-			PathStyle       bool   `json:"path_style"`
+			UseArchiveCloud bool   `json:"use_archive_cloud"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 			return
 		}
-		res, err := connector.SyncWithS3Cloud(r.Context(), s.db, req.Action, connector.CloudSyncConfig{
-			Endpoint:        req.Endpoint,
-			Region:          req.Region,
-			Bucket:          req.Bucket,
-			Prefix:          req.Prefix,
-			AccessKeyID:     req.AccessKeyID,
-			SecretAccessKey: req.SecretAccessKey,
-			DeviceName:      req.DeviceName,
-			PathStyle:       req.PathStyle,
-		})
+		if req.UseArchiveCloud {
+			cfg, err := s.db.GetArchiveConfig()
+			if err != nil || cfg.Cloud == nil || req.Endpoint != cfg.Cloud.Endpoint || req.Region != cfg.Cloud.Region ||
+				req.Bucket != cfg.Cloud.Bucket || req.Prefix != cfg.Cloud.Prefix || req.PathStyle != cfg.Cloud.PathStyle {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "cloud destination changed; reload archive settings"})
+				return
+			}
+			if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
+				return
+			}
+			dest := cloudConnection(cfg.Cloud, req.AccessKeyID, req.SecretAccessKey)
+			dest.DeviceName = req.DeviceName
+			req.CloudSyncConfig = dest
+		}
+		res, err := connector.SyncWithS3Cloud(r.Context(), s.db, req.Action, req.CloudSyncConfig)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

@@ -335,10 +335,10 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 		conds = append(conds, `a.category NOT IN ('screenshot', 'non_photo')`)
 	}
 	if opts.ExcludeArchived {
-		conds = append(conds, `NOT EXISTS (SELECT 1 FROM archived_records ar WHERE ar.asset_id = a.id)`)
+		conds = append(conds, `NOT EXISTS (SELECT 1 FROM completed_archive_records ar WHERE ar.asset_id = a.id)`)
 	}
 	if opts.OnlyArchived {
-		conds = append(conds, `EXISTS (SELECT 1 FROM archived_records ar WHERE ar.asset_id = a.id)`)
+		conds = append(conds, `EXISTS (SELECT 1 FROM completed_archive_records ar WHERE ar.asset_id = a.id)`)
 	}
 	if tag := strings.TrimSpace(opts.Tag); tag != "" {
 		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)

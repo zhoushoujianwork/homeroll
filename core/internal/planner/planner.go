@@ -62,15 +62,100 @@ func BuildArchivePlan(db *ledger.DB, targetKind domain.SourceKind, targetLocatio
 // and best-only burst filtering. When both opts.ScreenshotMode and opts.BurstMode are empty, exact legacy behavior
 // (Quarantine/<category>/<name>) is preserved for full backward compatibility.
 func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, targetLocation string, persist bool, opts PlanOptions) (domain.SyncPlan, error) {
-	familyID, _, err := db.EnsureDefaultFamily()
+	input, err := loadArchiveInput(db, opts.BurstMode, false)
 	if err != nil {
 		return domain.SyncPlan{}, err
 	}
-	assets, err := db.ListAssets(100000)
-	if err != nil {
-		return domain.SyncPlan{}, err
-	}
+	return input.build(db, targetKind, targetLocation, persist, opts)
+}
 
+// BuildArchiveTargets freezes one selection for both destinations. Only the
+// already-archived lookup and therefore the remaining work differ per target.
+func BuildArchiveTargets(db *ledger.DB, cfg domain.ArchiveConfig) ([]domain.SyncPlan, error) {
+	opts := PlanOptions{ScreenshotMode: cfg.ScreenshotMode, ScreenshotQuality: cfg.ScreenshotQuality,
+		ScreenshotMaxEdge: cfg.ScreenshotMaxEdge, BurstMode: cfg.BurstMode}
+	input, err := loadArchiveInput(db, opts.BurstMode, true)
+	if err != nil {
+		return nil, err
+	}
+	plans := []domain.SyncPlan{}
+	if cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth {
+		local, err := input.build(db, domain.SourceLocal, cfg.TargetLocation, false, opts)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, local)
+	}
+	if cfg.TargetKind == domain.SourceS3OSS || cfg.TargetKind == domain.ArchiveBoth {
+		cloud, err := input.build(db, domain.SourceS3OSS, cfg.CloudLocation, false, opts)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, cloud)
+	}
+	return plans, nil
+}
+
+type archiveInput struct {
+	familyID   string
+	assets     []domain.Asset
+	clusters   []domain.DedupeCluster
+	skipBurst  map[string]bool
+	localFiles bool
+}
+
+func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archiveInput, error) {
+	in := archiveInput{skipBurst: make(map[string]bool), localFiles: localFiles}
+	var err error
+	if in.familyID, _, err = db.EnsureDefaultFamily(); err != nil {
+		return in, err
+	}
+	if in.assets, err = db.ListAssets(int(^uint(0) >> 1)); err != nil {
+		return in, err
+	}
+	if in.clusters, err = db.ListDuplicateClusters(); err != nil {
+		return in, err
+	}
+	if burstMode == "best_only" {
+		stacks, err := db.ListBurstStacks(8, 14)
+		if err != nil {
+			return in, err
+		}
+		for _, st := range stacks {
+			for _, a := range st.Assets {
+				if a.ID != st.CoverAssetID {
+					in.skipBurst[a.ID] = true
+				}
+			}
+		}
+	}
+	if localFiles {
+		// An exact local copy is usable even when the canonical URI belongs
+		// to a read-only account or a different family device.
+		byID := make(map[string]*domain.Asset, len(in.assets))
+		for i := range in.assets {
+			byID[in.assets[i].ID] = &in.assets[i]
+		}
+		for i, c := range in.clusters {
+			a := byID[c.AssetID]
+			if a == nil || !strings.Contains(a.CanonicalURI, "://") {
+				continue
+			}
+			for _, rep := range c.Replicas {
+				if !filepath.IsAbs(rep.URI) || rep.SHA256 != a.PrimarySHA256 {
+					continue
+				}
+				a.CanonicalReplicaID, a.CanonicalURI = rep.ID, rep.URI
+				a.OriginalName, a.SizeBytes = rep.OriginalName, rep.SizeBytes
+				in.clusters[i].CanonicalID = rep.ID
+				break
+			}
+		}
+	}
+	return in, nil
+}
+
+func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, targetLocation string, persist bool, opts PlanOptions) (domain.SyncPlan, error) {
 	legacyMode := opts.ScreenshotMode == "" && opts.BurstMode == ""
 
 	ssMode := opts.ScreenshotMode
@@ -97,19 +182,6 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 		}
 	}
 
-	skipBurstAssets := map[string]bool{}
-	if !legacyMode && burstMode == "best_only" {
-		if stacks, bErr := db.ListBurstStacks(8, 14); bErr == nil {
-			for _, st := range stacks {
-				for _, a := range st.Assets {
-					if a.ID != st.CoverAssetID {
-						skipBurstAssets[a.ID] = true
-					}
-				}
-			}
-		}
-	}
-
 	archivedByAsset, archivedBySHA, err := db.ListArchivedAssetIDsForTarget(targetLocation)
 	if err != nil {
 		return domain.SyncPlan{}, err
@@ -117,7 +189,7 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 
 	plan := domain.SyncPlan{
 		ID:             newPlanID(),
-		FamilyID:       familyID,
+		FamilyID:       in.familyID,
 		TargetKind:     targetKind,
 		TargetLocation: targetLocation,
 		Status:         "dry_run",
@@ -129,18 +201,18 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 		plan.BurstMode = burstMode
 	}
 
-	for _, a := range assets {
+	for _, a := range in.assets {
 		if a.CanonicalReplicaID == "" {
 			continue
 		}
-		rep, err := db.GetReplicaByID(a.CanonicalReplicaID)
-		if err != nil {
-			continue
-		}
+		rep := domain.Replica{ID: a.CanonicalReplicaID, URI: a.CanonicalURI, SizeBytes: a.SizeBytes, OriginalName: filepath.Base(a.OriginalName)}
 
 		existingRec, alreadyArchived := archivedByAsset[a.ID]
 		if !alreadyArchived && a.PrimarySHA256 != "" {
 			existingRec, alreadyArchived = archivedBySHA[a.PrimarySHA256]
+		}
+		if alreadyArchived && in.localFiles && targetKind == domain.SourceLocal {
+			alreadyArchived = verifyArchivedFileOnDisk(existingRec)
 		}
 		if alreadyArchived {
 			plan.AlreadyArchivedCount++
@@ -190,7 +262,7 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 		}
 
 		// Aligned Storage Mode (with screenshot policy + optional best_only burst filtering)
-		if skipBurstAssets[a.ID] {
+		if in.skipBurst[a.ID] {
 			plan.BurstSkippedCount++
 			plan.Items = append(plan.Items, domain.SyncPlanItem{
 				AssetID:       a.ID,
@@ -201,6 +273,13 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 				SizeBytes:     rep.SizeBytes,
 				Reason:        "redundant_burst_frame_best_only",
 			})
+			continue
+		}
+
+		if in.localFiles && strings.Contains(rep.URI, "://") && !(a.Category == domain.CategoryScreenshot && ssMode == "skip") {
+			plan.NonLocalCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{AssetID: a.ID, ReplicaID: rep.ID, SourceURI: rep.URI,
+				Action: domain.ActionArchiveCopy, SizeBytes: rep.SizeBytes, Reason: "no_local_replica"})
 			continue
 		}
 
@@ -306,24 +385,21 @@ func BuildArchivePlanWithOptions(db *ledger.DB, targetKind domain.SourceKind, ta
 	}
 
 	// Count redundant exact-duplicate replicas that will automatically be skipped.
-	clusters, err := db.ListDuplicateClusters()
-	if err == nil {
-		for _, c := range clusters {
-			for _, r := range c.Replicas {
-				if r.ID == c.CanonicalID {
-					continue
-				}
-				plan.SkipCount++
-				plan.Items = append(plan.Items, domain.SyncPlanItem{
-					AssetID:       c.AssetID,
-					ReplicaID:     r.ID,
-					Action:        domain.ActionSkipDuplicate,
-					SourceURI:     r.URI,
-					TargetRelPath: "",
-					SizeBytes:     r.SizeBytes,
-					Reason:        "exact_duplicate_of_canonical",
-				})
+	for _, c := range in.clusters {
+		for _, r := range c.Replicas {
+			if r.ID == c.CanonicalID {
+				continue
 			}
+			plan.SkipCount++
+			plan.Items = append(plan.Items, domain.SyncPlanItem{
+				AssetID:       c.AssetID,
+				ReplicaID:     r.ID,
+				Action:        domain.ActionSkipDuplicate,
+				SourceURI:     r.URI,
+				TargetRelPath: "",
+				SizeBytes:     r.SizeBytes,
+				Reason:        "exact_duplicate_of_canonical",
+			})
 		}
 	}
 
