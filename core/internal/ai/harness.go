@@ -546,7 +546,7 @@ func verifyCodexCLI(ctx context.Context, binaryPath string) bool {
 	if strings.TrimSpace(binaryPath) == "" {
 		return false
 	}
-	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	tctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(tctx, binaryPath, "mcp", "list").CombinedOutput()
 	if err != nil {
@@ -559,7 +559,7 @@ func verifyClaudeCLI(ctx context.Context, binaryPath string) bool {
 	if strings.TrimSpace(binaryPath) == "" {
 		return false
 	}
-	tctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(tctx, binaryPath, "mcp", "get", "homeroll").CombinedOutput()
 	if err != nil {
