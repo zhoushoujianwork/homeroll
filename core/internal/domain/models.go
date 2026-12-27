@@ -172,6 +172,7 @@ type SyncPlan struct {
 
 type LedgerSummary struct {
 	FamilyName      string             `json:"family_name"`
+	MembersCount    int                `json:"members_count"`
 	SourcesCount    int                `json:"sources_count"`
 	AssetsCount     int                `json:"assets_count"`
 	ReplicasCount   int                `json:"replicas_count"`
@@ -179,5 +180,26 @@ type LedgerSummary struct {
 	ReclaimableByte int64              `json:"reclaimable_bytes"`
 	ByMediaType     map[string]int     `json:"by_media_type"`
 	BySourceKind    map[string]int     `json:"by_source_kind"`
+	Members         []Member           `json:"members"`
 	Sources         []Source           `json:"sources"`
+}
+
+type LedgerSnapshot struct {
+	SchemaVersion int       `json:"schema_version"`
+	ExportedAt    time.Time `json:"exported_at"`
+	DeviceName    string    `json:"device_name"`
+	Family        Family    `json:"family"`
+	Members       []Member  `json:"members"`
+	Sources       []Source  `json:"sources"`
+	Assets        []Asset   `json:"assets"`
+	Replicas      []Replica `json:"replicas"`
+}
+
+type SnapshotMergeResult struct {
+	SourceDevice      string `json:"source_device"`
+	MembersMerged     int    `json:"members_merged"`
+	SourcesMerged     int    `json:"sources_merged"`
+	ReplicasMerged    int    `json:"replicas_merged"`
+	CrossDeviceDupes  int    `json:"cross_device_duplicates"`
+	NewFamilyAssets   int    `json:"new_family_assets"`
 }

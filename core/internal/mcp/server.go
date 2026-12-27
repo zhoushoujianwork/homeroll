@@ -19,7 +19,7 @@ import (
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
 )
 
-const ServerVersion = "0.4.0"
+const ServerVersion = "0.5.0"
 
 var supportedProtocolVersions = map[string]bool{
 	"2024-11-05": true,
@@ -437,6 +437,83 @@ func (r *Router) registerBuiltins() {
 				"status":         res.Status,
 			})
 			return res, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_list_members",
+		Description: "List all family members registered in the HomeRoll family ledger.",
+		ReadOnly:    true,
+		Handler: func(_ map[string]any) (any, error) {
+			members, err := r.db.ListMembers()
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"count": len(members), "members": members}, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_add_member",
+		Description: "Add a new family member (e.g. Mom, Dad, Grandparents) to the family photo ledger.",
+		Properties: map[string]any{
+			"name": map[string]any{"type": "string", "description": "Display name of the family member."},
+			"role": map[string]any{"type": "string", "enum": []string{"owner", "member", "viewer"}},
+		},
+		Required: []string{"name"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			m, err := r.db.AddMember(strArg(args, "name"), strArg(args, "role"))
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("member_added", "mcp", map[string]any{"member_id": m.ID, "name": m.Name})
+			return m, nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_sync_snapshot",
+		Description: "Export or idempotently import a BYOS cross-device family ledger snapshot JSON file (metadata only) to aggregate photos across Mac, Windows, and family members without a central server.",
+		Properties: map[string]any{
+			"mode":        map[string]any{"type": "string", "enum": []string{"export", "import"}},
+			"file_path":   map[string]any{"type": "string", "description": "Path to write or read the JSON snapshot file."},
+			"device_name": map[string]any{"type": "string", "description": "Optional device label when exporting (e.g. dad-macbook, mom-windows)."},
+		},
+		Required: []string{"mode", "file_path"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			mode := strArg(args, "mode")
+			filePath := strArg(args, "file_path")
+			switch mode {
+			case "export":
+				snap, err := r.db.ExportSnapshotToFile(strArg(args, "device_name"), filePath)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"mode":        "export",
+					"file_path":   filePath,
+					"device_name": snap.DeviceName,
+					"members":     len(snap.Members),
+					"sources":     len(snap.Sources),
+					"assets":      len(snap.Assets),
+					"replicas":    len(snap.Replicas),
+				}, nil
+			case "import":
+				res, err := r.db.ImportSnapshotFromFile(filePath)
+				if err != nil {
+					return nil, err
+				}
+				r.hub.RecordLedgerMutation("snapshot_merged", "mcp", map[string]any{
+					"source_device": res.SourceDevice,
+					"new_assets":    res.NewFamilyAssets,
+					"dupes":         res.CrossDeviceDupes,
+				})
+				return res, nil
+			default:
+				return nil, fmt.Errorf("mode must be export or import")
+			}
 		},
 	})
 }

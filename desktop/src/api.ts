@@ -10,8 +10,17 @@ export interface Source {
   last_scan_at?: string;
 }
 
+export interface Member {
+  id: string;
+  family_id: string;
+  name: string;
+  role: string;
+  created_at: string;
+}
+
 export interface LedgerSummary {
   family_name: string;
+  members_count: number;
   sources_count: number;
   assets_count: number;
   replicas_count: number;
@@ -19,6 +28,7 @@ export interface LedgerSummary {
   reclaimable_bytes: number;
   by_media_type: Record<string, number>;
   by_source_kind: Record<string, number>;
+  members?: Member[];
   sources: Source[];
 }
 
@@ -200,5 +210,9 @@ export const api = {
     request<ApplyResult>("/api/plans/apply", { method: "POST", body: JSON.stringify(payload) }),
   syncUIState: (payload: { active_tab: string; selected_asset_id?: string }) =>
     request<UIState>("/api/ui/state", { method: "POST", body: JSON.stringify(payload) }),
+  addMember: (payload: { name: string; role: string }) =>
+    request<Member>("/api/members", { method: "POST", body: JSON.stringify(payload) }),
+  syncSnapshot: (payload: { mode: "export" | "import"; file_path: string; device_name?: string }) =>
+    request<Record<string, unknown>>("/api/sync/snapshot", { method: "POST", body: JSON.stringify(payload) }),
   eventsURL: () => `${CORE_BASE}/api/events`,
 };

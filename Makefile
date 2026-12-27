@@ -50,4 +50,12 @@ build-swift:
 check-tauri:
 	cd desktop/src-tauri && $(CARGO_ENV) cargo check
 
+build-dev-app: build-core build-swift
+	cd desktop && $(CARGO_ENV) pnpm tauri build --config src-tauri/tauri.dev.conf.json --bundles app
+
+install-dev-app: install-plugin build-dev-app
+	rm -rf "/Applications/HomeRoll Dev.app"
+	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
+	@echo "installed /Applications/HomeRoll Dev.app"
+
 verify: test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri

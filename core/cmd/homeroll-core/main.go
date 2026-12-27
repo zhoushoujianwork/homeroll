@@ -48,7 +48,7 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|connectors|serve|mcp> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: homeroll-core <scan|scan-s3|scan-takeout|scan-apple-photos|summary|dedupe|similar|plan|apply|sync-google-photos|snapshot|connectors|serve|mcp> [flags]")
 		os.Exit(2)
 	}
 
@@ -261,6 +261,39 @@ func main() {
 			os.Exit(1)
 		}
 		printJSON(res)
+
+	case "snapshot":
+		fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
+		mode := fs.String("mode", "export", "export or import")
+		filePath := fs.String("file", "", "JSON snapshot file path")
+		device := fs.String("device", "", "Device label when exporting")
+		_ = fs.Parse(args)
+		if *filePath == "" {
+			fmt.Fprintln(os.Stderr, "--file is required")
+			os.Exit(2)
+		}
+		db, err := ledger.Open(*dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		if *mode == "export" {
+			snap, err := db.ExportSnapshotToFile(*device, *filePath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "export failed: %v\n", err)
+				os.Exit(1)
+			}
+			printJSON(map[string]any{"mode": "export", "file": *filePath, "device": snap.DeviceName, "assets": len(snap.Assets), "replicas": len(snap.Replicas)})
+		} else {
+			res, err := db.ImportSnapshotFromFile(*filePath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "import failed: %v\n", err)
+				os.Exit(1)
+			}
+			printJSON(res)
+		}
 
 	case "plan":
 		fs := flag.NewFlagSet("plan", flag.ExitOnError)

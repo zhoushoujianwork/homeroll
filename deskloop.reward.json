@@ -1,5 +1,5 @@
 {
-  "name": "homeroll-m3-full-stack",
+  "name": "homeroll-m4-full-stack",
   "target_score": 20.0,
   "gates": [
     {
@@ -47,11 +47,11 @@
     },
     {
       "id": "mcp_tools_exposed",
-      "description": "Native MCP server exposes all 15 allowlisted HomeRoll tools",
+      "description": "Native MCP server exposes all 18 allowlisted HomeRoll tools",
       "command": "make -s smoke-mcp",
       "json_path": "result.tools.length",
       "op": "gte",
-      "target": 15,
+      "target": 18,
       "weight": 10.0,
       "hard": true
     }

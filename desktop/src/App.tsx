@@ -50,6 +50,9 @@ export function App() {
 
   const [targetKind, setTargetKind] = useState("local");
   const [targetLoc, setTargetLoc] = useState("/Volumes/1TB/HomeRoll-Archive");
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberRole, setNewMemberRole] = useState("member");
+  const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
 
   async function refreshAll() {
     try {
@@ -80,36 +83,64 @@ export function App() {
   }
 
   useEffect(() => {
-    void refreshAll();
-    const es = new EventSource(api.eventsURL());
-    es.addEventListener("app_action", (e) => {
+    let active = true;
+    let retryTimer: number | undefined;
+    let es: EventSource | null = null;
+
+    const connect = async () => {
       try {
-        const ev = JSON.parse((e as MessageEvent).data) as {
-          actor: string;
-          payload?: { action?: string; active_tab?: Tab };
-        };
-        const nextTab = ev.payload?.active_tab;
-        if (nextTab === "overview" || nextTab === "timeline" || nextTab === "dedupe" || nextTab === "plan") {
-          setTab(nextTab);
+        await api.health();
+        if (!active) return;
+        await refreshAll();
+        es = new EventSource(api.eventsURL());
+        es.addEventListener("app_action", (e) => {
+          try {
+            const ev = JSON.parse((e as MessageEvent).data) as {
+              actor: string;
+              payload?: { action?: string; active_tab?: Tab };
+            };
+            const nextTab = ev.payload?.active_tab;
+            if (nextTab === "overview" || nextTab === "timeline" || nextTab === "dedupe" || nextTab === "plan") {
+              setTab(nextTab);
+            }
+            setMcpBanner(`AI (${ev.actor}) 触发桌面动作：${ev.payload?.action ?? "sync"}`);
+            void refreshAll();
+          } catch {
+            // ignore malformed SSE event
+          }
+        });
+        for (const evName of [
+          "scan_completed",
+          "plan_generated",
+          "plan_applied",
+          "asset_categorized",
+          "member_added",
+          "snapshot_merged",
+        ]) {
+          es.addEventListener(evName, (e) => {
+            try {
+              const ev = JSON.parse((e as MessageEvent).data) as { actor: string };
+              setMcpBanner(`收到 ${ev.actor} 实时事件：${evName}，台账已自动刷新`);
+              void refreshAll();
+            } catch {
+              // ignore
+            }
+          });
         }
-        setMcpBanner(`AI (${ev.actor}) 触发桌面动作：${ev.payload?.action ?? "sync"}`);
-        void refreshAll();
       } catch {
-        // ignore malformed SSE event
-      }
-    });
-    for (const evName of ["scan_completed", "plan_generated", "plan_applied", "asset_categorized"]) {
-      es.addEventListener(evName, (e) => {
-        try {
-          const ev = JSON.parse((e as MessageEvent).data) as { actor: string };
-          setMcpBanner(`收到 ${ev.actor} 实时事件：${evName}，台账已自动刷新`);
-          void refreshAll();
-        } catch {
-          // ignore
+        if (active) {
+          setCoreOnline(false);
+          retryTimer = window.setTimeout(() => void connect(), 800);
         }
-      });
-    }
-    return () => es.close();
+      }
+    };
+
+    void connect();
+    return () => {
+      active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      es?.close();
+    };
   }, []);
 
   async function handleScan(e: React.FormEvent) {
@@ -184,6 +215,40 @@ export function App() {
       await refreshAll();
     } catch (err) {
       setStatusMsg(`对象存储扫描失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newMemberName.trim()) return;
+    setBusy(true);
+    try {
+      const m = await api.addMember({ name: newMemberName.trim(), role: newMemberRole });
+      setNewMemberName("");
+      setStatusMsg(`已添加家庭成员：${m.name} (${m.role})`);
+      await refreshAll();
+    } catch (err) {
+      setStatusMsg(`添加成员失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSnapshot(mode: "export" | "import") {
+    if (!snapshotPath.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.syncSnapshot({ mode, file_path: snapshotPath.trim() });
+      setStatusMsg(
+        mode === "export"
+          ? `已导出 BYOS 家庭台账快照 → ${snapshotPath.trim()}`
+          : `已合并跨设备台账快照：${JSON.stringify(res)}`
+      );
+      await refreshAll();
+    } catch (err) {
+      setStatusMsg(`台账快照操作失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -282,8 +347,10 @@ export function App() {
           <>
             <section className="kpi-grid">
               <div className="card kpi">
-                <div className="kpi-label">已接入数据源</div>
-                <div className="kpi-val">{summary?.sources_count ?? 0}</div>
+                <div className="kpi-label">家庭成员 / 数据源</div>
+                <div className="kpi-val">
+                  {summary?.members_count ?? 1} / {summary?.sources_count ?? 0}
+                </div>
               </div>
               <div className="card kpi">
                 <div className="kpi-label">去重后逻辑资产</div>
@@ -375,6 +442,56 @@ export function App() {
                   {busy ? "扫描中..." : "只读扫描桶"}
                 </button>
               </form>
+            </section>
+
+            <section className="card">
+              <h2>家庭成员 & BYOS 跨端台账同步（Mac / Windows 零服务器协同）</h2>
+              <div className="tags" style={{ marginBottom: 10 }}>
+                {(summary?.members ?? []).map((m) => (
+                  <span className="badge ready" key={m.id}>
+                    {m.name} ({m.role})
+                  </span>
+                ))}
+              </div>
+              <form className="scan-form" onSubmit={handleAddMember} style={{ marginBottom: 10 }}>
+                <input
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="新成员名称（如：妈妈 / 爷爷）"
+                />
+                <select value={newMemberRole} onChange={(e) => setNewMemberRole(e.target.value)}>
+                  <option value="member">家庭成员</option>
+                  <option value="owner">管理员</option>
+                  <option value="viewer">只读查看</option>
+                </select>
+                <button className="btn-secondary" type="submit" disabled={busy || !coreOnline}>
+                  添加成员
+                </button>
+              </form>
+              <div className="scan-form">
+                <input
+                  className="grow"
+                  value={snapshotPath}
+                  onChange={(e) => setSnapshotPath(e.target.value)}
+                  placeholder="BYOS 快照文件路径（可放在 OSS/iCloud/共享盘）"
+                />
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => void handleSnapshot("export")}
+                  disabled={busy || !coreOnline}
+                >
+                  导出本机快照
+                </button>
+                <button
+                  className="btn-primary"
+                  type="button"
+                  onClick={() => void handleSnapshot("import")}
+                  disabled={busy || !coreOnline}
+                >
+                  合并他机快照
+                </button>
+              </div>
             </section>
 
             <section className="card">

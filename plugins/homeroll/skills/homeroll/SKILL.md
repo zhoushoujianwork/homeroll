@@ -2,19 +2,22 @@
 name: homeroll
 description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # HomeRoll AI-Native Workflow
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (15)
+## Available MCP Tools (18)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
-| `homeroll_get_summary` | Read-only | Inspect family ledger counts, sources, duplicate groups, and reclaimable bytes |
+| `homeroll_get_summary` | Read-only | Inspect family ledger counts, members, sources, duplicate groups, and reclaimable bytes |
 | `homeroll_list_connectors` | Read-only | Check all 5 storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`) |
+| `homeroll_list_members` | Read-only | List registered family members |
+| `homeroll_add_member` | Family management | Register a new family member (e.g. Mom, Dad, Grandparents) |
+| `homeroll_sync_snapshot` | BYOS cross-device sync | Export or idempotently import a JSON ledger snapshot to unify Mac, Windows, and family member devices |
 | `homeroll_list_assets` | Read-only | Query deduplicated logical assets filtered by `media_type` or `category` |
 | `homeroll_list_duplicates` | Read-only | Inspect exact SHA-256 cross-source duplicate clusters and the canonical master replica |
 | `homeroll_list_similar` | Read-only | Find visually similar photos across qualities (original vs compressed copy) via 64-bit dHash |

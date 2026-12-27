@@ -502,6 +502,7 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		BySourceKind: map[string]int{},
 	}
 	_ = db.sql.QueryRow(`SELECT name FROM families ORDER BY created_at ASC LIMIT 1`).Scan(&summary.FamilyName)
+	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM members`).Scan(&summary.MembersCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM sources`).Scan(&summary.SourcesCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM assets`).Scan(&summary.AssetsCount)
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM replicas WHERE status = 'active'`).Scan(&summary.ReplicasCount)
@@ -543,6 +544,10 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 		}
 	}
 
+	members, err := db.ListMembers()
+	if err == nil {
+		summary.Members = members
+	}
 	sources, err := db.ListSources()
 	if err == nil {
 		summary.Sources = sources

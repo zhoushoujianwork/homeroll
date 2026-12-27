@@ -65,7 +65,7 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",
 			"service":     "homeroll-core",
-			"version":     "0.4.0",
+			"version":     "0.5.0",
 			"mcp_enabled": true,
 			"ui_state":    s.hub.State(),
 		})
@@ -73,6 +73,74 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/connectors", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"connectors": connector.BuiltinSpecs()})
+	})
+
+	s.mux.HandleFunc("GET /api/members", func(w http.ResponseWriter, r *http.Request) {
+		members, err := s.db.ListMembers()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"members": members})
+	})
+
+	s.mux.HandleFunc("POST /api/members", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name string `json:"name"`
+			Role string `json:"role"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+			return
+		}
+		m, err := s.db.AddMember(req.Name, req.Role)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("member_added", "ui", map[string]any{"member_id": m.ID, "name": m.Name})
+		writeJSON(w, http.StatusOK, m)
+	})
+
+	s.mux.HandleFunc("POST /api/sync/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Mode       string `json:"mode"`
+			FilePath   string `json:"file_path"`
+			DeviceName string `json:"device_name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.FilePath == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode and file_path are required"})
+			return
+		}
+		if req.Mode == "export" {
+			snap, err := s.db.ExportSnapshotToFile(req.DeviceName, req.FilePath)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"mode":        "export",
+				"file_path":   req.FilePath,
+				"device_name": snap.DeviceName,
+				"assets":      len(snap.Assets),
+				"replicas":    len(snap.Replicas),
+			})
+			return
+		}
+		if req.Mode == "import" {
+			res, err := s.db.ImportSnapshotFromFile(req.FilePath)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			s.hub.RecordLedgerMutation("snapshot_merged", "ui", map[string]any{
+				"source_device": res.SourceDevice,
+				"new_assets":    res.NewFamilyAssets,
+			})
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be export or import"})
 	})
 
 	s.mux.HandleFunc("GET /api/summary", func(w http.ResponseWriter, r *http.Request) {
