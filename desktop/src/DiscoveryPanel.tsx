@@ -367,8 +367,8 @@ function Albums({ status, locked, prepare }: {
       </form>}
       {!!status.people.length && <People people={status.people} selected={selected} merging={merging} select={select} />}
       {selected && <div className="discovery-selected">
-        <Portrait key={selected.id} photo={selected} />
-        <form className="form-row" key={selected.id + selected.name} onSubmit={e => {
+        <Portrait key={`cover-${selected.replica_id}`} photo={selected} />
+        <form className="form-row" key={`name-${selected.id}-${selected.name}`} onSubmit={e => {
           e.preventDefault();
           const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
           if (name !== selected.name) prepare({ edit: { action: "rename", person_id: selected.id, name }, subject: selected });
