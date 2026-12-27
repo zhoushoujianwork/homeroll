@@ -57,17 +57,22 @@ build-dev-app: build-core build-swift
 	cd desktop && $(CARGO_ENV) pnpm tauri build --config src-tauri/tauri.dev.conf.json --bundles app
 
 install-dev-app: install-plugin build-dev-app
+	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
 	rm -rf "/Applications/HomeRoll Dev.app"
 	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
+	@xattr -cr "/Applications/HomeRoll Dev.app" 2>/dev/null || true
 	@SIGN_ID="$${DEV_SIGN_IDENTITY:-}"; \
 	if [ -z "$$SIGN_ID" ]; then \
-		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $$2; exit}'); \
+		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {id=$$2} END {print id}'); \
+	fi; \
+	if [ -z "$$SIGN_ID" ]; then \
+		SIGN_ID=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {id=$$2} END {print id}'); \
 	fi; \
 	if [ -n "$$SIGN_ID" ]; then \
 		echo "signing /Applications/HomeRoll Dev.app with $$SIGN_ID (persistent macOS TCC)"; \
-		codesign --force --deep --timestamp=none --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
+		codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"; \
 	else \
-		echo "no Apple Development identity found; keeping ad-hoc signature"; \
+		echo "no Apple signing identity found; keeping ad-hoc signature"; \
 	fi
 	@echo "installed /Applications/HomeRoll Dev.app"
 
