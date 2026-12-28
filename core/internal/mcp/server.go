@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,11 +69,40 @@ func (t Tool) Definition() map[string]any {
 }
 
 type Router struct {
-	db         *ledger.DB
-	hub        *hruntime.Hub
-	updater    *updater.Manager
-	tools      []Tool
-	toolByName map[string]Tool
+	db               *ledger.DB
+	hub              *hruntime.Hub
+	updater          *updater.Manager
+	s3SecretStore    *connector.S3SecretStore
+	aliyunRAMBaseURL string
+	aliyunSTSBaseURL string
+	aliyunConfigPath string
+	aliyunHTTPClient *http.Client
+	tools            []Tool
+	toolByName       map[string]Tool
+}
+
+// SetS3SecretStoreForTest overrides the S3 secret store used by MCP tools in hermetic tests.
+func (r *Router) SetS3SecretStoreForTest(store *connector.S3SecretStore) {
+	if store == nil {
+		r.s3SecretStore = &connector.S3SecretStore{}
+	} else {
+		r.s3SecretStore = store
+	}
+}
+
+// SetAliyunProvisionEndpointsForTest overrides Aliyun RAM/STS endpoints and config path in hermetic tests.
+func (r *Router) SetAliyunProvisionEndpointsForTest(ramBaseURL, stsBaseURL, configPath string, client *http.Client) {
+	r.aliyunRAMBaseURL = strings.TrimSpace(ramBaseURL)
+	r.aliyunSTSBaseURL = strings.TrimSpace(stsBaseURL)
+	r.aliyunConfigPath = strings.TrimSpace(configPath)
+	r.aliyunHTTPClient = client
+}
+
+func (r *Router) s3Store() *connector.S3SecretStore {
+	if r.s3SecretStore == nil {
+		return &connector.S3SecretStore{}
+	}
+	return r.s3SecretStore
 }
 
 func NewRouter(db *ledger.DB, hub *hruntime.Hub) *Router {
@@ -94,9 +124,10 @@ func NewRouterWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager
 	})
 
 	r := &Router{
-		db:         db,
-		hub:        hub,
-		toolByName: map[string]Tool{},
+		db:            db,
+		hub:           hub,
+		s3SecretStore: &connector.S3SecretStore{},
+		toolByName:    map[string]Tool{},
 	}
 	r.SetUpdater(upd)
 	r.registerBuiltins(version.PhotoBetaEnabled(upd.State().Channel))
@@ -379,6 +410,18 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 			if ps, ok := args["path_style"].(bool); ok {
 				cfg.PathStyle = ps
+			}
+			if strings.TrimSpace(cfg.AccessKeyID) == "" && strings.TrimSpace(cfg.SecretAccessKey) == "" {
+				if vak, vsk, ok := r.s3Store().ResolveForDestination(connector.CloudSyncConfig{
+					Endpoint:  cfg.Endpoint,
+					Region:    cfg.Region,
+					Bucket:    cfg.Bucket,
+					Prefix:    cfg.Prefix,
+					PathStyle: cfg.PathStyle,
+				}); ok {
+					cfg.AccessKeyID = vak
+					cfg.SecretAccessKey = vsk
+				}
 			}
 			if mk, ok := args["max_keys"].(float64); ok && mk > 0 {
 				cfg.MaxKeys = int(mk)
@@ -669,6 +712,12 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 			if ps, ok := args["path_style"].(bool); ok {
 				cfg.PathStyle = ps
+			}
+			if strings.TrimSpace(cfg.AccessKeyID) == "" && strings.TrimSpace(cfg.SecretAccessKey) == "" {
+				if vak, vsk, ok := r.s3Store().ResolveForDestination(cfg); ok {
+					cfg.AccessKeyID = vak
+					cfg.SecretAccessKey = vsk
+				}
 			}
 			res, err := connector.SyncWithS3Cloud(context.Background(), r.db, action, cfg)
 			if err != nil {
@@ -1180,6 +1229,12 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			if ps, ok := args["path_style"].(bool); ok {
 				cfg.PathStyle = ps
 			}
+			if strings.TrimSpace(cfg.AccessKeyID) == "" && strings.TrimSpace(cfg.SecretAccessKey) == "" {
+				if vak, vsk, ok := r.s3Store().ResolveForDestination(cfg.CloudSyncConfig); ok {
+					cfg.AccessKeyID = vak
+					cfg.SecretAccessKey = vsk
+				}
+			}
 			confirm, _ := args["confirm"].(bool)
 			includeMultipart, _ := args["include_multipart_name_size"].(bool)
 			indexCloudOnly, _ := args["index_cloud_only"].(bool)
@@ -1212,6 +1267,69 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			return connector.BuildGooglePhotosStatus(r.db, nil, ""), nil
+		},
+	})
+
+	r.register(Tool{
+		Name:        "homeroll_provision_aliyun_oss",
+		Description: "Preview or provision a least-privilege Aliyun RAM sub-account and custom no-delete OSS policy for a single bucket using pure-Go Aliyun RAM/STS APIs and local ~/.aliyun/config.json profile discovery (never accepts or outputs raw secrets). When confirm=false (default), runs a read-only permission check and policy preview; when confirm=true, creates the RAM user/policy/AccessKey and stores it in the OS secure vault and/or an AES-256-GCM passphrase-encrypted multi-device bundle.",
+		Properties: map[string]any{
+			"bucket":              map[string]any{"type": "string", "description": "Target Aliyun OSS bucket name."},
+			"endpoint":            map[string]any{"type": "string", "description": "Optional OSS endpoint URL, e.g. https://oss-cn-hangzhou.aliyuncs.com"},
+			"region":              map[string]any{"type": "string", "description": "Optional OSS region, e.g. oss-cn-hangzhou."},
+			"prefix":              map[string]any{"type": "string", "description": "Optional relative folder prefix inside the bucket."},
+			"mode":                map[string]any{"type": "string", "enum": []string{"readonly", "backup_full"}, "description": "Least-privilege permission mode (default readonly; backup_full still explicitly denies DeleteObject/DeleteBucket)."},
+			"allow_restore":       map[string]any{"type": "boolean", "description": "When mode=backup_full, also allow oss:RestoreObject for cold archive restore."},
+			"device_label":        map[string]any{"type": "string", "description": "Optional device suffix for dedicated per-device RAM user (e.g. mom-win, dad-mac)."},
+			"aliyun_profile":      map[string]any{"type": "string", "description": "Optional profile name in ~/.aliyun/config.json; defaults to the active current profile."},
+			"save_to_local_vault": map[string]any{"type": "boolean", "description": "Save minted credentials to this device's OS secure vault (defaults to true when export_bundle_path is empty)."},
+			"export_bundle_path":  map[string]any{"type": "string", "description": "Optional file path to write an AES-256-GCM encrypted .homeroll-cred bundle for another family device."},
+			"bundle_passphrase":   map[string]any{"type": "string", "description": "Passphrase (>= 8 chars) required when export_bundle_path is set."},
+			"confirm":             map[string]any{"type": "boolean", "description": "When false (default), strictly read-only preview; when true, applies RAM provisioning."},
+		},
+		Required: []string{"bucket"},
+		ReadOnly: false,
+		Handler: func(args map[string]any) (any, error) {
+			req := connector.AliyunProvisionRequest{
+				Bucket:           strArg(args, "bucket"),
+				Endpoint:         strArg(args, "endpoint"),
+				Region:           strArg(args, "region"),
+				Prefix:           strArg(args, "prefix"),
+				Mode:             strArg(args, "mode"),
+				DeviceLabel:      strArg(args, "device_label"),
+				AliyunProfile:    strArg(args, "aliyun_profile"),
+				ExportBundlePath: strArg(args, "export_bundle_path"),
+				BundlePassphrase: strArg(args, "bundle_passphrase"),
+				AliyunConfigPath: r.aliyunConfigPath,
+				RAMBaseURL:       r.aliyunRAMBaseURL,
+				STSBaseURL:       r.aliyunSTSBaseURL,
+				HTTPClient:       r.aliyunHTTPClient,
+			}
+			if v, ok := args["allow_restore"].(bool); ok {
+				req.AllowRestore = v
+			}
+			if v, ok := args["save_to_local_vault"].(bool); ok {
+				req.SaveToLocalVault = &v
+			}
+			if v, ok := args["confirm"].(bool); ok {
+				req.Confirm = v
+			}
+			if !req.Confirm {
+				return connector.PreviewAliyunOSSProvision(context.Background(), req)
+			}
+			res, err := connector.ApplyAliyunOSSProvision(context.Background(), r.db, r.s3Store(), req)
+			if err != nil {
+				return nil, err
+			}
+			r.hub.RecordLedgerMutation("aliyun_oss_provisioned", "mcp", map[string]any{
+				"bucket":          res.Bucket,
+				"ram_user_name":   res.RAMUserName,
+				"policy_name":     res.PolicyName,
+				"mode":            res.Mode,
+				"saved_to_vault":  res.SavedToVault,
+				"exported_bundle": res.ExportedBundlePath != "",
+			})
+			return res, nil
 		},
 	})
 }

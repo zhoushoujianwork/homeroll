@@ -79,8 +79,8 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 37 {
-		t.Fatalf("expected 37 built-in MCP tools, got %d", len(tools))
+	if len(tools) != 38 {
+		t.Fatalf("expected 38 built-in MCP tools, got %d", len(tools))
 	}
 
 	// 3b. Verify new storage volume & archive config MCP tools
