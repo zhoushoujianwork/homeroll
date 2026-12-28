@@ -1,3 +1,4 @@
+import { isVideoAsset } from "./mediaKind.ts";
 import type { Asset } from "./api";
 import { tr } from "./i18n.ts";
 import { distinctOrigins } from "./provenance.ts";
@@ -142,18 +143,10 @@ const orientationNames: Record<string, string> = {
 const mediaNames: Record<string, string> = {
   photo: "照片", video: "视频", raw: "RAW", panorama360: "全景",
 };
-const DIRECT_VIDEO_EXTENSIONS = [
-  ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".mts", ".m2ts", ".insv",
-];
 
 export function isDirectVideoGroup(view: View, group: PhotoGroup): boolean {
   if (view.dimension === "photos" || group.count !== 1 || !group.cover_id) return false;
-  const isVideo =
-    group.cover_media_type === "video" ||
-    DIRECT_VIDEO_EXTENSIONS.some((ext) =>
-      (group.cover_name || group.cover_uri || "").toLowerCase().endsWith(ext)
-    );
-  if (!isVideo) return false;
+  if (!isVideoAsset(group.cover_media_type, group.cover_name, group.cover_uri)) return false;
   return drillInto(view, group.key).dimension === "photos";
 }
 

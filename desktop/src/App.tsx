@@ -1,3 +1,4 @@
+import { isVideoAsset } from "./mediaKind.ts";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
@@ -534,25 +535,6 @@ function sourceKindLabel(kind: string): string {
     default:
       return kind;
   }
-}
-
-const VIDEO_EXTENSIONS = [
-  ".mp4",
-  ".mov",
-  ".m4v",
-  ".webm",
-  ".mkv",
-  ".avi",
-  ".3gp",
-  ".mts",
-  ".m2ts",
-  ".insv",
-];
-
-function isVideoAsset(mediaType?: string, name?: string, uri?: string): boolean {
-  if (mediaType === "video") return true;
-  const lower = (name || uri || "").toLowerCase();
-  return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 const appleThumbCache = new Map<string, string>();
