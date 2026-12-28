@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  archiveAutoLabel, archiveAutoRequest,
+  archiveAutoLabel, archiveAutoRequest, archiveSelection,
   archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePacingLabel, archivePacingReasonLabel, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
@@ -67,6 +67,22 @@ for (const edit of [{ target_kind: "local" }, { target_location: "/new" }, { bur
   { screenshot_mode: "skip" }, { keep_one_source: false }, { cloud: { ...cloud, bucket: "new" } }]) {
   assert.notEqual(settingsKey({ ...dual, ...edit }), settingsKey(dual));
 }
+// Download permission must not carry over to a fresh preview or a different mode.
+const pullOnly = { preview_id: "pull", pull: { count: 2 }, plans: [] };
+const consented = { ...pullOnly, downloadConfirmed: true };
+assert.equal(archiveSelection(pullOnly, "both").writable, true);
+assert.equal(archiveSelection(pullOnly, "both").canSubmit, false);
+assert.equal(archiveSelection(consented, "both").includeDownloads, true);
+assert.equal(archiveSelection(consented, "both").canSubmit, true);
+assert.equal(archiveSelection(consented, "local").includeDownloads, false);
+assert.equal(archiveSelection(consented, "s3-oss").includeDownloads, false);
+assert.equal(archiveSelection({ ...consented, trial: true }, "both").includeDownloads, false);
+assert.equal(archiveSelection({ ...consented, preview_id: "" }, "both").canSubmit, false);
+assert.equal(archiveSelection({ ...consented, pull: { count: 0 } }, "both").canSubmit, false);
+const mixed = { ...pullOnly, plans: [{ copy_count: 1, quarantine_count: 0 }] };
+assert.equal(archiveSelection(mixed, "both").canSubmit, true);
+assert.equal(archiveSelection(mixed, "both").includeDownloads, false);
+assert.equal(archiveSelection({ ...mixed, downloadConfirmed: true }, "both").includeDownloads, true);
 assert.equal(previewWrites({ copy_count: 2, compress_count: 3, quarantine_count: 1, non_local_count: 42, skip_count: 77 }), 6);
 assert.equal(displayDestination("s3+https://example.org/path/photos/%E6%97%85%E8%A1%8C/homeroll-archive"),
   "https://example.org · photos/旅行/homeroll-archive/");

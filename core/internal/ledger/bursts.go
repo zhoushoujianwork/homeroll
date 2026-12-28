@@ -76,6 +76,16 @@ func (db *DB) ListBurstStacks(windowSeconds int, maxDistance int) ([]domain.Burs
 }
 
 func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, maxDistance int) ([]domain.BurstStack, error) {
+	return db.listBurstStacks(ctx, windowSeconds, maxDistance, "", nil)
+}
+
+// Include the original camera metadata for released frames that can still
+// be uploaded from the selected local archive. Never read their old paths.
+func (db *DB) ListArchiveBurstStacks(target string, released map[string]bool) ([]domain.BurstStack, error) {
+	return db.listBurstStacks(context.Background(), 8, 14, normalizeTargetLocation(target), released)
+}
+
+func (db *DB) listBurstStacks(ctx context.Context, windowSeconds, maxDistance int, target string, released map[string]bool) ([]domain.BurstStack, error) {
 	if windowSeconds <= 0 {
 		windowSeconds = 8
 	}
@@ -83,6 +93,13 @@ func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, max
 		maxDistance = 14
 	}
 
+	join := ` JOIN replicas r ON r.id = a.canonical_replica_id AND r.status = 'active' `
+	var args []any
+	if len(released) > 0 {
+		join = ` LEFT JOIN archived_records ar ON ar.asset_id=a.id AND ar.target_location=? AND ar.target_kind='local'
+             JOIN replicas r ON r.id=COALESCE(NULLIF(a.canonical_replica_id,''),ar.replica_id) AND r.asset_id=a.id `
+		args = append(args, target)
+	}
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
 		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
@@ -90,11 +107,11 @@ func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, max
 		       COALESCE(r.width, 0), COALESCE(r.height, 0), a.created_at,
 		       COALESCE(r.perceptual_hash, ''), COALESCE(r.quality_score, 0)
 		FROM assets a
-		JOIN replicas r ON r.id = a.canonical_replica_id AND r.status = 'active'
+		`+join+`
 		WHERE a.media_type IN ('photo', 'raw')
 		  AND a.category != 'screenshot'
 		ORDER BY COALESCE(a.capture_time, a.created_at) ASC
-	`)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +132,9 @@ func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, max
 			&row.perceptualHash, &row.qualityScore,
 		); err != nil {
 			return nil, err
+		}
+		if row.asset.CanonicalReplicaID == "" && !released[row.asset.ID] {
+			continue
 		}
 		row.asset.DateReliable = relInt == 1
 		if capStr.Valid && capStr.String != "" {

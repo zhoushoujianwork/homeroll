@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArchiveCloud, ArchiveConfig, CloudPreviewStatus, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
-import { archiveAutoLabel, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
+import { archiveAutoLabel, archiveSelection, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconCopy, IconRefresh } from "./icons";
@@ -252,7 +252,9 @@ function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }
   return (
     <div className="archive-summary">
       <div className="group-header-row">
-        <strong>{plan.target_kind === "local" ? tr("本地") : tr("云端")}</strong>
+        <strong>{config.target_kind === "both"
+          ? (plan.target_kind === "local" ? tr("本地归档") : tr("本地 → 云端"))
+          : (plan.target_kind === "local" ? tr("本地") : tr("云端"))}</strong>
         <strong>{tr("预计写入 {0} 项 · {1}", previewWrites(plan), formatBytes(bytes))}</strong>
       </div>
       <div className="archive-path">{location}</div>
@@ -410,7 +412,9 @@ export function ArchivePanel({
   const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
   const waiting = busy || !online || !saved || phase !== "idle" || state.autoBusy || running.length > 0;
   const needsKeys = mode !== "local" && !hasKeys(keys) && !state.vaultMatchesDraft;
-  const writable = !!preview?.preview_id && preview.plans.some(plan => previewWrites(plan) > 0);
+  const { writable, canSubmit, pull, hasDownloads, hasWrites, includeDownloads } = archiveSelection(preview, mode);
+  const localPlan = preview?.plans.find(plan => plan.target_kind === "local");
+  const localBytes = localPlan?.estimated_write_bytes ?? localPlan?.total_copy_bytes ?? 0;
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
@@ -448,7 +452,7 @@ export function ArchivePanel({
   }, [error]);
   useEffect(() => {
     if (preview) review.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, [preview]);
+  }, [preview?.preview_id]);
   useEffect(() => {
     if (manualId) progress.current?.scrollIntoView({ block: "start" });
   }, [manualId]);
@@ -522,7 +526,7 @@ export function ArchivePanel({
             )}
           </div>
           <div className="archive-note">
-            <span>{tr("只归档可读取的本地文件，保留源文件。")}</span>
+            <span>{mode === "both" ? tr("先核对两端索引，分别补齐缺失的文件。下载需单独确认。") : tr("只归档可读取的本地文件，保留源文件。")}</span>
             {mode === "local" && (
               <button type="button" className="mini-btn" aria-expanded={state.showCloud}
                 onClick={() => state.setShowCloud(!state.showCloud)}>
@@ -578,16 +582,39 @@ export function ArchivePanel({
           </div>
           <div className="inset-list">
             {preview.plans.map(plan => <PlanSummary plan={plan} config={saved} key={plan.id} />)}
+            {pull && (
+              <div className="archive-summary archive-pull">
+                <div className="group-header-row">
+                  <strong>{tr("云端 → 本地")}</strong>
+                  <strong>{tr("可下载 {0} 项 · {1}", pull.count, formatBytes(pull.bytes))}</strong>
+                </div>
+                <div className="archive-path">{saved.target_location}</div>
+                <div className="row-sub">{tr("已匹配 {0} 项 · 无法校验 {1} 项 · 按删除范围排除 {2} 项", pull.matched_count, pull.unverified_count, pull.deleted_count)}</div>
+                {pull.cold_count > 0 && <div className="row-sub">{tr("冷存储 {0} 项，仅列出，不会自动解冻或下载。", pull.cold_count)}</div>}
+                {hasDownloads && (
+                  <label className="archive-download-consent">
+                    <input type="checkbox" checked={includeDownloads} disabled={waiting}
+                      onChange={event => state.confirmDownloads(event.currentTarget.checked)} />
+                    <span>{tr("同时下载 {0} 项到本地，接受可能产生的云端请求和流量费用。", pull.count)}</span>
+                  </label>
+                )}
+                {includeDownloads && saved.volume_online && localBytes + pull.bytes > saved.free_bytes &&
+                  <div className="archive-warning">{tr("本地空间可能不足，可用 {0}", formatBytes(saved.free_bytes))}</div>}
+              </div>
+            )}
           </div>
           <div className="archive-actions">
             <div className="row-sub">{!writable ? (preview.trial ? tr("没有符合试归档条件的本地照片。") : tr("本次没有需要写入的文件")) :
               preview.trial ? tr("最多 10 张，原文件合计不超过 100 MiB。写入归档目录，保留源文件。") :
-              needsKeys ? tr("请在输入源配置凭据") : tr("确认后开始后台归档，源文件保持不变。")}</div>
+              needsKeys ? tr("请在输入源配置凭据") :
+              hasDownloads && !includeDownloads ? (hasWrites ? tr("本次仅执行归档写入，不下载云端文件。") : tr("请先确认下载及可能产生的费用。")) :
+              tr("确认后开始后台归档，源文件保持不变。")}</div>
             {needsKeys && writable && <button className="apple-btn secondary" type="button" disabled={waiting}
               onClick={() => onManageCloud(draft.cloud)}>{tr("配置凭据")}</button>}
-            {(writable || !state.canEnableAuto) && <button type="button" className={state.canEnableAuto ? "apple-btn secondary" : "apple-btn primary"} disabled={waiting || !writable || needsKeys}
+            {(writable || !state.canEnableAuto) && <button type="button" className={state.canEnableAuto ? "apple-btn secondary" : "apple-btn primary"} disabled={waiting || !canSubmit || needsKeys}
               onClick={() => void confirm()}>
-              {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : state.canEnableAuto ? tr("仅归档本次") : tr("确认写入本地")}
+              {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : hasDownloads ? (includeDownloads ? (hasWrites ? tr("确认归档并下载") : tr("确认下载")) : hasWrites ? tr("仅执行归档") : tr("确认下载")) :
+                mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : state.canEnableAuto ? tr("仅归档本次") : tr("确认写入本地")}
             </button>}
           </div>
           {state.canEnableAuto && <AutoArchiveConsent state={state} waiting={waiting} />}

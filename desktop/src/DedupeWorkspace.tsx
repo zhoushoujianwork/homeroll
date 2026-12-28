@@ -1,4 +1,5 @@
 import "./dedupe.css";
+import { CleanupHistoryRow } from "./CleanupHistoryRow";
 import { useMemo, useState, type ReactNode } from "react";
 import type {
   CleanupLog,
@@ -60,6 +61,7 @@ export interface DedupeWorkspaceProps {
   onToggleSkipAsset: (assetId: string) => void;
   onResetSkippedAssets: () => void;
   cleanupLogs: CleanupLog[];
+  onCleanupMarked: (log: CleanupLog) => void;
   onRestoreCleanup: (logId: string, name: string) => void;
   runningCleanupJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
@@ -131,6 +133,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     onToggleSkipAsset,
     onResetSkippedAssets,
     cleanupLogs,
+    onCleanupMarked,
     onRestoreCleanup,
     runningCleanupJobs,
     onCancelJob,
@@ -861,11 +864,11 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 ← {tr("返回")}
               </button>
               <strong>
-                {tr("最近移入废纸篓 ({0})", cleanupLogs.length)}
+                {tr("清理历史 ({0})", cleanupLogs.length)}
               </strong>
             </div>
             <span className="dd-subpage-hint">
-              {tr("清空系统废纸篓前，随时可一键放回原处")}
+              {tr("清理默认只移除选中的副本。")}
             </span>
           </div>
 
@@ -876,27 +879,8 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           ) : (
             <div className="dd-history-list">
               {cleanupLogs.map((log) => (
-                <div className="dd-history-row" key={log.id}>
-                  <div className="dd-history-main">
-                    <div className="dd-history-title-row">
-                      <span className="dd-history-name">{log.original_name}</span>
-                      <span className="dd-history-size mono">
-                        {formatBytes(log.size_bytes)}
-                      </span>
-                    </div>
-                    <div className="dd-history-path mono" title={log.original_uri}>
-                      {log.original_uri}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={busy || !coreOnline}
-                    onClick={() => onRestoreCleanup(log.id, log.original_name)}
-                  >
-                    {tr("放回原处")}
-                  </button>
-                </div>
+                <CleanupHistoryRow key={log.id} log={log} size={formatBytes(log.size_bytes)}
+                  disabled={busy || !coreOnline} onRestore={onRestoreCleanup} onMarked={onCleanupMarked} />
               ))}
             </div>
           )}

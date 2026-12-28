@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchivePreview, type ArchiveReserve, type S3CredentialStatus, type ScanJob, type StorageVolume } from "./api";
-import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, settings, settingsKey, type ArchiveDraft } from "./archive";
+import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, archiveSelection, cloudKey, configKey, emptyKeys, settings, settingsKey, type ArchiveDraft } from "./archive";
 import { hasSavedVaultForCloud } from "./s3Credentials";
 import {useSourceKeys} from "./useSourceKeys";
 import { tr } from "./i18n";
@@ -25,7 +25,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
   const [showCloud, setShowCloud] = useState(false);
   const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "trial" | "starting">("idle");
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState<(ArchivePreview & { key: string }) | null>(null);
+  const [preview, setPreview] = useState<(ArchivePreview & { key: string; downloadConfirmed: boolean }) | null>(null);
   const [auto, setAuto] = useState<ArchiveAuto | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoStale, setAutoStale] = useState(false);
@@ -164,7 +164,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
         throw new Error(tr("预览范围不一致，请重新预览。"));
       }
       if (revision.current === id && configKey(savedRef.current) === configKey(cfg)) {
-        setPreview({ ...response, key: configKey(cfg) });
+        setPreview({ ...response, key: configKey(cfg), downloadConfirmed: false });
       }
     } catch (err) {
       setError(archiveMessage(err));
@@ -175,6 +175,8 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
 
   async function confirm() {
     if (phase !== "idle" || !preview?.preview_id || !current || preview.key !== savedKey) return;
+    const { canSubmit, includeDownloads } = archiveSelection(preview, draft.target_kind);
+    if (!canSubmit) return;
     const request = archiveRequest(preview.preview_id, draft.target_kind, keys, preview.trial, vaultMatchesDraft);
     if (!request) {
       setError(tr("请在输入源配置凭据"));
@@ -183,7 +185,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
     setPhase("starting");
     setError("");
     try {
-      const job = await api.startArchiveJob(request);
+      const job = await api.startArchiveJob(includeDownloads ? { ...request, confirm_downloads: true } : request);
       onJob(job);
     } catch (err) {
       setError(archiveMessage(err));
@@ -200,6 +202,9 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
     previewTrial: () => save(true, draft, true),
     closePreview: () => { setPreview(null); setError(""); },
     preview: activePreview,
+    confirmDownloads: (checked: boolean) => {
+      setPreview(previous => previous && previous === activePreview ? { ...previous, downloadConfirmed: checked } : previous);
+    },
     auto, autoBusy, autoStale, refreshAuto, setAutoEnabled, canEnableAuto: !!autoRequest, canStopAuto,
     reserve, setReserve,
     familyKeys: vault.cache.get(cloudKey(saved?.cloud)) ?? emptyKeys,
