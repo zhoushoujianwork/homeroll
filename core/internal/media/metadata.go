@@ -17,7 +17,7 @@ import (
 )
 
 var exifFormats = map[string]imagemeta.ImageFormat{
-	".jpg": imagemeta.JPEG, ".jpeg": imagemeta.JPEG,
+	".jpg": imagemeta.JPEG, ".jpeg": imagemeta.JPEG, ".insp": imagemeta.JPEG,
 	".heif": imagemeta.HEIF, ".heic": imagemeta.HEIF, ".avif": imagemeta.AVIF,
 	".tif": imagemeta.TIFF, ".tiff": imagemeta.TIFF,
 	".png": imagemeta.PNG, ".webp": imagemeta.WebP,

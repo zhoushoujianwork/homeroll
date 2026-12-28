@@ -116,3 +116,31 @@ func TestIngestApplePhotosRecords(t *testing.T) {
 		t.Fatalf("unexpected apple-photos stats: %+v", stats)
 	}
 }
+
+func TestS3ColdCameraFormatsListOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Query().Get("list-type") != "2" || r.URL.Path != "/photos" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(400)
+			return
+		}
+		_, _ = w.Write([]byte(`<ListBucketResult>
+ <Contents><Key>a.MTS</Key><Size>123</Size><ETag>abc-2</ETag><StorageClass>DeepColdArchive</StorageClass></Contents>
+ <Contents><Key>b.WMV</Key><Size>456</Size><ETag>def</ETag><StorageClass>DeepColdArchive</StorageClass></Contents>
+ <Contents><Key>c.insp</Key><Size>789</Size><ETag>ghi</ETag><StorageClass>DeepColdArchive</StorageClass></Contents>
+ <Contents><Key>c.aae</Key><Size>50</Size></Contents>
+ </ListBucketResult>`))
+	}))
+	defer srv.Close()
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, want := range []int{3, 0} {
+		stats, err := connector.ScanS3CompatibleBucket(context.Background(), db, connector.S3ScanConfig{Endpoint: srv.URL, PathStyle: true, Bucket: "photos"})
+		if err != nil || stats.MediaIndexed != 3 || stats.SkippedNonMedia != 1 || int(stats.NewAssets) != want {
+			t.Fatalf("stats=%+v error=%v", stats, err)
+		}
+	}
+}

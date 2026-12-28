@@ -29,7 +29,7 @@ const (
 
 func isOSSResizableImageExt(ext string) bool {
 	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".heic", ".heif", ".tif", ".tiff":
+	case ".jpg", ".jpeg", ".insp", ".png", ".webp", ".bmp", ".gif", ".heic", ".heif", ".tif", ".tiff":
 		return true
 	default:
 		return false

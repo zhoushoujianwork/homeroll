@@ -17,6 +17,9 @@ func TestClassifyMedia(t *testing.T) {
 		{"DSC01234.ARW", domain.MediaRAW, true},
 		{"VID_20250412.MOV", domain.MediaVideo, true},
 		{"VID_20250412.insv", domain.MediaPanorama360, true},
+		{"clip.MTS", domain.MediaVideo, true},
+		{"clip.WmV", domain.MediaVideo, true},
+		{"still.INSP", domain.MediaPanorama360, true},
 		{"notes.txt", "", false},
 	}
 	for _, tc := range cases {

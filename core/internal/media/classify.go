@@ -25,10 +25,10 @@ var (
 		".cr3": true, ".nef": true, ".raf": true, ".rw2": true, ".orf": true,
 	}
 	videoExts = map[string]bool{
-		".mp4": true, ".mov": true, ".m4v": true, ".avi": true, ".mkv": true,
+		".mp4": true, ".mov": true, ".m4v": true, ".avi": true, ".mkv": true, ".mts": true, ".wmv": true,
 	}
 	pano360Exts = map[string]bool{
-		".insv": true, ".lrv": true, ".360": true,
+		".insp": true, ".insv": true, ".lrv": true, ".360": true,
 	}
 
 	reDateFull = regexp.MustCompile(`(?i)(?:^|[^0-9])(19\d{2}|20\d{2})[-_]?([01]\d)[-_]?([0-3]\d)(?:[T _-]?([0-2]\d)[.:_-]?([0-5]\d)[.:_-]?([0-5]\d))?(?:[^0-9]|$)`)

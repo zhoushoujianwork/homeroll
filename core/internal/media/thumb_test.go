@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"image"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,7 @@ import (
 func TestIsVideoExt(t *testing.T) {
 	supported := []string{
 		".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".mts", ".m2ts", ".insv",
-		".MP4", ".MOV", " .MkV ",
+		".WMV", ".MP4", ".MOV", " .MkV ",
 	}
 	for _, ext := range supported {
 		if !IsVideoExt(ext) {
@@ -21,7 +23,7 @@ func TestIsVideoExt(t *testing.T) {
 		}
 	}
 
-	unsupported := []string{"", ".jpg", ".jpeg", ".png", ".heic", ".gif", ".txt", "mp4"}
+	unsupported := []string{"", ".jpg", ".jpeg", ".png", ".heic", ".gif", ".txt", "mp4", ".insp"}
 	for _, ext := range unsupported {
 		if IsVideoExt(ext) {
 			t.Errorf("IsVideoExt(%q) = true, want false", ext)
@@ -31,18 +33,19 @@ func TestIsVideoExt(t *testing.T) {
 
 func TestVideoContentType(t *testing.T) {
 	cases := map[string]string{
-		"clip.mp4":        "video/mp4",
-		"CLIP.M4V":        "video/mp4",
-		"/a/b/VID.MOV":    "video/quicktime",
-		"demo.webm":       "video/webm",
-		"movie.mkv":       "video/x-matroska",
-		"old.avi":         "video/x-msvideo",
-		"phone.3gp":       "video/3gpp",
-		"cam.mts":         "video/mp2t",
-		"cam2.m2ts":       "video/mp2t",
-		"pano360.insv":    "video/mp4",
-		"unknown.bin":     "application/octet-stream",
-		"noext":           "application/octet-stream",
+		"clip.mp4":     "video/mp4",
+		"CLIP.M4V":     "video/mp4",
+		"/a/b/VID.MOV": "video/quicktime",
+		"demo.webm":    "video/webm",
+		"movie.mkv":    "video/x-matroska",
+		"old.avi":      "video/x-msvideo",
+		"phone.3gp":    "video/3gpp",
+		"cam.WMV":      "video/x-ms-wmv",
+		"cam.mts":      "video/mp2t",
+		"cam2.m2ts":    "video/mp2t",
+		"pano360.insv": "video/mp4",
+		"unknown.bin":  "application/octet-stream",
+		"noext":        "application/octet-stream",
 	}
 	for p, want := range cases {
 		if got := VideoContentType(p); got != want {
@@ -169,5 +172,25 @@ func TestResolveDisplayMediaVideoPoster(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Fatalf("concurrent ResolveDisplayMedia failed: %v", e)
+	}
+}
+
+func TestINSPStill(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pano.INSP")
+	if err := os.WriteFile(file, []byte("unknown"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ResolveDisplayMedia(file, ""); err == nil {
+		t.Fatal("invalid INSP served as JPEG")
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 16, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p, m, err := ResolveDisplayMedia(file, ""); err != nil || p != file || m != "image/jpeg" {
+		t.Fatalf("%q %q %v", p, m, err)
 	}
 }

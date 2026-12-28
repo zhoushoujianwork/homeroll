@@ -5,6 +5,7 @@ import (
 	cryptosha256 "crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +23,7 @@ var (
 // IsVideoExt reports whether ext (case-insensitive, e.g. ".mp4") is a supported video extension.
 func IsVideoExt(ext string) bool {
 	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".mts", ".m2ts", ".insv":
+	case ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".wmv", ".3gp", ".mts", ".m2ts", ".insv":
 		return true
 	default:
 		return false
@@ -40,6 +41,8 @@ func VideoContentType(path string) string {
 		return "video/webm"
 	case ".mkv":
 		return "video/x-matroska"
+	case ".wmv":
+		return "video/x-ms-wmv"
 	case ".avi":
 		return "video/x-msvideo"
 	case ".3gp":
@@ -70,6 +73,18 @@ func ResolveDisplayMediaContext(ctx context.Context, uri, sha256 string) (serveP
 		return resolveVideoPoster(ctx, uri, sha256)
 	}
 	switch ext {
+	case ".insp":
+		// Insta360 stills can carry a JPEG image plus vendor metadata.
+		// Only expose the image when the header actually decodes.
+		f, err := os.Open(uri)
+		if err != nil {
+			return "", "", err
+		}
+		defer f.Close()
+		if _, err := jpeg.DecodeConfig(f); err != nil {
+			return "", "", fmt.Errorf("unsupported INSP image: %w", err)
+		}
+		return uri, "image/jpeg", nil
 	case ".jpg", ".jpeg":
 		return uri, "image/jpeg", nil
 	case ".png":
