@@ -67,6 +67,7 @@ type Server struct {
 	autoArchive          archiveScheduler
 	archivePreview       atomic.Pointer[archivePreview]
 	archiveScope         sync.RWMutex
+	mobilePreviews       mobilePreviewJob
 	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
 	s3LifecyclePreview   atomic.Pointer[s3LifecyclePreviewState]
 	s3RestorePreview     atomic.Pointer[s3RestorePreviewState]
@@ -293,6 +294,7 @@ func (s *Server) routes() {
 	s.photoReviewRoutes()
 	s.discoveryRoutes()
 	s.mobileRoutes()
+	s.mobilePreviewRoutes()
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "ok",

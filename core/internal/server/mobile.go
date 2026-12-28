@@ -76,6 +76,7 @@ func (s *Server) SetMobileInboxDir(dir string) {
 
 // Close cleanly shuts down background listeners (including the isolated LAN mobile listener).
 func (s *Server) Close() error {
+	s.mobilePreviews.close()
 	s.photoReviewTask.close()
 	s.photoIndexTask.close()
 	s.autoArchive.close()
