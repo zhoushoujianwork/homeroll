@@ -51,9 +51,7 @@
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-.s3-preset-card.active .storage-price strong {
-  color: var(--accent);
-}
+
 .s3-storage-plans .s3-cost-size-btn {
   padding: 4px 8px;
   font-size: 12px;

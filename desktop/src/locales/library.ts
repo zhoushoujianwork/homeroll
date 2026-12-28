@@ -94,6 +94,8 @@ export const library: Record<string, string> = {
   "全库搜索「": "Search Library for “",
   "检索中...": "Searching…",
   "{0} 张（含文件名、标签与 OCR 文字）": "Matches · {0} (filenames, tags, and recognized text)",
+  "搜索": "Search",
+  "搜索输入源": "Search sources",
   "清除搜索": "Clear Search",
   "正在全库检索...": "Searching the library…",
   "未找到匹配照片": "No matching photos",

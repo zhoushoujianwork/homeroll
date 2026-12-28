@@ -5119,6 +5119,9 @@ export function App() {
     ai_search: tr("AI 搜图"),
   };
 
+  const searchHint = tab === "explore" ? tr("搜索地点、相机、日期")
+    : tab === "overview" ? tr("搜索输入源") : tr("搜索照片、设备、原目录 (⌘F)");
+
   const needsPhotoAuth = Boolean(
     permissions &&
       permissions.platform === "macos" &&
@@ -5942,15 +5945,17 @@ export function App() {
         <div className="sidebar-section">
           <button
             className={`nav-item ${tab === "timeline" ? "active" : ""}`}
+            aria-current={tab === "timeline" ? "page" : undefined}
             onClick={() => navigateTab("timeline")}
             title={tr("照片 (⌘1)")}
           >
             <span className="nav-icon"><IconPhotos /></span>
             <span className="nav-label">{tr("照片")}</span>
-            <span className="nav-count">{summary?.assets_count ?? 0}</span>
+            <span className="nav-count">{(summary?.assets_count ?? 0).toLocaleString()}</span>
           </button>
           <button
             className={`nav-item ${tab === "explore" ? "active" : ""}`}
+            aria-current={tab === "explore" ? "page" : undefined}
             onClick={() => navigateTab("explore")}
             title={tr("按时间、地点和相机浏览")}
           >
@@ -5963,6 +5968,7 @@ export function App() {
           <div className="sidebar-heading">{tr("数据源与同步")}</div>
           <button
             className={`nav-item ${tab === "overview" ? "active" : ""}`}
+            aria-current={tab === "overview" ? "page" : undefined}
             onClick={() => navigateTab("overview")}
             title={tr("输入源 (⌘3)")}
           >
@@ -5985,6 +5991,7 @@ export function App() {
           </button>
           <button
             className={`nav-item ${tab === "plan" ? "active" : ""}`}
+            aria-current={tab === "plan" ? "page" : undefined}
             onClick={() => navigateTab("plan")}
             title={tr("归档同步 (⌘4)")}
           >
@@ -5996,6 +6003,7 @@ export function App() {
           </button>
           <button
             className={`nav-item ${tab === "family" ? "active" : ""}`}
+            aria-current={tab === "family" ? "page" : undefined}
             onClick={() => navigateTab("family")}
             title={tr("家庭空间 (⌘5)")}
           >
@@ -6007,7 +6015,7 @@ export function App() {
             onClick={() => navigateTab("mobile")} aria-current={tab === "mobile" ? "page" : undefined}>
             <span className="nav-icon"><SmartphoneIcon /></span>
             <span className="nav-label">{tr("连接手机")}</span>
-            <span className={`pill nav-pill ${mobileReceiverTone(coreOnline, mobileReceiver.status)}`}>
+            <span role="status" className={`pill nav-pill ${mobileReceiverTone(coreOnline, mobileReceiver.status)}`}>
               {mobileReceiverLabel(coreOnline, mobileReceiver.status)}
             </span>
           </button>
@@ -6196,18 +6204,34 @@ export function App() {
           </div>
 
           <div className="toolbar-right">
-            <div className="search-wrap" {...windowNoDragProps}>
+            <div className="search-wrap" {...windowNoDragProps} title={searchHint}>
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <circle cx="6.7" cy="6.7" r="4.9" /><path d="m10.5 10.5 4 4" />
+              </svg>
               <input
                 ref={searchInputRef}
                 className="apple-search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tab === "explore" ? tr("搜索地点、相机、日期") : tr("搜索照片、设备、原目录 (⌘F)")}
+                aria-label={searchHint}
+                aria-keyshortcuts="Meta+f"
+                placeholder={tr("搜索")}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing || !searchQuery.trim()) return;
+                  if (tab !== "explore" && tab !== "overview" && tab !== "timeline") {
+                    setTimelineFilter("all");
+                    setActiveTag(null);
+                    setSelectedSourceId("");
+                    navigateTab("timeline");
+                  }
+                }}
               />
+              {!searchQuery && <kbd aria-hidden="true">⌘F</kbd>}
               {searchQuery && (
                 <button
                   className="search-clear"
-                  onClick={() => setSearchQuery("")}
+                  aria-label={tr("清除搜索")}
+                  onClick={() => { setSearchQuery(""); searchInputRef.current?.focus(); }}
                   title={tr("清空 (Esc)")}
                 >
                   ✕

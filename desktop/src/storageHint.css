@@ -39,3 +39,5 @@
 .storage-cost-help:is(:hover, :focus-visible) {
   background: var(--accent-soft);
 }
+
+.storage-hint .row-sub { white-space: normal; }

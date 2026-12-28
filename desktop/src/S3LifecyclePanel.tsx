@@ -374,6 +374,11 @@ export function S3LifecyclePanel({
                   <button
                     key={preset.id}
                     {...trigger(preset.id, <>
+                      <span className="storage-price">
+                        <strong>{tr("约 {0}/月", formatCNY(cost.steadyMonthlyCNY))}</strong>
+                        <span>{cost.targetClass === "DeepColdArchive" ? tr("取回等待最长") :
+                          cost.targetClass === "ColdArchive" ? tr("取回较慢") : tr("取回需解冻")}</span>
+                      </span>
                       <div>{estimateNote}</div>
                       <div>{validateLifecycleRules(preset.rules, { requireAtLeastOne: true }).warnings.join(" ")}</div>
                       <div>{tr("选择方案后，需预览并确认才会修改云端规则。")}</div>
@@ -389,11 +394,6 @@ export function S3LifecyclePanel({
                       <span className="storage-check" aria-hidden>{active && "✓"}</span>
                     </span>
                     <span className="s3-preset-card-sub">{tierSchedule(preset.rules)}</span>
-                    <span className="storage-price">
-                      <strong>{tr("约 {0}/月", formatCNY(cost.steadyMonthlyCNY))}</strong>
-                      <span>{cost.targetClass === "DeepColdArchive" ? tr("取回等待最长") :
-                        cost.targetClass === "ColdArchive" ? tr("取回较慢") : tr("取回需解冻")}</span>
-                    </span>
                   </button>
                 );
               })}
