@@ -1961,6 +1961,14 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "log_id is required"})
 			return
 		}
+		if !s.archiveScope.TryLock() {
+			writeJSON(w, 409, map[string]string{"error": "归档任务进行中，请稍后再试"})
+			return
+		}
+		defer s.archiveScope.Unlock()
+		if !s.canChangeMark(w, req.LogID) {
+			return
+		}
 		entry, err := planner.RestoreTrashedItem(s.db, req.LogID)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
