@@ -7,6 +7,7 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -45,6 +46,8 @@ const (
 )
 
 var (
+	ErrCredentialSAS           = errors.New("手机验证码不正确，请在手机上重新申请")
+	ErrDiscoveryPurpose        = errors.New("请核对请求类型并单独确认凭证同步")
 	ErrSessionNotFound         = errors.New("pairing session not found or already used")
 	ErrSessionExpired          = errors.New("pairing session expired")
 	ErrInvalidPubKey           = errors.New("invalid X25519 mobile public key")
@@ -88,19 +91,37 @@ type MobileSyncConfig struct {
 	InboxReleasableBytes int64  `json:"inbox_releasable_bytes,omitempty"`
 }
 
+// CredentialBinding is constructed by authenticated server code only.
+// It identifies the destination and device, never the secrets themselves.
+type CredentialBinding struct {
+	DeviceID, FamilyID, Location, Region, Target string
+}
+
+// CloudCredentials is serialized only inside the approved encrypted grant.
+type CloudCredentials struct {
+	Endpoint        string `json:"endpoint"`
+	Bucket          string `json:"bucket"`
+	Region          string `json:"region"`
+	Prefix          string `json:"prefix"`
+	PathStyle       bool   `json:"path_style"`
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+}
+
 // PairingGrant is the sensitive credential bundle encrypted inside the X25519+AES-256-GCM response.
 type PairingGrant struct {
-	DeviceID        string            `json:"device_id"`
-	DeviceName      string            `json:"device_name"`
-	BearerToken     string            `json:"bearer_token"`
-	FamilyID        string            `json:"family_id"`
-	FamilyName      string            `json:"family_name"`
-	DesktopName     string            `json:"desktop_name"`
-	Host            string            `json:"host"`
-	Port            int               `json:"port"`
-	ProtocolVersion int               `json:"protocol_version"`
-	PairedAt        string            `json:"paired_at"`
-	SyncConfig      *MobileSyncConfig `json:"sync_config,omitempty"`
+	CloudCredentials *CloudCredentials `json:"cloud_credentials,omitempty"`
+	DeviceID         string            `json:"device_id"`
+	DeviceName       string            `json:"device_name"`
+	BearerToken      string            `json:"bearer_token"`
+	FamilyID         string            `json:"family_id"`
+	FamilyName       string            `json:"family_name"`
+	DesktopName      string            `json:"desktop_name"`
+	Host             string            `json:"host"`
+	Port             int               `json:"port"`
+	ProtocolVersion  int               `json:"protocol_version"`
+	PairedAt         string            `json:"paired_at"`
+	SyncConfig       *MobileSyncConfig `json:"sync_config,omitempty"`
 }
 
 // EncryptedPairingResponse is returned by POST /api/v1/mobile/pairing/complete.
@@ -123,13 +144,14 @@ type StartPairingResult struct {
 
 // DiscoveryPairingRequest is submitted by a mobile device after discovering desktop via Bonjour/mDNS.
 type DiscoveryPairingRequest struct {
-	MobilePubKey  string `json:"mobile_pubkey"`
-	DeviceName    string `json:"device_name"`
-	DeviceModel   string `json:"device_model"`
-	DeviceModelID string `json:"device_model_id"`
-	OSVersion     string `json:"os_version"`
-	Platform      string `json:"platform"`
-	AppVersion    string `json:"app_version"`
+	Credentials   CredentialBinding `json:"-"`
+	MobilePubKey  string            `json:"mobile_pubkey"`
+	DeviceName    string            `json:"device_name"`
+	DeviceModel   string            `json:"device_model"`
+	DeviceModelID string            `json:"device_model_id"`
+	OSVersion     string            `json:"os_version"`
+	Platform      string            `json:"platform"`
+	AppVersion    string            `json:"app_version"`
 }
 
 // DiscoveryRequestResult is returned immediately by POST /api/v1/mobile/discovery/request.
@@ -144,25 +166,29 @@ type DiscoveryRequestResult struct {
 
 // PendingDiscoveryView is shown in the desktop UI for out-of-band SAS confirmation.
 type PendingDiscoveryView struct {
-	RequestID     string `json:"request_id"`
-	DeviceName    string `json:"device_name"`
-	DeviceModel   string `json:"device_model"`
-	DeviceModelID string `json:"device_model_id"`
-	OSVersion     string `json:"os_version"`
-	Platform      string `json:"platform"`
-	AppVersion    string `json:"app_version"`
-	SASCode       string `json:"sas_code"`
-	CreatedAt     int64  `json:"created_at"`
-	ExpiresAt     int64  `json:"expires_at"`
+	Purpose       string            `json:"purpose,omitempty"`
+	CloudTarget   string            `json:"cloud_target,omitempty"`
+	Credentials   CredentialBinding `json:"-"`
+	RequestID     string            `json:"request_id"`
+	DeviceName    string            `json:"device_name"`
+	DeviceModel   string            `json:"device_model"`
+	DeviceModelID string            `json:"device_model_id"`
+	OSVersion     string            `json:"os_version"`
+	Platform      string            `json:"platform"`
+	AppVersion    string            `json:"app_version"`
+	SASCode       string            `json:"sas_code"`
+	CreatedAt     int64             `json:"created_at"`
+	ExpiresAt     int64             `json:"expires_at"`
 }
 
 // DiscoveryStatusResponse is returned by GET /api/v1/mobile/discovery/status?request_id=...
 type DiscoveryStatusResponse struct {
-	RequestID  string `json:"request_id"`
-	Status     string `json:"status"` // "pending" | "approved" | "rejected" | "expired"
-	IV         string `json:"iv,omitempty"`
-	Ciphertext string `json:"ciphertext,omitempty"`
-	ExpiresAt  int64  `json:"expires_at,omitempty"`
+	Credentials CredentialBinding `json:"-"`
+	RequestID   string            `json:"request_id"`
+	Status      string            `json:"status"` // "pending" | "approved" | "rejected" | "expired"
+	IV          string            `json:"iv,omitempty"`
+	Ciphertext  string            `json:"ciphertext,omitempty"`
+	ExpiresAt   int64             `json:"expires_at,omitempty"`
 }
 
 type pairingSession struct {
@@ -175,6 +201,7 @@ type pairingSession struct {
 }
 
 type discoveryEntry struct {
+	credentials     CredentialBinding
 	id              string
 	host            string
 	port            int
@@ -437,7 +464,8 @@ func (m *PairingManager) pruneDiscoveryLocked(now time.Time) {
 }
 
 func (e *discoveryEntry) toPendingView() PendingDiscoveryView {
-	return PendingDiscoveryView{
+	view := PendingDiscoveryView{
+		Credentials:   e.credentials,
 		RequestID:     e.id,
 		DeviceName:    e.deviceName,
 		DeviceModel:   e.deviceModel,
@@ -449,6 +477,12 @@ func (e *discoveryEntry) toPendingView() PendingDiscoveryView {
 		CreatedAt:     e.createdAt.Unix(),
 		ExpiresAt:     e.expiresAt.Unix(),
 	}
+	if e.credentials.DeviceID != "" {
+		view.SASCode = ""
+		view.Purpose = "cloud_credentials"
+		view.CloudTarget = e.credentials.Target
+	}
+	return view
 }
 
 // RequestDiscoveryPairing initiates a Bonjour/LAN SAS approval request from a mobile device.
@@ -526,6 +560,7 @@ func (m *PairingManager) RequestDiscoveryPairing(
 	}
 	expiresAt := now.Add(ttl)
 	m.discovery[requestID] = &discoveryEntry{
+		credentials:   req.Credentials,
 		id:            requestID,
 		host:          host,
 		port:          port,
@@ -585,6 +620,25 @@ func (m *PairingManager) ApproveDiscovery(
 	requestID string,
 	buildGrant func(req PendingDiscoveryView, host string, port int) (PairingGrant, error),
 ) (PairingGrant, error) {
+	return m.approveDiscovery(requestID, false, "", buildGrant)
+}
+
+// ApproveCredentials will not create a pairing or release a bearer token.
+func (m *PairingManager) ApproveCredentials(requestID, code string, resolve func(CredentialBinding) (*CloudCredentials, error)) error {
+	_, err := m.approveDiscovery(requestID, true, code, func(view PendingDiscoveryView, _ string, _ int) (PairingGrant, error) {
+		b := view.Credentials
+		keys, err := resolve(b)
+		if err != nil {
+			return PairingGrant{}, err
+		}
+		return PairingGrant{DeviceID: b.DeviceID, FamilyID: b.FamilyID, CloudCredentials: keys}, nil
+	})
+	return err
+}
+
+func (m *PairingManager) approveDiscovery(requestID string, credentials bool, code string,
+	buildGrant func(req PendingDiscoveryView, host string, port int) (PairingGrant, error),
+) (PairingGrant, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		return PairingGrant{}, ErrDiscoveryNotFound
@@ -606,6 +660,21 @@ func (m *PairingManager) ApproveDiscovery(
 		m.mu.Unlock()
 		return PairingGrant{}, ErrDiscoveryExpired
 	}
+	if (entry.credentials.DeviceID != "") != credentials {
+		m.mu.Unlock()
+		return PairingGrant{}, ErrDiscoveryPurpose
+	}
+	if credentials {
+		if len(code) == 6 {
+			code = code[:3] + "-" + code[3:]
+		}
+		if subtle.ConstantTimeCompare([]byte(code), []byte(entry.sasCode)) != 1 {
+			entry.status = "rejected"
+			entry.consumeDeadline = now.Add(30 * time.Second)
+			m.mu.Unlock()
+			return PairingGrant{}, ErrCredentialSAS
+		}
+	}
 	entry.status = "approving"
 	view := entry.toPendingView()
 	host := entry.host
@@ -619,6 +688,10 @@ func (m *PairingManager) ApproveDiscovery(
 		m.mu.Lock()
 		if cur, exists := m.discovery[requestID]; exists && cur == entry && cur.status == "approving" {
 			cur.status = "pending"
+			if credentials {
+				cur.status = "rejected"
+				cur.consumeDeadline = now.Add(30 * time.Second)
+			}
 		}
 		m.mu.Unlock()
 		return PairingGrant{}, err
@@ -677,7 +750,7 @@ func (m *PairingManager) ApproveDiscovery(
 	// Keep sealed grant available until the original request expiry or at least 60s,
 	// then shrink to DiscoveryApprovedRetention (15s) after the first mobile poll.
 	deadline := entry.expiresAt
-	if minDeadline := resolvedAt.Add(60 * time.Second); deadline.Before(minDeadline) {
+	if minDeadline := resolvedAt.Add(60 * time.Second); !credentials && deadline.Before(minDeadline) {
 		deadline = minDeadline
 	}
 	entry.consumeDeadline = deadline
@@ -765,10 +838,11 @@ func (m *PairingManager) PollDiscoveryStatus(requestID string) DiscoveryStatusRe
 			}
 		}
 		return DiscoveryStatusResponse{
-			RequestID:  requestID,
-			Status:     "approved",
-			IV:         entry.iv,
-			Ciphertext: entry.ciphertext,
+			RequestID:   requestID,
+			Status:      "approved",
+			Credentials: entry.credentials,
+			IV:          entry.iv,
+			Ciphertext:  entry.ciphertext,
 		}
 	case "rejected":
 		if !entry.consumeDeadline.IsZero() && !now.Before(entry.consumeDeadline) {

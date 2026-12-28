@@ -547,13 +547,31 @@ func (s *Server) mobileRoutes() {
 
 	s.mux.HandleFunc("POST /api/mobile/discovery/approve", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			RequestID string `json:"request_id"`
+			RequestID          string `json:"request_id"`
+			ConfirmCredentials bool   `json:"confirm_credentials"`
+			SAS                string `json:"sas_code"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.RequestID) == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
 			return
 		}
 		reqID := strings.TrimSpace(req.RequestID)
+		if req.ConfirmCredentials {
+			err := s.mobilePairing.ApproveCredentials(reqID, req.SAS, s.resolveMobileCredentials)
+			if err != nil {
+				code := http.StatusConflict
+				if errors.Is(err, mobile.ErrCredentialSAS) {
+					code = http.StatusForbidden
+				}
+				if errors.Is(err, mobile.ErrDiscoveryExpired) || errors.Is(err, mobile.ErrDiscoveryNotFound) {
+					code = http.StatusGone
+				}
+				writeJSON(w, code, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "request_id": reqID})
+			return
+		}
 		var pairedDev ledger.MobileDevice
 		grant, err := s.mobilePairing.ApproveDiscovery(reqID, func(view mobile.PendingDiscoveryView, host string, port int) (mobile.PairingGrant, error) {
 			rawToken, err := mobile.GenerateBearerToken()
@@ -600,7 +618,7 @@ func (s *Server) mobileRoutes() {
 			switch {
 			case errors.Is(err, mobile.ErrDiscoveryNotFound), errors.Is(err, mobile.ErrDiscoveryExpired):
 				writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
-			case errors.Is(err, mobile.ErrDiscoveryNotPending):
+			case errors.Is(err, mobile.ErrDiscoveryNotPending), errors.Is(err, mobile.ErrDiscoveryPurpose):
 				writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			default:
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -725,6 +743,7 @@ func (s *Server) MobileHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mobile/ping", s.handleMobilePing)
 	mux.HandleFunc("POST /api/v1/mobile/pairing/complete", s.handleMobilePairingComplete)
 	mux.HandleFunc("POST /api/v1/mobile/discovery/request", s.handleMobileDiscoveryRequest)
+	mux.HandleFunc("POST /api/v1/mobile/credentials/request", s.handleMobileCredentialRequest)
 	mux.HandleFunc("GET /api/v1/mobile/discovery/status", s.handleMobileDiscoveryStatus)
 	mux.HandleFunc("GET /api/v1/mobile/manifest", s.handleMobileManifest)
 	mux.HandleFunc("POST /api/v1/mobile/ingest", s.handleMobileIngest)
@@ -891,6 +910,10 @@ func (s *Server) handleMobileDiscoveryRequest(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 		return
 	}
+	s.startMobileDiscovery(w, req)
+}
+
+func (s *Server) startMobileDiscovery(w http.ResponseWriter, req mobile.DiscoveryPairingRequest) {
 	_, host, port, _, _ := s.mobileStatusSnapshot()
 	_, famName, _ := s.db.DefaultFamilyInfo()
 	res, err := s.mobilePairing.RequestDiscoveryPairing(req, host, port, desktopDisplayName(), famName)
@@ -919,7 +942,14 @@ func (s *Server) handleMobileDiscoveryStatus(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id is required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.mobilePairing.PollDiscoveryStatus(reqID))
+	w.Header().Set("Cache-Control", "no-store")
+	result := s.mobilePairing.PollDiscoveryStatus(reqID)
+	if result.Status == "approved" && result.Credentials.DeviceID != "" {
+		if _, ok := s.currentMobileCloud(result.Credentials); !ok {
+			result = mobile.DiscoveryStatusResponse{RequestID: reqID, Status: "rejected"}
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
