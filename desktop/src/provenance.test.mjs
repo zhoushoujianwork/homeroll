@@ -122,3 +122,12 @@ assert.equal(sourceIconKind("yike-import", false, "一刻相册"), "cloud");
 assert.equal(sourceIconKind("local", false, "本机图片目录"), "folder");
 
 console.log("Source provenance formatting, origin deduplication, filtering and icon kind tests passed");
+
+import { copySourceGroups } from "./provenance.ts";
+const driveCopy = {source_kind:"local", source_name:"SSD"};
+const ossCopy = {source_kind:"s3-oss", source_name:"OSS"};
+const backupCopy = {source_kind:"local", source_name:"", archive:true};
+assert.deepEqual(copySourceGroups([driveCopy, driveCopy, ossCopy, backupCopy]), [
+  {location:driveCopy, count:2}, {location:ossCopy, count:1}, {location:backupCopy, count:1}
+]);
+assert.deepEqual(copySourceGroups([]), []);

@@ -1,4 +1,5 @@
 import { isVideoAsset } from "./mediaKind.ts";
+import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
@@ -5747,7 +5748,20 @@ export function App() {
                       {(() => {
                         const origin = primaryOrigin(a);
                         const sourceLabel = origin ? compactSourceLabel(origin) : "";
-                        const extraCount = extraOriginCount(a);
+                        if (a.copy_locations && a.copy_locations.length > 1) {
+                          return <PhotoLocations
+                            locations={a.copy_locations}
+                            cover={Boolean(burst)}
+                            name={a.original_name || a.id}
+                            primary={origin}
+                            selectedSourceId={selectedSourceId}
+                            onSource={setSelectedSourceId}
+                            onInspect={() => setTraceSelection({
+                              assetId: a.id, name: a.original_name || a.id,
+                              replicaId: a.canonical_replica_id, uri: a.canonical_uri,
+                            })}
+                          />;
+                        }
                         const rawDir = origin?.origin_dir || a.origin_dir || "";
                         const dirLabel = compactOriginDir(rawDir);
                         const tooltip =
@@ -5783,9 +5797,6 @@ export function App() {
                                 >
                                   <SourceKindIcon kind={iconKind} size={11} />
                                   <span className="tile-source-label">{sourceLabel}</span>
-                                  {extraCount > 0 && (
-                                    <span className="tile-source-extra">+{extraCount}</span>
-                                  )}
                                 </button>
                               ) : (
                                 <span
@@ -5794,9 +5805,6 @@ export function App() {
                                 >
                                   <SourceKindIcon kind={iconKind} size={11} />
                                   <span className="tile-source-label">{sourceLabel}</span>
-                                  {extraCount > 0 && (
-                                    <span className="tile-source-extra">+{extraCount}</span>
-                                  )}
                                 </span>
                               ))}
                             {dirLabel && (
