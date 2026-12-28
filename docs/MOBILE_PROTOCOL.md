@@ -335,3 +335,18 @@ Omission or index lookup failure falls back to the existing SHA-256 flow. A matc
 skips LAN transfer for that pass only, never proves local backup or authorizes
 deletion. Multipart ETags and filename matches do not qualify. No QR, grant,
 object layout, credentials, SSE or MCP changes.
+
+### Scoped deletion marks (additive v1)
+
+Authenticated GET `/api/v1/mobile/manifest` returns `deletion_marks`, a full
+snapshot of `{"local":[...],"cloud":[...]}` containing lowercase file SHA-256
+values only. An empty array clears the corresponding prior set. An omitted
+snapshot on an older server must not clear cached decisions. Cache by paired
+device and cloud destination (endpoint, bucket, prefix), never across families.
+Local marks suppress LAN ingest and cloud marks suppress public uploads to the
+matching desktop destination. These sets do not count as backed-up files.
+A late POST `/api/v1/mobile/ingest` for a locally marked digest returns HTTP
+409 with `{"error":"deletion_marked"}` and creates no replica. No mark
+authorizes deletion of phone originals, cloud objects or archive files.
+Refresh after `cleanup_scope_changed` and `cleanup_restored` ledger mutations
+on the existing event stream. No QR or credential format changes.
