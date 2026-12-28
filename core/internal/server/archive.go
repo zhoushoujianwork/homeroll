@@ -20,8 +20,19 @@ func cloudConnection(cloud *domain.ArchiveCloud, id, secret string) connector.Cl
 	if cloud == nil {
 		return connector.CloudSyncConfig{}
 	}
-	return connector.CloudSyncConfig{Endpoint: cloud.Endpoint, Region: cloud.Region, Bucket: cloud.Bucket,
-		Prefix: cloud.Prefix, PathStyle: cloud.PathStyle, AccessKeyID: id, SecretAccessKey: secret}
+	return connector.CloudSyncConfig{
+		Endpoint:                cloud.Endpoint,
+		Region:                  cloud.Region,
+		Bucket:                  cloud.Bucket,
+		Prefix:                  cloud.Prefix,
+		PathStyle:               cloud.PathStyle,
+		AccessKeyID:             id,
+		SecretAccessKey:         secret,
+		DefaultStorageClass:     cloud.DefaultStorageClass,
+		RequireLocalPreview:     cloud.RequireLocalPreview,
+		UploadStandardThumbnail: cloud.UploadStandardThumbnail,
+		LifecycleRules:          slices.Clone(cloud.LifecycleRules),
+	}
 }
 
 func validateDestinations(cfg *domain.ArchiveConfig) error {
@@ -35,6 +46,18 @@ func validateDestinations(cfg *domain.ArchiveConfig) error {
 		} else {
 			if c.Region == "" {
 				c.Region = "oss-cn-hangzhou"
+			}
+			if strings.TrimSpace(c.DefaultStorageClass) != "" {
+				canon, ok := connector.CanonicalStorageClass(c.DefaultStorageClass)
+				if !ok {
+					return fmt.Errorf("unsupported default_storage_class %q", c.DefaultStorageClass)
+				}
+				c.DefaultStorageClass = canon
+			}
+			if len(c.LifecycleRules) > 0 {
+				if _, err := connector.ValidateLifecycleRules(c.LifecycleRules); err != nil {
+					return err
+				}
 			}
 			location, err := connector.ArchiveS3Location(cloudConnection(c, "", ""))
 			if err != nil {
@@ -64,6 +87,34 @@ func validateDestinations(cfg *domain.ArchiveConfig) error {
 	return nil
 }
 
+func normalizeArchiveCloudStorageClass(sc string) string {
+	s := strings.TrimSpace(sc)
+	if s == "" || strings.EqualFold(s, "Standard") {
+		return "Standard"
+	}
+	return s
+}
+
+func sameArchiveCloud(a, b *domain.ArchiveCloud) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	reqLocalA := a.RequireLocalPreview == nil || *a.RequireLocalPreview
+	reqLocalB := b.RequireLocalPreview == nil || *b.RequireLocalPreview
+	return a.Endpoint == b.Endpoint &&
+		a.Region == b.Region &&
+		a.Bucket == b.Bucket &&
+		a.Prefix == b.Prefix &&
+		a.PathStyle == b.PathStyle &&
+		normalizeArchiveCloudStorageClass(a.DefaultStorageClass) == normalizeArchiveCloudStorageClass(b.DefaultStorageClass) &&
+		reqLocalA == reqLocalB &&
+		a.UploadStandardThumbnail == b.UploadStandardThumbnail &&
+		slices.Equal(a.LifecycleRules, b.LifecycleRules)
+}
+
 // Equality checks only confirmed settings. Counts, mount status and timestamps
 // can legitimately change while the user examines a preview.
 func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
@@ -71,7 +122,7 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 		a.ScreenshotMode == b.ScreenshotMode && a.ScreenshotMaxEdge == b.ScreenshotMaxEdge &&
 		a.ScreenshotQuality == b.ScreenshotQuality && a.BurstMode == b.BurstMode &&
 		a.KeepOneSource == b.KeepOneSource &&
-		(a.Cloud == nil && b.Cloud == nil || a.Cloud != nil && b.Cloud != nil && *a.Cloud == *b.Cloud)
+		sameArchiveCloud(a.Cloud, b.Cloud)
 }
 
 // One replaceable dry-run per desktop Core bounds memory for large libraries.

@@ -20,15 +20,19 @@ import (
 // CloudSyncConfig configures a BYOS S3-compatible bucket (Aliyun OSS, Tencent COS,
 // Cloudflare R2, AWS S3, MinIO) as a serverless multi-device family ledger sync backend.
 type CloudSyncConfig struct {
-	Endpoint        string       `json:"endpoint"`
-	Region          string       `json:"region"`
-	Bucket          string       `json:"bucket"`
-	Prefix          string       `json:"prefix"`
-	AccessKeyID     string       `json:"access_key_id"`
-	SecretAccessKey string       `json:"secret_access_key"`
-	DeviceName      string       `json:"device_name"`
-	PathStyle       bool         `json:"path_style"`
-	HTTPClient      *http.Client `json:"-"`
+	Endpoint                string                 `json:"endpoint"`
+	Region                  string                 `json:"region"`
+	Bucket                  string                 `json:"bucket"`
+	Prefix                  string                 `json:"prefix"`
+	AccessKeyID             string                 `json:"access_key_id"`
+	SecretAccessKey         string                 `json:"secret_access_key"`
+	DeviceName              string                 `json:"device_name"`
+	PathStyle               bool                   `json:"path_style"`
+	DefaultStorageClass     string                 `json:"default_storage_class,omitempty"`
+	RequireLocalPreview     *bool                  `json:"require_local_preview,omitempty"`
+	UploadStandardThumbnail bool                   `json:"upload_standard_thumbnail,omitempty"`
+	LifecycleRules          []domain.CloudTierRule `json:"lifecycle_rules,omitempty"`
+	HTTPClient              *http.Client           `json:"-"`
 }
 
 type CloudSyncResult struct {

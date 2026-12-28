@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -147,7 +148,7 @@ func TestArchiveFiltersFollowSelectedDestinations(t *testing.T) {
 	}
 	db = reopened
 	cur, err := db.GetArchiveConfig()
-	if err != nil || !cur.Configured || cur.Cloud == nil || *cur.Cloud != *cfg.Cloud || cur.CloudLocation != cfg.CloudLocation ||
+	if err != nil || !cur.Configured || !reflect.DeepEqual(cur.Cloud, cfg.Cloud) || cur.CloudLocation != cfg.CloudLocation ||
 		cur.CloudArchivedCount != 2 || cur.LocalArchivedCount != 2 || cur.BothArchivedCount != 1 {
 		t.Fatal(cur, err)
 	}

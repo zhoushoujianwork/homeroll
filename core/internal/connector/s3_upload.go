@@ -300,6 +300,36 @@ func archiveFileDigest(ctx context.Context, f *os.File) (archiveDigest, error) {
 	}, nil
 }
 
+func resolveUploadStorageClass(cfg CloudSyncConfig, captureTime *time.Time, now time.Time) string {
+	sc := strings.TrimSpace(cfg.DefaultStorageClass)
+	if sc == "" || strings.EqualFold(sc, "Standard") {
+		return "Standard"
+	}
+	if strings.EqualFold(sc, "auto_by_age") {
+		if captureTime == nil || captureTime.IsZero() || len(cfg.LifecycleRules) == 0 {
+			return "Standard"
+		}
+		ageDays := int(now.Sub(*captureTime).Hours() / 24)
+		bestClass := "Standard"
+		bestOrder := 0
+		for _, rule := range cfg.LifecycleRules {
+			order, ok := lifecycleTierOrder[strings.TrimSpace(rule.StorageClass)]
+			if !ok || rule.AfterDays < 1 {
+				continue
+			}
+			if ageDays >= rule.AfterDays && order > bestOrder {
+				bestOrder = order
+				bestClass = strings.TrimSpace(rule.StorageClass)
+			}
+		}
+		return bestClass
+	}
+	if canon, ok := CanonicalStorageClass(sc); ok && canon != "auto_by_age" {
+		return canon
+	}
+	return sc
+}
+
 func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, planID, targetLocation string, item domain.SyncPlanItem) (s3ItemOutcome, error) {
 	if item.TargetRelPath == "." || !fs.ValidPath(item.TargetRelPath) || strings.Contains(item.TargetRelPath, "\\") {
 		return s3ItemOutcome{}, errors.New("invalid S3 archive relative path")
@@ -323,6 +353,24 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 	}
 	if digest.sha256 != rep.SHA256 || digest.size != rep.SizeBytes || digest.size != item.SizeBytes {
 		return s3ItemOutcome{}, errors.New("S3 archive source changed since indexing; rescan and preview again")
+	}
+
+	captureTime, mediaType, _ := db.GetAssetCaptureTime(item.AssetID)
+	tier := resolveUploadStorageClass(cfg, captureTime, time.Now().UTC())
+	requireLocal := cfg.RequireLocalPreview == nil || *cfg.RequireLocalPreview
+
+	// Preview-First Guarantee: generate a tiny local JPEG preview before cold-tier upload
+	// (and optionally upload a ~35KB Standard-tier cloud thumbnail).
+	if requireLocal || cfg.UploadStandardThumbnail {
+		thumbPath, _, thumbErr := media.EnsureLocalPreviewForFile(ctx, rep.URI, rep.SHA256, 480, 75)
+		if IsColdStorageClass(tier) && requireLocal && thumbErr != nil && (mediaType == domain.MediaPhoto || mediaType == domain.MediaRAW) {
+			return s3ItemOutcome{}, fmt.Errorf("cold-tier upload requires local preview generation: %w", thumbErr)
+		}
+		if cfg.UploadStandardThumbnail && thumbErr == nil && thumbPath != "" {
+			if err := ensureS3ThumbObject(ctx, cfg, rep.SHA256, thumbPath); err != nil {
+				return s3ItemOutcome{}, err
+			}
+		}
 	}
 
 	compressed := false
@@ -355,7 +403,7 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 	if err != nil || len(key) > 1024 {
 		return s3ItemOutcome{}, errors.New("invalid S3 object key")
 	}
-	existing, err := ensureS3Object(ctx, cfg, objURL, f, digest)
+	existing, err := ensureS3Object(ctx, cfg, objURL, f, digest, tier)
 	if err != nil {
 		return s3ItemOutcome{}, err
 	}
@@ -367,7 +415,8 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 		AssetID: rep.AssetID, ReplicaID: rep.ID, PrimarySHA256: rep.SHA256,
 		TargetKind: domain.SourceS3OSS, TargetLocation: targetLocation,
 		DestRelPath: rel, DestAbsPath: "s3://" + cfg.Bucket + "/" + key,
-		Compressed: compressed, SourceBytes: rep.SizeBytes, WrittenBytes: digest.size,
+		StorageClass: tier,
+		Compressed:   compressed, SourceBytes: rep.SizeBytes, WrittenBytes: digest.size,
 		SavedBytes: saved, PlanID: planID,
 	})
 	if err != nil {
@@ -381,9 +430,64 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 	}, nil
 }
 
+// ensureS3ThumbObject idempotently uploads a small Standard-tier JPEG preview to
+// `<ThumbPrefix(cfg)>/<sha256>.jpg` so cold-archived originals remain browseable with zero restore fees.
+func ensureS3ThumbObject(ctx context.Context, cfg CloudSyncConfig, sha256HexKey, thumbPath string) error {
+	cleanSHA := strings.ToLower(strings.TrimSpace(sha256HexKey))
+	if cleanSHA == "" {
+		return nil
+	}
+	thumbKey := ThumbPrefix(cfg) + "/" + cleanSHA + ".jpg"
+	thumbURL, err := buildS3ObjectURL(cfg, thumbKey)
+	if err != nil {
+		return err
+	}
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, thumbURL, nil)
+	if err != nil {
+		return err
+	}
+	signCloudGetRequest(headReq, cfg, time.Now().UTC())
+	headResp, err := cfg.HTTPClient.Do(headReq)
+	if err != nil {
+		return errors.New("S3 thumbnail check failed")
+	}
+	headResp.Body.Close()
+	if headResp.StatusCode == http.StatusOK {
+		return nil
+	}
+
+	data, err := os.ReadFile(thumbPath)
+	if err != nil || len(data) == 0 {
+		return errors.New("cannot read local thumbnail for S3 upload")
+	}
+	sum := sha256.Sum256(data)
+	putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, thumbURL, strings.NewReader(string(data)))
+	if err != nil {
+		return err
+	}
+	putReq.ContentLength = int64(len(data))
+	putReq.Header.Set("Content-Type", "image/jpeg")
+	putReq.Header.Set("If-None-Match", "*")
+	if isAliyunOSSEndpoint(cfg.Endpoint) && !cfg.PathStyle {
+		ossRegion := normalizeAliyunOSSRegion(cfg.Endpoint, cfg.Region)
+		signAliyunOSSV4WithHeaders(putReq, cfg.Bucket, ossRegion, cfg.AccessKeyID, cfg.SecretAccessKey, "UNSIGNED-PAYLOAD", time.Now().UTC())
+	} else {
+		signS3V4WithDigest(putReq, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, hex.EncodeToString(sum[:]), time.Now().UTC())
+	}
+	putResp, err := cfg.HTTPClient.Do(putReq)
+	if err != nil {
+		return errors.New("S3 thumbnail upload request failed")
+	}
+	putResp.Body.Close()
+	if putResp.StatusCode == http.StatusPreconditionFailed || (putResp.StatusCode >= 200 && putResp.StatusCode < 300) {
+		return nil
+	}
+	return fmt.Errorf("S3 thumbnail upload failed (HTTP %d)", putResp.StatusCode)
+}
+
 // The initial HEAD also protects against overwrites on compatible backends
 // lacking conditional PUT support. Always verify even after a successful PUT.
-func ensureS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, f *os.File, digest archiveDigest) (bool, error) {
+func ensureS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, f *os.File, digest archiveDigest, storageClass string) (bool, error) {
 	exists, err := verifyS3Object(ctx, cfg, objURL, digest)
 	if err != nil || exists {
 		return exists, err
@@ -395,7 +499,19 @@ func ensureS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, f *
 	req.ContentLength = digest.size
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("If-None-Match", "*")
-	signS3V4WithDigest(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, digest.sha256, time.Now().UTC())
+	if storageClass != "" && !strings.EqualFold(storageClass, "Standard") {
+		if isAliyunOSSEndpoint(cfg.Endpoint) {
+			req.Header.Set("x-oss-storage-class", storageClass)
+		} else {
+			req.Header.Set("x-amz-storage-class", storageClass)
+		}
+	}
+	if isAliyunOSSEndpoint(cfg.Endpoint) && !cfg.PathStyle {
+		ossRegion := normalizeAliyunOSSRegion(cfg.Endpoint, cfg.Region)
+		signAliyunOSSV4WithHeaders(req, cfg.Bucket, ossRegion, cfg.AccessKeyID, cfg.SecretAccessKey, "UNSIGNED-PAYLOAD", time.Now().UTC())
+	} else {
+		signS3V4WithDigest(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, digest.sha256, time.Now().UTC())
+	}
 	resp, err := cfg.HTTPClient.Do(req)
 	if err != nil {
 		return false, errors.New("S3 upload request failed")
@@ -422,7 +538,7 @@ func verifyS3Object(ctx context.Context, cfg CloudSyncConfig, objURL string, wan
 			return nil, errors.New("invalid S3 verification request")
 		}
 		req.Header.Set("Accept-Encoding", "identity")
-		signS3V4(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, time.Now().UTC())
+		signCloudGetRequest(req, cfg, time.Now().UTC())
 		resp, err := cfg.HTTPClient.Do(req)
 		if err != nil {
 			return nil, errors.New("S3 verification request failed")

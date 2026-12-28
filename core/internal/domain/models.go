@@ -119,6 +119,9 @@ type Asset struct {
 	Archived           bool          `json:"archived,omitempty"`
 	ArchivedAt         *time.Time    `json:"archived_at,omitempty"`
 	ArchivedPath       string        `json:"archived_path,omitempty"`
+	StorageClass       string        `json:"storage_class,omitempty"`
+	RestoreStatus      string        `json:"restore_status,omitempty"`
+	PreviewCached      bool          `json:"preview_cached,omitempty"`
 	CreatedAt          time.Time     `json:"created_at"`
 
 	// Only requested by the local photo browser, never included in ledger exports.
@@ -215,14 +218,24 @@ type StorageVolume struct {
 // ArchiveBoth selects two destinations; it is never a replica source kind.
 const ArchiveBoth SourceKind = "both"
 
-// ArchiveCloud stores only the public routing information. Per-session
-// credentials are supplied when the user confirms a transfer.
+// CloudTierRule defines a storage class transition rule after N days for OSS/S3 lifecycle management.
+type CloudTierRule struct {
+	AfterDays    int    `json:"after_days"`    // e.g. 365, 1095
+	StorageClass string `json:"storage_class"` // "IA" | "Archive" | "ColdArchive" | "DeepColdArchive"
+}
+
+// ArchiveCloud stores only the public routing and tiering policy information.
+// Per-session credentials are supplied when the user confirms a transfer.
 type ArchiveCloud struct {
-	Endpoint  string `json:"endpoint"`
-	Region    string `json:"region"`
-	Bucket    string `json:"bucket"`
-	Prefix    string `json:"prefix"`
-	PathStyle bool   `json:"path_style"`
+	Endpoint                string          `json:"endpoint"`
+	Region                  string          `json:"region"`
+	Bucket                  string          `json:"bucket"`
+	Prefix                  string          `json:"prefix"`
+	PathStyle               bool            `json:"path_style"`
+	DefaultStorageClass     string          `json:"default_storage_class,omitempty"`     // "" | "Standard" | "IA" | "Archive" | "ColdArchive" | "DeepColdArchive" | "auto_by_age"
+	RequireLocalPreview     *bool           `json:"require_local_preview,omitempty"`     // nil/true = generate local low-res preview before uploading/transitioning to cold archive
+	UploadStandardThumbnail bool            `json:"upload_standard_thumbnail,omitempty"` // when true, also upload ~35KB Standard-tier preview to <prefix>/homeroll-thumbs/<sha256>.jpg
+	LifecycleRules          []CloudTierRule `json:"lifecycle_rules,omitempty"`
 }
 
 type ArchiveConfig struct {

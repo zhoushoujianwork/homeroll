@@ -116,7 +116,9 @@ func extractHomeRollSHA16(baseName string) string {
 
 func isHomeRollSyncMetadataKey(key string) bool {
 	norm := strings.TrimPrefix(key, "/")
-	return strings.HasPrefix(norm, "homeroll-sync/devices/") || strings.Contains(norm, "/homeroll-sync/devices/")
+	return strings.HasPrefix(norm, "homeroll-sync/devices/") ||
+		strings.Contains(norm, "/homeroll-sync/devices/") ||
+		isHomeRollThumbKey(norm)
 }
 
 // PreviewS3ArchiveAlignment performs a strictly read-only, zero-download ListObjectsV2 alignment
