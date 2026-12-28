@@ -4,10 +4,13 @@ import {
   archivePrefixForCloud,
   defaultStorageClassLabel,
   defaultStorageClassShortLabel,
+  estimateLifecycleCost,
   extractLifecycleCoverage,
+  formatCNY,
   isPresetDays,
   LIFECYCLE_PRESETS,
   nextSuggestedRule,
+  rulesMatchPreset,
   s3LifecycleErrorMessage,
   thumbsPrefixForCloud,
   validateLifecycleRules,
@@ -131,6 +134,7 @@ assert.notEqual(
   "Policy changes must mark archive draft unsaved"
 );
 
+assert.equal(isPresetDays(30), true);
 assert.equal(isPresetDays(365), true);
 assert.equal(isPresetDays(90), false);
 assert.match(defaultStorageClassLabel("auto_by_age"), /auto_by_age/);
@@ -138,4 +142,33 @@ assert.equal(defaultStorageClassShortLabel("DeepColdArchive"), "深度冷归档 
 assert.match(s3LifecycleErrorMessage("lifecycle preview expired"), /重新预览/);
 assert.match(s3LifecycleErrorMessage("HTTP 403 AccessDenied"), /HTTP 403/);
 
-console.log("S3 lifecycle rules, validation, coverage and policy persistence passed");
+// Cost estimation & preset matching
+assert.equal(LIFECYCLE_PRESETS.length, 4);
+assert.equal(rulesMatchPreset(LIFECYCLE_PRESETS[0].rules, LIFECYCLE_PRESETS[0]), true);
+assert.equal(rulesMatchPreset([], LIFECYCLE_PRESETS[0]), false);
+
+const est500 = estimateLifecycleCost(500, LIFECYCLE_PRESETS[0].rules, "Standard", true);
+assert.equal(est500.targetClass, "DeepColdArchive");
+assert.equal(est500.standardMonthlyCNY, 60);
+assert.equal(est500.steadyMonthlyCNY, 3.75);
+assert.equal(est500.savingsPercent, 94);
+assert.equal(formatCNY(est500.steadyMonthlyCNY), "¥3.8");
+assert.equal(formatCNY(est500.standardYearlyCNY), "¥720");
+assert.equal(est500.thumbMonthlyCNY > 0 && est500.thumbMonthlyCNY < 1, true);
+
+// Core flat preview_ready_count coverage extraction
+const coreFlatCov = extractLifecycleCoverage({
+  bucket: "zhoushoujianisliferecord",
+  prefix: "",
+  remote_rules: [],
+  total_cloud_assets: 8356,
+  preview_ready_count: 1953,
+  missing_preview_standard_count: 0,
+  missing_preview_cold_count: 6403,
+});
+assert.equal(coreFlatCov?.total_cloud_assets, 8356);
+assert.equal(coreFlatCov?.with_local_preview, 1953);
+assert.equal(coreFlatCov?.missing_preview_cold, 6403);
+assert.equal(coreFlatCov?.coveragePercent, 23);
+
+console.log("S3 lifecycle rules, validation, coverage, cost estimator and policy persistence passed");

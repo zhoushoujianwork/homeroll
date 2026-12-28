@@ -29,17 +29,44 @@ export const LIFECYCLE_MIN_DAYS: Record<LifecycleStorageClass, number> = {
   DeepColdArchive: 180,
 };
 
-export const LIFECYCLE_DAY_PRESETS = [180, 365, 730, 1095, 1825] as const;
+export const LIFECYCLE_DAY_PRESETS = [30, 180, 365, 730, 1095, 1825] as const;
+
+// Aliyun OSS China mainland LRS pay-as-you-go reference unit prices (CNY / GB / month)
+export const OSS_REF_CNY_PER_GB_MONTH: Record<"Standard" | LifecycleStorageClass, number> = {
+  Standard: 0.12,
+  IA: 0.08,
+  Archive: 0.015,
+  ColdArchive: 0.008,
+  DeepColdArchive: 0.0075,
+};
+
+export const COST_ESTIMATE_GB_PRESETS = [100, 300, 500, 1000, 2000] as const;
 
 export interface LifecyclePreset {
   id: string;
+  title: () => string;
+  summary: () => string;
+  recommended?: boolean;
   label: () => string;
   rules: CloudTierRule[];
 }
 
 export const LIFECYCLE_PRESETS: LifecyclePreset[] = [
   {
+    id: "family_disaster_cold",
+    title: () => tr("极简家庭冷备"),
+    summary: () => tr("30 天转归档，1 年转深度冷归档 · 本地看原片，云端极低价防灾"),
+    recommended: true,
+    label: () => tr("极简冷备：30 天后转归档，1 年后转深度冷归档"),
+    rules: [
+      { after_days: 30, storage_class: "Archive" },
+      { after_days: 365, storage_class: "DeepColdArchive" },
+    ],
+  },
+  {
     id: "classic_cold",
+    title: () => tr("经典平衡方案"),
+    summary: () => tr("1 年转归档，3 年转深度冷归档 · 近 1 年秒开，老照片省 94%"),
     label: () => tr("经典冷备：1 年后转归档，3 年后转深度冷归档"),
     rules: [
       { after_days: 365, storage_class: "Archive" },
@@ -48,6 +75,8 @@ export const LIFECYCLE_PRESETS: LifecyclePreset[] = [
   },
   {
     id: "ultra_low_cost",
+    title: () => tr("中期免解冻省费"),
+    summary: () => tr("180 天转低频，1 年转冷归档 · 1 年内免解冻直读，长期省 93%"),
     label: () => tr("极省费用：180 天后转低频，1 年后转冷归档"),
     rules: [
       { after_days: 180, storage_class: "IA" },
@@ -56,6 +85,8 @@ export const LIFECYCLE_PRESETS: LifecyclePreset[] = [
   },
   {
     id: "conservative",
+    title: () => tr("保守长期直读"),
+    summary: () => tr("2 年转低频，5 年转归档 · 5 年内高频回看无需漫长解冻"),
     label: () => tr("保守方案：2 年后转低频，5 年后转归档"),
     rules: [
       { after_days: 730, storage_class: "IA" },
@@ -63,6 +94,88 @@ export const LIFECYCLE_PRESETS: LifecyclePreset[] = [
     ],
   },
 ];
+
+export function rulesMatchPreset(rules: CloudTierRule[], preset: LifecyclePreset): boolean {
+  if (rules.length !== preset.rules.length) return false;
+  return rules.every(
+    (r, i) => r.after_days === preset.rules[i].after_days && r.storage_class === preset.rules[i].storage_class
+  );
+}
+
+export interface LifecycleCostEstimate {
+  sizeGB: number;
+  standardMonthlyCNY: number;
+  standardYearlyCNY: number;
+  targetClass: "Standard" | LifecycleStorageClass;
+  targetUnitCNYPerGB: number;
+  steadyMonthlyCNY: number;
+  steadyYearlyCNY: number;
+  yearlySavingsCNY: number;
+  savingsPercent: number;
+  thumbMonthlyCNY: number;
+}
+
+export function estimateLifecycleCost(
+  sizeGB: number,
+  rules: CloudTierRule[],
+  defaultClass?: ArchiveCloud["default_storage_class"],
+  uploadStandardThumb = true
+): LifecycleCostEstimate {
+  const safeGB = Number.isFinite(sizeGB) && sizeGB > 0 ? sizeGB : 0;
+  const standardMonthlyCNY = safeGB * OSS_REF_CNY_PER_GB_MONTH.Standard;
+
+  let targetClass: "Standard" | LifecycleStorageClass = "Standard";
+  if (rules.length > 0) {
+    let coldest: LifecycleStorageClass = rules[0].storage_class;
+    for (const r of rules) {
+      if ((LIFECYCLE_CLASS_RANK[r.storage_class] ?? 0) > (LIFECYCLE_CLASS_RANK[coldest] ?? 0)) {
+        coldest = r.storage_class;
+      }
+    }
+    targetClass = coldest;
+  } else if (
+    defaultClass === "IA" ||
+    defaultClass === "Archive" ||
+    defaultClass === "ColdArchive" ||
+    defaultClass === "DeepColdArchive"
+  ) {
+    targetClass = defaultClass;
+  }
+
+  const targetUnitCNYPerGB = OSS_REF_CNY_PER_GB_MONTH[targetClass];
+  const steadyMonthlyCNY = safeGB * targetUnitCNYPerGB;
+  const standardYearlyCNY = standardMonthlyCNY * 12;
+  const steadyYearlyCNY = steadyMonthlyCNY * 12;
+  const yearlySavingsCNY = Math.max(0, standardYearlyCNY - steadyYearlyCNY);
+  const savingsPercent =
+    standardMonthlyCNY > 0
+      ? Math.max(0, Math.min(99, Math.round((1 - steadyMonthlyCNY / standardMonthlyCNY) * 100)))
+      : 0;
+
+  // Estimate ~35 KB thumbnail per 5 MB average photo (~0.7% of photo library) stored in Standard tier.
+  const thumbGB = uploadStandardThumb ? safeGB * 0.007 : 0;
+  const thumbMonthlyCNY = thumbGB * OSS_REF_CNY_PER_GB_MONTH.Standard;
+
+  return {
+    sizeGB: safeGB,
+    standardMonthlyCNY,
+    standardYearlyCNY,
+    targetClass,
+    targetUnitCNYPerGB,
+    steadyMonthlyCNY,
+    steadyYearlyCNY,
+    yearlySavingsCNY,
+    savingsPercent,
+    thumbMonthlyCNY,
+  };
+}
+
+export function formatCNY(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "¥0.00";
+  if (amount < 0.1) return `¥${amount.toFixed(2)}`;
+  if (amount < 100) return `¥${amount.toFixed(1)}`;
+  return `¥${Math.round(amount)}`;
+}
 
 export function defaultStorageClassLabel(value?: ArchiveCloud["default_storage_class"]): string {
   switch (value) {
@@ -117,6 +230,8 @@ export function lifecycleStorageClassOptionLabel(cls: LifecycleStorageClass): st
 
 export function lifecycleDayPresetLabel(days: number): string {
   switch (days) {
+    case 30:
+      return tr("30 天");
     case 180:
       return tr("0.5 年（180 天）");
     case 365:
@@ -216,25 +331,34 @@ export function extractLifecycleCoverage(
   source: S3LifecycleInspectResult | S3LifecyclePreviewResult | null
 ): (S3PreviewCoverage & { coveragePercent: number }) | null {
   if (!source) return null;
+  const raw = source as unknown as Record<string, unknown>;
   const cov = source.coverage;
-  const total = cov?.total_cloud_assets ?? ("total_cloud_assets" in source ? source.total_cloud_assets ?? 0 : 0);
-  const withLocal = cov?.with_local_preview ?? ("with_local_preview" in source ? source.with_local_preview ?? 0 : 0);
-  const missingStd =
-    cov?.missing_preview_standard ??
-    ("missing_preview_standard" in source
-      ? source.missing_preview_standard ?? 0
-      : "missing_standard_preview_count" in source
-      ? source.missing_standard_preview_count ?? 0
-      : 0);
-  const missingCold =
-    cov?.missing_preview_cold ??
-    ("missing_preview_cold" in source
-      ? source.missing_preview_cold ?? 0
-      : "missing_cold_preview_count" in source
-      ? source.missing_cold_preview_count ?? 0
-      : 0);
-  const coldCount =
-    cov?.cold_archive_count ?? ("cold_archive_count" in source ? source.cold_archive_count ?? 0 : 0);
+  const pickNum = (...vals: unknown[]): number => {
+    for (const v of vals) {
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+    }
+    return 0;
+  };
+  const total = pickNum(cov?.total_cloud_assets, raw.total_cloud_assets);
+  const withLocal = pickNum(
+    cov?.with_local_preview,
+    raw.preview_ready_count,
+    raw.local_or_cached_preview_count,
+    raw.with_local_preview
+  );
+  const missingStd = pickNum(
+    cov?.missing_preview_standard,
+    raw.missing_preview_standard_count,
+    raw.missing_preview_standard,
+    raw.missing_standard_preview_count
+  );
+  const missingCold = pickNum(
+    cov?.missing_preview_cold,
+    raw.missing_preview_cold_count,
+    raw.missing_preview_cold,
+    raw.missing_cold_preview_count
+  );
+  const coldCount = pickNum(cov?.cold_archive_count, raw.cold_archive_count, missingCold);
   if (total === 0 && withLocal === 0 && missingStd === 0 && missingCold === 0 && coldCount === 0) {
     return {
       total_cloud_assets: 0,

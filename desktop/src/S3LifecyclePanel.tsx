@@ -20,9 +20,12 @@ import {
 } from "./cloudPreview";
 import {
   archivePrefixForCloud,
+  COST_ESTIMATE_GB_PRESETS,
   defaultStorageClassLabel,
   defaultStorageClassShortLabel,
+  estimateLifecycleCost,
   extractLifecycleCoverage,
+  formatCNY,
   isPresetDays,
   LIFECYCLE_DAY_PRESETS,
   LIFECYCLE_PRESETS,
@@ -30,6 +33,7 @@ import {
   lifecycleDayPresetLabel,
   lifecycleStorageClassOptionLabel,
   nextSuggestedRule,
+  rulesMatchPreset,
   s3LifecycleErrorMessage,
   thumbsPrefixForCloud,
   validateLifecycleRules,
@@ -78,6 +82,7 @@ export function S3LifecyclePanel({
   const [inspectResult, setInspectResult] = useState<S3LifecycleInspectResult | null>(null);
   const [lifecyclePreview, setLifecyclePreview] = useState<S3LifecyclePreviewResult | null>(null);
   const [error, setError] = useState("");
+  const [estimateGB, setEstimateGB] = useState<number>(500);
   const [budgetMb, setBudgetMb] = useState<number>(() => budgetBytesToMB(cloudPreviewStatus?.budget_bytes));
 
   useEffect(() => {
@@ -400,18 +405,76 @@ export function S3LifecyclePanel({
               </button>
             </div>
 
-            <div className="s3-preset-row">
-              {LIFECYCLE_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className="s3-preset-chip"
-                  onClick={() => setRules(preset.rules.map((r) => ({ ...r })))}
-                >
-                  {preset.label()}
-                </button>
-              ))}
+            <div className="s3-preset-grid">
+              {LIFECYCLE_PRESETS.map((preset) => {
+                const active = rulesMatchPreset(rules, preset);
+                const presetCost = estimateLifecycleCost(estimateGB, preset.rules, defaultStorageClass, uploadStandardThumb);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`s3-preset-card ${active ? "active" : ""}`}
+                    onClick={() => setRules(preset.rules.map((r) => ({ ...r })))}
+                  >
+                    <div className="s3-preset-card-top">
+                      <strong>{preset.title()}</strong>
+                      <span className={`pill ${active || preset.recommended ? "ok" : "subtle"}`}>
+                        {tr("约 {0}/月 · 省 {1}%", formatCNY(presetCost.steadyMonthlyCNY), presetCost.savingsPercent)}
+                      </span>
+                    </div>
+                    <div className="s3-preset-card-sub">{preset.summary()}</div>
+                  </button>
+                );
+              })}
             </div>
+
+            {(() => {
+              const est = estimateLifecycleCost(estimateGB, rules, defaultStorageClass, uploadStandardThumb);
+              return (
+                <div className="s3-cost-box">
+                  <div className="s3-cost-head">
+                    <strong>{tr("费用估算对比（阿里云中国内地按量参考价）")}</strong>
+                    <div className="s3-cost-sizes" role="group" aria-label={tr("估算容量")}>
+                      {COST_ESTIMATE_GB_PRESETS.map((gb) => (
+                        <button
+                          key={gb}
+                          type="button"
+                          className={`s3-cost-size-btn ${estimateGB === gb ? "active" : ""}`}
+                          onClick={() => setEstimateGB(gb)}
+                        >
+                          {gb >= 1000 ? `${gb / 1000} TB` : `${gb} GB`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="s3-cost-grid">
+                    <div className="s3-cost-item">
+                      <span>{tr("全标准存储参考费")}</span>
+                      <strong>{tr("约 {0}/月", formatCNY(est.standardMonthlyCNY))}</strong>
+                      <small>{tr("约 {0}/年", formatCNY(est.standardYearlyCNY))}</small>
+                    </div>
+                    <div className="s3-cost-item highlight">
+                      <span>{tr("按当前策略沉降后（{0}）", defaultStorageClassShortLabel(est.targetClass))}</span>
+                      <strong>{tr("约 {0}/月", formatCNY(est.steadyMonthlyCNY))}</strong>
+                      <small>
+                        {est.savingsPercent > 0
+                          ? tr("每年省约 {0}（省 {1}%）", formatCNY(est.yearlySavingsCNY), est.savingsPercent)
+                          : tr("当前保持标准存储")}
+                      </small>
+                    </div>
+                    <div className="s3-cost-item">
+                      <span>{tr("标准层缩略图额外费")}</span>
+                      <strong>{uploadStandardThumb ? tr("约 {0}/月", formatCNY(est.thumbMonthlyCNY)) : tr("未开启")}</strong>
+                      <small>{uploadStandardThumb ? tr("跨设备秒开 · 0 解冻费") : tr("仅本机磁盘缓存预览")}</small>
+                    </div>
+                  </div>
+                  <div className="row-sub">
+                    {tr("按标准 ¥0.12 / 低频 ¥0.08 / 归档 ¥0.015 / 冷归档 ¥0.008 / 深度冷归档 ¥0.0075 元/GB/月估算，不含偶发解冻取回与外网流量费；后台绝不会自动解冻冷归档文件。")}
+                  </div>
+                </div>
+              );
+            })()}
 
             {rules.length === 0 ? (
               <div className="s3-empty-rules">
