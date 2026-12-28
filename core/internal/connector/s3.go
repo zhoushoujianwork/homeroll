@@ -187,6 +187,9 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 			if strings.HasSuffix(obj.Key, "/") {
 				continue
 			}
+			if isHomeRollThumbKey(obj.Key) {
+				continue
+			}
 			stats.ScannedFiles++
 			baseName := path.Base(obj.Key)
 			mediaType, ok := media.ClassifyMedia(baseName)
@@ -367,13 +370,21 @@ func normalizeAliyunOSSRegion(endpoint, region string) string {
 	return r
 }
 
-// signAliyunOSSV4 signs an Aliyun OSS REST request using native OSS4-HMAC-SHA256 so that
-// ListObjectsV2 returns accurate Aliyun StorageClass values (Archive, ColdArchive, DeepColdArchive)
+// signAliyunOSSV4 signs an Aliyun OSS REST request using native OSS4-HMAC-SHA256 with UNSIGNED-PAYLOAD
+// so that ListObjectsV2 returns accurate Aliyun StorageClass values (Archive, ColdArchive, DeepColdArchive)
 // instead of S3-compatibility mode omitting them.
 func signAliyunOSSV4(req *http.Request, bucket, region, accessKey, secretKey string, now time.Time) {
+	signAliyunOSSV4WithHeaders(req, bucket, region, accessKey, secretKey, "UNSIGNED-PAYLOAD", now)
+}
+
+// signAliyunOSSV4WithHeaders signs an Aliyun OSS REST request using native OSS4-HMAC-SHA256,
+// automatically including content-md5 (if set), content-type (if set), and all sorted x-oss-* headers.
+func signAliyunOSSV4WithHeaders(req *http.Request, bucket, region, accessKey, secretKey, payloadHash string, now time.Time) {
 	ossDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
-	payloadHash := "UNSIGNED-PAYLOAD"
+	if strings.TrimSpace(payloadHash) == "" {
+		payloadHash = "UNSIGNED-PAYLOAD"
+	}
 
 	req.Header.Set("x-oss-date", ossDate)
 	req.Header.Set("x-oss-content-sha256", payloadHash)
@@ -383,8 +394,39 @@ func signAliyunOSSV4(req *http.Request, bucket, region, accessKey, secretKey str
 		uriPath = "/"
 	}
 	canonicalURI := "/" + bucket + uriPath
-	canonicalQuery := canonicalizeQuery(req.URL.Query())
-	canonicalHeaders := fmt.Sprintf("x-oss-content-sha256:%s\nx-oss-date:%s\n", payloadHash, ossDate)
+	canonicalQuery := canonicalizeOSSQuery(req.URL.Query())
+
+	// Collect default-signed OSS4 headers: content-md5, content-type, and all x-oss-* headers.
+	signedMap := make(map[string]string, 4)
+	for name, vals := range req.Header {
+		lower := strings.ToLower(strings.TrimSpace(name))
+		if lower == "content-md5" || lower == "content-type" || strings.HasPrefix(lower, "x-oss-") {
+			if len(vals) == 0 {
+				continue
+			}
+			trimmed := make([]string, 0, len(vals))
+			for _, v := range vals {
+				trimmed = append(trimmed, strings.TrimSpace(v))
+			}
+			val := strings.Join(trimmed, ",")
+			if val != "" {
+				signedMap[lower] = val
+			}
+		}
+	}
+	headerKeys := make([]string, 0, len(signedMap))
+	for k := range signedMap {
+		headerKeys = append(headerKeys, k)
+	}
+	sort.Strings(headerKeys)
+	var ch strings.Builder
+	for _, k := range headerKeys {
+		ch.WriteString(k)
+		ch.WriteByte(':')
+		ch.WriteString(signedMap[k])
+		ch.WriteByte('\n')
+	}
+	canonicalHeaders := ch.String()
 	additionalHeaders := ""
 	canonicalReq := strings.Join([]string{
 		req.Method,
@@ -414,6 +456,34 @@ func signAliyunOSSV4(req *http.Request, bucket, region, accessKey, secretKey str
 	req.Header.Set("Authorization", auth)
 }
 
+// canonicalizeOSSQuery serializes URL query parameters per Aliyun OSS4 rules:
+// valueless subresources like ?lifecycle or ?restore omit the trailing "=".
+func canonicalizeOSSQuery(v url.Values) string {
+	keys := make([]string, 0, len(v))
+	for k := range v {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		vals := append([]string(nil), v[k]...)
+		sort.Strings(vals)
+		for _, val := range vals {
+			if val == "" {
+				parts = append(parts, awsPercentEncode(k))
+			} else {
+				parts = append(parts, awsPercentEncode(k)+"="+awsPercentEncode(val))
+			}
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+func isHomeRollThumbKey(key string) bool {
+	norm := strings.TrimPrefix(key, "/")
+	return strings.HasPrefix(norm, "homeroll-thumbs/") || strings.Contains(norm, "/homeroll-thumbs/")
+}
+
 func signS3V4(req *http.Request, region, accessKey, secretKey string, now time.Time) {
 	signS3V4WithPayload(req, region, accessKey, secretKey, nil, now)
 }
@@ -437,8 +507,32 @@ func signS3V4WithDigest(req *http.Request, region, accessKey, secretKey, payload
 		canonicalURI = "/"
 	}
 	canonicalQuery := canonicalizeQuery(req.URL.Query())
-	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", req.URL.Host, payloadHash, amzDate)
-	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+
+	headerMap := map[string]string{
+		"host":                 req.URL.Host,
+		"x-amz-content-sha256": payloadHash,
+		"x-amz-date":           amzDate,
+	}
+	if md5Val := strings.TrimSpace(req.Header.Get("Content-MD5")); md5Val != "" {
+		headerMap["content-md5"] = md5Val
+	}
+	if scVal := strings.TrimSpace(req.Header.Get("x-amz-storage-class")); scVal != "" {
+		headerMap["x-amz-storage-class"] = scVal
+	}
+	keys := make([]string, 0, len(headerMap))
+	for k := range headerMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var ch strings.Builder
+	for _, k := range keys {
+		ch.WriteString(k)
+		ch.WriteByte(':')
+		ch.WriteString(headerMap[k])
+		ch.WriteByte('\n')
+	}
+	canonicalHeaders := ch.String()
+	signedHeaders := strings.Join(keys, ";")
 	canonicalReq := strings.Join([]string{
 		req.Method,
 		canonicalURI,

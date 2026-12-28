@@ -65,19 +65,25 @@ type Server struct {
 	photoReviewTask    photoTaskSlot
 	photoIndexTask     photoTaskSlot
 	autoArchive        archiveScheduler
-	archivePreview     atomic.Pointer[archivePreview]
-	s3AlignPreview     atomic.Pointer[s3AlignPreviewState]
+	archivePreview       atomic.Pointer[archivePreview]
+	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
+	s3LifecyclePreview   atomic.Pointer[s3LifecyclePreviewState]
+	s3RestorePreview     atomic.Pointer[s3RestorePreviewState]
 	googleArchivePreview atomic.Pointer[googleArchivePreviewState]
-	db                 *ledger.DB
-	hub                *hruntime.Hub
-	updater            *updater.Manager
-	mux                *http.ServeMux
-	harnessEnvOverride *ai.HarnessEnv
-	ollamaHostOverride string
-	appleVideoMu       sync.RWMutex
-	appleVideoPaths    map[string]string
-	ioSem              chan struct{}
-	aiSem              chan struct{}
+	db                   *ledger.DB
+	hub                  *hruntime.Hub
+	updater              *updater.Manager
+	mux                  *http.ServeMux
+	harnessEnvOverride   *ai.HarnessEnv
+	ollamaHostOverride   string
+	appleVideoMu         sync.RWMutex
+	appleVideoPaths      map[string]string
+	ioSem                chan struct{}
+	aiSem                chan struct{}
+	cloudPreviewMu       sync.Mutex
+	cloudPreview         cloudPreviewState
+	cloudPreviewSem      chan struct{}
+	s3PreviewHTTPClient  *http.Client
 
 	googleOAuthMu        sync.Mutex
 	googleSecretStore    *connector.GoogleSecretStore
@@ -154,6 +160,8 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		appleVideoPaths:  make(map[string]string),
 		ioSem:               make(chan struct{}, 1),
 		aiSem:               make(chan struct{}, 1),
+		cloudPreview:        cloudPreviewState{budgetBytes: defaultCloudPreviewBudgetBytes},
+		cloudPreviewSem:     make(chan struct{}, 3),
 		googleSecretStore:   &connector.GoogleSecretStore{},
 		googleOAuthSessions: make(map[string]*connector.GoogleOAuthSession),
 		mobilePairing:       mobile.NewPairingManager(),
@@ -219,6 +227,7 @@ func (s *Server) Handler() http.Handler {
 			(strings.HasPrefix(r.URL.Path, "/api/archive/") ||
 				strings.HasPrefix(r.URL.Path, "/api/mobile/") ||
 				strings.HasPrefix(r.URL.Path, "/api/s3/") ||
+				strings.HasPrefix(r.URL.Path, "/api/jobs/s3/") ||
 				strings.HasPrefix(r.URL.Path, "/api/google-photos/") ||
 				strings.HasPrefix(r.URL.Path, "/api/jobs/google-photos/") ||
 				r.URL.Path == "/api/jobs/scan/s3" ||
@@ -233,7 +242,7 @@ func (s *Server) Handler() http.Handler {
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Range")
-			w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length, X-HomeRoll-Preview-Source, X-HomeRoll-Preview-Blocked")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -263,6 +272,7 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 func (s *Server) routes() {
 	s.archiveRoutes()
 	s.s3AlignRoutes()
+	s.s3PreviewLifecycleRoutes()
 	s.googlePhotosRoutes()
 	s.photoTaskRoutes()
 	s.photoReviewRoutes()
@@ -1198,7 +1208,15 @@ func (s *Server) routes() {
 			return
 		}
 		rep, err := s.db.GetReplicaByID(replicaID)
-		if err != nil || rep.URI == "" || strings.Contains(rep.URI, "://") {
+		if err != nil || rep.URI == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(rep.URI, "s3://") {
+			s.serveS3MediaPreview(w, r, rep)
+			return
+		}
+		if strings.Contains(rep.URI, "://") {
 			http.NotFound(w, r)
 			return
 		}

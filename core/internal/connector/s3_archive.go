@@ -63,3 +63,17 @@ func archiveRoot(cfg CloudSyncConfig) string {
 	}
 	return strings.TrimSuffix(cfg.Prefix, "/") + "/homeroll-archive"
 }
+
+// ArchivePrefix returns the archive object root prefix (without trailing slash) for cfg.
+func ArchivePrefix(cfg CloudSyncConfig) string {
+	return strings.Trim(archiveRoot(cfg), "/")
+}
+
+// ThumbPrefix returns the Standard-tier thumbnail prefix (without trailing slash) for cfg.
+func ThumbPrefix(cfg CloudSyncConfig) string {
+	p := strings.Trim(strings.TrimSpace(cfg.Prefix), "/")
+	if p == "" {
+		return "homeroll-thumbs"
+	}
+	return p + "/homeroll-thumbs"
+}

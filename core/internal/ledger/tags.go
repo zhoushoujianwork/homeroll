@@ -415,7 +415,8 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
 		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
 		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
-		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(a.ocr_text, ''), a.created_at, ` + metadata +
+		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''),
+		       COALESCE(a.ocr_text, ''), a.created_at, ` + metadata +
 		assetFrom + where + ` ORDER BY ` + assetOrder + ` LIMIT ? OFFSET ?`
 
 	rows, err := db.sql.Query(sqlQuery, args...)
@@ -434,7 +435,8 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		if err := rows.Scan(
 			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
 			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
-			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.OCRSnippet, &createdStr, &rawMetadata,
+			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.StorageClass, &a.RestoreStatus,
+			&a.OCRSnippet, &createdStr, &rawMetadata,
 		); err != nil {
 			return nil, err
 		}
@@ -447,6 +449,9 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		if capStr.Valid && capStr.String != "" {
 			t, _ := time.Parse(time.RFC3339, capStr.String)
 			a.CaptureTime = &t
+		}
+		if strings.HasPrefix(a.CanonicalURI, "s3://") && a.PrimarySHA256 != "" {
+			a.PreviewCached = media.HasCachedCloudPreview(a.PrimarySHA256)
 		}
 		a.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
 		assets = append(assets, a)
