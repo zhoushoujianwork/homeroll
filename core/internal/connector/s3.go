@@ -171,6 +171,7 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 		})
 	}
 
+	started := time.Now()
 	continuation := ""
 	for {
 		if err := ctx.Err(); err != nil {
@@ -276,8 +277,8 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 	}
 
 	reportProgress("", true)
-	_ = db.MarkSourceScanned(src.ID)
-	return stats, nil
+	target, _ := ArchiveS3Location(CloudSyncConfig{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: cfg.PathStyle})
+	return stats, db.MarkS3Index(src.ID, target, started)
 }
 
 func listS3Page(ctx context.Context, client *http.Client, cfg S3ScanConfig, continuation string) (listBucketResultV2, error) {

@@ -306,3 +306,14 @@ All v1.2 extensions are strictly additive (`omitempty`) and 100% backward-compat
    - `GET /api/mobile/status` additionally reports `storage_pipeline`, `archive_configured`, `archive_target_label`, `auto_archive_enabled`, `auto_archive_state`, `inbox_staging_count`, `inbox_staging_bytes`, `inbox_releasable_count`, and `inbox_releasable_bytes`.
    - `POST /api/mobile/inbox/release/preview`: Loopback + trusted-origin JSON endpoint accepting optional `{"device_id":"mob_..."}` (or empty body) and returning a strictly read-only Dry-Run `CleanupPlan` (`scope: "mobile_inbox"`). Unarchived files or files whose local archive volume is offline/missing are always marked `skip_unverified`.
    - `POST /api/mobile/inbox/release/apply`: Loopback + trusted-origin JSON endpoint requiring `{"confirm":true,"device_id":"..."}` (`400 Bad Request` if `confirm != true`). Builds a fresh verified release plan, moves only verified archived staging files to reversible OS Trash / `.HomeRoll-Trash` via `ExecuteTrashCleanup`, emits `mobile_inbox_released` SSE when `trashed_count > 0`, and returns `CleanupResult`.
+
+### Paired cloud alignment (v1 additive)
+
+After QR pairing, authenticated GET `/api/v1/mobile/manifest` may include
+`cloud_md5_sizes` (array of lowercase single-part ETag MD5 + ":" + decimal byte count,
+e.g. `"d41d8cd98f00b204e9800998ecf8427e:123"`) for media in the selected
+S3/OSS prefix in both or s3-oss mode. The desktop reads the active cloud index from the last scan.
+Omission or index lookup failure falls back to the existing SHA-256 flow. A match
+skips LAN transfer for that pass only, never proves local backup or authorizes
+deletion. Multipart ETags and filename matches do not qualify. No QR, grant,
+object layout, credentials, SSE or MCP changes.
