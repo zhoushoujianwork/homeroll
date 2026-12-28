@@ -46,6 +46,19 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 	}
 	cfg.HTTPClient = s3Client(cfg.HTTPClient, 30*time.Minute)
 	res := domain.ApplyResult{PlanID: plan.ID, TargetLocation: location, Status: "applied"}
+	finish := func() (domain.ApplyResult, error) {
+		if err := publishDesktopHandoff(ctx, db, cfg, location); err != nil {
+			if ctx.Err() != nil {
+				res.Status = "cancelled"
+				return res, ctx.Err()
+			}
+			err = fmt.Errorf("archive complete, mobile handoff failed: %w", err)
+			res.Status = "failed"
+			res.Errors = append(res.Errors, err.Error())
+			return res, err
+		}
+		return res, nil
+	}
 	limiter := hruntime.AdaptiveLimiterFromContext(ctx)
 
 	if limiter == nil || limiter.Max() <= 1 || len(plan.Items) <= 1 {
@@ -101,7 +114,7 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 				last = time.Now()
 			}
 		}
-		return res, nil
+		return finish()
 	}
 
 	runCtx, cancelRun := context.WithCancel(ctx)
@@ -223,7 +236,7 @@ func ArchiveToS3(ctx context.Context, db *ledger.DB, plan domain.SyncPlan, cfg C
 	if progress != nil {
 		progress(total, "", res)
 	}
-	return res, nil
+	return finish()
 }
 
 type s3ItemOutcome struct {
