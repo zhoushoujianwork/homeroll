@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   credentialApproval,
+  nextPhonePrompt,
   isMobileListenerStalled,
   mobileArchiveStagePill,
   mobileInboxSummary,
@@ -263,4 +264,16 @@ for (const patch of [
   { expires_at: now }, { expires_at: now / 1000 }, { expires_at: NaN },
 ]) {
   assert.equal(credentialApproval({ ...request, ...patch }, "012345", now), null);
+}
+
+{
+  const pair = {request_id:"pair", expires_at: 42, sas_code:"123-456"};
+  const keys = {request_id:"keys", expires_at: 41, purpose:"cloud_credentials", cloud_target:"a", device_name:"phone"};
+  const pick = (id="", skip=[], now=40000) => nextPhonePrompt([keys,pair], id, new Set(skip), now)?.request_id;
+  assert.equal(pick(), "keys");
+  assert.equal(pick("pair"), "pair");
+  assert.equal(pick("", ["keys"]), "pair");
+  assert.equal(pick("keys", [], 41000), "pair");
+  assert.equal(pick("", [], 42000), undefined);
+  assert.equal(nextPhonePrompt([{...pair,purpose:"other"}],"",new Set(),40000), undefined);
 }

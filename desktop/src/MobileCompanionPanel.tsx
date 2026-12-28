@@ -224,19 +224,20 @@ async function copyText(value: string): Promise<boolean> {
   }
 }
 
-function CredentialRequest({
-  request, nowMs, disabled, approve, reject,
+export function CredentialRequest({
+  request, nowMs, disabled, approve, reject, later,
 }: {
   request: PendingMobileRequest;
   nowMs: number;
   disabled: boolean;
+  later?: () => void;
   approve: (code: string) => void;
   reject: () => void;
 }) {
   const [code, setCode] = useState("");
   const seconds = Math.ceil((resolveEpochMs(request.expires_at) - nowMs) / 1000);
   const expired = !(seconds > 0);
-  const inputID = "mobile-sas-" + request.request_id;
+  const inputID = (later ? "prompt-sas-" : "mobile-sas-") + request.request_id;
   return (
     <section className="mobile-discovery-banner" aria-label={tr("同步云归档凭证")}>
       <div className="mobile-discovery-header">
@@ -268,6 +269,7 @@ function CredentialRequest({
               }} />
           </label>
           <div className="mobile-discovery-actions">
+            {later && <button type="button" className="apple-btn secondary" onClick={later}>{tr("稍后处理")}</button>}
             <button type="button" className="apple-btn secondary" disabled={disabled || expired}
               onClick={reject}>{tr("拒绝")}</button>
             <button type="button" className="apple-btn primary"

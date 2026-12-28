@@ -1,4 +1,7 @@
 export const mobile: Record<string, string> = {
+  "稍后处理": "Later",
+  "手机请求配对": "Phone pairing request",
+  "申请处理失败，请检查连接后重试。": "Could not process this request. Check your connection and retry.",
   "连接手机": "Connect Phone",
   "局域网原片直传": "LAN Original Photo Transfer",
   "局域网接收": "LAN Receiver",

@@ -11,6 +11,7 @@ import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import "./cloudPreview.css";
 import { ArchivePill } from "./ArchiveActivity";
 import { AdvisorActivity } from "./AdvisorActivity";
+import { PhonePrompt } from "./PhonePrompt";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
 import { mobileReceiverLabel, mobileReceiverTone, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
@@ -4309,7 +4310,7 @@ export function App() {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4336,7 +4337,7 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -10072,6 +10073,7 @@ export function App() {
       )}
 
       {/* Google / Chrome 风格分组快捷键速查表 (⌘/ 或 ?) */}
+      <PhonePrompt receiver={mobileReceiver} online={coreOnline} busy={busy} notify={showToast} />
       <ShortcutsDialog
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}

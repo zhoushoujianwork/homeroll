@@ -173,3 +173,13 @@ export function credentialApproval(
     sas_code: digits[1] + "-" + digits[2],
   };
 }
+
+// Keep the current phone selected even when a newer request arrives first in the list.
+export function nextPhonePrompt(requests: readonly PendingMobileRequest[], current: string,
+  deferred: ReadonlySet<string>, now: number) {
+  const valid = requests.filter(r => r.request_id && !deferred.has(r.request_id) &&
+    Number.isFinite(r.expires_at) && (r.expires_at > 1e12 ? r.expires_at : r.expires_at * 1000) > now &&
+    (r.purpose === "cloud_credentials" ? !!r.cloud_target && !!r.device_name :
+      !r.purpose && /^\d{3}-?\d{3}$/.test(r.sas_code)));
+  return valid.find(r => r.request_id === current) ?? valid[0];
+}

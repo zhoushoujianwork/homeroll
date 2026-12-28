@@ -1154,3 +1154,25 @@
   padding: 12px 16px;
   border-top: .5px solid var(--sep);
 }
+
+.phone-prompt {
+  margin: auto;
+  padding: 0;
+  width: min(440px, 92vw);
+  max-height: 90vh;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--sep);
+  border-radius: 18px;
+  box-shadow: 0 18px 70px #0004;
+  overflow-wrap: anywhere;
+}
+.phone-prompt::backdrop { background: rgb(0 0 0 / 28%); }
+.phone-prompt .mobile-discovery-banner { padding: 20px; gap: 16px; }
+.phone-prompt .mobile-discovery-title { font-size: 1rem; }
+.phone-prompt .mobile-discovery-card { padding: 16px; gap: 14px; }
+.phone-prompt .mobile-discovery-footer { flex-direction: column; align-items: stretch; gap: 16px; }
+.phone-prompt .mobile-credential-warning + .mobile-discovery-footer .mobile-sas-block { flex: auto; gap: 10px; }
+.phone-prompt .mobile-discovery-footer input.mobile-sas-code { width: 100%; padding: 9px; box-sizing: border-box; }
+.phone-prompt .mobile-discovery-actions { width: 100%; flex-wrap: wrap; }
+.phone-prompt .mobile-discovery-actions button:first-child { margin-inline-end: auto; }
