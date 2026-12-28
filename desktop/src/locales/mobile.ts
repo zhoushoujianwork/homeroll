@@ -3,6 +3,7 @@ export const mobile: Record<string, string> = {
   "局域网原片直传": "LAN Original Photo Transfer",
   "局域网接收": "LAN Receiver",
   "接收就绪": "Ready",
+  "{0} 台在线": "{0} online",
   "不可用": "Unavailable",
   "未监听": "Stopped",
   "配对手机": "Pair a Phone",

@@ -2923,10 +2923,8 @@ export function App() {
           // Take a fresh snapshot after subscribing to catch changes between
           // the startup read and the first live event.
           refreshJobs();
-          if (disconnected) {
-            scheduleRefresh();
-            void mobileReceiver.refresh();
-          }
+          void mobileReceiver.refresh();
+          if (disconnected) scheduleRefresh();
           disconnected = false;
         });
         es.addEventListener("mobile_device_paired", (event) => {
@@ -2944,6 +2942,7 @@ export function App() {
         });
         for (const name of [
           "mobile_listener_changed",
+          "mobile_presence_changed",
           "mobile_device_revoked",
           "mobile_device_removed",
           "mobile_ingest_completed",

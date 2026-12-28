@@ -782,6 +782,7 @@ export interface PendingMobileRequest {
 }
 
 export interface MobileStatus {
+  online_count?: number;
   running: boolean;
   enabled: boolean;
   available: boolean;

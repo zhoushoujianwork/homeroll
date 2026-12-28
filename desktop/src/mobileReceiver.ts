@@ -3,7 +3,7 @@ import { tr } from "./i18n.ts";
 
 export type MobileReceiverStatus = Pick<
   MobileStatus,
-  "running" | "enabled" | "available" | "port" | "last_error"
+  "running" | "enabled" | "available" | "port" | "last_error" | "online_count"
 > & {
   listen_addr?: string;
 };
@@ -27,7 +27,10 @@ export function mobileReceiverLabel(
   status: MobileReceiverStatus | null
 ): string {
   if (!online || !status) return tr("不可用");
-  if (status.running) return tr("接收就绪");
+  if (status.running) {
+    const count = status.online_count ?? 0;
+    return count > 0 ? tr("{0} 台在线", count) : tr("接收就绪");
+  }
   if (!status.available) return tr("不可用");
   return status.enabled ? tr("未监听") : tr("已关闭");
 }
