@@ -372,6 +372,34 @@ type CloudPreviewCoverageRow struct {
 	HasLocalReplica bool
 }
 
+// loadLocalAssetAndPairSets returns O(1) lookup sets of asset IDs and non-empty pair groups
+// that have at least one active local replica on disk.
+func (db *DB) loadLocalAssetAndPairSets() (map[string]struct{}, map[string]struct{}, error) {
+	localAssets := make(map[string]struct{})
+	localPairs := make(map[string]struct{})
+	rows, err := db.sql.Query(`
+		SELECT DISTINCT r.asset_id, COALESCE(a.pair_group, '')
+		FROM replicas r
+		JOIN assets a ON a.id = r.asset_id
+		WHERE r.status = 'active' AND r.uri <> '' AND instr(r.uri, '://') = 0
+	`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var assetID, pairGroup string
+		if err := rows.Scan(&assetID, &pairGroup); err != nil {
+			return nil, nil, err
+		}
+		localAssets[assetID] = struct{}{}
+		if pairGroup != "" {
+			localPairs[pairGroup] = struct{}{}
+		}
+	}
+	return localAssets, localPairs, rows.Err()
+}
+
 // ListCloudPreviewCoverageForBucket returns distinct assets present in the specified S3/OSS bucket
 // (either via active s3://<bucket>/ replicas or archived_records matching targetLocation/bucket),
 // annotated with whether a local replica (or pair-group local companion) exists.
@@ -383,6 +411,22 @@ func (db *DB) ListCloudPreviewCoverageForBucket(bucket, targetLocation string) (
 		s3Prefix = "s3://" + bucket + "/%"
 	}
 
+	localAssets, localPairs, err := db.loadLocalAssetAndPairSets()
+	if err != nil {
+		return nil, err
+	}
+	hasLocal := func(assetID, pairGroup string) bool {
+		if _, ok := localAssets[assetID]; ok {
+			return true
+		}
+		if pairGroup != "" {
+			if _, ok := localPairs[pairGroup]; ok {
+				return true
+			}
+		}
+		return false
+	}
+
 	rowsByAsset := make(map[string]CloudPreviewCoverageRow)
 	var order []string
 
@@ -390,13 +434,7 @@ func (db *DB) ListCloudPreviewCoverageForBucket(bucket, targetLocation string) (
 	if s3Prefix != "" {
 		rows, err := db.sql.Query(`
 			SELECT a.id, a.primary_sha256, COALESCE(a.pair_group, ''), r.uri,
-			       COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''),
-			       EXISTS (
-			           SELECT 1 FROM replicas lr
-			           JOIN assets la ON la.id = lr.asset_id
-			           WHERE lr.status = 'active' AND lr.uri <> '' AND instr(lr.uri, '://') = 0
-			             AND (lr.asset_id = a.id OR (a.pair_group <> '' AND la.pair_group = a.pair_group))
-			       ) AS has_local
+			       COALESCE(r.storage_class, ''), COALESCE(r.restore_status, '')
 			FROM replicas r
 			JOIN assets a ON a.id = r.asset_id
 			WHERE r.status = 'active' AND r.uri LIKE ?
@@ -407,15 +445,14 @@ func (db *DB) ListCloudPreviewCoverageForBucket(bucket, targetLocation string) (
 		}
 		for rows.Next() {
 			var row CloudPreviewCoverageRow
-			var hasLocalInt int
-			if err := rows.Scan(&row.AssetID, &row.PrimarySHA256, &row.PairGroup, &row.URI, &row.StorageClass, &row.RestoreStatus, &hasLocalInt); err != nil {
+			if err := rows.Scan(&row.AssetID, &row.PrimarySHA256, &row.PairGroup, &row.URI, &row.StorageClass, &row.RestoreStatus); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
 			if isInternalThumbOrSyncURI(row.URI) {
 				continue
 			}
-			row.HasLocalReplica = hasLocalInt != 0
+			row.HasLocalReplica = hasLocal(row.AssetID, row.PairGroup)
 			if strings.TrimSpace(row.StorageClass) == "" {
 				row.StorageClass = "Standard"
 			}
@@ -435,13 +472,7 @@ func (db *DB) ListCloudPreviewCoverageForBucket(bucket, targetLocation string) (
 	if normTarget != "" || s3Prefix != "" {
 		rows, err := db.sql.Query(`
 			SELECT a.id, a.primary_sha256, COALESCE(a.pair_group, ''), ar.dest_abs_path,
-			       COALESCE(ar.storage_class, ''),
-			       EXISTS (
-			           SELECT 1 FROM replicas lr
-			           JOIN assets la ON la.id = lr.asset_id
-			           WHERE lr.status = 'active' AND lr.uri <> '' AND instr(lr.uri, '://') = 0
-			             AND (lr.asset_id = a.id OR (a.pair_group <> '' AND la.pair_group = a.pair_group))
-			       ) AS has_local
+			       COALESCE(ar.storage_class, '')
 			FROM archived_records ar
 			JOIN assets a ON a.id = ar.asset_id
 			WHERE ar.target_kind = 's3-oss'
@@ -452,15 +483,14 @@ func (db *DB) ListCloudPreviewCoverageForBucket(bucket, targetLocation string) (
 		}
 		for rows.Next() {
 			var row CloudPreviewCoverageRow
-			var hasLocalInt int
-			if err := rows.Scan(&row.AssetID, &row.PrimarySHA256, &row.PairGroup, &row.URI, &row.StorageClass, &hasLocalInt); err != nil {
+			if err := rows.Scan(&row.AssetID, &row.PrimarySHA256, &row.PairGroup, &row.URI, &row.StorageClass); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
 			if isInternalThumbOrSyncURI(row.URI) {
 				continue
 			}
-			row.HasLocalReplica = hasLocalInt != 0
+			row.HasLocalReplica = hasLocal(row.AssetID, row.PairGroup)
 			if strings.TrimSpace(row.StorageClass) == "" {
 				row.StorageClass = "Standard"
 			}
@@ -610,6 +640,10 @@ func (db *DB) ListStandardS3ReplicasForPreviewWarmup(bucket string, limit int) (
 	if limit <= 0 {
 		limit = 500
 	}
+	localAssets, localPairs, err := db.loadLocalAssetAndPairSets()
+	if err != nil {
+		return nil, err
+	}
 	uriPattern := "s3://%"
 	if b := strings.TrimSpace(bucket); b != "" {
 		uriPattern = "s3://" + b + "/%"
@@ -617,44 +651,48 @@ func (db *DB) ListStandardS3ReplicasForPreviewWarmup(bucket string, limit int) (
 	rows, err := db.sql.Query(`
 		SELECT r.id, r.asset_id, r.source_id, r.uri, COALESCE(r.origin_dir, ''), r.original_name, r.size_bytes,
 		       a.primary_sha256, COALESCE(r.md5, ''), r.perceptual_hash, r.width, r.height, r.quality_score, r.status,
-		       COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''), r.discovered_at
-		FROM assets a
-		JOIN replicas r ON r.id = (
-			SELECT rr.id FROM replicas rr
-			WHERE rr.asset_id = a.id AND rr.status = 'active' AND rr.uri LIKE ?
-			ORDER BY rr.discovered_at ASC
-			LIMIT 1
-		)
-		WHERE a.media_type IN ('photo', 'raw')
-		  AND NOT EXISTS (
-			SELECT 1 FROM replicas lr
-			JOIN assets la ON la.id = lr.asset_id
-			WHERE lr.status = 'active' AND lr.uri <> '' AND instr(lr.uri, '://') = 0
-			  AND (lr.asset_id = a.id OR (a.pair_group <> '' AND la.pair_group = a.pair_group))
-		  )
-		ORDER BY COALESCE(a.capture_time, a.created_at) DESC
-		LIMIT ?
-	`, uriPattern, limit)
+		       COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''), r.discovered_at, COALESCE(a.pair_group, '')
+		FROM replicas r
+		JOIN assets a ON a.id = r.asset_id
+		WHERE r.status = 'active' AND r.uri LIKE ? AND a.media_type IN ('photo', 'raw')
+		ORDER BY COALESCE(a.capture_time, a.created_at) DESC, r.discovered_at ASC
+	`, uriPattern)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	seenAssets := make(map[string]struct{})
 	var out []domain.Replica
 	for rows.Next() {
 		var rep domain.Replica
-		var discStr string
+		var discStr, pairGroup string
 		if err := rows.Scan(
 			&rep.ID, &rep.AssetID, &rep.SourceID, &rep.URI, &rep.OriginDir, &rep.OriginalName, &rep.SizeBytes,
 			&rep.SHA256, &rep.MD5, &rep.PerceptualHash, &rep.Width, &rep.Height, &rep.QualityScore, &rep.Status,
-			&rep.StorageClass, &rep.RestoreStatus, &discStr,
+			&rep.StorageClass, &rep.RestoreStatus, &discStr, &pairGroup,
 		); err != nil {
 			return nil, err
 		}
 		if isInternalThumbOrSyncURI(rep.URI) {
 			continue
 		}
+		if _, dup := seenAssets[rep.AssetID]; dup {
+			continue
+		}
+		if _, ok := localAssets[rep.AssetID]; ok {
+			continue
+		}
+		if pairGroup != "" {
+			if _, ok := localPairs[pairGroup]; ok {
+				continue
+			}
+		}
+		seenAssets[rep.AssetID] = struct{}{}
 		rep.DiscoveredAt, _ = time.Parse(time.RFC3339, discStr)
 		out = append(out, rep)
+		if len(out) >= limit {
+			break
+		}
 	}
 	return out, rows.Err()
 }

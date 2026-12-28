@@ -21,33 +21,38 @@ import (
 const defaultCloudPreviewBudgetBytes int64 = 50 * 1024 * 1024 // 50 MiB default session budget
 
 type cloudPreviewState struct {
-	enabled         bool
-	budgetBytes     int64
-	bytesDownloaded int64
-	fetchedCount    int
-	cacheHits       int
-	accessKeyID     string
-	secretAccessKey string
-	endpoint        string
-	region          string
-	bucket          string
-	prefix          string
-	pathStyle       bool
-	hasPathStyle    bool
+	enabled          bool
+	budgetBytes      int64
+	bytesDownloaded  int64
+	fetchedCount     int
+	cacheHits        int
+	blockedColdCount int
+	accessKeyID      string
+	secretAccessKey  string
+	endpoint         string
+	region           string
+	bucket           string
+	prefix           string
+	pathStyle        bool
+	hasPathStyle     bool
 }
 
 type CloudPreviewStatus struct {
-	Enabled         bool   `json:"enabled"`
-	HasCredentials  bool   `json:"has_credentials"`
-	BudgetBytes     int64  `json:"budget_bytes"`
-	BudgetMB        int    `json:"budget_mb"`
-	BytesDownloaded int64  `json:"bytes_downloaded"`
-	FetchedCount    int    `json:"fetched_count"`
-	CacheHits       int    `json:"cache_hits"`
-	CacheFiles      int    `json:"cache_files"`
-	CacheBytes      int64  `json:"cache_bytes"`
-	Bucket          string `json:"bucket,omitempty"`
-	Endpoint        string `json:"endpoint,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	HasCredentials   bool   `json:"has_credentials"`
+	HasSessionKeys   bool   `json:"has_session_keys"`
+	BudgetBytes      int64  `json:"budget_bytes"`
+	BudgetMB         int    `json:"budget_mb"`
+	BytesDownloaded  int64  `json:"bytes_downloaded"`
+	FetchedCount     int    `json:"fetched_count"`
+	CacheHits        int    `json:"cache_hits"`
+	BlockedColdCount int    `json:"blocked_cold_count"`
+	CacheFiles       int    `json:"cache_files"`
+	CacheBytes       int64  `json:"cache_bytes"`
+	LocalCacheCount  int    `json:"local_cache_count"`
+	LocalCacheBytes  int64  `json:"local_cache_bytes"`
+	Bucket           string `json:"bucket,omitempty"`
+	Endpoint         string `json:"endpoint,omitempty"`
 }
 
 type S3LifecycleInspectResult struct {
@@ -58,10 +63,13 @@ type S3LifecycleInspectResult struct {
 	ArchivePrefix               string                            `json:"archive_prefix"`
 	ThumbPrefix                 string                            `json:"thumb_prefix"`
 	RemoteInspected             bool                              `json:"remote_inspected"`
+	RemoteChecked               bool                              `json:"remote_checked"`
+	RemoteError                 string                            `json:"remote_error,omitempty"`
 	RemoteRules                 []connector.S3LifecycleRemoteRule `json:"remote_rules"`
 	ManagedRules                []connector.S3LifecycleRemoteRule `json:"managed_rules"`
 	ExternalRules               []connector.S3LifecycleRemoteRule `json:"external_rules"`
 	TotalCloudAssets            int                               `json:"total_cloud_assets"`
+	PreviewReadyCount           int                               `json:"preview_ready_count"`
 	LocalOrCachedPreviewCount   int                               `json:"local_or_cached_preview_count"`
 	MissingPreviewStandardCount int                               `json:"missing_preview_standard_count"`
 	MissingPreviewColdCount     int                               `json:"missing_preview_cold_count"`
@@ -76,11 +84,14 @@ type S3LifecyclePreviewResult struct {
 	ArchivePrefix                string                            `json:"archive_prefix"`
 	ThumbPrefix                  string                            `json:"thumb_prefix"`
 	Rules                        []domain.CloudTierRule            `json:"rules"`
+	PreservedExternalRules       int                               `json:"preserved_external_rules"`
 	ExternalRulesPreserved       []connector.S3LifecycleRemoteRule `json:"external_rules_preserved"`
+	XMLPreview                   string                            `json:"xml_preview"`
 	ProposedXML                  string                            `json:"proposed_xml"`
 	Warnings                     []string                          `json:"warnings,omitempty"`
 	RequireLocalPreview          bool                              `json:"require_local_preview"`
 	TotalCloudAssets             int                               `json:"total_cloud_assets"`
+	PreviewReadyCount            int                               `json:"preview_ready_count"`
 	LocalOrCachedPreviewCount    int                               `json:"local_or_cached_preview_count"`
 	MissingPreviewStandardCount  int                               `json:"missing_preview_standard_count"`
 	MissingPreviewColdCount      int                               `json:"missing_preview_cold_count"`
@@ -188,18 +199,23 @@ func (s *Server) cloudPreviewStatusSnapshot() CloudPreviewStatus {
 	if budgetMB <= 0 && st.budgetBytes > 0 {
 		budgetMB = 1
 	}
+	hasKeys := st.accessKeyID != "" && st.secretAccessKey != ""
 	return CloudPreviewStatus{
-		Enabled:         st.enabled,
-		HasCredentials:  st.accessKeyID != "" && st.secretAccessKey != "",
-		BudgetBytes:     st.budgetBytes,
-		BudgetMB:        budgetMB,
-		BytesDownloaded: st.bytesDownloaded,
-		FetchedCount:    st.fetchedCount,
-		CacheHits:       st.cacheHits,
-		CacheFiles:      files,
-		CacheBytes:      bytes,
-		Bucket:          bucket,
-		Endpoint:        endpoint,
+		Enabled:          st.enabled,
+		HasCredentials:   hasKeys,
+		HasSessionKeys:   hasKeys,
+		BudgetBytes:      st.budgetBytes,
+		BudgetMB:         budgetMB,
+		BytesDownloaded:  st.bytesDownloaded,
+		FetchedCount:     st.fetchedCount,
+		CacheHits:        st.cacheHits,
+		BlockedColdCount: st.blockedColdCount,
+		CacheFiles:       files,
+		CacheBytes:       bytes,
+		LocalCacheCount:  files,
+		LocalCacheBytes:  bytes,
+		Bucket:           bucket,
+		Endpoint:         endpoint,
 	}
 }
 
@@ -439,6 +455,9 @@ func (s *Server) serveS3MediaPreview(w http.ResponseWriter, r *http.Request, rep
 
 	data, ct, src, err := connector.FetchS3Thumbnail(r.Context(), cfg, objectKey, rep.SHA256, rep.StorageClass, rep.RestoreStatus)
 	if errors.Is(err, connector.ErrColdArchiveNotRestored) {
+		s.cloudPreviewMu.Lock()
+		s.cloudPreview.blockedColdCount++
+		s.cloudPreviewMu.Unlock()
 		w.Header().Set("X-HomeRoll-Preview-Blocked", "cold_archive")
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -753,14 +772,15 @@ func (s *Server) handleInspectS3Lifecycle(w http.ResponseWriter, r *http.Request
 
 	remoteRules := []connector.S3LifecycleRemoteRule{}
 	remoteInspected := false
+	remoteError := ""
 	if cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
 		fetched, err := connector.GetS3BucketLifecycle(r.Context(), cfg)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
+			remoteError = err.Error()
+		} else {
+			remoteRules = fetched
+			remoteInspected = true
 		}
-		remoteRules = fetched
-		remoteInspected = true
 	}
 	managed, external := splitLifecycleRules(remoteRules)
 
@@ -778,10 +798,13 @@ func (s *Server) handleInspectS3Lifecycle(w http.ResponseWriter, r *http.Request
 		ArchivePrefix:               connector.ArchivePrefix(cfg),
 		ThumbPrefix:                 connector.ThumbPrefix(cfg),
 		RemoteInspected:             remoteInspected,
+		RemoteChecked:               remoteInspected,
+		RemoteError:                 remoteError,
 		RemoteRules:                 remoteRules,
 		ManagedRules:                managed,
 		ExternalRules:               external,
 		TotalCloudAssets:            total,
+		PreviewReadyCount:           localOrCached,
 		LocalOrCachedPreviewCount:   localOrCached,
 		MissingPreviewStandardCount: missingStd,
 		MissingPreviewColdCount:     missingCold,
@@ -871,11 +894,14 @@ func (s *Server) handlePreviewS3Lifecycle(w http.ResponseWriter, r *http.Request
 		ArchivePrefix:                archivePrefix,
 		ThumbPrefix:                  connector.ThumbPrefix(cfg),
 		Rules:                        req.Rules,
+		PreservedExternalRules:       len(externalRules),
 		ExternalRulesPreserved:       externalRules,
+		XMLPreview:                   proposedXML,
 		ProposedXML:                  proposedXML,
 		Warnings:                     warnings,
 		RequireLocalPreview:          requireLocal,
 		TotalCloudAssets:             total,
+		PreviewReadyCount:            localOrCached,
 		LocalOrCachedPreviewCount:    localOrCached,
 		MissingPreviewStandardCount:  missingStd,
 		MissingPreviewColdCount:      missingCold,
