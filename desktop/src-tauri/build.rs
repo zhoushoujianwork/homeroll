@@ -52,11 +52,14 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=src/capture_macos.m");
         println!("cargo:rerun-if-changed=src/apple_photos_macos.m");
+        println!("cargo:rerun-if-changed=src/s3_keychain.m");
         cc::Build::new()
             .file("src/capture_macos.m")
+            .file("src/s3_keychain.m")
             .file("src/apple_photos_macos.m")
             .flag("-fobjc-arc")
             .compile("homeroll_macos_native");
+        println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=WebKit");
         println!("cargo:rustc-link-lib=framework=Photos");
