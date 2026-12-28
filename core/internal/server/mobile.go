@@ -1376,7 +1376,8 @@ func isMobileSyncEventType(evType string) bool {
 		"cleanup_executed",
 		"cleanup_restored",
 		"mobile_ingested",
-		"scan_completed":
+		"scan_completed",
+		"archive_config_updated":
 		return true
 	default:
 		return false
