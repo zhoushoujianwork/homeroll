@@ -127,7 +127,7 @@ func (r *Router) register(t Tool) {
 func (r *Router) registerBuiltins(photoBeta bool) {
 	r.register(Tool{
 		Name:        "homeroll_get_summary",
-		Description: "Return the family photo ledger summary: connected sources, unique assets, physical replicas, duplicate clusters, and reclaimable space.",
+		Description: "Return the family photo ledger summary: connected sources with per-source total indexed and newly contributed asset counts, unique assets, physical replicas, duplicate clusters, and reclaimable space.",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			return r.db.Summary()

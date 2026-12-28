@@ -54,18 +54,29 @@ type Member struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// SourceStats summarizes indexed items and deduplicated library contribution for an input source.
+type SourceStats struct {
+	TotalItems        int   `json:"total_items"`
+	UniqueAssets      int   `json:"unique_assets"`
+	ContributedAssets int   `json:"contributed_assets"`
+	DuplicateItems    int   `json:"duplicate_items"`
+	ExclusiveAssets   int   `json:"exclusive_assets"`
+	TotalBytes        int64 `json:"total_bytes"`
+}
+
 type Source struct {
-	ID         string     `json:"id"`
-	FamilyID   string     `json:"family_id"`
-	MemberID   string     `json:"member_id"`
-	Name       string     `json:"name"`
-	Kind       SourceKind `json:"kind"`
-	Location   string     `json:"location"`
-	Priority   int        `json:"priority"`
-	ReadOnly   bool       `json:"read_only"`
-	ConfigJSON string     `json:"config_json"`
-	LastScanAt *time.Time `json:"last_scan_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID         string       `json:"id"`
+	FamilyID   string       `json:"family_id"`
+	MemberID   string       `json:"member_id"`
+	Name       string       `json:"name"`
+	Kind       SourceKind   `json:"kind"`
+	Location   string       `json:"location"`
+	Priority   int          `json:"priority"`
+	ReadOnly   bool         `json:"read_only"`
+	ConfigJSON string       `json:"config_json"`
+	LastScanAt *time.Time   `json:"last_scan_at,omitempty"`
+	CreatedAt  time.Time    `json:"created_at"`
+	Stats      *SourceStats `json:"stats,omitempty"`
 }
 
 type AssetOrigin struct {

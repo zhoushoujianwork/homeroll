@@ -910,6 +910,55 @@ func (db *DB) ListSources() ([]domain.Source, error) {
 	return out, rows.Err()
 }
 
+// ListSourceStats computes per-source indexed total, unique, contributed, duplicate,
+// exclusive asset counts, and total bytes across active replicas in a single-pass CTE.
+func (db *DB) ListSourceStats() (map[string]domain.SourceStats, error) {
+	rows, err := db.sql.Query(`
+		WITH active_reps AS (
+			SELECT asset_id, source_id, size_bytes,
+			       FIRST_VALUE(source_id) OVER (PARTITION BY asset_id ORDER BY rowid ASC) AS first_source_id,
+			       MIN(source_id) OVER (PARTITION BY asset_id) AS min_source_id,
+			       MAX(source_id) OVER (PARTITION BY asset_id) AS max_source_id
+			FROM replicas
+			WHERE status = 'active'
+		)
+		SELECT source_id,
+		       COUNT(*) AS total_items,
+		       COUNT(DISTINCT asset_id) AS unique_assets,
+		       COUNT(DISTINCT CASE WHEN first_source_id = source_id THEN asset_id END) AS contributed_assets,
+		       COUNT(DISTINCT CASE WHEN min_source_id = max_source_id THEN asset_id END) AS exclusive_assets,
+		       COALESCE(SUM(size_bytes), 0) AS total_bytes
+		FROM active_reps
+		GROUP BY source_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]domain.SourceStats)
+	for rows.Next() {
+		var sourceID string
+		var st domain.SourceStats
+		if err := rows.Scan(
+			&sourceID,
+			&st.TotalItems,
+			&st.UniqueAssets,
+			&st.ContributedAssets,
+			&st.ExclusiveAssets,
+			&st.TotalBytes,
+		); err != nil {
+			return nil, err
+		}
+		st.DuplicateItems = st.TotalItems - st.ContributedAssets
+		if st.DuplicateItems < 0 {
+			st.DuplicateItems = 0
+		}
+		out[sourceID] = st
+	}
+	return out, rows.Err()
+}
+
 func (db *DB) ListDuplicateClusters() ([]domain.DedupeCluster, error) {
 	return db.ListDuplicateClustersForAsset("")
 }
@@ -1104,6 +1153,14 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 	}
 	sources, err := db.ListSources()
 	if err == nil {
+		statsBySource, statsErr := db.ListSourceStats()
+		if statsErr != nil {
+			return summary, statsErr
+		}
+		for i := range sources {
+			st := statsBySource[sources[i].ID]
+			sources[i].Stats = &st
+		}
 		summary.Sources = sources
 	}
 	return summary, nil
