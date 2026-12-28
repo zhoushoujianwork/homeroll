@@ -492,10 +492,6 @@
 
 /* Trash History Rows */
 .dd-history-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 11px 16px;
   border-bottom: 0.5px solid var(--sep);
 }
@@ -503,6 +499,36 @@
 .dd-history-row:last-child {
   border-bottom: 0;
 }
+
+.dd-history-info,
+.dd-mark-editor label,
+.dd-mark-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dd-history-status,
+.dd-mark-editor {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.dd-mark-editor {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+}
+
+.dd-mark-editor strong { color: var(--text); }
+.dd-mark-buttons { justify-content: flex-end; }
+.dd-mark-editor select { max-width: 100%; }
 
 .dd-history-main {
   min-width: 0;
