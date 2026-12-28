@@ -758,6 +758,46 @@ body,
   border-color: color-mix(in srgb, var(--ok) 36%, var(--sep-strong));
 }
 
+.discover-modal-sheet {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(82vh, 660px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.discover-modal-sheet .sheet-head {
+  padding: 16px 18px 12px;
+  border-bottom: 0.5px solid var(--sep);
+  margin: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.discover-modal-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.discover-modal-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.discover-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 12px;
+}
+
 .source-card:hover:not(:disabled) {
   background: var(--surface);
   border-color: var(--accent);

@@ -133,4 +133,12 @@ export const cloud: Record<string, string> = {
   "对齐设置": "Align Settings",
   "管理授权": "Manage Auth",
   "去归档同步对齐桶": "Align Bucket in Archive Sync",
+  "探测本机目录中…": "Scanning local folders…",
+  "自动发现本机目录 ({0} 待接入)": "Auto-discovered Folders ({0} new)",
+  "自动发现本机目录 ({0})": "Auto-discovered Folders ({0})",
+  "自动发现本机目录": "Auto-discover Local Folders",
+  "仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 HomeRoll 台账。": "Read-only preview of local and external drive folders. Only checked folders will be added to HomeRoll.",
+  "暂未自动探测到待接入目录，你可点击「重新探测」或关闭后使用「本地文件夹」手动挑选目录。": "No new local folders detected yet. Click Re-scan or close and choose a folder manually.",
+  "共探测到 {0} 个目录 · 已选 {1} 个": "{0} folders discovered · {1} selected",
+  "确认接入选中 ({0})": "Confirm & Connect Selected ({0})",
 };

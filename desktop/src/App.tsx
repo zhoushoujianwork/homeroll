@@ -1146,7 +1146,7 @@ export function App() {
   const [pickedPaths, setPickedPaths] = useState<string[]>([]);
   const [candidates, setCandidates] = useState<LocalCandidate[]>([]);
   const [discovering, setDiscovering] = useState(false);
-  const [showAllCandidates, setShowAllCandidates] = useState(false);
+  const [discoverModalOpen, setDiscoverModalOpen] = useState(false);
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, boolean>>({});
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings());
   const [permissions, setPermissions] = useState<PermissionReport | null>(null);
@@ -1883,7 +1883,7 @@ export function App() {
   const explorer = useExplorer({
     active: tab === "explore", online: coreOnline, search: searchQuery,
     hideArchived: globalSettings.hideArchived, refreshTick: queryRefreshTick,
-    busy: busy || !!activeSheet || !!pendingCleanup || !!settingsSection || showOnboarding,
+    busy: busy || !!activeSheet || discoverModalOpen || !!pendingCleanup || !!settingsSection || showOnboarding,
     previewOpen: !!lightboxAssetId, job: jobs.find(j => j.kind === "photo_metadata"),
     onJob: upsertJobState,
     onApple: isTauriRuntime() && isAppleAuthorized && !globalSettings.appleAutoConnectOptOut &&
@@ -3716,6 +3716,7 @@ export function App() {
           showShortcuts ||
           pendingCleanup ||
           activeSheet ||
+          discoverModalOpen ||
           showOnboarding ||
           lightboxOpen ||
           updatePopoverOpen
@@ -3833,6 +3834,8 @@ export function App() {
             setShowShortcuts(false);
           } else if (activeSheet) {
             setActiveSheet(null);
+          } else if (discoverModalOpen) {
+            setDiscoverModalOpen(false);
           } else if (lightboxAssetId) {
             setLightboxAssetId(null);
           } else if (searchQuery) {
@@ -3861,6 +3864,8 @@ export function App() {
             setShowShortcuts(false);
           } else if (activeSheet) {
             setActiveSheet(null);
+          } else if (discoverModalOpen) {
+            setDiscoverModalOpen(false);
           } else if (lightboxAssetId) {
             setLightboxAssetId(null);
           } else if (isTauriRuntime()) {
@@ -3894,7 +3899,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [traceSelection, activeSheet, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
+  }, [traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
 
   const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
   const totalDupCount = (exactCount ?? 0) + similarClusters.length;
@@ -6010,7 +6015,35 @@ export function App() {
 
               {/* 内置数据源接入与实时启用状态（置于首屏，+ 新增源直接定位至此） */}
               <div className="group-section" ref={builtinSourcesRef}>
-                <div className="group-header">{tr("新增输入源 · 选择内置数据源")}</div>
+                <div className="group-header-row">
+                  <span className="group-header">{tr("新增输入源 · 选择内置数据源")}</span>
+                  <div className="header-actions">
+                    {(() => {
+                      const pendingDiscoverCount = candidates.filter((c) => !c.already_connected).length;
+                      return (
+                        <button
+                          type="button"
+                          className={`mini-btn ${pendingDiscoverCount > 0 ? "primary-lite" : ""}`}
+                          onClick={() => {
+                            setDiscoverModalOpen(true);
+                            if (candidates.length === 0 && !discovering) {
+                              void runDiscoverLocal(true);
+                            }
+                          }}
+                          disabled={!coreOnline}
+                        >
+                          {discovering
+                            ? tr("探测本机目录中…")
+                            : pendingDiscoverCount > 0
+                            ? tr("自动发现本机目录 ({0} 待接入)", pendingDiscoverCount)
+                            : candidates.length > 0
+                            ? tr("自动发现本机目录 ({0})", candidates.length)
+                            : tr("自动发现本机目录")}
+                        </button>
+                      );
+                    })()}
+                  </div>
+                </div>
                 <div className="source-card-grid">
                   {BUILTIN_SOURCE_CARDS.map((card) => {
                     const sourcesList = summary?.sources ?? [];
@@ -6173,122 +6206,6 @@ export function App() {
                   </div>
                 </div>
               )}
-
-              {/* 自动发现本机与外接盘照片目录 */}
-              <div className="group-section">
-                <div className="group-header-row">
-                  <span className="group-header">
-                    {tr("自动发现本机照片源")} {candidates.length > 0 ? `(${candidates.length})` : ""}
-                  </span>
-                  <div className="header-actions">
-                    <button
-                      className="mini-btn"
-                      onClick={() => void runDiscoverLocal(false)}
-                      disabled={discovering || busy || !coreOnline}
-                    >
-                      {discovering ? tr("探测中...") : tr("重新探测")}
-                    </button>
-                    {candidates.some(
-                      (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
-                    ) && (
-                      <button
-                        className="apple-btn primary compact-btn"
-                        onClick={() => void handleScanSelectedCandidates()}
-                        disabled={busy || !coreOnline}
-                      >
-                        {tr("一键接入选中 (")}
-                        {
-                          candidates.filter(
-                            (c) =>
-                              !c.already_connected &&
-                              c.kind !== "apple-photos" &&
-                              selectedCandidates[c.path]
-                          ).length
-                        }
-                        )
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {candidates.length === 0 ? (
-                  <div className="inset-panel discover-empty">
-                    <span className="muted">
-                      {discovering
-                        ? tr("正在只读探测图片目录、桌面、下载及外接硬盘...")
-                        : tr("暂未自动探测到待接入目录，你可点击「重新探测」或下方「本地文件夹」用系统选择器挑选任意目录。")}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="inset-list">
-                    {(showAllCandidates ? candidates : candidates.slice(0, 5)).map((c) => {
-                      const isApple = c.kind === "apple-photos";
-                      const isRunningThis = runningLocations.has(c.path);
-                      const checked = Boolean(selectedCandidates[c.path]);
-                      return (
-                        <div className="list-row" key={c.path}>
-                          <div className="discover-left">
-                            {!isApple && !c.already_connected && !isRunningThis ? (
-                              <input
-                                type="checkbox"
-                                className="discover-check"
-                                checked={checked}
-                                onChange={(e) =>
-                                  setSelectedCandidates((prev) => ({
-                                    ...prev,
-                                    [c.path]: e.target.checked,
-                                  }))
-                                }
-                              />
-                            ) : (
-                              <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
-                            )}
-                            <div className="row-main">
-                              <div className="row-title">{candidateLabel(c.name)}</div>
-                              <div className="row-sub mono">
-                                {isApple && isAppleAuthorized
-                                  ? tr("已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库")
-                                  : c.note
-                                  ? tr(c.note)
-                                  : tr("{0} · 约 {1}{2} 项 ({3})", c.path, c.media_count, c.has_more ? "+" : "", formatBytes(
-                                      c.total_bytes
-                                    ))}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="row-meta">
-                            <span className={`pill ${isApple && isAppleAuthorized ? "ok" : "subtle"}`}>
-                              {isApple && isAppleAuthorized ? tr("已授权") : tr(c.tag)}
-                            </span>
-                            {isRunningThis ? (
-                              <span className="pill info">{tr("后台扫描中…")}</span>
-                            ) : c.already_connected ? (
-                              <span className="pill ok">{tr("已接入")}</span>
-                            ) : (
-                              <button
-                                className="mini-btn primary-lite"
-                                onClick={() => void handleScanSingleCandidate(c)}
-                                disabled={(isApple && busy) || !coreOnline}
-                              >
-                                {isApple && !isAppleAuthorized ? tr("去授权") : isApple && busy ? tr("接入中...") : tr("一键接入")}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {candidates.length > 5 && (
-                      <button
-                        className="list-expand-btn"
-                        type="button"
-                        onClick={() => setShowAllCandidates((v) => !v)}
-                      >
-                        {showAllCandidates ? tr("收起候选列表") : tr("展开其余 {0} 个候选目录", candidates.length - 5)}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           )}
 
@@ -7899,6 +7816,144 @@ export function App() {
           )}
         </SettingsDialog>
       )}
+
+      {/* 本地自动发现照片源独立确认弹窗 */}
+      {discoverModalOpen && (() => {
+        const selectedCandidateCount = candidates.filter(
+          (c) => !c.already_connected && c.kind !== "apple-photos" && selectedCandidates[c.path]
+        ).length;
+        return (
+          <div className="sheet-backdrop" onClick={() => setDiscoverModalOpen(false)}>
+            <div className="apple-sheet discover-modal-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-head">
+                <div>
+                  <h2>{tr("自动发现本机照片源")}</h2>
+                  <div className="discover-modal-sub">
+                    {tr("仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 HomeRoll 台账。")}
+                  </div>
+                </div>
+                <div className="header-actions">
+                  <button
+                    className="mini-btn"
+                    type="button"
+                    onClick={() => void runDiscoverLocal(false)}
+                    disabled={discovering || busy || !coreOnline}
+                  >
+                    {discovering ? tr("探测中...") : tr("重新探测")}
+                  </button>
+                  <button
+                    className="sheet-close"
+                    type="button"
+                    onClick={() => setDiscoverModalOpen(false)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              <div className="discover-modal-body">
+                {candidates.length === 0 ? (
+                  <div className="inset-panel discover-empty">
+                    <span className="muted">
+                      {discovering
+                        ? tr("正在只读探测图片目录、桌面、下载及外接硬盘...")
+                        : tr("暂未自动探测到待接入目录，你可点击「重新探测」或关闭后使用「本地文件夹」手动挑选目录。")}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="inset-list">
+                    {candidates.map((c) => {
+                      const isApple = c.kind === "apple-photos";
+                      const isRunningThis = runningLocations.has(c.path);
+                      const checked = Boolean(selectedCandidates[c.path]);
+                      return (
+                        <div className="list-row" key={c.path}>
+                          <div className="discover-left">
+                            {!isApple && !c.already_connected && !isRunningThis ? (
+                              <input
+                                type="checkbox"
+                                className="discover-check"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedCandidates((prev) => ({
+                                    ...prev,
+                                    [c.path]: e.target.checked,
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
+                            )}
+                            <div className="row-main">
+                              <div className="row-title">{candidateLabel(c.name)}</div>
+                              <div className="row-sub mono">
+                                {isApple && isAppleAuthorized
+                                  ? tr("已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库")
+                                  : c.note
+                                  ? tr(c.note)
+                                  : tr("{0} · 约 {1}{2} 项 ({3})", c.path, c.media_count, c.has_more ? "+" : "", formatBytes(
+                                      c.total_bytes
+                                    ))}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="row-meta">
+                            <span className={`pill ${isApple && isAppleAuthorized ? "ok" : "subtle"}`}>
+                              {isApple && isAppleAuthorized ? tr("已授权") : tr(c.tag)}
+                            </span>
+                            {isRunningThis ? (
+                              <span className="pill info">{tr("后台扫描中…")}</span>
+                            ) : c.already_connected ? (
+                              <span className="pill ok">{tr("已接入")}</span>
+                            ) : (
+                              <button
+                                className="mini-btn primary-lite"
+                                type="button"
+                                onClick={() => void handleScanSingleCandidate(c)}
+                                disabled={(isApple && busy) || !coreOnline}
+                              >
+                                {isApple && !isAppleAuthorized ? tr("去授权") : isApple && busy ? tr("接入中...") : tr("一键接入")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="discover-modal-footer">
+                <span className="muted">
+                  {tr("共探测到 {0} 个目录 · 已选 {1} 个", candidates.length, selectedCandidateCount)}
+                </span>
+                <div className="header-actions">
+                  <button
+                    className="apple-btn secondary"
+                    type="button"
+                    onClick={() => setDiscoverModalOpen(false)}
+                  >
+                    {tr("关闭")}
+                  </button>
+                  {selectedCandidateCount > 0 && (
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => {
+                        setDiscoverModalOpen(false);
+                        void handleScanSelectedCandidates();
+                      }}
+                      disabled={busy || !coreOnline}
+                    >
+                      {tr("确认接入选中 ({0})", selectedCandidateCount)}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Google Photos 统一接入弹窗（OAuth + Picker 在线选图导入 / Takeout 离线全量导入） */}
       {activeSheet === "takeout" && (
