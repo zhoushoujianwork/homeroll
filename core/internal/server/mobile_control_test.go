@@ -16,13 +16,14 @@ import (
 )
 
 type mobileControlStatus struct {
-	Available bool                  `json:"available"`
-	Enabled   bool                  `json:"enabled"`
-	Running   bool                  `json:"running"`
-	Host      string                `json:"host"`
-	Port      int                   `json:"port"`
-	LastError string                `json:"last_error"`
-	Devices   []ledger.MobileDevice `json:"devices"`
+	OnlineCount int                   `json:"online_count"`
+	Available   bool                  `json:"available"`
+	Enabled     bool                  `json:"enabled"`
+	Running     bool                  `json:"running"`
+	Host        string                `json:"host"`
+	Port        int                   `json:"port"`
+	LastError   string                `json:"last_error"`
+	Devices     []ledger.MobileDevice `json:"devices"`
 }
 
 func mobileControlRequest(t *testing.T, srv *Server, method, route, body string, code int, out any) {
@@ -495,4 +496,78 @@ func TestMobileListenerCloseCancelsInFlightRetry(t *testing.T) {
 			t.Fatalf("Close failed during active retry ticks: %v", err)
 		}
 	})
+}
+
+func TestMobileEventsPresence(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "127.0.0.1:0")
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := hruntime.NewHub()
+	srv := New(db, hub)
+	defer srv.Close()
+	host, port, err := srv.EnsureMobileListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"first", "second"} {
+		if _, err := db.CreateMobileDevice(token, "", "", "", "ios", "", token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	open := func(token string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d/api/v1/mobile/events", host, port), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if resp.StatusCode != http.StatusOK {
+			t.Fatal(resp.Status)
+		}
+		return resp
+	}
+	check := func(want int, changed bool) {
+		t.Helper()
+		if changed {
+			select {
+			case ev := <-events:
+				if ev.Type != "mobile_presence_changed" {
+					t.Fatalf("unexpected event %s", ev.Type)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("missing presence event")
+			}
+		}
+		if got := readMobileControlStatus(t, srv).OnlineCount; got != want {
+			t.Fatalf("online_count=%d want %d", got, want)
+		}
+		select {
+		case ev := <-events:
+			t.Fatalf("unexpected extra event %s", ev.Type)
+		default:
+		}
+	}
+	check(0, false)
+	a := open("first")
+	check(1, true)
+	duplicate := open("first")
+	check(1, false)
+	b := open("second")
+	check(2, true)
+	a.Body.Close()
+	b.Body.Close()
+	check(1, true)
+	duplicate.Body.Close()
+	check(0, true)
 }

@@ -111,6 +111,7 @@ type Server struct {
 	mobileInboxDir    string
 	mobileListener    net.Listener
 	mobileServer      *http.Server
+	mobileStreams     map[string]int // active SSE streams per device, guarded by mobileMu
 	mobilePort        int
 	mobileRunning     bool
 	mobileLastError   string

@@ -41,6 +41,26 @@ func (s *Server) mobileListenerSetting() (enabled, configured bool, err error) {
 	return raw == "true", configured, err
 }
 
+// A reconnect can briefly overlap the previous stream. Count each device once,
+// and ignore late disconnects belonging to a stopped listener.
+func (s *Server) trackMobileStream(listener *http.Server, id string, delta int) {
+	s.mobileMu.Lock()
+	if listener == nil || listener != s.mobileServer {
+		s.mobileMu.Unlock()
+		return
+	}
+	before := len(s.mobileStreams)
+	s.mobileStreams[id] += delta
+	if s.mobileStreams[id] <= 0 {
+		delete(s.mobileStreams, id)
+	}
+	changed := len(s.mobileStreams) != before
+	s.mobileMu.Unlock()
+	if changed {
+		s.hub.Broadcast(hruntime.Event{Type: "mobile_presence_changed", Actor: "core"})
+	}
+}
+
 func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	s.mobileControlMu.Lock()
@@ -60,12 +80,18 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 	available := mobileListenerAvailable(listenAddr)
 	totalIngested := 0
 	activeDevices := false
+	onlineCount := 0
+	s.mobileMu.Lock()
 	for _, d := range devices {
 		totalIngested += d.UploadedCount
 		if d.RevokedAt == "" {
 			activeDevices = true
+			if running && s.mobileStreams[d.ID] > 0 {
+				onlineCount++
+			}
 		}
 	}
+	s.mobileMu.Unlock()
 	if !configured {
 		enabled = running || activeDevices
 	}
@@ -80,6 +106,7 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 		"inbox_dir":              inboxDir,
 		"protocol_version":       mobile.ProtocolVersion,
 		"total_ingested":         totalIngested,
+		"online_count":           onlineCount,
 		"devices":                devices,
 		"pending_requests":       s.mobilePairing.ListPendingDiscovery(),
 		"storage_pipeline":       mobileStoragePipelineStaged,

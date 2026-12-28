@@ -114,6 +114,7 @@ func (s *Server) stopMobileListener(ctx context.Context) error {
 	s.mobileLastError = ""
 	srv, ln, adv := s.mobileServer, s.mobileListener, s.mobileBonjour
 	s.mobileServer = nil
+	s.mobileStreams = nil
 	s.mobileBonjour = nil
 	s.mobileListener = nil
 	s.mobileRunning = false
@@ -323,6 +324,7 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 
 	s.mobileListener = ln
 	s.mobileServer = httpSrv
+	s.mobileStreams = make(map[string]int)
 	s.mobilePort = tcpAddr.Port
 	s.mobileRunning = true
 	s.mobileLastError = ""
@@ -348,6 +350,7 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 				s.mobileRunning = false
 				s.mobileListener = nil
 				s.mobileServer = nil
+				s.mobileStreams = nil
 				staleAdv = s.mobileBonjour
 				s.mobileBonjour = nil
 				s.mobilePort = 0
@@ -1403,6 +1406,10 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 
 	ch, unsub := s.hub.Subscribe()
 	defer unsub()
+
+	listener, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
+	s.trackMobileStream(listener, dev.ID, 1)
+	defer s.trackMobileStream(listener, dev.ID, -1)
 
 	_, _ = fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true}\n\n")
 	flusher.Flush()
