@@ -248,11 +248,19 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	var dest connector.CloudSyncConfig
 	if cfg.TargetKind != domain.SourceLocal {
-		if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+		ak := strings.TrimSpace(req.AccessKeyID)
+		sk := strings.TrimSpace(req.SecretAccessKey)
+		dest = cloudConnection(cfg.Cloud, ak, sk)
+		if ak == "" || sk == "" {
+			if vak, vsk, ok := s.s3Store().ResolveForDestination(dest); ok {
+				dest.AccessKeyID = vak
+				dest.SecretAccessKey = vsk
+			}
+		}
+		if dest.AccessKeyID == "" || dest.SecretAccessKey == "" {
 			writeJSON(w, 400, map[string]string{"error": "S3 credentials are required"})
 			return
 		}
-		dest = cloudConnection(cfg.Cloud, req.AccessKeyID, req.SecretAccessKey)
 	}
 	if !s.archivePreview.CompareAndSwap(preview, nil) {
 		writeJSON(w, 409, map[string]string{"error": "archive preview already used; preview again"})

@@ -85,6 +85,13 @@ type Server struct {
 	cloudPreviewSem      chan struct{}
 	s3PreviewHTTPClient  *http.Client
 
+	s3SecretMu       sync.Mutex
+	s3SecretStore    *connector.S3SecretStore
+	aliyunRAMBaseURL string
+	aliyunSTSBaseURL string
+	aliyunConfigPath string
+	aliyunHTTPClient *http.Client
+
 	googleOAuthMu        sync.Mutex
 	googleSecretStore    *connector.GoogleSecretStore
 	googleOAuthSessions  map[string]*connector.GoogleOAuthSession
@@ -162,6 +169,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		aiSem:               make(chan struct{}, 1),
 		cloudPreview:        cloudPreviewState{budgetBytes: defaultCloudPreviewBudgetBytes},
 		cloudPreviewSem:     make(chan struct{}, 3),
+		s3SecretStore:       &connector.S3SecretStore{},
 		googleSecretStore:   &connector.GoogleSecretStore{},
 		googleOAuthSessions: make(map[string]*connector.GoogleOAuthSession),
 		mobilePairing:       mobile.NewPairingManager(),
@@ -273,6 +281,7 @@ func (s *Server) routes() {
 	s.archiveRoutes()
 	s.s3AlignRoutes()
 	s.s3PreviewLifecycleRoutes()
+	s.s3CredentialRoutes()
 	s.googlePhotosRoutes()
 	s.photoTaskRoutes()
 	s.photoReviewRoutes()
@@ -922,13 +931,26 @@ func (s *Server) routes() {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "cloud destination changed; reload archive settings"})
 				return
 			}
-			if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+			ak := strings.TrimSpace(req.AccessKeyID)
+			sk := strings.TrimSpace(req.SecretAccessKey)
+			dest := cloudConnection(cfg.Cloud, ak, sk)
+			if ak == "" || sk == "" {
+				if vak, vsk, ok := s.s3Store().ResolveForDestination(dest); ok {
+					dest.AccessKeyID = vak
+					dest.SecretAccessKey = vsk
+				}
+			}
+			if dest.AccessKeyID == "" || dest.SecretAccessKey == "" {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
 				return
 			}
-			dest := cloudConnection(cfg.Cloud, req.AccessKeyID, req.SecretAccessKey)
 			dest.DeviceName = req.DeviceName
 			req.CloudSyncConfig = dest
+		} else if strings.TrimSpace(req.AccessKeyID) == "" && strings.TrimSpace(req.SecretAccessKey) == "" {
+			if vak, vsk, ok := s.s3Store().ResolveForDestination(req.CloudSyncConfig); ok {
+				req.AccessKeyID = vak
+				req.SecretAccessKey = vsk
+			}
 		}
 		res, err := connector.SyncWithS3Cloud(r.Context(), s.db, req.Action, req.CloudSyncConfig)
 		if err != nil {
@@ -1476,6 +1498,18 @@ func (s *Server) routes() {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 			return
+		}
+		if strings.TrimSpace(req.AccessKeyID) == "" && strings.TrimSpace(req.SecretAccessKey) == "" {
+			if vak, vsk, ok := s.s3Store().ResolveForDestination(connector.CloudSyncConfig{
+				Endpoint:  req.Endpoint,
+				Region:    req.Region,
+				Bucket:    req.Bucket,
+				Prefix:    req.Prefix,
+				PathStyle: req.PathStyle,
+			}); ok {
+				req.AccessKeyID = vak
+				req.SecretAccessKey = vsk
+			}
 		}
 		stats, err := connector.ScanS3CompatibleBucket(r.Context(), s.db, connector.S3ScanConfig{
 			OnlyMissing:     req.OnlyMissing,

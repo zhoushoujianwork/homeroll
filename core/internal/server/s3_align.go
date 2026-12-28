@@ -72,6 +72,19 @@ func (s *Server) handleStartS3ScanJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.TrimSpace(req.AccessKeyID) == "" && strings.TrimSpace(req.SecretAccessKey) == "" {
+		if vak, vsk, ok := s.s3Store().ResolveForDestination(connector.CloudSyncConfig{
+			Endpoint:  req.Endpoint,
+			Region:    req.Region,
+			Bucket:    req.Bucket,
+			Prefix:    req.Prefix,
+			PathStyle: req.PathStyle,
+		}); ok {
+			req.AccessKeyID = vak
+			req.SecretAccessKey = vsk
+		}
+	}
+
 	cfg := connector.S3ScanConfig{
 		SourceName:      name,
 		Endpoint:        req.Endpoint,
@@ -130,6 +143,12 @@ func (s *Server) handlePreviewS3Align(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 		return
+	}
+	if strings.TrimSpace(req.AccessKeyID) == "" && strings.TrimSpace(req.SecretAccessKey) == "" {
+		if vak, vsk, ok := s.s3Store().ResolveForDestination(req.CloudSyncConfig); ok {
+			req.AccessKeyID = vak
+			req.SecretAccessKey = vsk
+		}
 	}
 	report, items, err := connector.PreviewS3ArchiveAlignment(r.Context(), s.db, req)
 	if err != nil {

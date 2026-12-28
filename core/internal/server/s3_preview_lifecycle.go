@@ -199,11 +199,17 @@ func (s *Server) cloudPreviewStatusSnapshot() CloudPreviewStatus {
 	if budgetMB <= 0 && st.budgetBytes > 0 {
 		budgetMB = 1
 	}
-	hasKeys := st.accessKeyID != "" && st.secretAccessKey != ""
+	hasSessionKeys := st.accessKeyID != "" && st.secretAccessKey != ""
+	hasKeys := hasSessionKeys
+	if !hasKeys {
+		if cfg, ok := s.resolveCloudPreviewConfig("", "", "", "", nil, "", ""); ok && cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
+			hasKeys = true
+		}
+	}
 	return CloudPreviewStatus{
 		Enabled:          st.enabled,
 		HasCredentials:   hasKeys,
-		HasSessionKeys:   hasKeys,
+		HasSessionKeys:   hasSessionKeys,
 		BudgetBytes:      st.budgetBytes,
 		BudgetMB:         budgetMB,
 		BytesDownloaded:  st.bytesDownloaded,
@@ -353,6 +359,12 @@ func (s *Server) resolveCloudPreviewConfig(uriBucket string, reqEndpoint, reqReg
 	}
 	if cfg.Region == "" {
 		cfg.Region = "oss-cn-hangzhou"
+	}
+	if cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
+		if vak, vsk, ok := s.s3Store().ResolveForDestination(cfg); ok {
+			cfg.AccessKeyID = vak
+			cfg.SecretAccessKey = vsk
+		}
 	}
 	if s.s3PreviewHTTPClient != nil {
 		cfg.HTTPClient = s.s3PreviewHTTPClient
@@ -740,6 +752,12 @@ func (s *Server) resolveLifecycleTargetConfig(endpoint, region, bucket, prefix s
 	if cfg.Region == "" {
 		cfg.Region = "oss-cn-hangzhou"
 	}
+	if cfg.AccessKeyID == "" && cfg.SecretAccessKey == "" {
+		if vak, vsk, ok := s.s3Store().ResolveForDestination(cfg); ok {
+			cfg.AccessKeyID = vak
+			cfg.SecretAccessKey = vsk
+		}
+	}
 	if s.s3PreviewHTTPClient != nil {
 		cfg.HTTPClient = s.s3PreviewHTTPClient
 	}
@@ -920,14 +938,24 @@ func (s *Server) handleApplyS3Lifecycle(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preview_id and confirm=true are required"})
 		return
 	}
-	if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
-		return
-	}
-
 	prev := s.s3LifecyclePreview.Load()
 	if prev == nil || prev.ID != req.PreviewID {
+		if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "lifecycle preview expired or not found; preview again"})
+		return
+	}
+	ak := strings.TrimSpace(req.AccessKeyID)
+	sk := strings.TrimSpace(req.SecretAccessKey)
+	if ak == "" || sk == "" {
+		if vak, vsk, ok := s.s3Store().ResolveForDestination(prev.Config); ok {
+			ak, sk = vak, vsk
+		}
+	}
+	if ak == "" || sk == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
 		return
 	}
 	if prev.BlockedByMissingLocalPreview {
@@ -940,8 +968,8 @@ func (s *Server) handleApplyS3Lifecycle(w http.ResponseWriter, r *http.Request) 
 	}
 
 	applyCfg := prev.Config
-	applyCfg.AccessKeyID = strings.TrimSpace(req.AccessKeyID)
-	applyCfg.SecretAccessKey = strings.TrimSpace(req.SecretAccessKey)
+	applyCfg.AccessKeyID = ak
+	applyCfg.SecretAccessKey = sk
 	if s.s3PreviewHTTPClient != nil {
 		applyCfg.HTTPClient = s.s3PreviewHTTPClient
 	}
@@ -1129,18 +1157,13 @@ func (s *Server) handleApplyS3Restore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preview_id and confirm=true are required"})
 		return
 	}
-	if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
-		return
-	}
-
 	prev := s.s3RestorePreview.Load()
 	if prev == nil || prev.ID != req.PreviewID {
+		if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "restore preview expired or not found; preview again"})
-		return
-	}
-	if !s.s3RestorePreview.CompareAndSwap(prev, nil) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "restore preview already applied; preview again"})
 		return
 	}
 
@@ -1156,6 +1179,25 @@ func (s *Server) handleApplyS3Restore(w http.ResponseWriter, r *http.Request) {
 	if ps == nil && prev.HasPathStyle {
 		v := prev.PathStyle
 		ps = &v
+	}
+
+	if strings.TrimSpace(req.AccessKeyID) == "" || strings.TrimSpace(req.SecretAccessKey) == "" {
+		hasResolvedCreds := false
+		for _, item := range prev.Items {
+			if cfg, ok := s.resolveCloudPreviewConfig(item.Bucket, ep, reg, "", ps, "", ""); ok && cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
+				hasResolvedCreds = true
+				break
+			}
+		}
+		if !hasResolvedCreds {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S3 credentials are required"})
+			return
+		}
+	}
+
+	if !s.s3RestorePreview.CompareAndSwap(prev, nil) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "restore preview already applied; preview again"})
+		return
 	}
 
 	var requestedCount, alreadyRestoredCount int

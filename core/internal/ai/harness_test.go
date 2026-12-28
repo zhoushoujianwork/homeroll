@@ -170,10 +170,10 @@ args = ["@playwright/mcp@latest"]
 
 	ctx := context.Background()
 
-	// 1. Initial inspect before install: all 6 detected, 0 installed, live bridge has 37 tools.
+	// 1. Initial inspect before install: all 6 detected, 0 installed, live bridge has 38 tools.
 	before := ai.InspectHarnesses(ctx, env, false)
-	if !before.BridgeLive || before.MCPToolCount != 37 {
-		t.Fatalf("expected live bridge with 37 MCP tools, got live=%v count=%d", before.BridgeLive, before.MCPToolCount)
+	if !before.BridgeLive || before.MCPToolCount != 38 {
+		t.Fatalf("expected live bridge with 38 MCP tools, got live=%v count=%d", before.BridgeLive, before.MCPToolCount)
 	}
 	if before.DetectedCount != 6 || before.InstalledCount != 0 || before.HealthyCount != 0 {
 		t.Fatalf("unexpected pre-install counts: detected=%d installed=%d healthy=%d", before.DetectedCount, before.InstalledCount, before.HealthyCount)
@@ -212,7 +212,7 @@ args = ["@playwright/mcp@latest"]
 	if !codexStatus.Recognized || !strings.Contains(codexStatus.HealthDetail, "Codex CLI 已识别") {
 		t.Fatalf("expected Codex CLI confirmation, got recognized=%v detail=%q", codexStatus.Recognized, codexStatus.HealthDetail)
 	}
-	if codexStatus.MCPToolCount != 37 || !codexStatus.CanLaunchTerminal || codexStatus.LaunchCommand != "codex" {
+	if codexStatus.MCPToolCount != 38 || !codexStatus.CanLaunchTerminal || codexStatus.LaunchCommand != "codex" {
 		t.Fatalf("unexpected codex status: %+v", codexStatus)
 	}
 	codexAfterBytes, err := os.ReadFile(codexCfgPath)
