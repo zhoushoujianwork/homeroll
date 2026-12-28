@@ -58,6 +58,7 @@ interface S3LifecyclePanelProps {
   state: ArchiveState;
   online: boolean;
   disabled: boolean;
+  vaultReady?: boolean;
   defaultOpen?: boolean;
   cloudPreviewStatus: CloudPreviewStatus | null;
   warmupJob?: ScanJob | null;
@@ -80,6 +81,7 @@ export function S3LifecyclePanel({
   state,
   online,
   disabled,
+  vaultReady = false,
   defaultOpen = false,
   cloudPreviewStatus,
   warmupJob,
@@ -121,7 +123,8 @@ export function S3LifecyclePanel({
   const uploadStandardThumb = cloud.upload_standard_thumbnail ?? true;
   const defaultStorageClass = cloud.default_storage_class || "Standard";
   const cloudReady = hasCloud(cloud);
-  const keysReady = hasKeys(keys);
+  const hasSessionKeys = hasKeys(keys);
+  const keysReady = hasSessionKeys || Boolean(vaultReady);
   const validation = validateLifecycleRules(rules, { requireAtLeastOne: false });
   const previewValidation = validateLifecycleRules(rules, { requireAtLeastOne: true });
   const archivePrefix = archivePrefixForCloud(cloud);
@@ -165,7 +168,7 @@ export function S3LifecyclePanel({
         bucket: normalized.bucket,
         prefix: normalized.prefix,
         path_style: normalized.path_style,
-        ...(keysReady
+        ...(hasSessionKeys
           ? {
               access_key_id: keys.access_key_id.trim(),
               secret_access_key: keys.secret_access_key.trim(),
@@ -193,8 +196,8 @@ export function S3LifecyclePanel({
         bucket: normalized.bucket,
         prefix: normalized.prefix,
         path_style: normalized.path_style,
-        access_key_id: keys.access_key_id.trim(),
-        secret_access_key: keys.secret_access_key.trim(),
+        access_key_id: hasSessionKeys ? keys.access_key_id.trim() : "",
+        secret_access_key: hasSessionKeys ? keys.secret_access_key.trim() : "",
         rules,
         require_local_preview: requireLocalPreview,
       });
@@ -216,8 +219,8 @@ export function S3LifecyclePanel({
       const res = await api.applyS3Lifecycle({
         preview_id: lifecyclePreview.preview_id,
         confirm: true,
-        access_key_id: keys.access_key_id.trim(),
-        secret_access_key: keys.secret_access_key.trim(),
+        access_key_id: hasSessionKeys ? keys.access_key_id.trim() : "",
+        secret_access_key: hasSessionKeys ? keys.secret_access_key.trim() : "",
       });
       setLifecyclePreview(null);
       notify?.(
@@ -256,7 +259,7 @@ export function S3LifecyclePanel({
       await onUpdatePreviewSettings({
         enabled: nextEnabled,
         budget_mb: nextBudgetMb,
-        ...(keysReady
+        ...(hasSessionKeys
           ? {
               access_key_id: keys.access_key_id.trim(),
               secret_access_key: keys.secret_access_key.trim(),

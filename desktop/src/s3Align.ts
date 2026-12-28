@@ -69,8 +69,8 @@ export function exactMatchedCount(
   return (report.matched_exact_md5 || 0) + (report.matched_homeroll_key || 0);
 }
 
-export function canPreviewS3Align(cloud: ArchiveCloud, keys: ArchiveKeys): boolean {
-  return hasCloud(cloud) && hasKeys(keys);
+export function canPreviewS3Align(cloud: ArchiveCloud, keys: ArchiveKeys, vaultReady = false): boolean {
+  return hasCloud(cloud) && (hasKeys(keys) || vaultReady);
 }
 
 export function s3MatchMethodLabel(

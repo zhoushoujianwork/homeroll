@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchivePreview, type ArchiveReserve, type ScanJob, type StorageVolume } from "./api";
+import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchivePreview, type ArchiveReserve, type S3CredentialStatus, type ScanJob, type StorageVolume } from "./api";
 import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, settings, settingsKey, type ArchiveDraft } from "./archive";
+import { hasSavedVaultForCloud } from "./s3Credentials";
 import {useSourceKeys} from "./useSourceKeys";
 import { tr } from "./i18n";
 
@@ -20,6 +21,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
   const [saved, setSaved] = useState<ArchiveConfig | null>(null);
   const [draft, setDraft] = useState(() => archiveDraft(null, defaultFolder));
   const vault = useSourceKeys(cloudKey(draft.cloud), editing, jobs, notify);
+  const [s3Vault, setS3Vault] = useState<S3CredentialStatus | null>(null);
   const [showCloud, setShowCloud] = useState(false);
   const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "trial" | "starting">("idle");
   const [error, setError] = useState("");
@@ -34,6 +36,8 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
   const revision = useRef(0);
   const readId = useRef(0);
   const keys = vault.cache.get(cloudKey(draft.cloud)) ?? emptyKeys;
+  const vaultMatchesDraft = hasSavedVaultForCloud(s3Vault, draft.cloud);
+  const vaultMatchesSaved = hasSavedVaultForCloud(s3Vault, saved?.cloud);
   const draftKey = settingsKey(draft);
   const savedKey = configKey(saved);
   const current = savedKey === draftKey;
@@ -107,6 +111,16 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
     }
   }
 
+  const refreshS3Vault = useCallback(async () => {
+    try {
+      const status = await api.getS3CredentialsStatus();
+      setS3Vault(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Older background GETs cannot replace a freshly saved destination.
   async function reload(countsOnly = false) {
     if (countsOnly && !savedRef.current) return;
@@ -114,6 +128,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
     const [cfg, detected] = await Promise.all([
       api.getArchiveConfig().catch(() => null),
       countsOnly ? null : api.storageVolumes().catch(() => null),
+      countsOnly ? null : refreshS3Vault(),
     ]);
     if (id !== readId.current) return null;
     if (cfg) receive(cfg, detected?.volumes ?? []);
@@ -160,7 +175,7 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
 
   async function confirm() {
     if (phase !== "idle" || !preview?.preview_id || !current || preview.key !== savedKey) return;
-    const request = archiveRequest(preview.preview_id, draft.target_kind, keys, preview.trial);
+    const request = archiveRequest(preview.preview_id, draft.target_kind, keys, preview.trial, vaultMatchesDraft);
     if (!request) {
       setError(tr("请在输入源配置凭据"));
       return;
@@ -180,7 +195,8 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
 
   return {
     saved, draft, current, localCleanup, localCleanupRef, edit, reload, save, confirm,
-    keys, vault, showCloud, setShowCloud, phase, error,
+    keys, vault, s3Vault, refreshS3Vault, vaultMatchesDraft, vaultMatchesSaved,
+    showCloud, setShowCloud, phase, error,
     previewTrial: () => save(true, draft, true),
     closePreview: () => { setPreview(null); setError(""); },
     preview: activePreview,
