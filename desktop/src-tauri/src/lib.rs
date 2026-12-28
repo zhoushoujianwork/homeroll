@@ -54,6 +54,7 @@ mod macos_capture {
     use std::sync::mpsc;
 
     extern "C" {
+        pub fn homeroll_configure_window(window: *mut c_void);
         fn homeroll_capture_wkwebview(
             wkwebview_ptr: *mut c_void,
             out_path: *const c_char,
@@ -1109,11 +1110,20 @@ async fn pick_folders(
 struct AppMenuItems<R: tauri::Runtime> {
     check_updates: MenuItem<R>,
     edit: Submenu<R>,
+    view: Submenu<R>,
+    commands: [MenuItem<R>; 4],
     window: Submenu<R>,
 }
 
-const MENU_ZH: [&str; 3] = ["检查更新…", "编辑", "窗口"];
-const MENU_EN: [&str; 3] = ["Check for Updates…", "Edit", "Window"];
+const MENU_ZH: [&str; 4] = ["检查更新…", "编辑", "显示", "窗口"];
+const COMMANDS_ZH: [&str; 4] = ["命令面板…", "放大字体", "缩小字体", "重置字体大小"];
+const COMMANDS_EN: [&str; 4] = [
+    "Command Palette…",
+    "Increase Font Size",
+    "Decrease Font Size",
+    "Reset Font Size",
+];
+const MENU_EN: [&str; 4] = ["Check for Updates…", "Edit", "View", "Window"];
 
 #[tauri::command]
 fn set_ui_preferences<R: tauri::Runtime>(
@@ -1121,9 +1131,9 @@ fn set_ui_preferences<R: tauri::Runtime>(
     language: String,
     theme: String,
 ) -> Result<(), String> {
-    let [updates, edit, window] = match language.as_str() {
-        "zh-CN" => MENU_ZH,
-        "en" => MENU_EN,
+    let ([updates, edit, view, window], labels) = match language.as_str() {
+        "zh-CN" => (MENU_ZH, COMMANDS_ZH),
+        "en" => (MENU_EN, COMMANDS_EN),
         _ => return Err("Unsupported UI language".into()),
     };
     let appearance = match theme.as_str() {
@@ -1140,11 +1150,15 @@ fn set_ui_preferences<R: tauri::Runtime>(
         .ok_or("Application menu unavailable")?;
     items.check_updates.set_text(updates).map_err(|e| e.to_string())?;
     items.edit.set_text(edit).map_err(|e| e.to_string())?;
+    items.view.set_text(view).map_err(|e| e.to_string())?;
+    for (item, label) in items.commands.iter().zip(labels) {
+        item.set_text(label).map_err(|e| e.to_string())?;
+    }
     items.window.set_text(window).map_err(|e| e.to_string())
 }
 
 fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<R>> {
-    let [updates, edit, window] = MENU_ZH;
+    let [updates, edit, view, window] = MENU_ZH;
     let app_name = app
         .config()
         .product_name
@@ -1192,6 +1206,28 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
         ],
     )?;
 
+    // Native menu accelerators consume the key equivalent. Unmatched variants
+    // (such as Shift+=) fall through to the WebView shortcut resolver.
+    let [palette, bigger, smaller, reset] = COMMANDS_ZH;
+    let commands = [
+        MenuItem::with_id(app, "command_palette", palette, true, Some("CmdOrCtrl+Shift+P"))?,
+        MenuItem::with_id(app, "zoom_in", bigger, true, Some("CmdOrCtrl+Equal"))?,
+        MenuItem::with_id(app, "zoom_out", smaller, true, Some("CmdOrCtrl+Minus"))?,
+        MenuItem::with_id(app, "zoom_reset", reset, true, Some("CmdOrCtrl+0"))?,
+    ];
+    let view_submenu = Submenu::with_items(
+        app,
+        view,
+        true,
+        &[
+            &commands[0],
+            &PredefinedMenuItem::separator(app)?,
+            &commands[1],
+            &commands[2],
+            &commands[3],
+        ],
+    )?;
+
     let window_submenu = Submenu::with_items(
         app,
         window,
@@ -1204,10 +1240,15 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
         ],
     )?;
 
-    let menu = Menu::with_items(app, &[&app_submenu, &edit_submenu, &window_submenu])?;
+    let menu = Menu::with_items(
+        app,
+        &[&app_submenu, &edit_submenu, &view_submenu, &window_submenu],
+    )?;
     app.manage(AppMenuItems {
         check_updates,
         edit: edit_submenu,
+        view: view_submenu,
+        commands,
         window: window_submenu,
     });
     Ok(menu)
@@ -1225,6 +1266,11 @@ pub fn run() {
         .manage(ManagedCore(Mutex::new(None)))
         .manage(PendingUpdateInstall(Mutex::new(None)))
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                // SAFETY: setup runs on the main thread and the window is alive.
+                unsafe { macos_capture::homeroll_configure_window(window.ns_window()?) };
+            }
             if let Ok(menu) = build_app_menu(app) {
                 let _ = app.set_menu(menu);
             }
@@ -1232,7 +1278,10 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app_handle, event| {
-            if event.id().as_ref() == "check-for-updates" {
+            let id = event.id().as_ref();
+            if matches!(id, "command_palette" | "zoom_in" | "zoom_out" | "zoom_reset") {
+                let _ = app_handle.emit("homeroll-command", id);
+            } else if id == "check-for-updates" {
                 let _ = app_handle.emit(
                     "homeroll://check-for-updates",
                     serde_json::json!({ "source": "menu" }),
