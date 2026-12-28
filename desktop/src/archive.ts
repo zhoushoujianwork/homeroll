@@ -119,6 +119,20 @@ export function archiveError(draft: ArchiveDraft, preview: boolean) {
   return "";
 }
 
+// Download permission belongs only to the reviewed snapshot. Missing permission
+// still allows the original local writes and uploads, never a pull-only job.
+export function archiveSelection(preview: (ArchivePreview & { downloadConfirmed?: boolean }) | null, mode: ArchiveMode) {
+  const pull = mode === "both" && !preview?.trial ? preview?.pull : undefined;
+  const hasDownloads = (pull?.count ?? 0) > 0;
+  const hasWrites = !!preview?.plans.some(plan => previewWrites(plan) > 0);
+  const includeDownloads = hasDownloads && preview?.downloadConfirmed === true;
+  return {
+    pull, hasDownloads, hasWrites, includeDownloads,
+    writable: !!preview?.preview_id && (hasWrites || hasDownloads),
+    canSubmit: !!preview?.preview_id && (hasWrites || includeDownloads),
+  };
+}
+
 export function archiveRequest(
   previewId: string,
   mode: ArchiveMode,

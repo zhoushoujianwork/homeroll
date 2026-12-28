@@ -322,7 +322,17 @@ export interface ArchiveKeys {
   secret_access_key: string;
 }
 
+export interface ArchivePull {
+  count: number;
+  bytes: number;
+  cold_count: number;
+  unverified_count: number;
+  deleted_count: number;
+  matched_count: number;
+}
+
 export interface ArchivePreview {
+  pull?: ArchivePull;
   trial?: boolean;
   preview_id: string;
   auto_preview_id?: string;
@@ -547,7 +557,19 @@ export interface ScanJob {
   advice_result?: CleanupAdviceResponse;
 }
 
+export type DeletionScope = "replica" | "local_archive" | "cloud_archive" | "all_archives";
+export type ArchiveDeletionState = "pending" | "absent" | "not_selected" | "unknown";
+
+export interface CleanupMarkPreview {
+  preview_id: string;
+  local_count: number;
+  cloud_count: number;
+}
+
 export interface CleanupLog {
+  deletion_scope?: DeletionScope;
+  local_state?: ArchiveDeletionState;
+  cloud_state?: ArchiveDeletionState;
   id: string;
   replica_id: string;
   asset_id: string;
@@ -1244,6 +1266,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewCleanupMark: (logId: string, scope: DeletionScope) =>
+    request<CleanupMarkPreview>("/api/cleanup/mark/preview", {
+      method: "POST",
+      body: JSON.stringify({ log_id: logId, scope }),
+    }),
+  applyCleanupMark: (previewId: string) =>
+    request<CleanupLog>("/api/cleanup/mark/apply", {
+      method: "POST",
+      body: JSON.stringify({ preview_id: previewId, confirm: true }),
+    }),
   restoreCleanupLog: (logId: string) =>
     request<CleanupLog>("/api/cleanup/restore", {
       method: "POST",
@@ -1691,7 +1723,7 @@ export const api = {
   previewArchive: (config: ArchiveConfig, trial = false) =>
     request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, trial }) }),
   startArchiveJob: (
-    payload: { preview_id: string; confirm: true; trial?: boolean; use_saved_credentials?: boolean } & Partial<ArchiveKeys>
+    payload: { preview_id: string; confirm: true; trial?: boolean; use_saved_credentials?: boolean; confirm_downloads?: true } & Partial<ArchiveKeys>
   ) =>
     request<ScanJob>("/api/jobs/archive", { method: "POST", body: JSON.stringify(payload) }),
   archiveRecords: (targetLocation = "", limit = 100) => {

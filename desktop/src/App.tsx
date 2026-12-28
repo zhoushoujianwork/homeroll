@@ -74,6 +74,7 @@ import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
 import { BatchSelectionBar, type BatchSelectionAction } from "./BatchSelectionBar";
 import { computeRangeSelection } from "./marqueeSelect";
 import { useMarqueeSelect } from "./useMarqueeSelect";
+import { CleanupHistoryRow } from "./CleanupHistoryRow";
 import { filterExactClustersBySource } from "./dedupePolicy";
 import {
   canAttemptMediaPreview,
@@ -2249,35 +2250,24 @@ export function App() {
     }
   }
 
+  function handleCleanupMarked(updated: CleanupLog) {
+    setCleanupLogs(previous => previous.map(log => log.id === updated.id ? updated : log));
+    archive.closePreview();
+    refreshExtras();
+    showToast(tr("已更新删除标记，归档文件保持不变。"));
+  }
+
   function renderCleanupHistory() {
     if (!cleanupLogs.length) return null;
     return (
       <div className="group-section">
         <div className="group-header">
-          {tr("最近移入废纸篓 (")}{cleanupLogs.length}{tr(") · 随时可一键恢复原处")}
+          {tr("清理历史 ({0})", cleanupLogs.length)}
         </div>
         <div className="inset-list">
           {cleanupLogs.slice(0, 12).map((log) => (
-            <div className="list-row" key={log.id}>
-              <div className="row-main">
-                <div className="row-title">
-                  {log.original_name} · {formatBytes(log.size_bytes)}
-                </div>
-                <div className="row-sub mono">
-                  {tr("原路径：")}{log.original_uri}
-                </div>
-              </div>
-              <div className="row-meta">
-                <span className="pill subtle">{tr("废纸篓")}</span>
-                <button
-                  className="mini-btn"
-                  onClick={() => void handleRestoreCleanup(log.id, log.original_name)}
-                  disabled={busy}
-                >
-                  {tr("撤销恢复")}
-                </button>
-              </div>
-            </div>
+            <CleanupHistoryRow key={log.id} log={log} size={formatBytes(log.size_bytes)}
+              disabled={busy || !coreOnline} onRestore={handleRestoreCleanup} onMarked={handleCleanupMarked} />
           ))}
         </div>
       </div>
@@ -7155,6 +7145,7 @@ export function App() {
               onToggleSkipAsset={handleToggleSkipDedupeAsset}
               onResetSkippedAssets={() => setSkippedDedupeAssets(new Set())}
               cleanupLogs={cleanupLogs}
+              onCleanupMarked={handleCleanupMarked}
               onRestoreCleanup={(id, name) => void handleRestoreCleanup(id, name)}
               runningCleanupJobs={runningCleanupJobs}
               onCancelJob={(jobId) => void handleCancelJob(jobId)}

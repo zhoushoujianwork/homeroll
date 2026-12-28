@@ -1,0 +1,121 @@
+import { useState } from "react";
+import { api, type ArchiveDeletionState, type CleanupLog, type CleanupMarkPreview, type DeletionScope } from "./api";
+import { tr } from "./i18n";
+
+const scopes: DeletionScope[] = ["replica", "local_archive", "cloud_archive", "all_archives"];
+
+function scopeLabel(scope: DeletionScope) {
+  switch (scope) {
+    case "replica": return tr("仅此副本");
+    case "local_archive": return tr("本地归档");
+    case "cloud_archive": return tr("云端归档");
+    case "all_archives": return tr("本地和云端归档");
+  }
+}
+
+function archiveState(state?: ArchiveDeletionState) {
+  switch (state) {
+    case "pending": return tr("待处理");
+    case "absent": return tr("索引中无记录");
+    case "not_selected": return tr("未选中");
+    default: return tr("未知");
+  }
+}
+
+interface Props {
+  log: CleanupLog;
+  size: string;
+  disabled: boolean;
+  onRestore: (id: string, name: string) => void;
+  onMarked: (log: CleanupLog) => void;
+}
+
+export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: Props) {
+  const [open, setOpen] = useState(false);
+  const scope = log.deletion_scope ?? "replica";
+  const trashed = log.status === "trashed";
+  return (
+    <div className="dd-history-row">
+      <div className="dd-history-info">
+        <div className="dd-history-main">
+          <div className="dd-history-title-row">
+            <span className="dd-history-name" title={log.original_name}>{log.original_name}</span>
+            <span className="dd-history-size mono">{size}</span>
+          </div>
+          <div className="dd-history-path mono" title={log.original_uri}>{log.original_uri}</div>
+          <div className="dd-history-status">
+            {trashed ? tr("已移入废纸篓") : log.status === "restored" ? tr("已放回原处") : tr("未知")}
+            {" · "}{scopeLabel(scope)}
+            {scope !== "replica" && trashed && <> · {tr("本地 {0} · 云端 {1}", archiveState(log.local_state), archiveState(log.cloud_state))}</>}
+          </div>
+        </div>
+        {trashed && !open && <>
+          <button className="mini-btn" type="button" disabled={disabled} onClick={() => setOpen(true)}>
+            {tr("管理删除标记")}
+          </button>
+          <button className="mini-btn" type="button" disabled={disabled} onClick={() => onRestore(log.id, log.original_name)}>
+            {tr("放回原处")}
+          </button>
+        </>}
+      </div>
+      {trashed && open && <MarkEditor key={scope} logId={log.id} initial={scope} disabled={disabled}
+        close={() => setOpen(false)} onMarked={onMarked} />}
+    </div>
+  );
+}
+
+function MarkEditor({ logId, initial, disabled, close, onMarked }: {
+  logId: string; initial: DeletionScope; disabled: boolean; close: () => void; onMarked: Props["onMarked"];
+}) {
+  const [scope, setScope] = useState(initial);
+  const [preview, setPreview] = useState<CleanupMarkPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const blocked = disabled || busy || scope === initial;
+
+  async function submit() {
+    if (blocked) return;
+    setError("");
+    setBusy(true);
+    try {
+      if (!preview) {
+        const next = await api.previewCleanupMark(logId, scope);
+        if (!next.preview_id) throw new Error(tr("请重新预览删除标记。"));
+        setPreview(next);
+      } else {
+        const updated = await api.applyCleanupMark(preview.preview_id);
+        onMarked(updated);
+        close();
+      }
+    } catch (err) {
+      setPreview(null);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dd-mark-editor">
+      <label>{tr("标记范围")}
+        <select className="apple-input" value={scope} disabled={busy || disabled} onChange={event => {
+          setScope(event.currentTarget.value as DeletionScope);
+          setPreview(null);
+          setError("");
+        }}>
+          {scopes.map(option => <option key={option} value={option}>{scopeLabel(option)}</option>)}
+        </select>
+      </label>
+      <div>{scope === "replica" ? tr("只保留副本删除记录，取消归档标记，允许后续同步补回。")
+        : tr("阻止选中归档补回，未删除归档文件。云端删除需单独授权。")}</div>
+      {preview && <strong role="status">{tr("涉及归档路径：本地 {0} 条 · 云端 {1} 条", preview.local_count, preview.cloud_count)}</strong>}
+      {error && <div role="alert" className="archive-warning">{error}</div>}
+      <div className="dd-mark-buttons">
+        <button className="mini-btn" type="button" disabled={busy} onClick={close}>{tr("取消")}</button>
+        <button className="mini-btn primary-lite" type="button" disabled={blocked} onClick={() => void submit()}>
+          {preview ? tr("确认更新标记") : tr("预览影响")}
+        </button>
+      </div>
+    </div>
+  );
+}
