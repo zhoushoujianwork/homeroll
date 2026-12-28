@@ -309,6 +309,19 @@ All v1.2 extensions are strictly additive (`omitempty`) and 100% backward-compat
 
 ### Paired cloud alignment (v1 additive)
 
+For archive mode `both` or `local`, GET `/api/v1/mobile/manifest` adds
+`local_sha256_hashes` (array of lowercase SHA-256 strings, including an explicit
+empty array). This is the indexed coverage of active local files and local
+archive records only. The iOS LAN planner uses this list instead of the family
+hashes and ignores cloud ETag hints when the field is present. LAN ingest checks
+the same local coverage before returning `duplicate_skipped`. A missing field
+retains legacy behavior, including for cloud-only mode. The original family
+count and `sha256_hashes` retain their meaning. Public uploads still consult
+the selected bucket's mobile manifest independently. No cross-target transfer
+or delete is implied by either manifest.
+
+Legacy behavior and cloud-only mode:
+
 After QR pairing, authenticated GET `/api/v1/mobile/manifest` may include
 `cloud_md5_sizes` (array of lowercase single-part ETag MD5 + ":" + decimal byte count,
 e.g. `"d41d8cd98f00b204e9800998ecf8427e:123"`) for media in the selected
