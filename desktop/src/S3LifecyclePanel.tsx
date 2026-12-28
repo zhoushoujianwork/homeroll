@@ -1,3 +1,4 @@
+import { onOptionsCleared, savedNumber, saveOption } from "./rememberedOptions";
 import { useEffect, useState } from "react";
 import {
   api,
@@ -100,7 +101,16 @@ export function S3LifecyclePanel({
   const [inspectResult, setInspectResult] = useState<S3LifecycleInspectResult | null>(null);
   const [lifecyclePreview, setLifecyclePreview] = useState<S3LifecyclePreviewResult | null>(null);
   const [error, setError] = useState("");
-  const [estimateGB, setEstimateGB] = useState<number>(500);
+  const [initialGB] = useState(() => savedNumber("capacity", COST_ESTIMATE_GB_PRESETS));
+  const [estimateGB, setEstimateGB] = useState(initialGB ?? 500);
+  const [rememberGB, setRememberGB] = useState(initialGB !== undefined);
+
+  useEffect(() => onOptionsCleared(() => { setRememberGB(false); setEstimateGB(500); }), []);
+
+  function rememberCapacity(value?: number) {
+    if (saveOption("capacity", value)) setRememberGB(value !== undefined);
+    else notify?.(tr("无法保存偏好设置，更改仅在本次使用期间生效。"));
+  }
   const [budgetMb, setBudgetMb] = useState<number>(() => budgetBytesToMB(cloudPreviewStatus?.budget_bytes));
 
   useEffect(() => {
@@ -359,11 +369,16 @@ export function S3LifecyclePanel({
                     type="button"
                     className={`s3-cost-size-btn ${estimateGB === gb ? "active" : ""}`}
                     aria-pressed={estimateGB === gb}
-                    onClick={() => setEstimateGB(gb)}
+                    onClick={() => { setEstimateGB(gb); if (rememberGB) rememberCapacity(gb); }}
                   >
                     {gb >= 1000 ? `${gb / 1000} TB` : `${gb} GB`}
                   </button>
                 ))}
+                <label className="archive-check">
+                  <input type="checkbox" checked={rememberGB}
+                    onChange={event => rememberCapacity(event.target.checked ? estimateGB : undefined)} />
+                  {tr("记住容量")}
+                </label>
               </div>
             </div>
             <div className="s3-preset-grid" role="group" aria-label={tr("云端存储方案")}>

@@ -1,3 +1,4 @@
+import { clearOptions } from "./rememberedOptions";
 import { isVideoAsset } from "./mediaKind.ts";
 import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
@@ -8804,6 +8805,16 @@ export function App() {
             <div className="group-section">
               <div className="group-header">{tr("全局扫描与归档配置")}</div>
               <div className="inset-list">
+                <div className="list-row">
+                  <div className="row-main">
+                    <div className="row-title">{tr("已记住的选项")}</div>
+                    <div className="row-sub">{tr("仅清除本机保存的索引范围、云端对齐选项和估算容量。")}</div>
+                  </div>
+                  <button type="button" className="mini-btn" onClick={() =>
+                    showToast(clearOptions() ? tr("已清除记住的选项") : tr("无法清除记住的选项"))}>
+                    {tr("清除选项")}
+                  </button>
+                </div>
                 <div className="list-row">
                   <div className="row-main">
                     <div className="row-title">{tr("自动增量扫描已接入的本地目录")}</div>

@@ -158,6 +158,15 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["恢复默认", "重置", "默认外观", "reset", "default", "appearance"],
   },
   {
+    id: "general-options",
+    section: "general",
+    titleZh: "已记住的选项",
+    titleEn: "Remembered options",
+    subZh: "清除索引范围、云端对齐选项和估算容量",
+    subEn: "Clear index ranges, cloud alignment options and estimated capacity",
+    keywords: ["记住", "清除选项", "remember", "reset", "forget"],
+  },
+  {
     id: "general-autoscan",
     section: "general",
     titleZh: "自动增量扫描已接入的本地目录",
