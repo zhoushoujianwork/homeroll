@@ -390,3 +390,26 @@ cloud archive. Until then a phone retains the last known deletion marks.
 A restore or deletion made while away can therefore lag until the next
 publication or LAN manifest refresh. Old mobile-only hashes without object
 references cannot establish current coverage and may require a fresh upload.
+
+### Paired LAN cloud credential import
+
+Only an already paired phone may POST /api/v1/mobile/credentials/request
+with bearer authentication and the existing discovery request body. Reuse
+discovery handshake, two-minute expiry, SAS and GET /api/v1/mobile/discovery/status.
+Bind the request to the authenticated device server-side. Pending discovery
+views add purpose "cloud_credentials" and cloud_target (nonsecret bucket/prefix)
+for these requests only. Reject through the existing discovery rejection route.
+Loopback POST /api/mobile/discovery/approve for this purpose requires
+{"request_id":"...","confirm_credentials":true,"sas_code":"123-456"}.
+Require the desktop user to enter the matching phone code after previewing
+the receiving device and target. Check device revocation and target again.
+Ordinary pairing must never include credentials or approve this purpose.
+
+Only inside the encrypted discovery grant, include existing device_id and
+family_id and cloud_credentials {endpoint,bucket,region,prefix,path_style,
+access_key_id,secret_access_key}. No new pairing or bearer token. Phone checks
+the IDs against its still-active grant and the destination against the paired
+desktop config before storing only in Keychain. Never expose credentials in QR,
+manifest, plain HTTP, UI, logs or defaults. Do not auto-enable public or
+cellular uploads. Import is one-time. Revoking pairing cannot revoke an
+exported key, rotate it with the provider if needed.
