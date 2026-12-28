@@ -64,7 +64,11 @@ func (s *Server) handleStartS3ScanJob(w http.ResponseWriter, r *http.Request) {
 	location := fmt.Sprintf("s3://%s/%s", req.Bucket, strings.TrimPrefix(req.Prefix, "/"))
 	job, ctx, already := s.hub.StartJob(string(domain.SourceS3OSS), name, location)
 	if already {
-		writeJSON(w, http.StatusAccepted, job)
+		// A coalesced scan did not authenticate the new credentials.
+		writeJSON(w, http.StatusAccepted, struct {
+			hruntime.ScanJob
+			Reused bool `json:"reused"`
+		}{job, true})
 		return
 	}
 

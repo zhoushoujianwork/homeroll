@@ -72,6 +72,10 @@ func TestScanS3CompatibleBucketPaginatedAndSigned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanS3CompatibleBucket failed: %v", err)
 	}
+	src, err := db.GetSourceByID(stats.SourceID)
+	if err != nil || !strings.Contains(src.ConfigJSON, "s3_cloud") || !strings.Contains(src.ConfigJSON, "family-photos") || strings.Contains(src.ConfigJSON, "test-ak") || strings.Contains(src.ConfigJSON, "test-sk") {
+		t.Fatal("source must expose only public storage configuration", err)
+	}
 	if !authHeaderSeen {
 		t.Fatalf("expected SigV4 Authorization header")
 	}

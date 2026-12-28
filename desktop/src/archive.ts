@@ -271,3 +271,26 @@ export function archiveElapsed(start: string, end: number) {
   const hours = Math.floor(seconds / 3600);
   return [ ...(hours ? [hours] : []), pad(Math.floor(seconds / 60) % 60), pad(seconds % 60)].join(":");
 }
+
+// Persist only the public source connection in Core. Never spread arbitrary
+// imported source metadata into archive or scan requests.
+export function archiveSources(sources: {kind: string; location: string; config_json?: string}[], saved?: ArchiveCloud) {
+  const result = new Map<string, ArchiveCloud>();
+  if (saved && cloudKey(saved)) result.set(cloudKey(saved), normalizedCloud(saved));
+  for (const source of sources) {
+    if (source.kind !== "s3-oss" || !source.config_json) continue;
+    try {
+      const c = JSON.parse(source.config_json).s3_cloud;
+      if (!c || typeof c.path_style !== "boolean") continue;
+      const cloud = normalizedCloud({endpoint:c.endpoint, region:c.region, bucket:c.bucket, prefix:c.prefix, path_style:c.path_style});
+      const key = cloudKey(cloud);
+      if (!key || result.has(key) || source.location.replace(/\/+$/, "") !== sourceLocation(cloud)) continue;
+      result.set(key, cloud);
+    } catch { /* Legacy inputs without a complete endpoint need setup. */ }
+  }
+  return [...result.values()];
+}
+
+export function sourceLocation(cloud: ArchiveCloud) {
+  return ("s3://" + cloud.bucket + "/" + cloud.prefix).replace(/\/+$/, "");
+}

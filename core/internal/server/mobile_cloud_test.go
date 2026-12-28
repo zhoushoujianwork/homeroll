@@ -79,11 +79,11 @@ func TestMobileCloudIndexManifest(t *testing.T) {
 	check("")
 	cfg.TargetKind = domain.SourceS3OSS
 	save()
-	if err := db.MarkS3Index(src.ID, "different-endpoint", start); err != nil {
+	if err := db.MarkS3Index(src.ID, "different-endpoint", start, *cfg.Cloud); err != nil {
 		t.Fatal(err)
 	}
 	check("")
-	if err := db.MarkS3Index(src.ID, cfg.CloudLocation, start); err != nil {
+	if err := db.MarkS3Index(src.ID, cfg.CloudLocation, start, *cfg.Cloud); err != nil {
 		t.Fatal(err)
 	}
 	check(expected)

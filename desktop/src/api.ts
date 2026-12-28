@@ -16,6 +16,7 @@ export interface SourceStats {
 }
 
 export interface Source {
+  config_json?: string;
   id: string;
   family_id: string;
   member_id: string;
@@ -1388,7 +1389,7 @@ export const api = {
       duplicate_hits: number;
     }>("/api/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
   startS3ScanJob: (payload: S3ScanPayload) =>
-    request<ScanJob>("/api/jobs/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
+    request<ScanJob & {reused?: boolean}>("/api/jobs/scan/s3", { method: "POST", body: JSON.stringify(payload) }),
   previewS3Align: (payload: S3AlignPreviewRequest) =>
     request<S3AlignReport>("/api/s3/align/preview", { method: "POST", body: JSON.stringify(payload) }),
   applyS3Align: (payload: S3AlignApplyRequest) =>

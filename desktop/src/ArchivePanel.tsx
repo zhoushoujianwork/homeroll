@@ -496,7 +496,7 @@ export function ArchivePanel({
 
         <ArchiveRules state={state} />
         {showCloud && hasCloud(draft.cloud) && (
-          <section className="inset-list archive-tools">
+          <section key={cloudKey(draft.cloud)} className="inset-list archive-tools">
             <details open={state.showCloud && !openLifecycle}>
               <summary>{tr("对齐桶内已有归档")}</summary>
               <S3AlignPanel
@@ -515,7 +515,7 @@ export function ArchivePanel({
                 state={state}
                 online={online}
                 disabled={waiting || !online}
-                defaultOpen={openLifecycle}
+                defaultOpen={openLifecycle || (mode !== "local" && !state.showCloud)}
                 cloudPreviewStatus={cloudPreviewStatus}
                 warmupJob={warmupJob}
                 onRefreshPreviewStatus={onRefreshPreviewStatus}

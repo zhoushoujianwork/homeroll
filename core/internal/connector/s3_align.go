@@ -537,7 +537,7 @@ func ApplyS3ArchiveAlignment(
 		return report, err
 	}
 
-	if err := db.MarkS3Index(src.ID, targetLocation, started); err != nil {
+	if err := db.MarkS3Index(src.ID, targetLocation, started, domain.ArchiveCloud{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: cfg.PathStyle}); err != nil {
 		return report, err
 	}
 	if notInCloud, err := db.CountActiveLocalCanonicalAssetsNotArchived(targetLocation); err == nil {

@@ -9,7 +9,9 @@ import { AdvisorActivity } from "./AdvisorActivity";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
 import { mobileReceiverLabel, mobileReceiverTone, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
-import { archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
+import {SourceConnection, providers} from "./SourceConnection";
+import type {ArchiveCloud} from "./api";
+import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -1342,13 +1344,16 @@ export function App() {
     }
   }
 
-  const [s3Endpoint, setS3Endpoint] = useState("https://oss-cn-hangzhou.aliyuncs.com");
-  const [s3Region, setS3Region] = useState("oss-cn-hangzhou");
-  const [s3Bucket, setS3Bucket] = useState("");
-  const [s3Prefix, setS3Prefix] = useState("");
-  const [s3AK, setS3AK] = useState("");
-  const [s3SK, setS3SK] = useState("");
-  const [s3PathStyle, setS3PathStyle] = useState(false);
+  const [connection,setConnection] = useState<ArchiveCloud>({...providers[0],bucket:"",prefix:"",path_style:false});
+  const [rememberKeys,setRememberKeys] = useState(true);
+  const [s3AK,setS3AK] = useState("");
+  const [s3SK,setS3SK] = useState("");
+  const editing = activeSheet === "s3" ? cloudKey(connection) : "";
+  useEffect(()=>{ if(activeSheet!=="s3"){setS3AK("");setS3SK("");} },[activeSheet]);
+  function changeConnection(c:ArchiveCloud) {
+    setConnection(c); setS3AK(""); setS3SK(""); setSheetError("");
+  }
+
   const [googleStatusVersion, setGoogleStatusVersion] = useState(0);
   const [googlePhotosStatus, setGooglePhotosStatus] = useState<GooglePhotosStatus | null>(null);
   const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
@@ -1407,6 +1412,7 @@ export function App() {
   const [storageVolumes, setStorageVolumes] = useState<StorageVolume[]>([]);
   const [loadingVolumes, setLoadingVolumes] = useState(false);
   const archive = useArchive({
+    jobs, editing,
     defaultFolder: globalSettings.defaultArchiveDir,
     onFolder: path => updateGlobalSettings({ defaultArchiveDir: path }),
     onSaved: scheduleRefresh,
@@ -1414,6 +1420,8 @@ export function App() {
     notify: showToast,
   });
   const archiveConfig = archive.saved;
+  const cloudSources = useMemo(()=>archiveSources(summary?.sources ?? [],archiveConfig?.cloud),[summary?.sources,archiveConfig?.cloud]);
+  const storedKeys = archive.vault.cache.get(editing);
   const { target_location: targetLoc, keep_one_source: keepOneSource } = archive.draft;
   const [postAlignCleanup, setPostAlignCleanup] = useState<CleanupPlan | null>(null);
   const [postAlignPreviewBusy, setPostAlignPreviewBusy] = useState<boolean>(false);
@@ -1956,23 +1964,15 @@ export function App() {
     }
   }
 
-  function openSourceConfig(kind: BuiltinSourceKind) {
+  function openSourceConfig(kind: BuiltinSourceKind, selected?: ArchiveCloud) {
     setScanName("");
     setScanPath("");
     setPickedPaths([]);
     setSheetError("");
     setSheetProgress("");
     if (kind === "s3") {
-      const savedCloud = archive.saved?.cloud;
-      if (savedCloud?.endpoint && savedCloud?.bucket) {
-        setS3Endpoint(savedCloud.endpoint);
-        setS3Region(savedCloud.region || "oss-cn-hangzhou");
-        setS3Bucket(savedCloud.bucket);
-        setS3Prefix(savedCloud.prefix || "");
-        setS3PathStyle(Boolean(savedCloud.path_style));
-      } else {
-        setS3PathStyle(false);
-      }
+      changeConnection(selected ?? cloudSources[0] ?? {...providers[0],bucket:"",prefix:"",path_style:false});
+      setRememberKeys(true);
     }
     setActiveSheet(kind);
     if (kind === "apple") {
@@ -4250,19 +4250,20 @@ export function App() {
         showToast(tr("已将 Google Takeout 加入后台扫描"));
         setActiveSheet(null);
       } else if (activeSheet === "s3") {
-        if (!s3Endpoint.trim() || !s3Bucket.trim()) return;
+        const cloud=normalizedCloud(connection);
+        if(!editing) return setSheetError(tr("请填写服务地址和存储桶名称"));
+        const entered={access_key_id:s3AK.trim(),secret_access_key:s3SK.trim()};
+        if(!!entered.access_key_id !== !!entered.secret_access_key) return setSheetError(tr("请同时输入 AK 和 SK"));
+        const keys=hasKeys(entered) ? entered : storedKeys;
         const job = await api.startS3ScanJob({
-          source_name: scanName.trim() || `OSS · ${s3Bucket.trim()}`,
-          endpoint: s3Endpoint.trim(),
-          region: s3Region.trim() || "oss-cn-hangzhou",
-          bucket: s3Bucket.trim(),
-          prefix: s3Prefix.trim(),
-          access_key_id: s3AK.trim(),
-          secret_access_key: s3SK.trim(),
-          path_style: s3PathStyle,
+          source_name: scanName.trim() || `OSS · ${cloud.bucket}`,
+          endpoint:cloud.endpoint, region:cloud.region, bucket:cloud.bucket, prefix:cloud.prefix,
+          path_style:cloud.path_style, ...(keys ?? entered)
         });
+        if(job.reused && hasKeys(entered)) return setSheetError(tr("此桶正在扫描，请稍后再更新密钥。"));
+        if(hasKeys(entered)) archive.vault.afterScan(job.id,editing,entered,rememberKeys && archive.vault.native);
         upsertJobState(job);
-        showToast(tr("已将对象存储「{0}」加入后台只读扫描", job.source_name || s3Bucket.trim()));
+        showToast(tr("已将对象存储「{0}」加入后台只读扫描", job.source_name || cloud.bucket));
         setActiveSheet(null);
       } else if (activeSheet === "apple") {
         setSheetError("");
@@ -4738,13 +4739,14 @@ export function App() {
     access_key_id?: string;
     secret_access_key?: string;
   }): Promise<CloudPreviewStatus | null> {
+    if (cloudKey(archiveConfig?.cloud) !== cloudKey(archive.draft.cloud)) throw new Error(tr("请先保存归档目标"));
     const reqPayload = {
       ...payload,
-      ...(payload.access_key_id || !hasKeys(archive.keys)
+      ...(payload.access_key_id || !hasKeys(archive.familyKeys)
         ? {}
         : {
-            access_key_id: archive.keys.access_key_id.trim(),
-            secret_access_key: archive.keys.secret_access_key.trim(),
+            access_key_id: archive.familyKeys.access_key_id.trim(),
+            secret_access_key: archive.familyKeys.secret_access_key.trim(),
           }),
     };
     const st = await api.setCloudPreviewSettings(reqPayload);
@@ -4765,10 +4767,10 @@ export function App() {
     const job = await api.startWarmupPreviewsJob({
       mode: payload.mode,
       budget_mb: payload.budget_mb,
-      ...(payload.mode === "standard_cloud" && hasKeys(archive.keys)
+      ...(payload.mode === "standard_cloud" && hasKeys(archive.familyKeys)
         ? {
-            access_key_id: archive.keys.access_key_id.trim(),
-            secret_access_key: archive.keys.secret_access_key.trim(),
+            access_key_id: archive.familyKeys.access_key_id.trim(),
+            secret_access_key: archive.familyKeys.secret_access_key.trim(),
           }
         : {}),
     });
@@ -4804,8 +4806,8 @@ export function App() {
 
   async function handleApplyRestore() {
     if (!restorePreview?.preview_id || restorePhase !== "idle" || !coreOnline) return;
-    if (!hasKeys(archive.keys)) {
-      setRestoreError(tr("请先在「归档同步」填写本次会话的云端密钥"));
+    if (!hasKeys(archive.familyKeys)) {
+      setRestoreError(tr("请在输入源配置凭据"));
       return;
     }
     setRestorePhase("applying");
@@ -4814,8 +4816,8 @@ export function App() {
       const res = await api.applyS3Restore({
         preview_id: restorePreview.preview_id,
         confirm: true,
-        access_key_id: archive.keys.access_key_id.trim(),
-        secret_access_key: archive.keys.secret_access_key.trim(),
+        access_key_id: archive.familyKeys.access_key_id.trim(),
+        secret_access_key: archive.familyKeys.secret_access_key.trim(),
       });
       setRestorePreview(null);
       showToast(
@@ -6124,7 +6126,7 @@ export function App() {
                     {selectedSourceObj?.kind === "s3-oss" && (
                       <CloudPreviewBar
                         status={cloudPreviewStatus}
-                        hasSessionKeys={hasKeys(archive.keys)}
+                        hasSessionKeys={hasKeys(archive.familyKeys)}
                         online={coreOnline}
                         warmupJob={runningWarmupJobs[0] ?? null}
                         onTogglePreview={async (enabled, budgetMb) => {
@@ -6323,8 +6325,13 @@ export function App() {
               needsAlignConfig={needsAlignConfig}
               alignNudgeDismissed={alignNudgeDismissed}
               onDismissAlignNudge={() => setAlignNudgeDismissed(true)}
-              onNavigatePlan={(openCloud) => {
-                if (openCloud) archive.setShowCloud(true);
+              onNavigatePlan={(openCloud, location) => {
+                if (location) {
+                  const matches = cloudSources.filter(c=>sourceLocation(c)===location.replace(/\/+$/, ""));
+                  if(matches.length!==1) {openSourceConfig("s3");return;}
+                  archive.edit({cloud:matches[0]});
+                }
+                if (openCloud) { setOpenLifecyclePanel(false); archive.setShowCloud(true); }
                 navigateTab("plan", true);
               }}
               onNavigateDedupe={(sourceId?: string) => {
@@ -6645,6 +6652,8 @@ export function App() {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                cloudSources={cloudSources}
+                onManageCloud={cloud=>openSourceConfig("s3",cloud)}
                 state={archive}
                 online={coreOnline}
                 busy={busy || runningCleanupJobs.length > 0}
@@ -8287,92 +8296,16 @@ export function App() {
               {sheetError && <div className="sheet-error">{sheetError}</div>}
 
               {activeSheet === "s3" && (
-                <>
-                  <div className="sheet-note">
-                    {tr("S3 / OSS 扫描严格保持只读，自动识别阿里云 OSS 归档（Archive）/ 冷归档（ColdArchive）等存储类型，绝不触发下载或解冻费用，并通过本地 MD5/ETag 自动去重对齐。")}
-                  </div>
-                  <label className="field">
-                    <span>Endpoint</span>
-                    <input
-                      className="apple-input"
-                      value={s3Endpoint}
-                      onChange={(e) => setS3Endpoint(e.target.value)}
-                      required
-                    />
-                  </label>
-                  <div className="field-pair">
-                    <label className="field">
-                      <span>Region</span>
-                      <input
-                        className="apple-input"
-                        value={s3Region}
-                        onChange={(e) => setS3Region(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Bucket</span>
-                      <input
-                        className="apple-input"
-                        value={s3Bucket}
-                        onChange={(e) => setS3Bucket(e.target.value)}
-                        placeholder="family-photos"
-                        required
-                      />
-                    </label>
-                  </div>
-                  <label className="field">
-                    <span>{tr("前缀（可选）")}</span>
-                    <input
-                      className="apple-input"
-                      value={s3Prefix}
-                      onChange={(e) => setS3Prefix(e.target.value)}
-                      placeholder="photos/2025/"
-                    />
-                  </label>
-                  <div className="field-pair">
-                    <label className="field">
-                      <span>AccessKey ID</span>
-                      <input
-                        className="apple-input"
-                        value={s3AK}
-                        onChange={(e) => setS3AK(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>SecretAccessKey</span>
-                      <input
-                        className="apple-input"
-                        type="password"
-                        value={s3SK}
-                        onChange={(e) => setS3SK(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                  <label className="archive-check">
-                    <input
-                      type="checkbox"
-                      checked={s3PathStyle}
-                      onChange={(e) => setS3PathStyle(e.target.checked)}
-                    />
-                    <span>{tr("路径式寻址（MinIO）")}</span>
-                  </label>
-                </>
+                <SourceConnection cloud={connection} sources={cloudSources} change={changeConnection}
+                  ready={!!storedKeys} native={archive.vault.native} remember={rememberKeys} setRemember={setRememberKeys}
+                  ak={s3AK} sk={s3SK} setAK={setS3AK} setSK={setS3SK}
+                  forget={async()=>{
+                    try { await archive.vault.forget(editing); changeConnection(connection); }
+                    catch {setSheetError(tr("未能移除钥匙串凭据"));}
+                  }}/>
               )}
 
               <div className="sheet-actions">
-                {activeSheet === "s3" && (
-                  <button
-                    className="apple-btn secondary"
-                    type="button"
-                    onClick={() => {
-                      setActiveSheet(null);
-                      archive.setShowCloud(true);
-                      navigateTab("plan", true);
-                    }}
-                  >
-                    {tr("去归档同步对齐桶")}
-                  </button>
-                )}
                 <button
                   className="apple-btn secondary"
                   type="button"
@@ -8646,18 +8579,16 @@ export function App() {
                             </div>
                           )}
                           <div className="s3-align-actions">
-                            {!hasKeys(archive.keys) && (
+                            {!hasKeys(archive.familyKeys) && (
                               <button
                                 type="button"
                                 className="mini-btn"
                                 onClick={() => {
                                   setLightboxAssetId(null);
-                                  archive.setShowCloud(true);
-                                  setOpenLifecyclePanel(true);
-                                  navigateTab("plan", true);
+                                  openSourceConfig("s3",archiveConfig?.cloud);
                                 }}
                               >
-                                {tr("前往填写会话密钥")}
+                                {tr("配置凭据")}
                               </button>
                             )}
                             <div className="s3-align-buttons">
@@ -8679,7 +8610,7 @@ export function App() {
                                   !coreOnline ||
                                   restorePhase !== "idle" ||
                                   restorePreview.eligible_count <= 0 ||
-                                  !hasKeys(archive.keys)
+                                  !hasKeys(archive.familyKeys)
                                 }
                                 onClick={() => void handleApplyRestore()}
                               >

@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"strings"
@@ -13,10 +14,19 @@ import (
 
 // MarkS3Index binds a completed listing to its public destination, never credentials.
 // Older replicas may remain active after an object disappears from the bucket.
-func (db *DB) MarkS3Index(sourceID, target string, started time.Time) error {
+func (db *DB) MarkS3Index(sourceID, target string, started time.Time, cloud domain.ArchiveCloud) error {
+	// Only an archive-compatible public destination may be offered for reuse.
+	profile := "null"
+	if target != "" {
+		data, err := json.Marshal(cloud)
+		if err != nil {
+			return err
+		}
+		profile = string(data)
+	}
 	_, err := db.sql.Exec(`UPDATE sources SET last_scan_at = ?, config_json =
-        json_set(config_json, '$.s3_target', ?, '$.s3_scan_start', ?)
-        WHERE id = ? AND kind = 's3-oss'`, time.Now().UTC().Format(time.RFC3339), target, started.UTC().Format(time.RFC3339), sourceID)
+        json_set(config_json, '$.s3_target', ?, '$.s3_scan_start', ?, '$.s3_cloud', json(?))
+        WHERE id = ? AND kind = 's3-oss'`, time.Now().UTC().Format(time.RFC3339), target, started.UTC().Format(time.RFC3339), profile, sourceID)
 	return err
 }
 

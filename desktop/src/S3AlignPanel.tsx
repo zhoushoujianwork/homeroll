@@ -147,7 +147,7 @@ export function S3AlignPanel({ cloud, keys, disabled, onAligned, notify }: S3Ali
           type="button"
           className="apple-btn secondary s3-align-trigger"
           disabled={disabled || !ready || phase !== "idle"}
-          title={!ready ? tr("请先填写服务地址、存储桶及本次会话密钥") : undefined}
+          title={!ready ? tr("请在输入源配置凭据") : undefined}
           onClick={() => void handlePreview()}
         >
           <span className={phase === "previewing" ? "s3-spin" : undefined} aria-hidden>

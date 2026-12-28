@@ -41,7 +41,7 @@ export interface SourcesWorkspaceProps {
   needsAlignConfig: boolean;
   alignNudgeDismissed: boolean;
   onDismissAlignNudge: () => void;
-  onNavigatePlan: (openCloud?: boolean) => void;
+  onNavigatePlan: (openCloud?: boolean, location?: string) => void;
   onNavigateDedupe?: (sourceId?: string) => void;
   onViewSourcePhotos: (sourceId: string) => void;
   runningScanJobs: ScanJob[];
@@ -252,7 +252,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
       statusBadge = savedCloudBucket
         ? tr("已启用 · {0}", savedCloudBucket)
         : tr("已启用 · {0} 个桶", agg.count);
-      cta = tr("管理 / 对齐桶");
+      cta = tr("管理输入源");
     } else if (card.id === "takeout") {
       if (googlePhotosStatus?.connected) {
         connected = true;
@@ -833,7 +833,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                               <button
                                 type="button"
                                 className="src-row-btn"
-                                onClick={() => onNavigatePlan(true)}
+                                onClick={() => onNavigatePlan(true, s.location)}
                                 disabled={busy || !coreOnline}
                               >
                                 {tr("对齐")}

@@ -1,9 +1,12 @@
 import { useCallback, useRef, useState } from "react";
-import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchiveKeys, type ArchivePreview, type ArchiveReserve, type ScanJob, type StorageVolume } from "./api";
-import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, keysFor, settings, settingsKey, type ArchiveDraft } from "./archive";
+import { api, type ArchiveAuto, type ArchiveCloud, type ArchiveConfig, type ArchivePreview, type ArchiveReserve, type ScanJob, type StorageVolume } from "./api";
+import { archiveAutoRequest, archiveDraft, archiveError, archiveMessage, archiveRequest, cloudKey, configKey, emptyKeys, settings, settingsKey, type ArchiveDraft } from "./archive";
+import {useSourceKeys} from "./useSourceKeys";
 import { tr } from "./i18n";
 
 interface Options {
+  jobs: ScanJob[];
+  editing: string;
   defaultFolder: string;
   onFolder: (path: string) => void;
   onJob: (job: ScanJob) => void;
@@ -13,10 +16,10 @@ interface Options {
 
 // Owned by App so switching between Family and Archive doesn't discard a draft
 // or copy a credential into preferences, a preview or a ledger snapshot.
-export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: Options) {
+export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSaved, notify }: Options) {
   const [saved, setSaved] = useState<ArchiveConfig | null>(null);
   const [draft, setDraft] = useState(() => archiveDraft(null, defaultFolder));
-  const [credentials, setCredentials] = useState({ destination: "", keys: emptyKeys });
+  const vault = useSourceKeys(cloudKey(draft.cloud), editing, jobs, notify);
   const [showCloud, setShowCloud] = useState(false);
   const [phase, setPhase] = useState<"idle" | "saving" | "preview" | "trial" | "starting">("idle");
   const [error, setError] = useState("");
@@ -30,7 +33,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
   const savedRef = useRef<ArchiveConfig | null>(null);
   const revision = useRef(0);
   const readId = useRef(0);
-  const keys = keysFor(draft.cloud, credentials);
+  const keys = vault.cache.get(cloudKey(draft.cloud)) ?? emptyKeys;
   const draftKey = settingsKey(draft);
   const savedKey = configKey(saved);
   const current = savedKey === draftKey;
@@ -82,15 +85,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
     ++revision.current;
     setPreview(null);
     setError("");
-    if (changes.cloud && cloudKey(changes.cloud) !== cloudKey(draft.cloud)) {
-      setCredentials({ destination: "", keys: emptyKeys });
-    }
     setDraft(previous => ({ ...previous, ...changes }));
-  }
-
-  function enterKeys(changes: Partial<ArchiveKeys>) {
-    setCredentials({ destination: cloudKey(draft.cloud), keys: { ...keys, ...changes } });
-    setError("");
   }
 
   function receive(cfg: ArchiveConfig, volumes: StorageVolume[], ownSave = false) {
@@ -105,7 +100,6 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
         next.target_location = defaultFolder;
       }
       setDraft(next);
-      setCredentials(prev => prev.destination === cloudKey(next.cloud) ? prev : { destination: "", keys: emptyKeys });
       if (changed) {
         setPreview(null);
         if (before && !ownSave) ++revision.current;
@@ -168,7 +162,7 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
     if (phase !== "idle" || !preview?.preview_id || !current || preview.key !== savedKey) return;
     const request = archiveRequest(preview.preview_id, draft.target_kind, keys, preview.trial);
     if (!request) {
-      setError(tr("请先填写本次会话的云端密钥"));
+      setError(tr("请在输入源配置凭据"));
       return;
     }
     setPhase("starting");
@@ -186,13 +180,13 @@ export function useArchive({ defaultFolder, onFolder, onJob, onSaved, notify }: 
 
   return {
     saved, draft, current, localCleanup, localCleanupRef, edit, reload, save, confirm,
-    keys, enterKeys, showCloud, setShowCloud, phase, error,
+    keys, vault, showCloud, setShowCloud, phase, error,
     previewTrial: () => save(true, draft, true),
     closePreview: () => { setPreview(null); setError(""); },
     preview: activePreview,
     auto, autoBusy, autoStale, refreshAuto, setAutoEnabled, canEnableAuto: !!autoRequest, canStopAuto,
     reserve, setReserve,
-    familyKeys: keysFor(saved?.cloud, credentials),
+    familyKeys: vault.cache.get(cloudKey(saved?.cloud)) ?? emptyKeys,
     changeCloud: (change: Partial<ArchiveCloud>) => edit({ cloud: { ...draft.cloud, ...change } }),
   };
 }

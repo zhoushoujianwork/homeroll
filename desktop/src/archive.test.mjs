@@ -112,3 +112,14 @@ assert.equal(archivePacingLabel(2, 4, "co_running"), "动态并发 2/4 路 · �
 assert.equal(archivePacingLabel(1, 1, ""), "动态并发 1 路");
 assert.equal(archivePacingLabel(0, 4, "probing"), "动态并发上限 4 路 · 探测磁盘中");
 assert.equal(archivePacingLabel(0, 0, ""), "");
+
+import { archiveSources } from "./archive.ts";
+{
+  const saved = {endpoint:"https://example.org", bucket:"family", prefix:"", region:"cn", path_style:false, default_storage_class:"IA"};
+  const row = (prefix) => ({kind:"s3-oss", location:"s3://family/"+prefix, config_json:JSON.stringify({s3_cloud:{...saved,prefix,secret_access_key:"never"}})});
+  const list = archiveSources([row(""), row("photos"), {...row("other"),location:"s3://bad"}, {...row("junk"),config_json:"{"}],saved);
+  assert.equal(list.length,2);
+  assert.equal(list[0].default_storage_class,"IA");
+  assert.equal(list[1].prefix,"photos");
+  assert.ok(!JSON.stringify(list).includes("never"));
+}
