@@ -28,6 +28,7 @@ import {
   formatCNY,
   isPresetDays,
   LIFECYCLE_DAY_PRESETS,
+  LIFECYCLE_MIN_DAYS,
   LIFECYCLE_PRESETS,
   LIFECYCLE_STORAGE_CLASSES,
   lifecycleDayPresetLabel,
@@ -40,6 +41,7 @@ import {
 } from "./s3Lifecycle";
 import "./cloudPreview.css";
 import "./storageCards.css";
+import { useStorageHint } from "./useStorageHint";
 
 function tierSchedule(rules: CloudTierRule[]) {
   const names = {
@@ -274,6 +276,46 @@ export function S3LifecyclePanel({
     }
   }
 
+  const { trigger, tooltip } = useStorageHint();
+  const estimateNote = tr("按原片全部转入最后一层估算。解冻、取回、流量和缩略图另计。");
+  const minimumNote = tr("最低计量时长提示：低频 IA 30 天 · 归档 60 天 · 冷归档与深度冷归档 180 天，提前删除或转存可能产生不足期费用。");
+  const ruleScope = tr(
+    "规则仅作用于 {0}/ 原片目录，永不影响标准层缩略图目录 {1}/，且自动保留桶内其他非 HomeRoll 规则。",
+    archivePrefix,
+    thumbsPrefix
+  );
+  const est = estimateLifecycleCost(estimateGB, rules, defaultStorageClass, uploadStandardThumb);
+  const costBreakdown = (
+    <div className="s3-cost-box">
+      <div className="s3-cost-head">
+        <strong>{tr("费用估算对比（阿里云中国内地按量参考价）")}</strong>
+      </div>
+      <div className="s3-cost-grid">
+        <div className="s3-cost-item">
+          <span>{tr("全标准存储参考费")}</span>
+          <strong>{tr("约 {0}/月", formatCNY(est.standardMonthlyCNY))}</strong>
+          <small>{tr("约 {0}/年", formatCNY(est.standardYearlyCNY))}</small>
+        </div>
+        <div className="s3-cost-item highlight">
+          <span>{tr("按当前策略沉降后（{0}）", defaultStorageClassShortLabel(est.targetClass))}</span>
+          <strong>{tr("约 {0}/月", formatCNY(est.steadyMonthlyCNY))}</strong>
+          <small>
+            {est.savingsPercent > 0
+              ? tr("每年省约 {0}（省 {1}%）", formatCNY(est.yearlySavingsCNY), est.savingsPercent)
+              : tr("当前保持标准存储")}
+          </small>
+        </div>
+        <div className="s3-cost-item">
+          <span>{tr("标准层缩略图额外费")}</span>
+          <strong>{uploadStandardThumb ? tr("约 {0}/月", formatCNY(est.thumbMonthlyCNY)) : tr("未开启")}</strong>
+          <small>{uploadStandardThumb ? tr("跨设备秒开 · 0 解冻费") : tr("仅本机磁盘缓存预览")}</small>
+        </div>
+      </div>
+      <div className="row-sub">
+        {tr("按标准 ¥0.12 / 低频 ¥0.08 / 归档 ¥0.015 / 冷归档 ¥0.008 / 深度冷归档 ¥0.0075 元/GB/月估算，不含偶发解冻取回与外网流量费；后台绝不会自动解冻冷归档文件。")}
+      </div>
+    </div>
+  );
   const selectedPreset = LIFECYCLE_PRESETS.find(preset => rulesMatchPreset(rules, preset));
   const summaryBits = [
     defaultStorageClassShortLabel(cloud.default_storage_class),
@@ -287,6 +329,7 @@ export function S3LifecyclePanel({
 
   return (
     <div className="s3-lifecycle-panel">
+      {expanded && tooltip}
       <button
         type="button"
         className="archive-disclosure s3-lifecycle-disclosure"
@@ -302,11 +345,17 @@ export function S3LifecyclePanel({
         <div className="s3-lifecycle-body">
           <section className="s3-lifecycle-section s3-storage-plans">
             <div className="s3-lifecycle-section-head">
-              <strong>{tr("估算容量")}</strong>
+              <div>
+                <strong>{tr("估算容量")}</strong>
+                <button type="button" className="storage-cost-help" {...trigger("cost", costBreakdown, true)}>
+                  {tr("费用明细")}
+                </button>
+              </div>
               <div className="s3-cost-sizes" role="group" aria-label={tr("估算容量")}>
                 {COST_ESTIMATE_GB_PRESETS.map((gb) => (
                   <button
                     key={gb}
+                    {...trigger(`capacity-${gb}`, estimateNote)}
                     type="button"
                     className={`s3-cost-size-btn ${estimateGB === gb ? "active" : ""}`}
                     aria-pressed={estimateGB === gb}
@@ -324,6 +373,11 @@ export function S3LifecyclePanel({
                 return (
                   <button
                     key={preset.id}
+                    {...trigger(preset.id, <>
+                      <div>{estimateNote}</div>
+                      <div>{validateLifecycleRules(preset.rules, { requireAtLeastOne: true }).warnings.join(" ")}</div>
+                      <div>{tr("选择方案后，需预览并确认才会修改云端规则。")}</div>
+                    </>)}
                     type="button"
                     disabled={busy}
                     aria-pressed={active}
@@ -344,49 +398,8 @@ export function S3LifecyclePanel({
                 );
               })}
             </div>
-            <div className="row-sub">
-              {tr("按原片全部转入最后一层估算。解冻、取回、流量和缩略图另计。")}
-              {tr("选择方案后，需预览并确认才会修改云端规则。")}
-            </div>
             <details className="storage-fold">
-              <summary>{tr("费用明细")}</summary>
-              {(() => {
-                const est = estimateLifecycleCost(estimateGB, rules, defaultStorageClass, uploadStandardThumb);
-                return (
-                  <div className="s3-cost-box">
-                    <div className="s3-cost-head">
-                      <strong>{tr("费用估算对比（阿里云中国内地按量参考价）")}</strong>
-                    </div>
-                    <div className="s3-cost-grid">
-                      <div className="s3-cost-item">
-                        <span>{tr("全标准存储参考费")}</span>
-                        <strong>{tr("约 {0}/月", formatCNY(est.standardMonthlyCNY))}</strong>
-                        <small>{tr("约 {0}/年", formatCNY(est.standardYearlyCNY))}</small>
-                      </div>
-                      <div className="s3-cost-item highlight">
-                        <span>{tr("按当前策略沉降后（{0}）", defaultStorageClassShortLabel(est.targetClass))}</span>
-                        <strong>{tr("约 {0}/月", formatCNY(est.steadyMonthlyCNY))}</strong>
-                        <small>
-                          {est.savingsPercent > 0
-                            ? tr("每年省约 {0}（省 {1}%）", formatCNY(est.yearlySavingsCNY), est.savingsPercent)
-                            : tr("当前保持标准存储")}
-                        </small>
-                      </div>
-                      <div className="s3-cost-item">
-                        <span>{tr("标准层缩略图额外费")}</span>
-                        <strong>{uploadStandardThumb ? tr("约 {0}/月", formatCNY(est.thumbMonthlyCNY)) : tr("未开启")}</strong>
-                        <small>{uploadStandardThumb ? tr("跨设备秒开 · 0 解冻费") : tr("仅本机磁盘缓存预览")}</small>
-                      </div>
-                    </div>
-                    <div className="row-sub">
-                      {tr("按标准 ¥0.12 / 低频 ¥0.08 / 归档 ¥0.015 / 冷归档 ¥0.008 / 深度冷归档 ¥0.0075 元/GB/月估算，不含偶发解冻取回与外网流量费；后台绝不会自动解冻冷归档文件。")}
-                    </div>
-                  </div>
-                );
-              })()}
-            </details>
-            <details className="storage-fold">
-              <summary>
+              <summary {...trigger("tiers", validation.warnings.join(" ") || minimumNote)}>
                 {tr("自定义分层")}
                 <span>{selectedPreset?.title() ?? (rules.length ? tierSchedule(rules) : tr("未设沉降"))}</span>
               </summary>
@@ -406,12 +419,15 @@ export function S3LifecyclePanel({
                 ) : (
                   <div className="s3-rule-list">
                     {rules.map((rule, idx) => {
+                      const minDays = LIFECYCLE_MIN_DAYS[rule.storage_class];
+                      const stageNote = tr("第 {0} 阶段目标 {1} 最低计量时长为 {2} 天，提前删除或再次转存可能产生不足期费用。", idx + 1, rule.storage_class, minDays);
                       const presetSelected = isPresetDays(rule.after_days) ? String(rule.after_days) : "custom";
                       return (
                         <div className="s3-rule-row" key={idx}>
                           <span className="s3-rule-index">#{idx + 1}</span>
                           <span className="s3-rule-label">{tr("超过")}</span>
                           <select
+                            {...trigger(`days-${idx}`, stageNote)}
                             className="apple-input s3-rule-days-select"
                             aria-label={tr("沉降等待年限")}
                             value={presetSelected}
@@ -437,6 +453,7 @@ export function S3LifecyclePanel({
                                 type="number"
                                 min={1}
                                 max={36500}
+                                {...trigger(`custom-${idx}`, stageNote)}
                                 className="apple-input s3-rule-days-input"
                                 aria-label={tr("自定义天数")}
                                 value={rule.after_days}
@@ -451,6 +468,7 @@ export function S3LifecyclePanel({
                           )}
                           <span className="s3-rule-arrow" aria-hidden>→</span>
                           <select
+                            {...trigger(`tier-${idx}`, stageNote)}
                             className="apple-input s3-rule-class-select"
                             aria-label={tr("目标存储类型")}
                             value={rule.storage_class}
@@ -493,13 +511,11 @@ export function S3LifecyclePanel({
                     <label className="row-title" htmlFor="s3-default-storage-class">
                       {tr("默认写入存储类型")}
                     </label>
-                    <div className="row-sub">
-                      {defaultStorageClass === "auto_by_age"
-                        ? tr("上传时按照片拍摄年份自动落入所选规则对应的冷热层级。")
-                        : tr("新上传原片写入 OSS 时使用的默认存储类型。")}
-                    </div>
                   </div>
                   <select
+                    {...trigger("upload", defaultStorageClass === "auto_by_age"
+                      ? tr("上传时按照片拍摄年份自动落入所选规则对应的冷热层级。")
+                      : tr("新上传原片写入 OSS 时使用的默认存储类型。"))}
                     id="s3-default-storage-class"
                     className="apple-input s3-lifecycle-select"
                     value={defaultStorageClass}
@@ -595,27 +611,13 @@ export function S3LifecyclePanel({
                 {validation.errors.join(" ")}
               </div>
             )}
-            {validation.warnings.length > 0 && (
-              <div className="s3-lifecycle-note warn">{validation.warnings.join(" ")}</div>
-            )}
-
-            <div className="row-sub">
-              {tr("最低计量时长提示：低频 IA 30 天 · 归档 60 天 · 冷归档与深度冷归档 180 天，提前删除或转存可能产生不足期费用。")}
-            </div>
-            <div className="s3-lifecycle-scope-note">
-              {tr(
-                "规则仅作用于 {0}/ 原片目录，永不影响标准层缩略图目录 {1}/，且自动保留桶内其他非 HomeRoll 规则。",
-                archivePrefix,
-                thumbsPrefix
-              )}
-            </div>
-
             <div className="s3-lifecycle-actions">
               <button
                 type="button"
                 className="apple-btn secondary"
                 disabled={busy || !cloudReady}
                 title={!cloudReady ? tr("请先选择对象存储输入源") : undefined}
+                {...(cloudReady && trigger("inspect", ruleScope))}
                 onClick={() => void handleInspect()}
               >
                 <span className={phase === "inspecting" ? "s3-spin" : undefined} aria-hidden>
@@ -638,6 +640,7 @@ export function S3LifecyclePanel({
                     ? previewValidation.errors[0]
                     : undefined
                 }
+                {...(cloudReady && keysReady && previewValidation.valid && trigger("preview", ruleScope))}
                 onClick={() => void handlePreviewLifecycle()}
               >
                 {phase === "previewing" ? tr("正在生成变更预览…") : tr("预览生命周期变更")}
