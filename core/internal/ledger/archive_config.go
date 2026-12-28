@@ -51,6 +51,11 @@ func normalizeArchiveConfig(cfg domain.ArchiveConfig) domain.ArchiveConfig {
 
 // GetArchiveConfig returns the persisted archive alignment config (or defaults) enriched with live screenshot stats.
 func (db *DB) GetArchiveConfig() (domain.ArchiveConfig, error) {
+	return db.readArchiveConfig(true)
+}
+
+// Mobile ingest only needs routing. Avoid counting the entire library on every file.
+func (db *DB) readArchiveConfig(includeStats bool) (domain.ArchiveConfig, error) {
 	cfg := domain.ArchiveConfig{
 		Configured:        false,
 		TargetKind:        domain.SourceLocal,
@@ -91,6 +96,9 @@ func (db *DB) GetArchiveConfig() (domain.ArchiveConfig, error) {
 		case domain.ArchiveBoth:
 			cfg.Configured = cfg.Configured && cfg.CloudLocation != "" && cfg.Cloud != nil
 		}
+		if !includeStats {
+			return cfg, nil
+		}
 		if err := db.archiveCounts(&cfg); err != nil {
 			return cfg, err
 		}
@@ -106,6 +114,8 @@ func (db *DB) GetArchiveConfig() (domain.ArchiveConfig, error) {
 		}
 	} else if err != sql.ErrNoRows {
 		return cfg, err
+	} else if !includeStats {
+		return cfg, nil
 	}
 
 	// Enrich with live screenshot statistics from the active ledger.

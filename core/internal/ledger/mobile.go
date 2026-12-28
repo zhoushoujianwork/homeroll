@@ -424,10 +424,53 @@ func (db *DB) TouchMobileDeviceUpload(id string, delta int) error {
 	return nil
 }
 
+// MobileLocalCoverage returns nil for legacy routing. A configured local
+// target with no indexed files returns a non-nil empty list.
+func (db *DB) MobileLocalCoverage(cfg domain.ArchiveConfig) ([]string, error) {
+	if !mobileNeedsLocal(cfg) {
+		return nil, nil
+	}
+	return db.listMobileHashes("SELECT DISTINCT sha FROM (" + mobileLocalFiles + ") ORDER BY sha")
+}
+
+func mobileNeedsLocal(cfg domain.ArchiveConfig) bool {
+	return cfg.Configured && (cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth)
+}
+
+// A device snapshot can claim a local source kind but use device:// URIs.
+// Match the path-based rule used to resolve local copies. No disk probes or
+// cloud reads are needed to build the index, including for offline archives.
+const mobileLocalFiles = `
+    SELECT asset_id, lower(sha256) AS sha FROM replicas
+    WHERE status = 'active' AND sha256 <> '' AND uri <> '' AND instr(uri, '://') = 0
+    UNION ALL
+    SELECT asset_id, lower(primary_sha256) AS sha FROM archived_records
+    WHERE target_kind = 'local' AND primary_sha256 <> ''
+      AND dest_abs_path <> '' AND instr(dest_abs_path, '://') = 0
+`
+
+// FindMobileDuplicate applies the same coverage as the manifest even if a
+// client retries after an interrupted upload or uses a stale manifest.
+func (db *DB) FindMobileDuplicate(sha string) (string, bool, error) {
+	cfg, err := db.readArchiveConfig(false)
+	if err != nil {
+		return "", false, err
+	}
+	if !mobileNeedsLocal(cfg) {
+		return db.FindAssetBySHA256(sha)
+	}
+	var id string
+	err = db.sql.QueryRow("SELECT asset_id FROM ("+mobileLocalFiles+") WHERE sha = ? LIMIT 1", strings.ToLower(sha)).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
 // ListActiveAssetSHA256s returns sorted distinct SHA-256 digests of all active assets
 // and archived records in the family ledger so mobile clients never re-upload released staging files.
 func (db *DB) ListActiveAssetSHA256s() ([]string, error) {
-	rows, err := db.sql.Query(`
+	return db.listMobileHashes(`
 		SELECT sha FROM (
 			SELECT LOWER(a.primary_sha256) AS sha
 			FROM assets a
@@ -440,6 +483,10 @@ func (db *DB) ListActiveAssetSHA256s() ([]string, error) {
 		)
 		ORDER BY sha ASC
 	`)
+}
+
+func (db *DB) listMobileHashes(query string) ([]string, error) {
+	rows, err := db.sql.Query(query)
 	if err != nil {
 		return nil, err
 	}

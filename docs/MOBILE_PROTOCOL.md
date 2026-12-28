@@ -188,6 +188,11 @@ Returns the set of active SHA-256 digests already indexed across the entire fami
 
 ### 3.4 `POST /api/v1/mobile/ingest` *(Authenticated)*
 
+When the inbox volume would fall below its free-space reserve, the receiver
+rejects the upload before staging its body with HTTP 507
+`{"error":"桌面暂存盘空间不足，已暂停局域网备份。"}`. Clients should pause
+LAN backup. This response is not a network failure or permission to use WAN.
+
 Streams a single raw media file (photo, RAW, Live Photo still/video companion, or video; max 4 GiB per file) directly to disk while computing SHA-256 with bounded memory.
 
 **Request Headers**:
