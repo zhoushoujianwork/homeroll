@@ -1416,7 +1416,7 @@ When operating HomeRoll through its MCP server (` + "`homeroll_*`" + ` tools):
 - **Read-only scanning first**: Always inspect the current ledger with ` + "`homeroll_get_summary`" + ` before starting new scans or proposing cleanup.
 - **Never delete or mutate source files directly**: Source directories, Apple Photos libraries, and external drives are strictly read-only inputs.
 - **Always Plan before Apply**: Generate a Dry-Run archive plan via ` + "`homeroll_preview_plan`" + ` and present copy/skip/quarantine counts to the user for explicit approval before any external file transfer or deletion.
-- **Drive the live UI via typed App Actions**: Select an action listed by ` + "`homeroll_trigger_app_action`" + ` to open the requested view. ` + "`navigate_dedupe`" + ` is available in Dev and Beta.
+- **Drive the live UI via typed App Actions**: Select an action listed by ` + "`homeroll_trigger_app_action`" + ` (` + "`navigate_overview`" + `, ` + "`navigate_timeline`" + `, ` + "`navigate_dedupe`" + `, ` + "`navigate_plan`" + `, ` + "`refresh_ledger`" + `) to open the requested view.
 `
 
 const embeddedSkillMD = `---
@@ -1435,7 +1435,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 - **Read-only scanning first**: Always inspect the current ledger with ` + "`homeroll_get_summary`" + ` before starting new scans or proposing cleanup.
 - **Never delete or mutate source files directly**: Source directories, Apple Photos libraries, and external drives are strictly read-only inputs.
 - **Always Plan before Apply**: Generate a Dry-Run archive plan via ` + "`homeroll_preview_plan`" + ` or cleanup preview via ` + "`homeroll_preview_cleanup`" + ` and wait for explicit user approval (` + "`confirm: true`" + `) before copying, uploading, or moving redundant files to Trash.
-- **Drive the live UI via typed App Actions**: Select an action listed by ` + "`homeroll_trigger_app_action`" + ` to open the requested view. ` + "`navigate_dedupe`" + ` is available in Dev and Beta.
+- **Drive the live UI via typed App Actions**: Select an action listed by ` + "`homeroll_trigger_app_action`" + ` (` + "`navigate_overview`" + `, ` + "`navigate_timeline`" + `, ` + "`navigate_dedupe`" + `, ` + "`navigate_plan`" + `, ` + "`refresh_ledger`" + `) to open the requested view.
 
 ## Available MCP Tools (35)
 

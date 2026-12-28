@@ -296,13 +296,10 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 	})
 
 	appActions := []string{
-		"navigate_overview", "navigate_timeline", "navigate_plan",
+		"navigate_overview", "navigate_timeline", "navigate_dedupe", "navigate_plan",
 		"navigate_family", "navigate_settings", "navigate_ai", "refresh_ledger",
 		"check_updates", "open_update_popover", "close_update_popover", "set_update_preview",
 		"restart_and_install", "install_on_quit",
-	}
-	if photoBeta {
-		appActions = append(appActions, "navigate_dedupe")
 	}
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
@@ -320,9 +317,6 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
 			action, _ := args["action"].(string)
-			if action == "navigate_dedupe" && !photoBeta {
-				return nil, errors.New(hruntime.DedupeBetaOnly)
-			}
 			params := map[string]any{}
 			if aid, ok := args["asset_id"].(string); ok && aid != "" {
 				params["asset_id"] = aid
@@ -586,9 +580,9 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 		},
 	})
-	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "plan", "family", "mobile", "settings", "ai", "ai_models"}
+	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "plan", "family", "mobile", "settings", "ai", "ai_models"}
 	if photoBeta {
-		captureTabs = append(captureTabs, "ai_search", "dedupe")
+		captureTabs = append(captureTabs, "ai_search")
 	}
 	r.register(Tool{
 		Name:        "homeroll_capture_window",
@@ -606,13 +600,8 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 				includeImage = v
 			}
 			tab := strArg(args, "tab")
-			if !photoBeta {
-				switch tab {
-				case "ai_search":
-					return nil, errors.New(photoreview.SearchBetaOnly)
-				case "dedupe":
-					return nil, errors.New(hruntime.DedupeBetaOnly)
-				}
+			if !photoBeta && tab == "ai_search" {
+				return nil, errors.New(photoreview.SearchBetaOnly)
 			}
 			w, h := 0, 0
 			if v, ok := args["width"].(float64); ok && v > 0 {

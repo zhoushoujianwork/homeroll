@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
 	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
 )
 
@@ -104,24 +104,25 @@ func TestPhotoBetaToolsFollowLaunchChannel(t *testing.T) {
 		if _, ok := review.Properties["query"]; ok != enabled || strings.Contains(review.Description, "SigLIP") != enabled || slices.Contains(tabs, "ai_search") != enabled {
 			t.Fatalf("channel %q has wrong search capabilities", channel)
 		}
-		if slices.Contains(tabs, "dedupe") != enabled || slices.Contains(actions, "navigate_dedupe") != enabled {
-			t.Fatalf("channel %q has wrong duplicate review capabilities", channel)
+		if !slices.Contains(tabs, "dedupe") || !slices.Contains(actions, "navigate_dedupe") {
+			t.Fatalf("channel %q must always expose dedupe capabilities", channel)
 		}
 		_, actionErr := action.Handler(map[string]any{"action": "navigate_dedupe"})
 		_, captureErr := capture.Handler(map[string]any{"tab": "dedupe"})
+		if actionErr != nil || r.hub.State().ActiveTab != "dedupe" {
+			t.Fatalf("channel %q did not navigate to duplicate review: %v", channel, actionErr)
+		}
+		if captureErr == nil || !strings.Contains(captureErr.Error(), "no HomeRoll desktop window") {
+			t.Fatalf("channel %q did not attempt to capture duplicate review: %v", channel, captureErr)
+		}
+		_, searchCapErr := capture.Handler(map[string]any{"tab": "ai_search"})
 		if enabled {
-			if actionErr != nil || r.hub.State().ActiveTab != "dedupe" {
-				t.Fatalf("channel %q did not navigate to duplicate review: %v", channel, actionErr)
-			}
-			if captureErr == nil || !strings.Contains(captureErr.Error(), "no HomeRoll desktop window") {
-				t.Fatalf("channel %q did not attempt to capture duplicate review: %v", channel, captureErr)
+			if searchCapErr == nil || !strings.Contains(searchCapErr.Error(), "no HomeRoll desktop window") {
+				t.Fatalf("channel %q did not attempt to capture ai_search: %v", channel, searchCapErr)
 			}
 		} else {
-			if actionErr == nil || actionErr.Error() != hruntime.DedupeBetaOnly || r.hub.State().ActiveTab != "timeline" {
-				t.Fatalf("channel %q did not block navigation to duplicate review: %v", channel, actionErr)
-			}
-			if captureErr == nil || captureErr.Error() != hruntime.DedupeBetaOnly {
-				t.Fatalf("channel %q did not block capture of duplicate review: %v", channel, captureErr)
+			if searchCapErr == nil || searchCapErr.Error() != photoreview.SearchBetaOnly {
+				t.Fatalf("channel %q did not block capture of ai_search: %v", channel, searchCapErr)
 			}
 		}
 		var reply struct {

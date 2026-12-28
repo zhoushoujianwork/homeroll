@@ -1389,6 +1389,36 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{"clusters": clusters})
 	})
 
+	s.mux.HandleFunc("GET /api/duplicates/overview", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		sourceID := strings.TrimSpace(q.Get("source_id"))
+		category := strings.TrimSpace(q.Get("category"))
+		limit := 60
+		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		bd, err := s.db.DedupeBreakdown(sourceID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		items, err := s.db.ListDedupeInsights(category, sourceID, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if items == nil {
+			items = []domain.DedupeInsightItem{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"source_id": sourceID,
+			"breakdown": bd,
+			"insights":  items,
+		})
+	})
+
 	s.mux.HandleFunc("GET /api/similar", func(w http.ResponseWriter, r *http.Request) {
 		maxDist := 8
 		if q := r.URL.Query().Get("max_distance"); q != "" {
@@ -2167,10 +2197,6 @@ func (s *Server) routes() {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action is required"})
-			return
-		}
-		if req.Action == "navigate_dedupe" && !s.photoBeta {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": hruntime.DedupeBetaOnly})
 			return
 		}
 		actor := req.Actor

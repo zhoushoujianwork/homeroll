@@ -1146,6 +1146,9 @@ func (db *DB) Summary() (domain.LedgerSummary, error) {
 	if err != nil {
 		return summary, err
 	}
+	if bd, bdErr := db.DedupeBreakdown(""); bdErr == nil {
+		summary.DedupeBreakdown = &bd
+	}
 
 	members, err := db.ListMembers()
 	if err == nil {

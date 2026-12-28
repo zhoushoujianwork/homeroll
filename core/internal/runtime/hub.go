@@ -45,13 +45,11 @@ type Event struct {
 	Timestamp time.Time      `json:"timestamp"`
 }
 
-const DedupeBetaOnly = "重复项目仅在 Beta 版提供"
-
 // AllowedAppActions defines the DeskLoop allowlisted UI actions callable by AI via MCP.
 var AllowedAppActions = map[string]string{
 	"navigate_overview":    "Switch desktop shell to Family Overview & Sources tab",
 	"navigate_timeline":    "Switch desktop shell to Unified Timeline tab",
-	"navigate_dedupe":      "Switch desktop shell to Dedupe Review tab (Dev/Beta only)",
+	"navigate_dedupe":      "Switch desktop shell to Dedupe Review tab",
 	"navigate_plan":        "Switch desktop shell to Plan & Archive tab",
 	"navigate_family":      "Switch desktop shell to Family Space tab",
 	"navigate_settings":    "Switch desktop shell to Global Settings & Permissions tab",

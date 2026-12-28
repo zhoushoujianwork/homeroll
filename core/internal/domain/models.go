@@ -168,6 +168,43 @@ type DedupeCluster struct {
 	Replicas        []Replica `json:"replicas"`
 }
 
+// DedupeCategorySummary summarizes one non-overlapping category of multi-replica assets.
+type DedupeCategorySummary struct {
+	Key           string `json:"key"` // "reclaimable_local" | "cloud_backed_up" | "photos_library" | "sequence_frames" | "cloud_intra_dup" | "same_path_overlap"
+	Groups        int    `json:"groups"`
+	ExtraReplicas int    `json:"extra_replicas"`
+	Bytes         int64  `json:"bytes"`
+	Actionable    bool   `json:"actionable"`
+}
+
+// DedupeBreakdown reconciles all multi-replica entries in the ledger into clear actionable vs protected buckets.
+type DedupeBreakdown struct {
+	TotalMultiAssets   int                     `json:"total_multi_assets"`
+	TotalExtraReplicas int                     `json:"total_extra_replicas"`
+	ReclaimableGroups  int                     `json:"reclaimable_groups"`
+	ReclaimableCopies  int                     `json:"reclaimable_copies"`
+	ReclaimableBytes   int64                   `json:"reclaimable_bytes"`
+	CloudBackedGroups  int                     `json:"cloud_backed_groups"`
+	ProtectedGroups    int                     `json:"protected_groups"`
+	ProtectedReplicas  int                     `json:"protected_replicas"`
+	ProtectedBytes     int64                   `json:"protected_bytes"`
+	OverlapGroups      int                     `json:"overlap_groups"`
+	OverlapReplicas    int                     `json:"overlap_replicas"`
+	Categories         []DedupeCategorySummary `json:"categories"`
+}
+
+// DedupeInsightItem is a read-only item for protected, cloud-backed, or overlap multi-replica assets.
+type DedupeInsightItem struct {
+	AssetID      string    `json:"asset_id"`
+	Category     string    `json:"category"` // "cloud_backed_up" | "photos_library" | "sequence_frames" | "cloud_intra_dup" | "same_path_overlap"
+	OriginalName string    `json:"original_name"`
+	ReplicaCount int       `json:"replica_count"`
+	ExtraBytes   int64     `json:"extra_bytes"`
+	CanonicalID  string    `json:"canonical_replica_id"`
+	Reason       string    `json:"reason"`
+	Replicas     []Replica `json:"replicas"`
+}
+
 // SimilarMember is a visual comparison, never proof of a duplicate or backup.
 type SimilarMember struct {
 	AssetID       string     `json:"asset_id"`
@@ -350,19 +387,20 @@ type ArchivedRecord struct {
 }
 
 type LedgerSummary struct {
-	FamilyName           string         `json:"family_name"`
-	MembersCount         int            `json:"members_count"`
-	SourcesCount         int            `json:"sources_count"`
-	AssetsCount          int            `json:"assets_count"`
-	ArchivedAssetsCount  int            `json:"archived_assets_count"`
-	ReplicasCount        int            `json:"replicas_count"`
-	DuplicateGroups      int            `json:"duplicate_groups"`
-	LocalDuplicateGroups int            `json:"local_duplicate_groups"`
-	ReclaimableByte      int64          `json:"reclaimable_bytes"`
-	ByMediaType          map[string]int `json:"by_media_type"`
-	BySourceKind         map[string]int `json:"by_source_kind"`
-	Members              []Member       `json:"members"`
-	Sources              []Source       `json:"sources"`
+	FamilyName           string           `json:"family_name"`
+	MembersCount         int              `json:"members_count"`
+	SourcesCount         int              `json:"sources_count"`
+	AssetsCount          int              `json:"assets_count"`
+	ArchivedAssetsCount  int              `json:"archived_assets_count"`
+	ReplicasCount        int              `json:"replicas_count"`
+	DuplicateGroups      int              `json:"duplicate_groups"`
+	LocalDuplicateGroups int              `json:"local_duplicate_groups"`
+	ReclaimableByte      int64            `json:"reclaimable_bytes"`
+	DedupeBreakdown      *DedupeBreakdown `json:"dedupe_breakdown,omitempty"`
+	ByMediaType          map[string]int   `json:"by_media_type"`
+	BySourceKind         map[string]int   `json:"by_source_kind"`
+	Members              []Member         `json:"members"`
+	Sources              []Source         `json:"sources"`
 }
 
 type LedgerSnapshot struct {
