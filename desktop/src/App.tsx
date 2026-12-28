@@ -56,6 +56,11 @@ import {
   sourceIconKind,
 } from "./provenance";
 import {
+  formatSourceChipTooltip,
+  formatSourceStatsTooltip,
+  summarizeSourceStats,
+} from "./sourceStats";
+import {
   BrandLogo,
   IconArchiveCheck,
   IconCopy,
@@ -5747,7 +5752,7 @@ export function App() {
                             const active = selectedSourceId === src.id;
                             const label = compactSourceLabel(src.name) || src.name;
                             const iconKind = sourceIconKind(src.kind, undefined, src.name);
-                            const tip = src.location ? `${src.name}\n${src.location}` : src.name;
+                            const tip = formatSourceChipTooltip(src, tr);
                             return (
                               <button
                                 key={src.id}
@@ -5928,14 +5933,19 @@ export function App() {
           {/* 输入源配置页：已接入数量 + 内置各种数据源卡片 */}
           {tab === "overview" && (
             <div className="page-stack">
-              <div className="metrics-strip">
+              <div className="metrics-strip four-col">
                 <div className="metric-cell">
-                  <div className="metric-num">{summary?.sources_count ?? 0}</div>
+                  <div className="metric-num">{(summary?.sources_count ?? 0).toLocaleString()}</div>
                   <div className="metric-label">{tr("已接入输入源")}</div>
                 </div>
                 <div className="metric-divider" />
                 <div className="metric-cell">
-                  <div className="metric-num">{summary?.assets_count ?? 0}</div>
+                  <div className="metric-num">{(summary?.replicas_count ?? 0).toLocaleString()}</div>
+                  <div className="metric-label">{tr("各源总数据")}</div>
+                </div>
+                <div className="metric-divider" />
+                <div className="metric-cell">
+                  <div className="metric-num">{(summary?.assets_count ?? 0).toLocaleString()}</div>
                   <div className="metric-label">{tr("聚合后唯一照片")}</div>
                 </div>
                 <div className="metric-divider" />
@@ -6138,6 +6148,9 @@ export function App() {
                       </button>
                     </div>
                   </div>
+                  <div className="source-stats-legend">
+                    {tr("标注各源扫描到的所有数据与首次汇入总库的新增贡献（各源新增之和 = 聚合后唯一照片）")}
+                  </div>
                   <div className="inset-list">
                     {filteredSources.map((s) => {
                       const canRescanLocal =
@@ -6145,14 +6158,50 @@ export function App() {
                       const isAppleSource = s.kind === "apple-photos";
                       const isS3Source = s.kind === "s3-oss";
                       const isGoogleSource = s.kind === "google-photos";
+                      const statsView = summarizeSourceStats(s.stats);
                       return (
-                        <div className="list-row" key={s.id}>
+                        <div className="list-row source-list-row" key={s.id}>
                           <div className="row-main">
                             <div className="row-title">{s.name}</div>
                             <div className="row-sub mono">
                               {s.location}
                               {s.last_scan_at ? tr(" · 更新于 {0}", s.last_scan_at.slice(0, 16).replace("T", " ")) : ""}
                             </div>
+                            {statsView.hasStats && (
+                              <div
+                                className="source-stats-row"
+                                title={formatSourceStatsTooltip(statsView, tr)}
+                              >
+                                {statsView.totalItems > 0 && (
+                                  <span className="source-contrib-bar" aria-hidden="true">
+                                    <span
+                                      className="source-contrib-fill"
+                                      style={{ width: `${statsView.contributionPercent}%` }}
+                                    />
+                                  </span>
+                                )}
+                                <span className="source-stat-chip total">
+                                  {tr("所有数据 {0}", statsView.totalItems.toLocaleString())}
+                                </span>
+                                <span
+                                  className={`source-stat-chip contributed${statsView.contributedAssets === 0 ? " zero" : ""}`}
+                                >
+                                  {statsView.contributedAssets > 0
+                                    ? tr("新增贡献 +{0}", statsView.contributedAssets.toLocaleString())
+                                    : tr("新增贡献 0")}
+                                </span>
+                                {statsView.duplicateItems > 0 && (
+                                  <span className="source-stat-chip duplicate">
+                                    {tr("重复 {0}", statsView.duplicateItems.toLocaleString())}
+                                  </span>
+                                )}
+                                {statsView.totalBytes > 0 && (
+                                  <span className="source-stat-size mono">
+                                    {formatBytes(statsView.totalBytes)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                           <div className="row-meta">
                             <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
