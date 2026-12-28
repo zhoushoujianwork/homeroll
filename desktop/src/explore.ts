@@ -142,6 +142,34 @@ const orientationNames: Record<string, string> = {
 const mediaNames: Record<string, string> = {
   photo: "照片", video: "视频", raw: "RAW", panorama360: "全景",
 };
+const DIRECT_VIDEO_EXTENSIONS = [
+  ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".mts", ".m2ts", ".insv",
+];
+
+export function isDirectVideoGroup(view: View, group: PhotoGroup): boolean {
+  if (view.dimension === "photos" || group.count !== 1 || !group.cover_id) return false;
+  const isVideo =
+    group.cover_media_type === "video" ||
+    DIRECT_VIDEO_EXTENSIONS.some((ext) =>
+      (group.cover_name || group.cover_uri || "").toLowerCase().endsWith(ext)
+    );
+  if (!isVideo) return false;
+  return drillInto(view, group.key).dimension === "photos";
+}
+
+export function directVideoPlaceholder(group: PhotoGroup): Asset {
+  return {
+    id: group.cover_id,
+    media_type: group.cover_media_type || "video",
+    date_source: "unknown",
+    date_reliable: false,
+    category: "family",
+    canonical_replica_id: group.cover_replica_id,
+    primary_sha256: "",
+    original_name: group.cover_name,
+    canonical_uri: group.cover_uri,
+  };
+}
 
 export function groupLabel(dimension: Dimension, key: string) {
   if (key === "unknown") return tr("未知{0}", tr(dimensionNames[dimension]));

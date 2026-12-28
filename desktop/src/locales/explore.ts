@@ -59,5 +59,7 @@ export const explore: Record<string, string> = {
   "载入更多 · 还有 {0} 组": "Load more · {0} groups left",
   "拍摄信息": "Photo details",
   "来源设备": "Source device",
-  "原始目录": "Original folder"
+  "原始目录": "Original folder",
+  "视频原片": "Original video",
+  "播放视频原片 · {0}": "Play original video · {0}"
 };

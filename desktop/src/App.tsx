@@ -85,7 +85,9 @@ import { PhotoReviewPanel, usePhotoReview } from "./PhotoReviewPanel";
 import { DiscoveryPanel, useIndexBuild } from "./DiscoveryPanel";
 import { LOCAL_OLLAMA_URL } from "./ollama";
 import { CaptureInfo, ExploreIcon, PhotoExplorer, useExplorer } from "./PhotoExplore";
-import { photoDate } from "./explore";
+import {
+  directVideoPlaceholder, drillInto, exploreParams, photoDate, type PhotoGroup,
+} from "./explore";
 import { burstWithPick, currentJob, reconcileJobs, removeFromBursts } from "./libraryRefresh";
 import {
   loadSingleKeyShortcutsEnabled,
@@ -1132,6 +1134,8 @@ export function App() {
   const [previewRequest, setPreviewRequest] = useState<AbortController | null>(null);
   useEffect(() => () => previewRequest?.abort(), [previewRequest, tab, dedupeMode, groupRevision]);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const [directLightboxAsset, setDirectLightboxAsset] = useState<Asset | null>(null);
+  const directExploreAssetCtrlRef = useRef<AbortController | null>(null);
   const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [singleKeyShortcuts, setSingleKeyShortcuts] = useState<boolean>(() =>
@@ -3038,6 +3042,7 @@ export function App() {
               explorer.setAssets(remaining);
               groups.bursts.patchItems(prev => removeFromBursts(prev, removed));
               setSummary(prev => prev && { ...prev, assets_count: Math.max(0, prev.assets_count - removed.size) });
+              setDirectLightboxAsset(prev => prev && removed.has(prev.id) ? null : prev);
               setLightboxAssetId(id => id && removed.has(id) ? null : id);
             }
           } catch {
@@ -3320,7 +3325,32 @@ export function App() {
   useEffect(() => {
     setCustomTagInput("");
     setLightboxVideoLocalPath(undefined);
+    if (!lightboxAssetId) {
+      directExploreAssetCtrlRef.current?.abort();
+      directExploreAssetCtrlRef.current = null;
+      setDirectLightboxAsset(null);
+    }
   }, [lightboxAssetId]);
+
+  function handleOpenDirectExploreVideo(group: PhotoGroup) {
+    directExploreAssetCtrlRef.current?.abort();
+    const controller = new AbortController();
+    directExploreAssetCtrlRef.current = controller;
+    setDirectLightboxAsset(directVideoPlaceholder(group));
+    setLightboxAssetId(group.cover_id);
+    const nextView = drillInto(explorer.view, group.key);
+    const filters = exploreParams(nextView, searchQuery, globalSettings.hideArchived);
+    void api
+      .exploreAssets(filters, 0, 1, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const full = res.assets?.find((item) => item.id === group.cover_id) ?? res.assets?.[0];
+        if (full) {
+          setDirectLightboxAsset((prev) => (prev && prev.id === group.cover_id ? full : prev));
+        }
+      })
+      .catch(() => {});
+  }
 
   async function handleOpenMediaExternal(asset: Asset, localPath?: string) {
     if (!asset.canonical_replica_id) {
@@ -3624,7 +3654,14 @@ export function App() {
     }
   }
 
-  const previewAssets = tab === "explore" ? explorer.assets : filteredAssets;
+  const previewAssets =
+    tab === "explore"
+      ? explorer.view.dimension === "photos"
+        ? explorer.assets
+        : directLightboxAsset
+          ? [directLightboxAsset]
+          : []
+      : filteredAssets;
   const lightboxIndex = useMemo(
     () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
     [previewAssets, lightboxAssetId]
@@ -4100,6 +4137,7 @@ export function App() {
       list.map((item) => (item.id === asset.id ? { ...item, category: next, tags: nextTags } : item));
     setAssets(applyCat);
     if (tab === "explore") explorer.setAssets(applyCat);
+    setDirectLightboxAsset((prev) => (prev && prev.id === asset.id ? { ...prev, category: next, tags: nextTags } : prev));
     setQueryAssets((prev) => (prev ? applyCat(prev) : prev));
     if (
       tab === "timeline" && lightboxAssetId === asset.id &&
@@ -4194,6 +4232,7 @@ export function App() {
         list.map((item) => (item.id === asset.id ? { ...item, tags: res.tags } : item));
       setAssets(applyTags);
       if (tab === "explore") explorer.setAssets(applyTags);
+      setDirectLightboxAsset((prev) => (prev && prev.id === asset.id ? { ...prev, tags: res.tags } : prev));
       setQueryAssets((prev) => {
         if (!prev) return prev;
         const updated = applyTags(prev);
@@ -5280,7 +5319,8 @@ export function App() {
 
         <main className="mac-scroll" ref={scrollMainRef}>
           {tab === "explore" && (
-            <PhotoExplorer state={explorer} onOpen={setLightboxAssetId} tileSize={tileSize}
+            <PhotoExplorer state={explorer} onOpen={setLightboxAssetId}
+              onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
               onCancel={handleCancelJob}
               thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
                 uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized} />}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {
-  canStepBack, drillInto, ExploreCache, exploreParams, groupLabel, metadataRows,
-  photoDate, photoTime, regroup, removeFacet, selectedFacets, shouldSkipExploreFetch, stepBack,
+  canStepBack, directVideoPlaceholder, drillInto, ExploreCache, exploreParams, groupLabel,
+  isDirectVideoGroup, metadataRows, photoDate, photoTime, regroup, removeFacet, selectedFacets,
+  shouldSkipExploreFetch, stepBack,
 } from "./explore.ts";
 
 const initial = { dimension: "year", facets: {} };
@@ -95,6 +96,36 @@ assert.equal(details["参数"], "1/250 s · ISO 125");
 assert.equal(details["地点"], undefined);
 assert.deepEqual(metadataRows({}), []);
 assert.equal(photoTime({ date_source: "filename", capture_time: "2026-01-01T00:00:00Z" }), "2026-01-01");
+
+// Direct video original card on last-layer groups with a single video
+const singleVideoGroup = {
+  key: "2026-08-01", count: 1, cover_id: "ast_vid1",
+  cover_replica_id: "rep_vid1", cover_uri: "/Volumes/Media/clip.mp4",
+  cover_name: "clip.mp4", cover_media_type: "video",
+};
+assert.equal(isDirectVideoGroup({ dimension: "day", facets: { year: "2026", month: "2026-08" } }, singleVideoGroup), true);
+assert.equal(isDirectVideoGroup({ dimension: "place", facets: {} }, { ...singleVideoGroup, key: "上海" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "camera", facets: {} }, { ...singleVideoGroup, key: "DJI" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "lens", facets: {} }, { ...singleVideoGroup, key: "24mm" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "media_type", facets: {} }, { ...singleVideoGroup, key: "video" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "orientation", facets: {} }, { ...singleVideoGroup, key: "landscape" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "date_source", facets: {} }, { ...singleVideoGroup, key: "exif" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "year", facets: {} }, { ...singleVideoGroup, key: "unknown" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "month", facets: {} }, { ...singleVideoGroup, key: "unknown" }), true);
+// Intermediate layers (year/month) stay folders even with 1 video
+assert.equal(isDirectVideoGroup({ dimension: "year", facets: {} }, { ...singleVideoGroup, key: "2026" }), false);
+assert.equal(isDirectVideoGroup({ dimension: "month", facets: { year: "2026" } }, { ...singleVideoGroup, key: "2026-08" }), false);
+// Multiple items or single non-video stay folders
+assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVideoGroup, count: 2 }), false);
+assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVideoGroup, cover_media_type: "photo", cover_name: "IMG_1.JPG", cover_uri: "/tmp/IMG_1.JPG" }), false);
+assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVideoGroup, cover_media_type: "", cover_name: "clip.MOV" }), true);
+assert.equal(isDirectVideoGroup({ dimension: "photos", facets: {} }, singleVideoGroup), false);
+const placeholder = directVideoPlaceholder(singleVideoGroup);
+assert.equal(placeholder.id, "ast_vid1");
+assert.equal(placeholder.media_type, "video");
+assert.equal(placeholder.canonical_replica_id, "rep_vid1");
+assert.equal(placeholder.canonical_uri, "/Volumes/Media/clip.mp4");
+assert.equal(placeholder.original_name, "clip.mp4");
 
 // ExploreCache: hit, LRU eviction, stale vs fresh check, and mutation sync
 const cache = new ExploreCache(2);

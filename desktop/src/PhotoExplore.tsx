@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Asset, type ScanJob } from "./api";
 import {
-  canStepBack, dimensionNames, drillInto, ExploreCache, exploreParams, groupLabel, metadataRows,
-  photoDate, regroup, removeFacet, selectedFacets, shouldSkipExploreFetch, stepBack,
-  type Dimension, type GroupResponse, type View,
+  canStepBack, dimensionNames, drillInto, ExploreCache, exploreParams, groupLabel,
+  isDirectVideoGroup, metadataRows, photoDate, regroup, removeFacet, selectedFacets,
+  shouldSkipExploreFetch, stepBack,
+  type Dimension, type GroupResponse, type PhotoGroup, type View,
 } from "./explore";
 import { tr } from "./i18n";
 import "./explore.css";
@@ -424,10 +425,11 @@ export function ExploreIcon() {
   );
 }
 
-export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
+export function PhotoExplorer({ state, thumb, onOpen, onOpenDirectVideo, onCancel, tileSize }: {
   state: ReturnType<typeof useExplorer>;
   thumb: (asset: Partial<Asset>) => ReactNode;
   onOpen: (id: string) => void;
+  onOpenDirectVideo?: (group: PhotoGroup) => void;
   onCancel: (id: string) => void;
   tileSize: number;
 }) {
@@ -521,6 +523,19 @@ export function PhotoExplorer({ state, thumb, onOpen, onCancel, tileSize }: {
           <div className="explore-grid">
             {groups.slice(0, state.visibleGroups).map(group => {
               const label = groupLabel(dimension, group.key);
+              if (onOpenDirectVideo && isDirectVideoGroup(view, group)) {
+                const title = group.cover_name ? `${label} · ${group.cover_name}` : label;
+                return (
+                  <button type="button" key={group.key} className="explore-group is-direct-video" title={title}
+                    aria-label={tr("播放视频原片 · {0}", title)}
+                    onClick={() => onOpenDirectVideo(group)}>
+                    {thumb({ id: group.cover_id, canonical_replica_id: group.cover_replica_id,
+                      canonical_uri: group.cover_uri, original_name: group.cover_name, media_type: group.cover_media_type || "video" })}
+                    <span className="explore-video-badge">{tr("视频原片")}</span>
+                    <span className="tile-date">{label}</span>
+                  </button>
+                );
+              }
               return (
                 <button type="button" key={group.key} className="explore-group" title={label} aria-label={label + " · " + tr("{0} 项", formatCount(group.count))}
                   onClick={() => visit(drillInto(view, group.key))}>
