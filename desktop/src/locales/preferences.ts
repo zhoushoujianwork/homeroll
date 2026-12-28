@@ -1,4 +1,12 @@
 export const preferences: Record<string, string> = {
+  "已记住的选项": "Remembered options",
+  "仅清除本机保存的索引范围、云端对齐选项和估算容量。": "Clear only index ranges, cloud alignment options and estimated capacity on this computer.",
+  "清除选项": "Clear Options",
+  "已清除记住的选项": "Remembered options cleared",
+  "无法清除记住的选项": "Couldn’t clear remembered options",
+  "记住此目标的对齐选项": "Remember alignment options for this destination",
+  "记住本次索引范围": "Remember this index range",
+  "记住容量": "Remember size",
   "打开系统终端": "Open Terminal",
   "AI 整理提示词": "AI organization prompt",
   "复制 AI 整理提示词": "Copy AI Prompt",

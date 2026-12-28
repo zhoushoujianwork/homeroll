@@ -1,3 +1,4 @@
+import { onOptionsCleared, optionGeneration, savedNumber, saveOption } from "./rememberedOptions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import {
@@ -34,9 +35,13 @@ export function useIndexBuild(online: boolean) {
     progress,
     canceled: snapshot?.status === "cancelled",
     error,
-    start(plan: IndexPreview) {
+    start(plan: IndexPreview, onAccepted: () => void) {
       reset();
-      return task.start(signal => client.startBuild(plan, signal));
+      return task.start(async signal => {
+        const result = await client.startBuild(plan, signal);
+        if (!signal.aborted && (result.status === "running" || result.status === "completed")) onAccepted();
+        return result;
+      });
     },
     reset,
     stop: task.cancel,
@@ -53,12 +58,16 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
   task: BuildTask; online: boolean; searchOnly?: boolean;
 }) {
   const title = searchOnly ? tr("本地索引") : tr("人物相册");
-  const [limit, setLimit] = useState(100);
+  const optionKey = searchOnly ? "search" : "people";
+  const savedLimit = () => savedNumber(optionKey, [100, 1000, 0]);
+  const [limit, setLimit] = useState(() => savedLimit() ?? 100);
+  const [remember, setRemember] = useState(false);
   const [status, setStatus] = useState<DiscoveryStatus>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<Preview>();
+  useEffect(() => onOptionsCleared(() => { setLimit(100); setRemember(false); setPreview(undefined); }), []);
   const { running, progress } = task;
   const locked = !online || running || busy || !!preview;
   const refresh = () => setRevision(n => n + 1);
@@ -89,7 +98,13 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
     setError("");
     try {
       if (intent) setPreview({ kind: "edit", ...intent, plan: await client.edit(intent.edit) });
-      else setPreview({ kind: "index", plan: await client.preview(limit) });
+      else {
+        const revision = optionGeneration();
+        const plan = await client.preview(limit);
+        if (revision !== optionGeneration()) return;
+        setRemember(savedLimit() !== undefined);
+        setPreview({ kind: "index", plan });
+      }
     } catch (err) {
       setError(message(err));
     } finally {
@@ -101,7 +116,13 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
     if (!preview || busy || !online) return;
     setPreview(undefined);
     if (preview.kind === "index") {
-      await task.start(preview.plan);
+      const revision = optionGeneration();
+      await task.start(preview.plan, () => {
+        if (revision !== optionGeneration() || (!remember && savedLimit() === undefined)) return;
+        if (!saveOption(optionKey, remember ? limit : undefined, revision)) {
+          setError(tr("无法保存偏好设置，更改仅在本次使用期间生效。"));
+        }
+      });
       return;
     }
     setBusy(true);
@@ -174,7 +195,12 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
           </div>
         </>}
       </div>
-      {preview && <PreviewDialog preview={preview} cancel={() => setPreview(undefined)} confirm={confirm} />}
+      {preview && <PreviewDialog preview={preview} cancel={() => setPreview(undefined)} confirm={confirm}>
+        <label className="archive-check">
+          <input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />
+          {tr("记住本次索引范围")}
+        </label>
+      </PreviewDialog>}
     </section>
   );
 }
@@ -197,7 +223,7 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   </dialog>;
 }
 
-function PreviewDialog({ preview, cancel, confirm }: { preview: Preview; cancel: () => void; confirm: () => void }) {
+function PreviewDialog({ preview, cancel, confirm, children }: { preview: Preview; cancel: () => void; confirm: () => void; children: ReactNode }) {
   let title: string, info: string, action: string;
   const build = preview.kind === "index";
   const empty = build && !preview.plan.total;
@@ -240,6 +266,7 @@ function PreviewDialog({ preview, cancel, confirm }: { preview: Preview; cancel:
         </div>)}
       </div>}
       <span>{info}</span>
+      {build && !empty && children}
       <div className="form-row">
         <button type="button" className="apple-btn secondary" onClick={cancel}>{empty ? tr("返回") : tr("取消")}</button>
         {!empty && <button type="button" className={clearing ? "apple-btn danger" : "apple-btn primary"}

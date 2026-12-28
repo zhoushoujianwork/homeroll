@@ -1,3 +1,4 @@
+import { onOptionsCleared, alignmentKey, optionGeneration, savedAlignment, saveOption } from "./rememberedOptions";
 import { useEffect, useState } from "react";
 import { api, type ArchiveCloud, type ArchiveKeys, type S3AlignReport, type S3AlignSample } from "./api";
 import { cloudKey, formatBytes, normalizedCloud } from "./archive";
@@ -57,7 +58,10 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
   const [includeMultipart, setIncludeMultipart] = useState(true);
   const [indexCloudOnly, setIndexCloudOnly] = useState(true);
 
+  const [optionKey, setOptionKey] = useState<Awaited<ReturnType<typeof alignmentKey>>>(null);
+  const [remember, setRemember] = useState(false);
   const destinationKey = cloudKey(cloud);
+  useEffect(() => onOptionsCleared(() => setRemember(false)), []);
   const ready = canPreviewS3Align(cloud, keys, vaultReady);
 
   useEffect(() => {
@@ -81,9 +85,13 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
         access_key_id: keys.access_key_id.trim(),
         secret_access_key: keys.secret_access_key.trim(),
       });
+      const key = await alignmentKey(destinationKey);
+      const saved = savedAlignment(key);
+      setOptionKey(key);
+      setRemember(!!saved);
       setReport(res);
-      setIncludeMultipart(true);
-      setIndexCloudOnly(true);
+      setIncludeMultipart(saved?.includeMultipart ?? true);
+      setIndexCloudOnly(saved?.indexCloudOnly ?? true);
     } catch (err) {
       setError(s3AlignErrorMessage(err));
     } finally {
@@ -93,6 +101,7 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
 
   async function handleApply() {
     if (!report?.preview_id || disabled || phase !== "idle") return;
+    const revision = optionGeneration();
     setPhase("applying");
     setError("");
     try {
@@ -103,6 +112,17 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
         index_cloud_only: indexCloudOnly,
       });
       setReport(null);
+      if (optionKey && (remember || savedAlignment(optionKey))) {
+        const choices = remember ? {
+          indexCloudOnly,
+          includeMultipart: report.matched_multipart_name_size > 0
+            ? includeMultipart : savedAlignment(optionKey)?.includeMultipart,
+        } : undefined;
+        if (!saveOption(optionKey, choices, revision) && revision === optionGeneration()) {
+          setError(tr("无法保存偏好设置，更改仅在本次使用期间生效。"));
+          setRemember(false);
+        }
+      }
       await onAligned?.();
       if (applied.replicas_indexed > 0) {
         notify?.(
@@ -251,6 +271,11 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
                 <span>{tr("包含分片上传大文件（按文件名+大小匹配）")}</span>
               </label>
             )}
+            {optionKey && <label className="archive-check">
+              <input type="checkbox" checked={remember} disabled={phase !== "idle"}
+                onChange={event => setRemember(event.target.checked)} />
+              {tr("记住此目标的对齐选项")}
+            </label>}
           </div>
 
           {(matchedSamples.length > 0 || cloudOnlySamples.length > 0) && (
