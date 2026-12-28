@@ -1803,3 +1803,159 @@ func TestMobileDeviceRemoveHistoryAndIsolation(t *testing.T) {
 		t.Fatalf("expected 404 on isolated LAN mobile listener for /api/mobile/devices/remove, got %d", lanResp.StatusCode)
 	}
 }
+
+func TestMobileAutoConfigSyncOnConnectAndSSE(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	hub := hruntime.NewHub()
+	inboxDir := t.TempDir()
+	archiveDir := t.TempDir()
+	srv := New(db, hub)
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(inboxDir)
+	defer srv.Close()
+
+	desktopTS := httptest.NewServer(srv.Handler())
+	defer desktopTS.Close()
+
+	// 1. Pair a mobile device over LAN.
+	startResp, err := http.Post(desktopTS.URL+"/api/mobile/pairing/start", "application/json", nil)
+	if err != nil || startResp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/start: err=%v resp=%v", err, startResp)
+	}
+	var started mobile.StartPairingResult
+	_ = json.NewDecoder(startResp.Body).Decode(&started)
+	startResp.Body.Close()
+
+	payload, err := mobile.ParsePairingURI(started.URI)
+	if err != nil {
+		t.Fatalf("ParsePairingURI: %v", err)
+	}
+	mobilePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen key: %v", err)
+	}
+	completeBody, _ := json.Marshal(map[string]string{
+		"session_id":    payload.SessionID,
+		"mobile_pubkey": base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes()),
+		"device_name":   "Config Sync iPhone",
+		"device_model":  "iPhone 17",
+		"platform":      "ios",
+		"app_version":   "0.1.0",
+	})
+	mobileBase := fmt.Sprintf("http://%s:%d", payload.Host, payload.Port)
+	cResp, err := http.Post(mobileBase+"/api/v1/mobile/pairing/complete", "application/json", bytes.NewReader(completeBody))
+	if err != nil || cResp.StatusCode != http.StatusOK {
+		t.Fatalf("pairing/complete: err=%v resp=%v", err, cResp)
+	}
+	var encResp mobile.EncryptedPairingResponse
+	_ = json.NewDecoder(cResp.Body).Decode(&encResp)
+	cResp.Body.Close()
+
+	grant, err := mobile.DecryptPairingGrant(mobilePriv, payload, encResp)
+	if err != nil {
+		t.Fatalf("DecryptPairingGrant: %v", err)
+	}
+
+	// 2. Open mobile LAN SSE stream and wait for ready.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sseReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	sseReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil || sseResp.StatusCode != http.StatusOK {
+		t.Fatalf("open mobile SSE: err=%v resp=%v", err, sseResp)
+	}
+	defer sseResp.Body.Close()
+
+	type sseFrame struct {
+		Event string
+		Data  string
+	}
+	frames := make(chan sseFrame, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(frames)
+		scanner := bufio.NewScanner(sseResp.Body)
+		var evName, evData string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "event:") {
+				evName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+			} else if strings.HasPrefix(line, "data:") {
+				evData = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			} else if line == "" && evName != "" {
+				frames <- sseFrame{Event: evName, Data: evData}
+				evName, evData = "", ""
+			}
+		}
+	}()
+
+	select {
+	case f := <-frames:
+		if f.Event != "ready" {
+			t.Fatalf("expected ready SSE frame, got %+v", f)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for SSE ready frame")
+	}
+
+	// 3. Update Desktop archive/screenshot/burst configuration via Desktop loopback endpoint.
+	cfgBody, _ := json.Marshal(map[string]any{
+		"target_kind":     "local",
+		"target_location": archiveDir,
+		"volume_name":     "FamilyArchive",
+		"screenshot_mode": "skip",
+		"burst_mode":      "all",
+		"keep_one_source": true,
+	})
+	cfgResp, err := http.Post(desktopTS.URL+"/api/archive/config", "application/json", bytes.NewReader(cfgBody))
+	if err != nil || cfgResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/archive/config: err=%v resp=%v", err, cfgResp)
+	}
+	cfgResp.Body.Close()
+
+	// 4. Mobile SSE stream MUST receive archive_config_updated promptly without leaking secrets.
+	select {
+	case f := <-frames:
+		if f.Event != "archive_config_updated" {
+			t.Fatalf("expected archive_config_updated SSE event, got %+v", f)
+		}
+		if strings.Contains(f.Data, "secret_access_key") {
+			t.Fatalf("SSE event must never contain cloud secret: %s", f.Data)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for archive_config_updated SSE event")
+	}
+
+	// 5. Mobile pulls GET /api/v1/mobile/manifest (same call triggered on Bonjour discovery & SSE) and sees latest config.
+	manReq, _ := http.NewRequest(http.MethodGet, mobileBase+"/api/v1/mobile/manifest", nil)
+	manReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	manResp, err := http.DefaultClient.Do(manReq)
+	if err != nil || manResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/mobile/manifest: err=%v resp=%v", err, manResp)
+	}
+	var manifest MobileManifestResponse
+	if err := json.NewDecoder(manResp.Body).Decode(&manifest); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	manResp.Body.Close()
+	if manifest.SyncConfig == nil {
+		t.Fatalf("expected non-nil sync_config in manifest")
+	}
+	if manifest.SyncConfig.ScreenshotMode != "skip" || manifest.SyncConfig.BurstMode != "all" || !manifest.SyncConfig.ArchiveConfigured {
+		t.Fatalf("expected updated sync_config (screenshot=skip, burst=all, configured=true), got %+v", manifest.SyncConfig)
+	}
+
+	cancel()
+	sseResp.Body.Close()
+	for range frames {
+	}
+	<-done
+}
