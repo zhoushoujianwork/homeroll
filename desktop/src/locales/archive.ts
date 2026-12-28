@@ -205,6 +205,8 @@ export const archive: Record<string, string> = {
   "压缩画质": "Compression quality",
   "原片 {0} · 压缩截图 {1} · 杂图 {2}": "{0} originals · {1} compressed screenshots · {2} other images",
   "双向同步台账": "Sync both ways",
+  "本地归档已移入废纸篓，可在清理历史中恢复。": "Local archive moved to Trash. Restore it from cleanup history.",
+  "本地归档已恢复，删除标记仍保留。": "Local archive restored. The deletion marker remains in place.",
   "双备份演示": "Dual backup demo",
   "双备份": "Both",
   "只同步家庭台账，不传照片原片": "Sync the family catalog only. Originals stay on your device.",
