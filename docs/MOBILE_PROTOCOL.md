@@ -424,3 +424,5 @@ Only valid single-part ETags may use this lookup. Originals are never
 restored or changed. Desktop publication requires a local preview and
 explicit confirmation. Only verified matching local content may be used.
 Phone lists available warm previews and uses them in read-only mode.
+
+对象键、存储等级及历史照片预览发布流程见 [对象存储目录规范](OBJECT_STORAGE.md)。

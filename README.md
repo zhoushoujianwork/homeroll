@@ -177,3 +177,5 @@ host from Fake-IP DNS in your proxy and retry. Keep TLS verification enabled.
 Contributions for new connectors (WebDAV, OneDrive, NAS, Baidu Netdisk, etc.) and mobile/multi-device companions are warmly welcomed! See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licensed under the [MIT License](LICENSE).
+
+- [对象存储目录规范、冷归档解冻与手机预览](docs/OBJECT_STORAGE.md)
