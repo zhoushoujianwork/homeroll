@@ -90,6 +90,15 @@ type AssetOrigin struct {
 	IsMobile    bool       `json:"is_mobile,omitempty"`
 }
 
+// CopySite summarizes one indexed location. The full path and live availability
+// are resolved only when the user opens the copy trace.
+type CopySite struct {
+	SourceKind SourceKind `json:"source_kind"`
+	SourceName string     `json:"source_name"`
+	IsMobile   bool       `json:"is_mobile,omitempty"`
+	Archive    bool       `json:"archive,omitempty"`
+}
+
 type Asset struct {
 	ID                 string        `json:"id"`
 	FamilyID           string        `json:"family_id"`
@@ -110,6 +119,7 @@ type Asset struct {
 	SourceName         string        `json:"source_name,omitempty"`
 	SourceKind         SourceKind    `json:"source_kind,omitempty"`
 	OriginDir          string        `json:"origin_dir,omitempty"`
+	CopyLocations      []CopySite    `json:"copy_locations,omitempty"`
 	Origins            []AssetOrigin `json:"origins,omitempty"`
 	SizeBytes          int64         `json:"size_bytes,omitempty"`
 	Width              int           `json:"width,omitempty"`

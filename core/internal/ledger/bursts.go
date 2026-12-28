@@ -358,9 +358,11 @@ func (db *DB) ListBurstStacksContext(ctx context.Context, windowSeconds int, max
 				assetIDs = append(assetIDs, stacks[i].Assets[j].ID)
 			}
 		}
-		if provMap, err := db.GetProvenanceForAssets(assetIDs); err == nil {
+		copies := make(map[string][]domain.CopySite)
+		if provMap, err := db.getProvenanceForAssets(assetIDs, copies); err == nil {
 			for i := range stacks {
 				for j := range stacks[i].Assets {
+					stacks[i].Assets[j].CopyLocations = copies[stacks[i].Assets[j].ID]
 					if origins := provMap[stacks[i].Assets[j].ID]; len(origins) > 0 {
 						stacks[i].Assets[j].Origins = origins
 						stacks[i].Assets[j].SourceID = origins[0].SourceID
