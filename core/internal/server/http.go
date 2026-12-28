@@ -1038,6 +1038,41 @@ func (s *Server) routes() {
 		})
 	})
 
+	s.mux.HandleFunc("POST /api/assets/batch-tags", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AssetIDs []string `json:"asset_ids"`
+			Add      []string `json:"add"`
+			Remove   []string `json:"remove"`
+			Source   string   `json:"source"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		hasID := false
+		for _, id := range req.AssetIDs {
+			if strings.TrimSpace(id) != "" {
+				hasID = true
+				break
+			}
+		}
+		if !hasID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "asset_ids is required"})
+			return
+		}
+		updated, err := s.db.BatchUpdateAssetTags(req.AssetIDs, req.Add, req.Remove, req.Source)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("assets_batch_tagged", "ui", map[string]any{
+			"updated": updated,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated": updated,
+		})
+	})
+
 	s.mux.HandleFunc("POST /api/jobs/tag-index", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Mode      string `json:"mode"`
@@ -1221,6 +1256,48 @@ func (s *Server) routes() {
 			"category": req.Category,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	s.mux.HandleFunc("POST /api/assets/batch-category", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AssetIDs []string `json:"asset_ids"`
+			Category string   `json:"category"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
+			return
+		}
+		hasID := false
+		for _, id := range req.AssetIDs {
+			if strings.TrimSpace(id) != "" {
+				hasID = true
+				break
+			}
+		}
+		if !hasID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "asset_ids is required"})
+			return
+		}
+		cat := domain.AssetCategory(strings.TrimSpace(req.Category))
+		switch cat {
+		case domain.CategoryFamily, domain.CategoryNonPhoto, domain.CategoryScreenshot, domain.CategoryUnclassified:
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid category"})
+			return
+		}
+		updated, err := s.db.BatchSetAssetCategory(req.AssetIDs, cat)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.hub.RecordLedgerMutation("assets_batch_categorized", "ui", map[string]any{
+			"updated":  updated,
+			"category": string(cat),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated":  updated,
+			"category": string(cat),
+		})
 	})
 
 	s.mux.HandleFunc("GET /api/media/file", func(w http.ResponseWriter, r *http.Request) {
@@ -1728,6 +1805,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/cleanup/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			AssetID        string            `json:"asset_id"`
+			AssetIDs       []string          `json:"asset_ids"`
 			Scope          string            `json:"scope"`
 			MaxDistance    int               `json:"max_distance"`
 			Window         int               `json:"window"`
@@ -1738,6 +1816,7 @@ func (s *Server) routes() {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		plan, err := planner.BuildCleanupPlanWithOptions(s.db, planner.CleanupPreviewOptions{
 			AssetID:        req.AssetID,
+			AssetIDs:       req.AssetIDs,
 			Scope:          req.Scope,
 			MaxDistance:    req.MaxDistance,
 			Window:         req.Window,

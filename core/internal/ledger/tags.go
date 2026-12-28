@@ -125,6 +125,125 @@ func (db *DB) SetAssetTags(assetID string, addTags []string, removeTags []string
 	return tags, rows.Err()
 }
 
+func normalizeAssetIDs(assetIDs []string) []string {
+	seen := make(map[string]struct{}, len(assetIDs))
+	out := make([]string, 0, len(assetIDs))
+	for _, raw := range assetIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// BatchUpdateAssetTags atomically adds and/or removes tags across multiple existing assets
+// inside a single SQLite batch transaction, returning the count of distinct existing assets updated.
+func (db *DB) BatchUpdateAssetTags(assetIDs, addTags, removeTags []string, source string) (int, error) {
+	uniqueIDs := normalizeAssetIDs(assetIDs)
+	if len(uniqueIDs) == 0 {
+		return 0, nil
+	}
+	normAdd := normalizeTagList(addTags)
+	normRemove := normalizeTagList(removeTags)
+	if len(normAdd) == 0 && len(normRemove) == 0 {
+		return 0, nil
+	}
+
+	source = strings.TrimSpace(source)
+	if source == "" {
+		source = "user"
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	updated := 0
+	err := db.WithBatchTx(func() error {
+		existing := make([]string, 0, len(uniqueIDs))
+		const chunkSize = 500
+		for start := 0; start < len(uniqueIDs); start += chunkSize {
+			end := start + chunkSize
+			if end > len(uniqueIDs) {
+				end = len(uniqueIDs)
+			}
+			chunk := uniqueIDs[start:end]
+			placeholders := strings.Repeat("?,", len(chunk))
+			placeholders = placeholders[:len(placeholders)-1]
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			rows, err := db.sql.Query(`SELECT id FROM assets WHERE id IN (`+placeholders+`)`, args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				existing = append(existing, id)
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+		}
+		if len(existing) == 0 {
+			return nil
+		}
+
+		var addStmt, removeStmt *sql.Stmt
+		var err error
+		if len(normAdd) > 0 {
+			addStmt, err = db.sql.Prepare(`
+				INSERT INTO asset_tags(asset_id, tag, source, confidence, created_at)
+				VALUES(?, ?, ?, 1.0, ?)
+				ON CONFLICT(asset_id, tag) DO UPDATE SET
+					source = excluded.source,
+					confidence = excluded.confidence,
+					created_at = excluded.created_at
+			`)
+			if err != nil {
+				return err
+			}
+			defer addStmt.Close()
+		}
+		if len(normRemove) > 0 {
+			removeStmt, err = db.sql.Prepare(`DELETE FROM asset_tags WHERE asset_id = ? AND tag = ?`)
+			if err != nil {
+				return err
+			}
+			defer removeStmt.Close()
+		}
+
+		for _, assetID := range existing {
+			for _, tag := range normAdd {
+				if _, err := addStmt.Exec(assetID, tag, source, now); err != nil {
+					return err
+				}
+			}
+			for _, tag := range normRemove {
+				if _, err := removeStmt.Exec(assetID, tag); err != nil {
+					return err
+				}
+			}
+		}
+		updated = len(existing)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
 // AddVisionTags inserts or upgrades non-user tags from macOS Vision without clobbering manual user tags.
 func (db *DB) AddVisionTags(assetID string, tags []string, confidence float64) error {
 	norm := normalizeTagList(tags)

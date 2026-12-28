@@ -987,6 +987,47 @@ func (db *DB) SetAssetCategory(assetID string, category domain.AssetCategory) er
 	return nil
 }
 
+func isValidAssetCategory(category domain.AssetCategory) bool {
+	switch category {
+	case domain.CategoryFamily, domain.CategoryNonPhoto, domain.CategoryScreenshot, domain.CategoryUnclassified:
+		return true
+	default:
+		return false
+	}
+}
+
+// BatchSetAssetCategory validates category and updates multiple assets inside one atomic batch transaction.
+func (db *DB) BatchSetAssetCategory(assetIDs []string, category domain.AssetCategory) (int, error) {
+	if !isValidAssetCategory(category) {
+		return 0, fmt.Errorf("invalid category: %s", category)
+	}
+	uniqueIDs := normalizeAssetIDs(assetIDs)
+	if len(uniqueIDs) == 0 {
+		return 0, nil
+	}
+	updated := 0
+	err := db.WithBatchTx(func() error {
+		stmt, err := db.sql.Prepare(`UPDATE assets SET category = ? WHERE id = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, id := range uniqueIDs {
+			res, err := stmt.Exec(string(category), id)
+			if err != nil {
+				return err
+			}
+			n, _ := res.RowsAffected()
+			updated += int(n)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
 // AssetTriageMeta summarizes category and device-attribution fields for batch lookups.
 type AssetTriageMeta struct {
 	Category      domain.AssetCategory
