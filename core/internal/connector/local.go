@@ -37,6 +37,78 @@ type ScanStats struct {
 	TotalBytesHashed int64  `json:"total_bytes_hashed"`
 }
 
+// nestedChildSourceRoots returns cleaned absolute paths of any other connected
+// filesystem sources that live strictly underneath absRoot. Skipping them during
+// a parent scan prevents false parent-child overlap duplicates (for example,
+// scanning ~/Pictures while ~/Pictures/HomeRoll Mobile Inbox/iPhone 17 is its own source).
+func nestedChildSourceRoots(db *ledger.DB, selfSourceID, absRoot string) []string {
+	sources, err := db.ListSources()
+	if err != nil {
+		return nil
+	}
+	cleanRoot := filepath.Clean(absRoot)
+	realRoot, _ := filepath.EvalSymlinks(cleanRoot)
+
+	var out []string
+	seen := make(map[string]struct{})
+	addRoot := func(p string) {
+		c := filepath.Clean(p)
+		if _, ok := seen[c]; !ok {
+			seen[c] = struct{}{}
+			out = append(out, c)
+		}
+	}
+
+	isStrictChild := func(parent, child string) bool {
+		if parent == "" || child == "" {
+			return false
+		}
+		rel, relErr := filepath.Rel(parent, child)
+		if relErr != nil || rel == "." || rel == ".." {
+			return false
+		}
+		return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+
+	for _, other := range sources {
+		if other.ID == selfSourceID || strings.Contains(other.Location, "://") {
+			continue
+		}
+		otherAbs, absErr := filepath.Abs(other.Location)
+		if absErr != nil {
+			continue
+		}
+		otherAbs = filepath.Clean(otherAbs)
+		if isStrictChild(cleanRoot, otherAbs) {
+			addRoot(otherAbs)
+			continue
+		}
+		if realRoot != "" {
+			if otherReal, symErr := filepath.EvalSymlinks(otherAbs); symErr == nil && isStrictChild(realRoot, otherReal) {
+				rel, relErr := filepath.Rel(realRoot, otherReal)
+				if relErr == nil {
+					addRoot(filepath.Join(cleanRoot, rel))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func isNestedChildDir(path string, childRoots []string) bool {
+	if len(childRoots) == 0 {
+		return false
+	}
+	clean := filepath.Clean(path)
+	sep := string(filepath.Separator)
+	for _, root := range childRoots {
+		if clean == root || strings.HasPrefix(clean, root+sep) {
+			return true
+		}
+	}
+	return false
+}
+
 // ScanLocalDirectory performs a strictly read-only walk over a directory (local drive or YiKe export folder).
 func ScanLocalDirectory(db *ledger.DB, sourceName string, kind domain.SourceKind, rootPath string) (ScanStats, error) {
 	return ScanLocalDirectoryWithProgress(context.Background(), db, sourceName, kind, rootPath, nil)
@@ -79,6 +151,9 @@ func ScanLocalDirectoryWithProgress(
 		return ScanStats{}, err
 	}
 
+	excludedChildRoots := nestedChildSourceRoots(db, src.ID, absRoot)
+	skipPhotoLibraries := !media.IsPhotoLibraryPath(absRoot)
+
 	stats := ScanStats{
 		SourceID:   src.ID,
 		SourceName: src.Name,
@@ -114,8 +189,16 @@ func ScanLocalDirectoryWithProgress(
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if strings.HasPrefix(name, ".") && path != absRoot {
-				return filepath.SkipDir
+			if path != absRoot {
+				if strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+				if skipPhotoLibraries && media.IsPhotoLibraryPath(path) {
+					return filepath.SkipDir
+				}
+				if isNestedChildDir(path, excludedChildRoots) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -204,6 +287,7 @@ func ScanLocalDirectoryWithProgress(
 		return stats, err
 	}
 
+	_, _, _ = db.PruneExcludedSourceReplicas(src.ID, excludedChildRoots, skipPhotoLibraries)
 	_ = db.MarkSourceScanned(src.ID)
 	return stats, nil
 }

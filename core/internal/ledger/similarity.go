@@ -33,11 +33,18 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 
 	// Require both sides of the canonical link. An overwritten file may leave
 	// its former asset pointing at a replica that now belongs to a new asset.
+	// Exclude macOS Photos library internal bundles and numbered video frame
+	// sequences so thumbnail caches and render frames never pollute visual groups.
 	rows, err := db.sql.QueryContext(ctx, `
 		SELECT r.id, r.asset_id, r.perceptual_hash, r.width, r.height, a.category = 'screenshot'
 		FROM assets a
 		JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id = a.id AND r.sha256 = a.primary_sha256
-		WHERE r.status = 'active' AND length(r.perceptual_hash) = 16
+		WHERE `+indexedPathFilter+`
+			AND length(r.perceptual_hash) = 16
+			AND (r.original_name NOT LIKE 'frame%' OR (
+				lower(r.original_name) NOT GLOB 'frame[-_][0-9][0-9][0-9]*' AND
+				lower(r.original_name) NOT GLOB 'frame[0-9][0-9][0-9]*'
+			))
 		ORDER BY r.width * r.height DESC, r.quality_score DESC, r.size_bytes DESC, a.id
 	`)
 	if err != nil {
