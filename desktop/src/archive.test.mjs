@@ -139,3 +139,14 @@ import { archiveSources } from "./archive.ts";
   assert.equal(list[1].prefix,"photos");
   assert.ok(!JSON.stringify(list).includes("never"));
 }
+
+import { activeRoute, flowPaths, walkthrough } from "./flowRoutes.ts";
+assert.deepEqual(flowPaths("local"), ["lan","local"]);
+assert.deepEqual(flowPaths("s3-oss"), ["lan","public","upload"]);
+assert.deepEqual(flowPaths("both"), ["lan","local","public","upload","download"]);
+assert.equal(walkthrough.at(-1), "mark");
+const running = { status: "running", archive_targets: [{status:"completed",direction:"upload"},{status:"running",direction:"download"}] };
+assert.equal(activeRoute(running), "download");
+assert.equal(activeRoute({...running,queued:true}), undefined);
+assert.equal(activeRoute({...running,status:"cancelled"}), undefined);
+assert.equal(activeRoute({status:"running"}), undefined);

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type ArchiveDeletionState, type CleanupLog, type CleanupMarkPreview, type DeletionScope } from "./api";
+import { formatBytes } from "./archive";
 import { tr } from "./i18n";
 
 const scopes: DeletionScope[] = ["replica", "local_archive", "cloud_archive", "all_archives"];
@@ -16,7 +17,7 @@ function scopeLabel(scope: DeletionScope) {
 function archiveState(state?: ArchiveDeletionState) {
   switch (state) {
     case "pending": return tr("待处理");
-    case "absent": return tr("索引中无记录");
+    case "absent": return tr("已核对缺失");
     case "not_selected": return tr("未选中");
     default: return tr("未知");
   }
@@ -32,6 +33,7 @@ interface Props {
 
 export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: Props) {
   const [open, setOpen] = useState(false);
+  const [review, setReview] = useState(false);
   const scope = log.deletion_scope ?? "replica";
   const trashed = log.status === "trashed";
   return (
@@ -49,7 +51,11 @@ export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: 
             {scope !== "replica" && trashed && <> · {tr("本地 {0} · 云端 {1}", archiveState(log.local_state), archiveState(log.cloud_state))}</>}
           </div>
         </div>
-        {trashed && !open && <>
+        {!review && !open && (log.archive_trashed || (trashed && (scope === "all_archives" || scope === "local_archive") && log.local_state === "pending")) &&
+          <button className="mini-btn" type="button" disabled={disabled} onClick={() => setReview(true)}>
+            {log.archive_trashed ? tr("恢复本地归档") : tr("预览回收归档")}
+          </button>}
+        {trashed && !log.archive_trashed && !open && !review && <>
           <button className="mini-btn" type="button" disabled={disabled} onClick={() => setOpen(true)}>
             {tr("管理删除标记")}
           </button>
@@ -58,7 +64,8 @@ export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: 
           </button>
         </>}
       </div>
-      {trashed && open && <MarkEditor key={scope} logId={log.id} initial={scope} disabled={disabled}
+      {review && <ArchiveTrashReview key={String(log.archive_trashed)} log={log} disabled={disabled} onMarked={onMarked} close={() => setReview(false)} />}
+      {trashed && !log.archive_trashed && open && <MarkEditor key={scope} logId={log.id} initial={scope} disabled={disabled}
         close={() => setOpen(false)} onMarked={onMarked} />}
     </div>
   );
@@ -118,4 +125,41 @@ function MarkEditor({ logId, initial, disabled, close, onMarked }: {
       </div>
     </div>
   );
+}
+
+function ArchiveTrashReview({ log, disabled, onMarked, close }: Pick<Props, "log" | "disabled" | "onMarked"> & { close: () => void }) {
+  const restore = !!log.archive_trashed;
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof api.previewMarkedTrash>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit() {
+    if (busy || disabled) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!plan) {
+        setPlan(await api.previewMarkedTrash(log.id, restore));
+      } else {
+        onMarked(await api.applyMarkedTrash(plan.preview_id));
+        close();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setPlan(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="dd-mark-editor">
+    <strong>{restore ? tr("恢复本地归档") : tr("本地归档移入废纸篓")}</strong>
+    <div>{restore ? tr("恢复归档文件后，可调整删除标记。") : tr("仅在另一份完整原件通过校验后允许回收。云端对象保持不变。")}</div>
+    {plan && <div className="mono" style={{overflowWrap:"anywhere"}}>{plan.path} · {formatBytes(plan.bytes)}</div>}
+    {error && <div role="alert" className="archive-warning">{error}</div>}
+    <div className="dd-mark-buttons">
+      <button type="button" className="mini-btn" disabled={busy} onClick={close}>{tr("取消")}</button>
+      <button type="button" className="mini-btn primary-lite" disabled={disabled || busy} onClick={() => void submit()}>
+        {!plan ? tr("校验并预览") : restore ? tr("确认恢复归档") : tr("确认移入废纸篓")}
+      </button>
+    </div>
+  </div>;
 }

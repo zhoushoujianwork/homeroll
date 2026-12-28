@@ -1,0 +1,59 @@
+.af {
+  --af-tint: color-mix(in srgb, var(--accent) 5%, var(--bg-subtle));
+  --af-link: color-mix(in srgb, var(--text-secondary) 51%, transparent);
+  background: var(--af-tint);
+  border: 1px solid var(--sep);
+  border-radius: 15px;
+  overflow: hidden;
+  margin: 6px 0 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.af-header, .af-controls, .af-play, .af footer, .af-modes { display:flex; align-items:center; }
+.af-header { justify-content: space-between; padding: 11px 14px 0; flex-wrap: wrap; gap: 6px; }
+.af button { background: transparent; color: var(--accent); border: 0; font: inherit; cursor:pointer; padding: 5px 8px; border-radius: 6px; }
+.af button:hover:enabled { background: var(--hover); }
+.af button:disabled { cursor: default; opacity:.6; }
+.af-modes { padding: 2px; border-radius: 8px; background: var(--hover); gap: 2px; }
+.af-modes button { color: var(--text-secondary); padding: 4px 15px; font-weight: 500; }
+.af-modes button[aria-pressed="true"], .af-modes button[aria-pressed="true"]:hover { background:var(--accent); color:white; font-weight:600; box-shadow: 0 1px 4px #0002; }
+.af-controls span { color:var(--text-secondary); padding-right:6px; }
+.af-play { gap: 5px; }
+.af-canvas { position: relative; height: 160px; display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); isolation:isolate; }
+.af-paths { position:absolute; inset:0; width:100%; height:100%; z-index:-1; }
+.af-line { stroke:var(--af-link); stroke-width:1.5; }
+.af-paths [data-public="true"] .af-line { stroke-dasharray:4 5; }
+.af-paths [data-hot="true"] .af-line { stroke: var(--accent); stroke-width:2; }
+.af-packet { stroke: var(--accent); stroke-width:7; stroke-linecap:round; stroke-dasharray:2 98; animation:af-transmit 1.65s linear infinite; filter: drop-shadow(0 0 4px var(--accent)); }
+.af[data-paused="true"] .af-packet { animation:none; stroke-dashoffset:-42; }
+@keyframes af-transmit { from {stroke-dashoffset:0} to {stroke-dashoffset:-100} }
+.af-label { position:absolute; transform:translate(-50%,-50%); color:var(--text-secondary); font-size:11px; white-space:nowrap; top:56px; }
+.af-label::after { content:"→"; margin-left:3px; }
+.af-wan { top:16px; left:50%; background:var(--af-tint); padding:1px 9px; }
+.af-lan { left:25%; }
+.af-copy { left:50%; }
+.af-sync { left:75%; top:49px; }
+.af-copy + .af-sync::after { content:"⇄"; }
+.af-node { text-align:center; padding-top:50px; color: var(--text-secondary); display:flex; flex-direction:column; align-items:center; line-height:1.45; min-width:0; }
+.af-node strong { color:var(--text); font-size:13px; font-weight:600; margin:5px 0 1px; }
+.af-node > span:last-child { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.af-node[data-index="0"] { --af-color:#8562e6; }
+.af-node[data-index="1"] { --af-color:#3878e1; }
+.af-node[data-index="2"] { --af-color:#089878; }
+.af-node[data-index="3"] { --af-color:#1385d3; }
+.af-icon {
+  width:52px; height:52px; box-sizing:border-box; display:grid; place-items:center; border-radius:15px;
+  background: linear-gradient(150deg, color-mix(in srgb,var(--af-color) 72%, white), var(--af-color) 77%);
+  box-shadow:inset 0 1px 1px #ffffff60, 0 3px 10px color-mix(in srgb,var(--af-color) 22%, transparent);
+  color:white; transition: box-shadow .25s ease;
+}
+.af-node[data-hot="true"] .af-icon { box-shadow:0 0 0 4px color-mix(in srgb,var(--af-color) 20%, transparent),0 0 24px color-mix(in srgb,var(--af-color) 36%,transparent); }
+.af-node[data-off="true"] .af-icon { filter: grayscale(1); background:var(--bg-subtle); box-shadow:inset 0 0 0 1px var(--sep-strong); color:var(--text-secondary); }
+.af-node[data-off="true"][data-index="2"] { visibility:hidden; }
+.af-block { position:absolute; left:75%; top:76px; width:22px; text-align:center; transform:translate(-50%,-50%); background:#db543e; color:white; border-radius:50%; font-size:19px; line-height:22px; }
+.af footer { padding: 8px 15px; gap:9px; border-top:1px solid var(--sep); color:var(--text); min-height:20px; flex-wrap:wrap; }
+.af footer span { margin-left:auto; color:var(--text-secondary); }
+.af footer b { font-weight:600; color:var(--accent); }
+.af[data-paused="true"] [data-public="true"] .af-packet { stroke-dashoffset:-30; }
+.af[data-demo="true"] footer { background:var(--accent-soft); }
+@media (prefers-reduced-motion: reduce) { .af-packet { animation:none; stroke-dashoffset:-48; } .af-icon { transition:none; } }

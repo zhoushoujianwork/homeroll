@@ -12,13 +12,6 @@
   border: 0;
 }
 
-.archive-modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.archive-modes button,
 .archive-disclosure {
   display: flex;
   align-items: center;
@@ -30,32 +23,8 @@
   cursor: pointer;
 }
 
-.archive-modes button {
-  border: 1px solid var(--sep-strong);
-  border-radius: 11px;
-  padding: 11px 12px;
-}
-
-.archive-modes button:hover:enabled,
 .archive-disclosure:hover:enabled {
   background: var(--hover);
-}
-
-.archive-modes button[aria-pressed="true"],
-.archive-modes button[aria-pressed="true"]:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-.archive-modes strong {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.archive-tick {
-  margin-left: auto;
-  color: var(--accent);
-  font-weight: 650;
 }
 
 .archive-mode-icon {
@@ -69,7 +38,6 @@
   width: 20px;
 }
 
-.archive-modes small,
 .archive-disclosure small,
 .archive-count,
 .archive-path {
@@ -104,7 +72,6 @@
   white-space: nowrap;
 }
 
-
 .archive-page > div {
   scroll-margin-block: 16px;
 }
@@ -128,15 +95,6 @@
 .archive-heading strong {
   font-size: 17px;
   font-weight: 650;
-}
-
-.archive-modes button {
-  background: var(--bg-subtle);
-}
-
-.archive-modes small {
-  margin-top: 2px;
-  font-variant-numeric: tabular-nums;
 }
 
 .archive-destinations {
@@ -377,10 +335,6 @@
 }
 
 @media (max-width: 940px) {
-  .archive-modes button {
-    gap: 7px;
-    padding: 9px;
-  }
   .archive-editor {
     gap: 12px;
   }

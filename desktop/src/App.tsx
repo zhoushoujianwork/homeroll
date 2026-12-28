@@ -7592,6 +7592,7 @@ export function App() {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                receiver={mobileReceiver.status}
                 cloudSources={cloudSources}
                 onManageCloud={cloud=>openSourceConfig("s3",cloud)}
                 state={archive}

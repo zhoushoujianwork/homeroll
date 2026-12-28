@@ -394,6 +394,11 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 			activeLimiter = legLimiter
 			target := &targets[i]
 			target.Status = hruntime.JobRunning
+			if p.TargetKind == domain.SourceLocal {
+				target.Direction = "local"
+			} else if p.TargetKind == domain.SourceS3OSS {
+				target.Direction = "upload"
+			}
 			publish("")
 			progress := func(n int, name string, res domain.ApplyResult) {
 				target.ProcessedItems = n
@@ -420,6 +425,8 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 						BytesWritten: v.BytesWritten, BytesSaved: v.BytesSaved})
 				})
 				if err == nil && len(result.Errors) == 0 && preview.pullConfirmed {
+					target.Direction = "download"
+					publish("")
 					err = s.applyPull(legCtx, preview, dest, len(p.Items), &result, progress)
 				}
 			case domain.SourceS3OSS:
