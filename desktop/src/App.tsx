@@ -1,7 +1,9 @@
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { CloudPreviewBar } from "./CloudPreviewBar";
 import { GooglePhotosSheet } from "./GooglePhotosSheet";
+import "./cloudPreview.css";
 import { ArchivePill } from "./ArchiveActivity";
 import { AdvisorActivity } from "./AdvisorActivity";
 import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
@@ -29,6 +31,7 @@ import {
   CleanupActionItem,
   CleanupLog,
   CleanupPlan,
+  CloudPreviewStatus,
   DedupeCluster,
   getCoreBase,
   GooglePhotosStatus,
@@ -36,6 +39,7 @@ import {
   HarnessStatus,
   LedgerSummary,
   LocalCandidate,
+  S3RestorePreviewResult,
   SavedAIConfig,
   ScanJob,
   setCoreBase,
@@ -60,6 +64,18 @@ import {
   formatSourceStatsTooltip,
   summarizeSourceStats,
 } from "./sourceStats";
+import {
+  canAttemptMediaPreview,
+  cloudPlaceholderState,
+  cloudTierShortLabel,
+  hasLocalCompanionOrigin,
+  isS3URI,
+  isWarmupPreviewJob,
+  parseRestoreStatus,
+  restoreTierLabel,
+} from "./cloudPreview";
+import { isColdStorageClass } from "./s3Align";
+import { s3LifecycleErrorMessage } from "./s3Lifecycle";
 import {
   BrandLogo,
   IconArchiveCheck,
@@ -535,32 +551,6 @@ function isVideoAsset(mediaType?: string, name?: string, uri?: string): boolean 
   return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-function canRenderPreview(mediaType?: string, name?: string, uri?: string): boolean {
-  if (!uri || uri.includes("://")) return false;
-  if (isVideoAsset(mediaType, name, uri)) return true;
-  const lower = (name || uri).toLowerCase();
-  return [
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".gif",
-    ".webp",
-    ".bmp",
-    ".heic",
-    ".heif",
-    ".tif",
-    ".tiff",
-    ".dng",
-    ".cr2",
-    ".cr3",
-    ".nef",
-    ".arw",
-    ".raf",
-    ".orf",
-    ".rw2",
-  ].some((ext) => lower.endsWith(ext));
-}
-
 const appleThumbCache = new Map<string, string>();
 const appleThumbQueue: Array<() => void> = [];
 let appleThumbInFlight = 0;
@@ -614,6 +604,12 @@ const MediaThumb = React.memo(function MediaThumb({
   mediaType,
   highRes = false,
   appleAuthorized = true,
+  storageClass,
+  restoreStatus,
+  previewCached,
+  cloudPreviewEnabled = false,
+  cloudPreviewRevision = 0,
+  hasLocalCompanion = false,
 }: {
   replicaId?: string;
   name?: string;
@@ -621,6 +617,12 @@ const MediaThumb = React.memo(function MediaThumb({
   mediaType?: string;
   highRes?: boolean;
   appleAuthorized?: boolean;
+  storageClass?: string;
+  restoreStatus?: string;
+  previewCached?: boolean;
+  cloudPreviewEnabled?: boolean;
+  cloudPreviewRevision?: number;
+  hasLocalCompanion?: boolean;
 }) {
   const maxPx = highRes ? 1600 : 480;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -638,7 +640,7 @@ const MediaThumb = React.memo(function MediaThumb({
 
   useEffect(() => {
     setFailed(false);
-  }, [replicaId, uri]);
+  }, [replicaId, uri, previewCached, cloudPreviewEnabled, cloudPreviewRevision]);
 
   useEffect(() => {
     if (!isAppleURI || !uri) {
@@ -707,12 +709,27 @@ const MediaThumb = React.memo(function MediaThumb({
     return imgEl;
   }
 
-  const showImg = !failed && replicaId && canRenderPreview(mediaType, name, uri);
-  if (showImg) {
+  const showImg =
+    !failed &&
+    Boolean(replicaId) &&
+    canAttemptMediaPreview({
+      mediaType,
+      name,
+      uri,
+      storageClass,
+      restoreStatus,
+      previewCached,
+      cloudPreviewEnabled,
+      hasLocalCompanion,
+    });
+  if (showImg && replicaId) {
+    const baseSrc = api.mediaFileURL(replicaId);
+    const imgSrc =
+      isS3URI(uri) && cloudPreviewRevision > 0 ? `${baseSrc}&rev=${cloudPreviewRevision}` : baseSrc;
     const imgEl = (
       <img
         className="thumb-img"
-        src={api.mediaFileURL(replicaId)}
+        src={imgSrc}
         alt={name || "photo"}
         loading={highRes ? "eager" : "lazy"}
         decoding="async"
@@ -730,6 +747,34 @@ const MediaThumb = React.memo(function MediaThumb({
       );
     }
     return imgEl;
+  }
+  const cloudState = cloudPlaceholderState({
+    uri,
+    name,
+    mediaType,
+    storageClass,
+    restoreStatus,
+    previewCached,
+    cloudPreviewEnabled,
+  });
+  if (cloudState) {
+    return (
+      <div ref={hostRef} className={`thumb-placeholder cloud-placeholder tone-${cloudState.tone}`}>
+        <span className="thumb-cloud-icon" aria-hidden="true">
+          {cloudState.isCold ? (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 2v20M4.93 7l14.14 10M19.07 7L4.93 17" />
+            </svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 19a4.5 4.5 0 0 1-.9-8.9A7 7 0 0 1 19 11a4 4 0 0 1 0 8Z" />
+            </svg>
+          )}
+        </span>
+        <span className="thumb-cloud-state">{cloudState.stateLabel}</span>
+        <span className="thumb-cloud-sub">{cloudState.subLabel}</span>
+      </div>
+    );
   }
   const badge =
     mediaType === "video" || isVideo
@@ -1227,7 +1272,48 @@ export function App() {
   const [s3PathStyle, setS3PathStyle] = useState(false);
   const [googleStatusVersion, setGoogleStatusVersion] = useState(0);
   const [googlePhotosStatus, setGooglePhotosStatus] = useState<GooglePhotosStatus | null>(null);
+  const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
+  const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
+  const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<S3RestorePreviewResult | null>(null);
+  const [restoreTier, setRestoreTier] = useState<"Standard" | "Expedited" | "Bulk">("Standard");
+  const [restoreDays, setRestoreDays] = useState<number>(1);
+  const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
+  const [restoreError, setRestoreError] = useState("");
   const builtinSourcesRef = useRef<HTMLDivElement>(null);
+
+  const refreshCloudPreviewStatus = async () => {
+    if (!coreOnline) return;
+    try {
+      const st = await api.getCloudPreviewStatus();
+      setCloudPreviewStatus(st);
+    } catch {
+      // ignore when older core or offline
+    }
+  };
+
+  useEffect(() => {
+    if (!coreOnline) return;
+    let active = true;
+    void api.getCloudPreviewStatus().then((st) => {
+      if (active) setCloudPreviewStatus(st);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [coreOnline, tab, selectedSourceId]);
+
+  useEffect(() => {
+    if (!coreOnline || !cloudPreviewStatus?.enabled) return;
+    const timer = window.setInterval(() => {
+      void api.getCloudPreviewStatus().then(setCloudPreviewStatus).catch(() => {});
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [coreOnline, cloudPreviewStatus?.enabled]);
+
+  useEffect(() => {
+    setRestorePreview(null);
+    setRestoreError("");
+    setRestorePhase("idle");
+  }, [lightboxAssetId]);
 
   useEffect(() => {
     if (!coreOnline) return;
@@ -2871,6 +2957,14 @@ export function App() {
               return;
             }
             if (job.kind === "photo_metadata" || job.kind === "cleanup_trash" || job.kind === "ai_advise") return;
+            if (isWarmupPreviewJob(job)) {
+              const now = Date.now();
+              if (now - lastLiveRefreshRef.current > 2400) {
+                lastLiveRefreshRef.current = now;
+                void api.getCloudPreviewStatus().then(setCloudPreviewStatus).catch(() => {});
+              }
+              return;
+            }
             const now = Date.now();
             if (now - lastLiveRefreshRef.current > 2400) {
               lastLiveRefreshRef.current = now;
@@ -2967,6 +3061,20 @@ export function App() {
               if (job.status === "cancelled") showToast(tr("已停止补全拍摄信息"));
               if (job.status === "completed") showToast(tr("拍摄信息已更新"));
               return; // scan_completed refreshes the ledger after a successful pass.
+            } else if (isWarmupPreviewJob(job)) {
+              void api.getCloudPreviewStatus().then(setCloudPreviewStatus).catch(() => {});
+              setCloudPreviewRevision((v) => v + 1);
+              if (job.status === "completed") {
+                showToast(
+                  tr("低清预览预热完成：已处理 {0} 项", job.processed_items ?? 0)
+                );
+              } else if (job.status === "cancelled") {
+                showToast(
+                  tr("已停止预览预热（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
+                );
+              } else if (job.status === "failed") {
+                showToast(tr("预览预热失败：{0}", s3LifecycleErrorMessage(job.error || tr("未知错误"))));
+              }
             } else if (job.kind === "tag_index") {
               if (job.status === "completed") {
                 showToast(
@@ -4518,6 +4626,113 @@ export function App() {
     () => runningJobs.filter((j) => j.kind === "tag_index"),
     [runningJobs]
   );
+  const runningWarmupJobs = useMemo(
+    () => runningJobs.filter(isWarmupPreviewJob),
+    [runningJobs]
+  );
+  const selectedSourceObj = useMemo(
+    () => (selectedSourceId ? summary?.sources?.find((s) => s.id === selectedSourceId) ?? null : null),
+    [selectedSourceId, summary?.sources]
+  );
+
+  async function handleUpdateCloudPreviewSettings(payload: {
+    enabled: boolean;
+    budget_mb?: number;
+    access_key_id?: string;
+    secret_access_key?: string;
+  }): Promise<CloudPreviewStatus | null> {
+    const reqPayload = {
+      ...payload,
+      ...(payload.access_key_id || !hasKeys(archive.keys)
+        ? {}
+        : {
+            access_key_id: archive.keys.access_key_id.trim(),
+            secret_access_key: archive.keys.secret_access_key.trim(),
+          }),
+    };
+    const st = await api.setCloudPreviewSettings(reqPayload);
+    setCloudPreviewStatus(st);
+    setCloudPreviewRevision((v) => v + 1);
+    showToast(
+      st.enabled
+        ? tr("已开启云端按需缩略预览（本次上限 {0}）", formatBytes(st.budget_bytes))
+        : tr("已关闭云端按需预览（恢复 0 流量模式）")
+    );
+    return st;
+  }
+
+  async function handleStartWarmupPreviews(payload: {
+    mode: "local_only" | "standard_cloud";
+    budget_mb?: number;
+  }) {
+    const job = await api.startWarmupPreviewsJob({
+      mode: payload.mode,
+      budget_mb: payload.budget_mb,
+      ...(payload.mode === "standard_cloud" && hasKeys(archive.keys)
+        ? {
+            access_key_id: archive.keys.access_key_id.trim(),
+            secret_access_key: archive.keys.secret_access_key.trim(),
+          }
+        : {}),
+    });
+    upsertJobState(job);
+    showToast(
+      payload.mode === "local_only"
+        ? tr("已开始本地低清预览预热（0 云端流量）")
+        : tr("已开始标准层低清预览补齐任务")
+    );
+  }
+
+  async function handlePreviewRestore(
+    asset: Asset,
+    tier: "Standard" | "Expedited" | "Bulk" = restoreTier,
+    days: number = restoreDays
+  ) {
+    if (restorePhase !== "idle" || !coreOnline) return;
+    setRestorePhase("previewing");
+    setRestoreError("");
+    try {
+      const res = await api.previewS3Restore({
+        asset_ids: [asset.id],
+        tier,
+        days,
+      });
+      setRestorePreview(res);
+    } catch (err) {
+      setRestoreError(s3LifecycleErrorMessage(err));
+    } finally {
+      setRestorePhase("idle");
+    }
+  }
+
+  async function handleApplyRestore() {
+    if (!restorePreview?.preview_id || restorePhase !== "idle" || !coreOnline) return;
+    if (!hasKeys(archive.keys)) {
+      setRestoreError(tr("请先在「归档同步」填写本次会话的云端密钥"));
+      return;
+    }
+    setRestorePhase("applying");
+    setRestoreError("");
+    try {
+      const res = await api.applyS3Restore({
+        preview_id: restorePreview.preview_id,
+        confirm: true,
+        access_key_id: archive.keys.access_key_id.trim(),
+        secret_access_key: archive.keys.secret_access_key.trim(),
+      });
+      setRestorePreview(null);
+      showToast(
+        res.submitted_count > 0
+          ? tr("已提交 {0} 项冷归档解冻申请，解冻完成后可按需查看", res.submitted_count)
+          : tr("解冻请求已提交或正在解冻中")
+      );
+      scheduleRefresh();
+    } catch (err) {
+      setRestoreError(s3LifecycleErrorMessage(err));
+    } finally {
+      setRestorePhase("idle");
+    }
+  }
   const runningCleanupJobs = useMemo(
     () => runningJobs.filter((j) => j.kind === "cleanup_trash"),
     [runningJobs]
@@ -5323,7 +5538,12 @@ export function App() {
               onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
               onCancel={handleCancelJob}
               thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
-                uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized} />}
+                uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized}
+                storageClass={a.storage_class} restoreStatus={a.restore_status}
+                previewCached={a.preview_cached}
+                cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
+                cloudPreviewRevision={cloudPreviewRevision}
+                hasLocalCompanion={hasLocalCompanionOrigin(a)} />}
             />
           )}
           {/* 主页：聚合照片浏览（含连拍组图、App 级智能标签聚合墙、杂图隔离与全库搜索） */}
@@ -5350,6 +5570,12 @@ export function App() {
                         uri={a.canonical_uri}
                         mediaType={a.media_type}
                         appleAuthorized={isAppleAuthorized}
+                        storageClass={a.storage_class}
+                        restoreStatus={a.restore_status}
+                        previewCached={a.preview_cached}
+                        cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
+                        cloudPreviewRevision={cloudPreviewRevision}
+                        hasLocalCompanion={hasLocalCompanionOrigin(a)}
                       />
                       {burst ? (
                         <>
@@ -5809,6 +6035,34 @@ export function App() {
                           })}
                         </div>
                       </div>
+                    )}
+
+                    {selectedSourceObj?.kind === "s3-oss" && (
+                      <CloudPreviewBar
+                        status={cloudPreviewStatus}
+                        hasSessionKeys={hasKeys(archive.keys)}
+                        online={coreOnline}
+                        warmupJob={runningWarmupJobs[0] ?? null}
+                        onTogglePreview={async (enabled, budgetMb) => {
+                          try {
+                            await handleUpdateCloudPreviewSettings({ enabled, budget_mb: budgetMb });
+                          } catch (err) {
+                            showToast(s3LifecycleErrorMessage(err));
+                          }
+                        }}
+                        onWarmupLocal={async () => {
+                          try {
+                            await handleStartWarmupPreviews({ mode: "local_only" });
+                          } catch (err) {
+                            showToast(s3LifecycleErrorMessage(err));
+                          }
+                        }}
+                        onOpenSettings={() => {
+                          archive.setShowCloud(true);
+                          setOpenLifecyclePanel(true);
+                          navigateTab("plan", true);
+                        }}
+                      />
                     )}
 
                     {timelineFilter === "bursts" && (
@@ -6548,6 +6802,12 @@ export function App() {
                 onJob={upsertJobState}
                 onGoogleStatusChanged={() => setGoogleStatusVersion((v) => v + 1)}
                 googleStatusVersion={googleStatusVersion}
+                cloudPreviewStatus={cloudPreviewStatus}
+                warmupJob={runningWarmupJobs[0] ?? null}
+                openLifecycle={openLifecyclePanel}
+                onRefreshPreviewStatus={refreshCloudPreviewStatus}
+                onUpdatePreviewSettings={handleUpdateCloudPreviewSettings}
+                onStartWarmup={handleStartWarmupPreviews}
                 notify={showToast}
               />
 
@@ -8428,9 +8688,156 @@ export function App() {
                     mediaType={lightboxAsset.media_type}
                     highRes
                     appleAuthorized={isAppleAuthorized}
+                    storageClass={lightboxAsset.storage_class}
+                    restoreStatus={lightboxAsset.restore_status}
+                    previewCached={lightboxAsset.preview_cached}
+                    cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
+                    cloudPreviewRevision={cloudPreviewRevision}
+                    hasLocalCompanion={hasLocalCompanionOrigin(lightboxAsset)}
                   />
                 )}
               </div>
+
+              {isS3URI(lightboxAsset.canonical_uri) &&
+                isColdStorageClass(lightboxAsset.storage_class || "") &&
+                !lightboxAsset.preview_cached &&
+                !hasLocalCompanionOrigin(lightboxAsset) && (() => {
+                  const lbRestorePhase = parseRestoreStatus(lightboxAsset.restore_status);
+                  const tierBadge = cloudTierShortLabel(lightboxAsset.storage_class);
+                  return (
+                    <div className="lightbox-cold-bar">
+                      <div className="lightbox-cold-top">
+                        <div className="lightbox-cold-note">
+                          <span className="pill warn">{tierBadge}</span>
+                          <span>
+                            {lbRestorePhase === "in_progress"
+                              ? tr("该冷归档原片正在云端解冻中，完成后即可按需查看，绝不重复触发解冻费用。")
+                              : tr("冷归档原片默认零解冻费、零自动取回。如需查看原片，可先预览解冻申请评估时间与范围。")}
+                          </span>
+                        </div>
+                        {lbRestorePhase === "in_progress" ? (
+                          <span className="pill info">{tr("解冻中…")}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={!coreOnline || restorePhase !== "idle"}
+                            onClick={() => void handlePreviewRestore(lightboxAsset)}
+                          >
+                            {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("预览解冻申请")}
+                          </button>
+                        )}
+                      </div>
+
+                      {restoreError && (
+                        <div role="alert" className="archive-warning">
+                          {restoreError}
+                        </div>
+                      )}
+
+                      {restorePreview && (
+                        <div className="lightbox-restore-card">
+                          <div className="group-header-row">
+                            <strong>{tr("解冻申请预览 (Dry-Run)")}</strong>
+                            <span className="row-sub">
+                              {tr(
+                                "预计解冻 {0} 项 · {1}",
+                                restorePreview.eligible_count,
+                                formatBytes(restorePreview.total_bytes || lightboxAsset.size_bytes || 0)
+                              )}
+                              {restorePreview.estimated_wait
+                                ? ` · ${tr("预计等待 {0}", restorePreview.estimated_wait)}`
+                                : ""}
+                            </span>
+                          </div>
+                          <div className="lightbox-restore-controls">
+                            <label>
+                              <span>{tr("解冻优先级")}</span>
+                              <select
+                                className="apple-input"
+                                value={restoreTier}
+                                disabled={restorePhase !== "idle"}
+                                onChange={(e) => {
+                                  const nextTier = e.target.value as "Standard" | "Expedited" | "Bulk";
+                                  setRestoreTier(nextTier);
+                                  void handlePreviewRestore(lightboxAsset, nextTier, restoreDays);
+                                }}
+                              >
+                                <option value="Standard">{restoreTierLabel("Standard")}</option>
+                                <option value="Bulk">{restoreTierLabel("Bulk")}</option>
+                                <option value="Expedited">{restoreTierLabel("Expedited")}</option>
+                              </select>
+                            </label>
+                            <label>
+                              <span>{tr("临时保留天数")}</span>
+                              <select
+                                className="apple-input"
+                                value={restoreDays}
+                                disabled={restorePhase !== "idle"}
+                                onChange={(e) => {
+                                  const nextDays = Number(e.target.value);
+                                  setRestoreDays(nextDays);
+                                  void handlePreviewRestore(lightboxAsset, restoreTier, nextDays);
+                                }}
+                              >
+                                <option value={1}>{tr("1 天")}</option>
+                                <option value={3}>{tr("3 天")}</option>
+                                <option value={7}>{tr("7 天")}</option>
+                              </select>
+                            </label>
+                          </div>
+                          {restorePreview.warnings && restorePreview.warnings.length > 0 && (
+                            <div className="s3-lifecycle-note warn">
+                              {restorePreview.warnings.join(" ")}
+                            </div>
+                          )}
+                          <div className="s3-align-actions">
+                            {!hasKeys(archive.keys) && (
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                onClick={() => {
+                                  setLightboxAssetId(null);
+                                  archive.setShowCloud(true);
+                                  setOpenLifecyclePanel(true);
+                                  navigateTab("plan", true);
+                                }}
+                              >
+                                {tr("前往填写会话密钥")}
+                              </button>
+                            )}
+                            <div className="s3-align-buttons">
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                disabled={restorePhase !== "idle"}
+                                onClick={() => {
+                                  setRestorePreview(null);
+                                  setRestoreError("");
+                                }}
+                              >
+                                {tr("取消")}
+                              </button>
+                              <button
+                                type="button"
+                                className="apple-btn primary compact-btn"
+                                disabled={
+                                  !coreOnline ||
+                                  restorePhase !== "idle" ||
+                                  restorePreview.eligible_count <= 0 ||
+                                  !hasKeys(archive.keys)
+                                }
+                                onClick={() => void handleApplyRestore()}
+                              >
+                                {restorePhase === "applying" ? tr("正在提交解冻…") : tr("确认提交解冻申请")}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}
               <div className="lightbox-tags-bar">
@@ -8525,6 +8932,15 @@ export function App() {
                           </span>
                         )}
                         {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
+                        {isS3URI(lightboxAsset.canonical_uri) && lightboxAsset.storage_class && (
+                          <span
+                            className={`pill ${
+                              isColdStorageClass(lightboxAsset.storage_class) ? "warn" : "subtle"
+                            }`}
+                          >
+                            {cloudTierShortLabel(lightboxAsset.storage_class)}
+                          </span>
+                        )}
                         {lightboxAsset.metadata?.handled_by && (
                           <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
                             {lightboxAsset.metadata.handled_action

@@ -15,17 +15,42 @@ export const emptyCloud: ArchiveCloud = {
 export const emptyKeys: ArchiveKeys = { access_key_id: "", secret_access_key: "" };
 
 export function normalizedCloud(cloud: ArchiveCloud): ArchiveCloud {
-  return {
+  const base: ArchiveCloud = {
     endpoint: cloud.endpoint.trim().replace(/\/+$/, ""),
     bucket: cloud.bucket.trim(),
     prefix: cloud.prefix.trim().replace(/^\/+|\/+$/g, ""),
     region: cloud.region.trim() || emptyCloud.region,
     path_style: Boolean(cloud.path_style),
   };
+  const defaultClass = cloud.default_storage_class?.trim() as ArchiveCloud["default_storage_class"];
+  if (defaultClass) {
+    base.default_storage_class = defaultClass;
+  }
+  if (typeof cloud.require_local_preview === "boolean") {
+    base.require_local_preview = cloud.require_local_preview;
+  }
+  if (typeof cloud.upload_standard_thumbnail === "boolean") {
+    base.upload_standard_thumbnail = cloud.upload_standard_thumbnail;
+  }
+  if (Array.isArray(cloud.lifecycle_rules) && cloud.lifecycle_rules.length > 0) {
+    base.lifecycle_rules = cloud.lifecycle_rules.map(rule => ({
+      after_days: Math.max(0, Math.round(Number(rule.after_days) || 0)),
+      storage_class: rule.storage_class,
+    }));
+  }
+  return base;
 }
 
 export function cloudKey(cloud?: ArchiveCloud) {
-  return cloud?.bucket && cloud.endpoint ? JSON.stringify(normalizedCloud(cloud)) : "";
+  if (!cloud?.bucket || !cloud.endpoint) return "";
+  const n = normalizedCloud(cloud);
+  return JSON.stringify({
+    endpoint: n.endpoint,
+    bucket: n.bucket,
+    prefix: n.prefix,
+    region: n.region,
+    path_style: n.path_style,
+  });
 }
 
 export function keysFor(cloud: ArchiveCloud | undefined, credentials: { destination: string; keys: ArchiveKeys }) {
