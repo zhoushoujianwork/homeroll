@@ -118,6 +118,9 @@ type Server struct {
 	mobileRetryCancel context.CancelFunc
 	mobileRetryGen    uint64
 	mobileRetryWG     sync.WaitGroup
+
+	mobileReservedBytes int64 // guarded by mobileIngestMu
+	mobileSpace         func(string) (bool, int64, int64)
 }
 
 // SetHarnessEnv overrides the AI Harness detection/install environment (primarily for hermetic tests).
@@ -176,6 +179,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		mobilePairing:       mobile.NewPairingManager(),
 		mobileListenAddr: defaultMobileListenAddr(),
 		mobileInboxDir:   defaultMobileInboxDir(),
+		mobileSpace:      connector.VolumeSpaceForPath,
 	}
 	s.routes()
 	s.maybeAutoStartMobileListener()

@@ -429,6 +429,7 @@ type MobileManifestResponse struct {
 	AssetCount          int                      `json:"asset_count"`
 	DeviceUploadedCount int                      `json:"device_uploaded_count"`
 	SHA256Hashes        []string                 `json:"sha256_hashes"`
+	LocalSHA256Hashes   *[]string                `json:"local_sha256_hashes,omitempty"`
 	CloudMD5Sizes       []string                 `json:"cloud_md5_sizes,omitempty"`
 	GeneratedAt         string                   `json:"generated_at"`
 	SyncConfig          *mobile.MobileSyncConfig `json:"sync_config,omitempty"`
@@ -937,13 +938,23 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cloud []string
+	var local *[]string
 	cfg, cfgErr := s.db.GetArchiveConfig()
 	if cfgErr == nil {
+		hashes, err := s.db.MobileLocalCoverage(cfg)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if hashes != nil {
+			local = &hashes
+		}
 		if hints, err := s.db.MobileCloudFingerprints(r.Context(), cfg); err == nil {
 			cloud = hints
 		}
 	}
 	writeJSON(w, http.StatusOK, MobileManifestResponse{
+		LocalSHA256Hashes:   local,
 		CloudMD5Sizes:       cloud,
 		ProtocolVersion:     mobile.ProtocolVersion,
 		FamilyID:            famID,
@@ -1533,6 +1544,19 @@ func (s *Server) handleMobileVideo(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, rep.URI)
 }
 
+// Reserve before reading the body so concurrent uploads cannot all claim
+// the same free space. mobileSpace defaults to connector.VolumeSpaceForPath.
+func (s *Server) reserveMobileSpace(dir string, size int64) bool {
+	s.mobileIngestMu.Lock()
+	defer s.mobileIngestMu.Unlock()
+	_, free, total := s.mobileSpace(dir)
+	if total > 0 && free-min(defaultReserve, total/10)-s.mobileReservedBytes < size {
+		return false
+	}
+	s.mobileReservedBytes += size
+	return true
+}
+
 func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	dev, ok := s.authenticateMobileRequest(r)
 	if !ok {
@@ -1586,6 +1610,24 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	size := r.ContentLength
+	if size > maxMobileIngestBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file exceeds 4 GiB safety limit"})
+		return
+	}
+	if size <= 0 {
+		size = maxMobileIngestBytes
+	}
+	if !s.reserveMobileSpace(tmpDir, size) {
+		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": "桌面暂存盘空间不足，已暂停局域网备份。"})
+		return
+	}
+	defer func() {
+		s.mobileIngestMu.Lock()
+		s.mobileReservedBytes -= size
+		s.mobileIngestMu.Unlock()
+	}()
+
 	safeExt := sanitizeFileExtension(filepath.Ext(sanitizedName))
 	tmpFile, err := os.CreateTemp(tmpDir, "ingest-*"+safeExt)
 	if err != nil {
@@ -1631,8 +1673,11 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fast dedupe check against existing family ledger before moving into inbox.
-	if existingAssetID, found, err := s.db.FindAssetBySHA256(actualSHA); err != nil {
+	// Serialize duplicate lookup through registration. Concurrent retries
+	// must see the first copy before choosing another destination path.
+	s.mobileIngestMu.Lock()
+	defer s.mobileIngestMu.Unlock()
+	if existingAssetID, found, err := s.db.FindMobileDuplicate(actualSHA); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	} else if found {
@@ -1686,20 +1731,16 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	deviceRoot := filepath.Join(inboxDir, safeDeviceName)
 	destDir := filepath.Join(deviceRoot, yearMonth)
 
-	s.mobileIngestMu.Lock()
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		s.mobileIngestMu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("create inbox dir: %v", err)})
 		return
 	}
 	destPath := pickCollisionSafePath(destDir, sanitizedName, actualSHA)
 	if err := moveFileAtomic(tmpPath, destPath); err != nil {
-		s.mobileIngestMu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("store ingested file: %v", err)})
 		return
 	}
 	cleanupTmp = false
-	s.mobileIngestMu.Unlock()
 
 	mediaType, known := media.ClassifyMedia(destPath)
 	if !known {

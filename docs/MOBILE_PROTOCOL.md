@@ -188,6 +188,11 @@ Returns the set of active SHA-256 digests already indexed across the entire fami
 
 ### 3.4 `POST /api/v1/mobile/ingest` *(Authenticated)*
 
+When the inbox volume would fall below its free-space reserve, the receiver
+rejects the upload before staging its body with HTTP 507
+`{"error":"桌面暂存盘空间不足，已暂停局域网备份。"}`. Clients should pause
+LAN backup. This response is not a network failure or permission to use WAN.
+
 Streams a single raw media file (photo, RAW, Live Photo still/video companion, or video; max 4 GiB per file) directly to disk while computing SHA-256 with bounded memory.
 
 **Request Headers**:
@@ -308,6 +313,19 @@ All v1.2 extensions are strictly additive (`omitempty`) and 100% backward-compat
    - `POST /api/mobile/inbox/release/apply`: Loopback + trusted-origin JSON endpoint requiring `{"confirm":true,"device_id":"..."}` (`400 Bad Request` if `confirm != true`). Builds a fresh verified release plan, moves only verified archived staging files to reversible OS Trash / `.HomeRoll-Trash` via `ExecuteTrashCleanup`, emits `mobile_inbox_released` SSE when `trashed_count > 0`, and returns `CleanupResult`.
 
 ### Paired cloud alignment (v1 additive)
+
+For archive mode `both` or `local`, GET `/api/v1/mobile/manifest` adds
+`local_sha256_hashes` (array of lowercase SHA-256 strings, including an explicit
+empty array). This is the indexed coverage of active local files and local
+archive records only. The iOS LAN planner uses this list instead of the family
+hashes and ignores cloud ETag hints when the field is present. LAN ingest checks
+the same local coverage before returning `duplicate_skipped`. A missing field
+retains legacy behavior, including for cloud-only mode. The original family
+count and `sha256_hashes` retain their meaning. Public uploads still consult
+the selected bucket's mobile manifest independently. No cross-target transfer
+or delete is implied by either manifest.
+
+Legacy behavior and cloud-only mode:
 
 After QR pairing, authenticated GET `/api/v1/mobile/manifest` may include
 `cloud_md5_sizes` (array of lowercase single-part ETag MD5 + ":" + decimal byte count,
