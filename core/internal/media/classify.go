@@ -45,6 +45,10 @@ func ExtractBurstID(filename string) string {
 
 // ClassifyMedia returns the MediaType and whether the extension is a supported media asset.
 func ClassifyMedia(path string) (domain.MediaType, bool) {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".d.mts") || strings.HasSuffix(lower, ".d.cts") {
+		return "", false
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch {
 	case photoExts[ext]:

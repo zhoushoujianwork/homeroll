@@ -71,7 +71,10 @@ func (db *DB) PruneExcludedSourceReplicas(
 		if strings.Contains(uri, "://") {
 			continue
 		}
-		exclude := prunePhotoLibraries && media.IsPhotoLibraryPath(uri)
+		lowerURI := strings.ToLower(uri)
+		exclude := (prunePhotoLibraries && media.IsPhotoLibraryPath(uri)) ||
+			strings.HasSuffix(lowerURI, ".d.mts") ||
+			strings.HasSuffix(lowerURI, ".d.cts")
 		if !exclude {
 			for _, root := range cleanRoots {
 				if isPathUnderDir(uri, root) {

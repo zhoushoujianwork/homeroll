@@ -18,6 +18,8 @@ func TestClassifyMedia(t *testing.T) {
 		{"VID_20250412.MOV", domain.MediaVideo, true},
 		{"VID_20250412.insv", domain.MediaPanorama360, true},
 		{"clip.MTS", domain.MediaVideo, true},
+		{"film-doc.d.mts", "", false},
+		{"types.d.cts", "", false},
 		{"clip.WmV", domain.MediaVideo, true},
 		{"still.INSP", domain.MediaPanorama360, true},
 		{"notes.txt", "", false},
