@@ -9,7 +9,7 @@ metadata:
 
 HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
-## Available MCP Tools (35)
+## Available MCP Tools (38)
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
@@ -30,7 +30,10 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_scan_local` | Read-only scan | Index a local folder, external drive, or YiKe export directory into the SQLite ledger (with fast incremental skip on rescan) |
 | `homeroll_discover_local` | Read-only discovery | Safely probe standard local photo folders (Pictures, Desktop, Downloads, mounted external drives, Takeout, YiKe exports, Apple Photos library) |
 | `homeroll_rescan_sources` | Incremental scan | Fast incremental read-only rescan of one or all connected local/Takeout/YiKe sources, skipping unchanged files |
-| `homeroll_scan_s3` | Read-only scan | Index an Aliyun OSS / Tencent COS / S3-compatible bucket via SigV4 ListObjectsV2 |
+| `homeroll_scan_s3` | Read-only scan | Index an Aliyun OSS / Tencent COS / S3-compatible bucket via SigV4/OSS4 ListObjectsV2 (auto-uses matching OS Vault credentials when saved) |
+| `homeroll_align_s3_archive` | Zero-download OSS align | Preview (`confirm: false`) or apply (`confirm: true`) zero-download Aliyun OSS / S3 cold-archive alignment via single-part ETag/MD5 & multipart name+size matching (safe for `Archive` / `ColdArchive` / `DeepColdArchive`, never triggers restore fees) |
+| `homeroll_provision_aliyun_oss` | Cross-platform RAM & Vault | Pure-Go Aliyun RAM least-privilege sub-user provisioning (`readonly` or `backup_full` with explicit `Deny DeleteObject/DeleteBucket`, per-device isolation via `device_label`); auto-discovers `~/.aliyun/config.json`, writes AK/SK straight to OS Vault (macOS Keychain / Windows DPAPI / Linux Secret Service) or passphrase-encrypted `.homeroll-cred` bundle without exposing raw secrets |
+| `homeroll_google_photos_status` | Read-only | Inspect Google Photos OAuth config, read-only vs write-enabled backup state, account email, indexed count, and uploaded count (never exposes tokens/secrets) |
 | `homeroll_scan_takeout` | Read-only scan | Index an extracted Google Photos Takeout directory, recovering timestamps from sidecar JSON |
 | `homeroll_scan_apple_photos` | Read-only scan | Index Mac Apple Photos metadata safely through the native Swift PhotoKit helper |
 | `homeroll_set_asset_category` | Ledger tag update | Classify an asset as `family`, `non_photo`, `screenshot`, or `unclassified` |
@@ -63,3 +66,6 @@ Only report IDs from `matched_ids` as possible scene matches. If `search_state` 
    For exact cleanup, show the kept path and each candidate from the preview before seeking confirmation. A selected copy has no proven origin. Never submit visual matches for cleanup. A separately confirmed burst requires the preview’s `cluster_kind` and `cluster_id` on each frame.
 4. **Isolate non-family clutter**: Filter via `homeroll_list_assets` and update with `homeroll_set_asset_category`.
 5. **Plan → Confirm → Apply / Sync**: Generate a Dry-Run plan with `homeroll_preview_plan`, confirm counts with the user, and ONLY then execute `homeroll_apply_plan` or `homeroll_sync_google_photos` with `confirm=true`.
+6. **Aliyun OSS Provisioning & Cold-Archive Alignment**:
+   - Call `homeroll_provision_aliyun_oss` with `confirm: false` first to verify caller RAM privileges, review the exact least-privilege policy JSON (which always explicitly denies `oss:DeleteObject` / `oss:DeleteBucket`), and either apply with `confirm: true` (auto-saving AK/SK into OS Vault or exporting a passphrase-encrypted `.homeroll-cred` bundle for another Mac/Windows device) or hand the user the generated fallback CLI commands if the local profile lacks `AliyunRAMFullAccess`.
+   - Call `homeroll_align_s3_archive` with `confirm: false` first to preview zero-download matches against `Archive` / `ColdArchive` / `DeepColdArchive` objects (reusing OS Vault credentials automatically when saved), then apply with `confirm: true` so future cloud/dual-backup plans skip already-archived assets.
