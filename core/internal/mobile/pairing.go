@@ -77,7 +77,7 @@ type MobileSyncConfig struct {
 	CloudEndpoint        string `json:"cloud_endpoint,omitempty"`
 	CloudRegion          string `json:"cloud_region,omitempty"`
 	CloudBucket          string `json:"cloud_bucket,omitempty"`
-	CloudPrefix          string `json:"cloud_prefix,omitempty"`
+	CloudPrefix          string `json:"cloud_prefix"`
 	StoragePipeline      string `json:"storage_pipeline,omitempty"`
 	InboxDeviceSubdir    string `json:"inbox_device_subdir,omitempty"`
 	AutoArchiveEnabled   bool   `json:"auto_archive_enabled,omitempty"`

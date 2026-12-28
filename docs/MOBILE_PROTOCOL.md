@@ -353,7 +353,8 @@ on the existing event stream. No QR or credential format changes.
 
 ### OSS handoff v1
 
-LAN pairing and manifest stay unchanged. Only a phone with explicitly enabled
+LAN pairing and manifest now include cloud_prefix even for the empty root.
+An absent legacy prefix preserves the current phone setting. Only a phone with explicitly enabled
 public sync and its own Keychain credentials can use this route. Keep Wi-Fi
 and backup date restrictions. Never transfer desktop credentials. On LAN
 return refresh the LAN manifest independently, including local coverage.
