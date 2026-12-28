@@ -1304,14 +1304,6 @@ body,
   min-width: 0;
 }
 
-.tile-source-extra {
-  flex-shrink: 0;
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--accent);
-  padding-left: 1px;
-}
-
 .tile-origin-dir {
   flex: 1 1 0;
   min-width: 0;

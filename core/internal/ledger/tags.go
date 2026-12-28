@@ -470,11 +470,13 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 		if err != nil {
 			return nil, err
 		}
-		provMap, err := db.GetProvenanceForAssets(assetIDs)
+		copies := make(map[string][]domain.CopySite)
+		provMap, err := db.getProvenanceForAssets(assetIDs, copies)
 		if err != nil {
 			return nil, err
 		}
 		for i := range assets {
+			assets[i].CopyLocations = copies[assets[i].ID]
 			if tags := tagsMap[assets[i].ID]; len(tags) > 0 {
 				assets[i].Tags = tags
 			}

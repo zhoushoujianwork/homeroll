@@ -74,7 +74,15 @@ export interface AssetOrigin {
   is_mobile?: boolean;
 }
 
+export interface AssetCopyLocation {
+  source_kind: string;
+  source_name: string;
+  is_mobile?: boolean;
+  archive?: boolean;
+}
+
 export interface Asset {
+  copy_locations?: AssetCopyLocation[];
   id: string;
   media_type: string;
   capture_time?: string;

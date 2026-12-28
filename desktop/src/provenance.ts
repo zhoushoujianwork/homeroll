@@ -161,3 +161,16 @@ export function formatOriginTooltip(asset: AssetProvenanceFields | null | undefi
     .filter(Boolean)
     .join("\n");
 }
+
+// A location is a file, not a device. Prefer showing a second source when
+// multiple paths in the primary folder would otherwise hide the cloud copy.
+export function copySourceGroups(locations: NonNullable<Asset["copy_locations"]>) {
+  const bySource = new Map<string, { location: typeof locations[number]; count: number }>();
+  for (const location of locations) {
+    const key = JSON.stringify([location.source_kind, location.source_name, !!location.archive, !!location.is_mobile]);
+    const group = bySource.get(key);
+    if (group) group.count++;
+    else bySource.set(key, { location, count: 1 });
+  }
+  return Array.from(bySource.values());
+}

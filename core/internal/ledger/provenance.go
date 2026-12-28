@@ -172,6 +172,13 @@ func deriveFallbackOriginDir(kind domain.SourceKind, sourceLocation, replicaURI 
 // from both active replicas and persistent asset_origins records, deduplicating per (source_id, origin_dir)
 // and placing the canonical source first.
 func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.AssetOrigin, error) {
+	return db.getProvenanceForAssets(assetIDs, nil)
+}
+
+// A historical origin identifies where a file came from, not where it still
+// exists. Collect exact copies while reading the active rows, before merging
+// origins; use URIs only inside this batch, not as presentation fields.
+func (db *DB) getProvenanceForAssets(assetIDs []string, copies map[string][]domain.CopySite) (map[string][]domain.AssetOrigin, error) {
 	out := make(map[string][]domain.AssetOrigin, len(assetIDs))
 	if len(assetIDs) == 0 {
 		return out, nil
@@ -210,10 +217,21 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 			args[i] = id
 		}
 
+		type siteKey struct{ assetID, uri string }
+		seenSites := make(map[siteKey]struct{})
+		addSite := func(aid, uri string, site domain.CopySite) {
+			key := siteKey{aid, uri}
+			if _, seen := seenSites[key]; seen || uri == "" {
+				return
+			}
+			seenSites[key] = struct{}{}
+			copies[aid] = append(copies[aid], site)
+		}
+
 		// 1. Active replicas (canonical replica first).
 		repRows, err := db.sql.Query(`
 			SELECT r.asset_id, r.source_id, s.name, s.kind, s.location, s.config_json,
-			       COALESCE(r.origin_dir, ''), r.uri, r.original_name
+			       COALESCE(r.origin_dir, ''), r.uri, r.original_name, (r.sha256<>'' AND r.sha256=a.primary_sha256)
 			FROM replicas r
 			JOIN assets a ON a.id = r.asset_id
 			JOIN sources s ON s.id = r.source_id
@@ -225,7 +243,8 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 		}
 		for repRows.Next() {
 			var aid, sid, sname, skind, sloc, cfgJSON, originDir, uri, origName string
-			if err := repRows.Scan(&aid, &sid, &sname, &skind, &sloc, &cfgJSON, &originDir, &uri, &origName); err != nil {
+			var exact bool
+			if err := repRows.Scan(&aid, &sid, &sname, &skind, &sloc, &cfgJSON, &originDir, &uri, &origName, &exact); err != nil {
 				_ = repRows.Close()
 				return nil, err
 			}
@@ -234,6 +253,9 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 				isMobile = true
 			}
 			kind := domain.SourceKind(skind)
+			if copies != nil && exact {
+				addSite(aid, uri, domain.CopySite{SourceKind: kind, SourceName: sname, IsMobile: isMobile})
+			}
 			normDir := NormalizeOriginDir(originDir)
 			if normDir == "" && !isMobile {
 				normDir = deriveFallbackOriginDir(kind, sloc, uri, isMobile)
@@ -257,6 +279,40 @@ func (db *DB) GetProvenanceForAssets(assetIDs []string) (map[string][]domain.Ass
 			return nil, err
 		}
 		_ = repRows.Close()
+
+		if copies != nil {
+			// Include individual archives even when a dual backup is incomplete.
+			// A bucket object can be both an input replica and an archive record.
+			rows, err := db.sql.Query(`
+				SELECT ar.asset_id, ar.dest_abs_path, ar.target_kind
+				FROM archived_records ar JOIN assets a ON a.id=ar.asset_id
+				WHERE ar.asset_id IN (`+placeholders+`) AND ar.compressed=0
+				  AND ar.primary_sha256<>'' AND ar.primary_sha256=a.primary_sha256
+				  AND NOT EXISTS (SELECT 1 FROM replicas r WHERE r.asset_id=ar.asset_id AND r.uri=ar.dest_abs_path)
+				ORDER BY ar.asset_id, ar.archived_at DESC, ar.rowid DESC`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var aid, uri string
+				var kind domain.SourceKind
+				if err := rows.Scan(&aid, &uri, &kind); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				addSite(aid, uri, domain.CopySite{SourceKind: kind, Archive: true})
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+			for _, aid := range chunk {
+				if len(copies[aid]) < 2 {
+					delete(copies, aid)
+				}
+			}
+		}
 
 		// 2. Persistent asset_origins records.
 		origRows, err := db.sql.Query(`

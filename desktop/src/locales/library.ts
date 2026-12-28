@@ -1,4 +1,9 @@
 export const library: Record<string, string> = {
+  "手机": "Phone",
+  "相册": "Photos",
+  "{0} 处": "{0} copies",
+  "封面 · {0} 处": "Cover ×{0}",
+  "查看「{0}」的存放位置": "View locations for {0}",
   "照片 (⌘1)": "Photos (⌘1)",
   "重复项目 (⌘2)": "Duplicates (⌘2)",
   "数据源与同步": "Sources & Sync",
