@@ -119,12 +119,23 @@ export function archiveError(draft: ArchiveDraft, preview: boolean) {
   return "";
 }
 
-export function archiveRequest(previewId: string, mode: ArchiveMode, keys: ArchiveKeys, trial = false) {
+export function archiveRequest(
+  previewId: string,
+  mode: ArchiveMode,
+  keys: ArchiveKeys,
+  trial = false,
+  savedVaultReady = false
+) {
   const request = { preview_id: previewId, confirm: true as const };
   if (trial) return mode === "local" ? { ...request, trial: true } : null;
   if (mode === "local") return request;
-  if (!hasKeys(keys)) return null;
-  return { ...request, access_key_id: keys.access_key_id.trim(), secret_access_key: keys.secret_access_key.trim() };
+  if (hasKeys(keys)) {
+    return { ...request, access_key_id: keys.access_key_id.trim(), secret_access_key: keys.secret_access_key.trim() };
+  }
+  if (savedVaultReady) {
+    return { ...request, use_saved_credentials: true as const };
+  }
+  return null;
 }
 
 // Ongoing permission is bound to a separate token, including for empty previews.

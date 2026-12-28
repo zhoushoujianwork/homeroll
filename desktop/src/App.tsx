@@ -10,8 +10,10 @@ import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
 import { mobileReceiverLabel, mobileReceiverTone, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
 import {SourceConnection, providers} from "./SourceConnection";
+import { S3CredentialsBar } from "./S3CredentialsBar";
+import { hasSavedVaultForCloud } from "./s3Credentials";
 import type {ArchiveCloud} from "./api";
-import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, hasKeys, matchingVolume } from "./archive";
+import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, hasCloud, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -1422,6 +1424,12 @@ export function App() {
   const archiveConfig = archive.saved;
   const cloudSources = useMemo(()=>archiveSources(summary?.sources ?? [],archiveConfig?.cloud),[summary?.sources,archiveConfig?.cloud]);
   const storedKeys = archive.vault.cache.get(editing);
+  const editingVaultMatches = hasSavedVaultForCloud(archive.s3Vault, connection);
+  useEffect(() => {
+    if (activeSheet === "s3" && coreOnline) {
+      void archive.refreshS3Vault();
+    }
+  }, [activeSheet, coreOnline, archive.refreshS3Vault]);
   const { target_location: targetLoc, keep_one_source: keepOneSource } = archive.draft;
   const [postAlignCleanup, setPostAlignCleanup] = useState<CleanupPlan | null>(null);
   const [postAlignPreviewBusy, setPostAlignPreviewBusy] = useState<boolean>(false);
@@ -4254,7 +4262,7 @@ export function App() {
         if(!editing) return setSheetError(tr("请填写服务地址和存储桶名称"));
         const entered={access_key_id:s3AK.trim(),secret_access_key:s3SK.trim()};
         if(!!entered.access_key_id !== !!entered.secret_access_key) return setSheetError(tr("请同时输入 AK 和 SK"));
-        const keys=hasKeys(entered) ? entered : storedKeys;
+        const keys=hasKeys(entered) ? entered : (storedKeys ?? (editingVaultMatches ? { access_key_id: "", secret_access_key: "" } : undefined));
         const job = await api.startS3ScanJob({
           source_name: scanName.trim() || `OSS · ${cloud.bucket}`,
           endpoint:cloud.endpoint, region:cloud.region, bucket:cloud.bucket, prefix:cloud.prefix,
@@ -4642,14 +4650,16 @@ export function App() {
   }
 
   async function handleCloudSync(action: "push" | "pull" | "both") {
-    if (!archiveConfig?.cloud || !hasKeys(archive.familyKeys) || !cloudDevice.trim()) return;
+    if (!archiveConfig?.cloud || (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved) || !cloudDevice.trim()) return;
     setBusy(true);
     try {
       const res = await api.cloudSync({
         action,
         use_archive_cloud: true,
         ...archiveConfig.cloud,
-        ...archive.familyKeys,
+        ...(hasKeys(archive.familyKeys)
+          ? archive.familyKeys
+          : { access_key_id: "", secret_access_key: "" }),
         device_name: cloudDevice.trim(),
       });
       showToast(
@@ -4806,7 +4816,7 @@ export function App() {
 
   async function handleApplyRestore() {
     if (!restorePreview?.preview_id || restorePhase !== "idle" || !coreOnline) return;
-    if (!hasKeys(archive.familyKeys)) {
+    if (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved) {
       setRestoreError(tr("请在输入源配置凭据"));
       return;
     }
@@ -4816,8 +4826,8 @@ export function App() {
       const res = await api.applyS3Restore({
         preview_id: restorePreview.preview_id,
         confirm: true,
-        access_key_id: archive.familyKeys.access_key_id.trim(),
-        secret_access_key: archive.familyKeys.secret_access_key.trim(),
+        access_key_id: hasKeys(archive.familyKeys) ? archive.familyKeys.access_key_id.trim() : "",
+        secret_access_key: hasKeys(archive.familyKeys) ? archive.familyKeys.secret_access_key.trim() : "",
       });
       setRestorePreview(null);
       showToast(
@@ -8297,12 +8307,52 @@ export function App() {
 
               {activeSheet === "s3" && (
                 <SourceConnection cloud={connection} sources={cloudSources} change={changeConnection}
-                  ready={!!storedKeys} native={archive.vault.native} remember={rememberKeys} setRemember={setRememberKeys}
+                  ready={!!storedKeys || editingVaultMatches} native={archive.vault.native} remember={rememberKeys} setRemember={setRememberKeys}
                   ak={s3AK} sk={s3SK} setAK={setS3AK} setSK={setS3SK}
                   forget={async()=>{
-                    try { await archive.vault.forget(editing); changeConnection(connection); }
+                    try {
+                      if (storedKeys) await archive.vault.forget(editing);
+                      if (editingVaultMatches) {
+                        await api.clearS3Credentials();
+                        await archive.refreshS3Vault();
+                      }
+                      changeConnection(connection);
+                    }
                     catch {setSheetError(tr("未能移除钥匙串凭据"));}
-                  }}/>
+                  }}
+                  vaultBar={
+                    <S3CredentialsBar
+                      cloud={connection}
+                      keys={
+                        hasKeys({ access_key_id: s3AK.trim(), secret_access_key: s3SK.trim() })
+                          ? { access_key_id: s3AK.trim(), secret_access_key: s3SK.trim() }
+                          : (storedKeys ?? { access_key_id: "", secret_access_key: "" })
+                      }
+                      s3Vault={archive.s3Vault}
+                      vaultMatches={editingVaultMatches}
+                      disabled={busy}
+                      online={coreOnline}
+                      defaultDeviceLabel={cloudDevice}
+                      onRefreshVault={archive.refreshS3Vault}
+                      onAppliedCloud={async (nextCloud) => {
+                        await archive.reload();
+                        const st = await archive.refreshS3Vault();
+                        if (nextCloud && hasCloud(nextCloud)) {
+                          changeConnection(nextCloud);
+                        } else if (st?.endpoint && st?.bucket) {
+                          changeConnection({
+                            ...connection,
+                            endpoint: st.endpoint,
+                            region: st.region || connection.region,
+                            bucket: st.bucket,
+                            prefix: st.prefix ?? "",
+                            path_style: Boolean(st.path_style),
+                          });
+                        }
+                      }}
+                      notify={showToast}
+                    />
+                  }/>
               )}
 
               <div className="sheet-actions">
@@ -8579,7 +8629,7 @@ export function App() {
                             </div>
                           )}
                           <div className="s3-align-actions">
-                            {!hasKeys(archive.familyKeys) && (
+                            {!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved && (
                               <button
                                 type="button"
                                 className="mini-btn"
@@ -8610,7 +8660,7 @@ export function App() {
                                   !coreOnline ||
                                   restorePhase !== "idle" ||
                                   restorePreview.eligible_count <= 0 ||
-                                  !hasKeys(archive.familyKeys)
+                                  (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved)
                                 }
                                 onClick={() => void handleApplyRestore()}
                               >

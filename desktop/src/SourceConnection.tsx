@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ArchiveCloud } from "./api";
 import { cloudKey } from "./archive";
 import { tr } from "./i18n";
@@ -34,6 +34,7 @@ export function SourceConnection({
   sk,
   setAK,
   setSK,
+  vaultBar,
 }: {
   cloud: ArchiveCloud;
   sources: ArchiveCloud[];
@@ -47,6 +48,7 @@ export function SourceConnection({
   sk: string;
   setAK: (v: string) => void;
   setSK: (v: string) => void;
+  vaultBar?: ReactNode;
 }) {
   const [removing, setRemoving] = useState("");
   const preset = providers.find(
@@ -241,6 +243,7 @@ export function SourceConnection({
           {tr("扫描成功后保存到本机钥匙串，供归档复用")}
         </label>
       )}
+      {vaultBar}
       <div className="sheet-note">
         {tr("扫描只读取对象清单。归档写入需另行预览和确认。")}
       </div>

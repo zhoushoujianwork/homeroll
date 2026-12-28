@@ -8,6 +8,7 @@ import "./archive.css";
 import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
 import { S3AlignPanel } from "./S3AlignPanel";
+import { S3CredentialsBar } from "./S3CredentialsBar";
 import { S3LifecyclePanel } from "./S3LifecyclePanel";
 import { GooglePhotosArchiveCard } from "./GooglePhotosArchiveCard";
 
@@ -88,12 +89,19 @@ interface CloudPickerProps {
   onManageCloud: (cloud?: ArchiveCloud) => void;
 }
 
-function CloudPicker({ state, cloudSources, onManageCloud }: CloudPickerProps & { state: ArchiveState }) {
+function CloudPicker({
+  state,
+  cloudSources,
+  onManageCloud,
+  online,
+  disabled,
+  notify,
+}: CloudPickerProps & { state: ArchiveState; online: boolean; disabled: boolean; notify?: (message: string) => void }) {
   const { cloud, target_kind: mode } = state.draft;
   const currentKey = cloudKey(cloud);
   const sources = new Map(cloudSources.filter(hasCloud).map(source => [cloudKey(source), source]));
   if (hasCloud(cloud)) sources.set(currentKey, cloud);
-  const ready = hasKeys(state.keys);
+  const ready = hasKeys(state.keys) || state.vaultMatchesDraft;
   const local = mode === "local";
   return (
     <section className="archive-destination">
@@ -121,6 +129,23 @@ function CloudPicker({ state, cloudSources, onManageCloud }: CloudPickerProps & 
         <span className="archive-choice-name"><CloudIcon /> {tr("添加对象存储")}</span>
         <span className="archive-path">{tr("支持兼容 S3 的 OSS、COS、R2 和 MinIO。")}</span>
       </button>}
+      <S3CredentialsBar
+        cloud={cloud}
+        keys={state.keys}
+        s3Vault={state.s3Vault}
+        vaultMatches={state.vaultMatchesDraft}
+        disabled={disabled}
+        online={online}
+        onRefreshVault={state.refreshS3Vault}
+        onAppliedCloud={async (nextCloud) => {
+          await state.reload();
+          await state.refreshS3Vault();
+          if (nextCloud && hasCloud(nextCloud)) {
+            state.edit({ cloud: nextCloud });
+          }
+        }}
+        notify={notify}
+      />
       {local && <div className="group-header-row">
         <div className="row-sub">{tr("仅供家庭台账同步，照片仍归档到本地。")}</div>
         {hasCloud(cloud) && <button type="button" className="mini-btn" onClick={() => state.edit({ cloud: emptyCloud })}>{tr("取消选择")}</button>}
@@ -384,13 +409,13 @@ export function ArchivePanel({
   const showCloud = mode !== "local" || state.showCloud;
   const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
   const waiting = busy || !online || !saved || phase !== "idle" || state.autoBusy || running.length > 0;
-  const needsKeys = mode !== "local" && !hasKeys(keys);
+  const needsKeys = mode !== "local" && !hasKeys(keys) && !state.vaultMatchesDraft;
   const writable = !!preview?.preview_id && preview.plans.some(plan => previewWrites(plan) > 0);
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
   const manualId = running.find(job => !job.archive_auto)?.id;
-  const { auto, refreshAuto } = state;
+  const { auto, refreshAuto, refreshS3Vault } = state;
   const showAuto = auto && (state.canStopAuto || (mode === "local" && !preview && !activeId));
   const canTrial = mode === "local" && current && saved?.configured;
   const showResult = !activeId && last && !last.archive_auto && !preview && phase === "idle";
@@ -427,6 +452,10 @@ export function ArchivePanel({
   useEffect(() => {
     if (manualId) progress.current?.scrollIntoView({ block: "start" });
   }, [manualId]);
+  useEffect(() => {
+    if (!online) return;
+    void refreshS3Vault();
+  }, [online, refreshS3Vault]);
   useEffect(() => {
     if (!online) return;
     void refreshAuto();
@@ -481,7 +510,16 @@ export function ArchivePanel({
           </div>
           <div className="archive-destinations">
             {mode !== "s3-oss" && <LocalFolder {...localProps} state={state} />}
-            {showCloud && <CloudPicker state={state} cloudSources={cloudSources} onManageCloud={onManageCloud} />}
+            {showCloud && (
+              <CloudPicker
+                state={state}
+                cloudSources={cloudSources}
+                onManageCloud={onManageCloud}
+                online={online}
+                disabled={waiting}
+                notify={notify}
+              />
+            )}
           </div>
           <div className="archive-note">
             <span>{tr("只归档可读取的本地文件，保留源文件。")}</span>
@@ -502,6 +540,7 @@ export function ArchivePanel({
               <S3AlignPanel
                 cloud={draft.cloud}
                 keys={keys}
+                vaultReady={state.vaultMatchesDraft}
                 disabled={waiting || !online}
                 onAligned={async () => {
                   await state.reload(true);
@@ -515,6 +554,7 @@ export function ArchivePanel({
                 state={state}
                 online={online}
                 disabled={waiting || !online}
+                vaultReady={state.vaultMatchesDraft}
                 defaultOpen={openLifecycle || (mode !== "local" && !state.showCloud)}
                 cloudPreviewStatus={cloudPreviewStatus}
                 warmupJob={warmupJob}
@@ -582,7 +622,7 @@ export function FamilyCloud({ state, device, setDevice, configure, sync, disable
   const [action, setAction] = useState<LedgerAction>("both");
   const cloud = state.saved?.cloud;
   const connected = cloud && hasCloud(cloud);
-  const ready = connected && hasKeys(state.familyKeys) && cloudKey(state.draft.cloud) === cloudKey(cloud);
+  const ready = connected && (hasKeys(state.familyKeys) || state.vaultMatchesSaved) && cloudKey(state.draft.cloud) === cloudKey(cloud);
   return (
     <section className="group-section family-cloud">
       <div className="group-header">{tr("跨设备同步")}</div>

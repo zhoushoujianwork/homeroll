@@ -15,6 +15,7 @@ import {
 interface S3AlignPanelProps {
   cloud: ArchiveCloud;
   keys: ArchiveKeys;
+  vaultReady?: boolean;
   disabled: boolean;
   onAligned?: () => void | Promise<void>;
   notify?: (message: string) => void;
@@ -49,7 +50,7 @@ function SampleRow({ sample }: { sample: S3AlignSample }) {
   );
 }
 
-export function S3AlignPanel({ cloud, keys, disabled, onAligned, notify }: S3AlignPanelProps) {
+export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAligned, notify }: S3AlignPanelProps) {
   const [phase, setPhase] = useState<"idle" | "previewing" | "applying">("idle");
   const [report, setReport] = useState<S3AlignReport | null>(null);
   const [error, setError] = useState("");
@@ -57,7 +58,7 @@ export function S3AlignPanel({ cloud, keys, disabled, onAligned, notify }: S3Ali
   const [indexCloudOnly, setIndexCloudOnly] = useState(true);
 
   const destinationKey = cloudKey(cloud);
-  const ready = canPreviewS3Align(cloud, keys);
+  const ready = canPreviewS3Align(cloud, keys, vaultReady);
 
   useEffect(() => {
     setReport(null);

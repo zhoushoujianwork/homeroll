@@ -880,6 +880,74 @@ export interface S3AlignApplyRequest {
   index_cloud_only: boolean;
 }
 
+export interface AliyunCLIProfileSummary {
+  name: string;
+  region?: string;
+  is_current?: boolean;
+  access_key_hint?: string;
+}
+
+export interface S3CredentialStatus {
+  saved: boolean;
+  matches_config: boolean;
+  backend: "macos-keychain" | "windows-dpapi" | "linux-secret-service" | "file-0600" | string;
+  access_key_hint: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  path_style?: boolean;
+  permission_mode?: "readonly" | "backup_full" | "custom" | string;
+  ram_user_name?: string;
+  device_label?: string;
+  saved_at?: string;
+  aliyun_cli_profiles?: AliyunCLIProfileSummary[];
+}
+
+export interface AliyunProvisionRequest {
+  bucket: string;
+  endpoint?: string;
+  region?: string;
+  prefix?: string;
+  path_style?: boolean;
+  mode?: "readonly" | "backup_full";
+  allow_restore?: boolean;
+  device_label?: string;
+  aliyun_profile?: string;
+  admin_access_key_id?: string;
+  admin_secret_access_key?: string;
+  save_to_local_vault?: boolean;
+  export_bundle_path?: string;
+  bundle_passphrase?: string;
+  confirm: boolean;
+}
+
+export interface AliyunProvisionResult {
+  applied: boolean;
+  can_auto_provision: boolean;
+  caller_identity_arn?: string;
+  caller_profile?: string;
+  permission_reason?: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  prefix?: string;
+  mode: "readonly" | "backup_full" | string;
+  allow_restore: boolean;
+  device_label?: string;
+  ram_user_name: string;
+  policy_name: string;
+  policy_document_json: string;
+  user_existed?: boolean;
+  policy_existed?: boolean;
+  access_key_hint?: string;
+  saved_to_vault: boolean;
+  vault_backend?: string;
+  exported_bundle_path?: string;
+  manual_cli_commands?: string[];
+  warnings?: string[];
+}
+
 export interface CloudPreviewStatus {
   enabled: boolean;
   has_session_keys: boolean;
@@ -1467,10 +1535,62 @@ export const api = {
   applyS3Restore: (payload: {
     preview_id: string;
     confirm: true;
-    access_key_id: string;
-    secret_access_key: string;
+    access_key_id?: string;
+    secret_access_key?: string;
   }) =>
     request<S3RestoreApplyResult>("/api/s3/restore/apply", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getS3CredentialsStatus: () =>
+    request<S3CredentialStatus>("/api/s3/credentials/status", { cache: "no-store" }),
+  saveS3Credentials: (payload: {
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix: string;
+    path_style: boolean;
+    access_key_id: string;
+    secret_access_key: string;
+    permission_mode?: string;
+    device_label?: string;
+  }) =>
+    request<S3CredentialStatus>("/api/s3/credentials/save", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  clearS3Credentials: () =>
+    request<S3CredentialStatus>("/api/s3/credentials/clear", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  exportS3CredentialBundle: (payload: {
+    passphrase: string;
+    file_path?: string;
+    device_label?: string;
+  }) =>
+    request<{
+      bundle_json: string;
+      file_path?: string;
+      bucket: string;
+      endpoint: string;
+      device_label?: string;
+    }>("/api/s3/credentials/export-bundle", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importS3CredentialBundle: (payload: {
+    passphrase: string;
+    bundle_json?: string;
+    file_path?: string;
+    apply_cloud_config?: boolean;
+  }) =>
+    request<S3CredentialStatus>("/api/s3/credentials/import-bundle", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  provisionAliyunOSS: (payload: AliyunProvisionRequest) =>
+    request<AliyunProvisionResult>("/api/s3/aliyun/provision", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -1543,7 +1663,9 @@ export const api = {
     }),
   previewArchive: (config: ArchiveConfig, trial = false) =>
     request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, trial }) }),
-  startArchiveJob: (payload: { preview_id: string; confirm: true; trial?: boolean } & Partial<ArchiveKeys>) =>
+  startArchiveJob: (
+    payload: { preview_id: string; confirm: true; trial?: boolean; use_saved_credentials?: boolean } & Partial<ArchiveKeys>
+  ) =>
     request<ScanJob>("/api/jobs/archive", { method: "POST", body: JSON.stringify(payload) }),
   archiveRecords: (targetLocation = "", limit = 100) => {
     const params = new URLSearchParams();
