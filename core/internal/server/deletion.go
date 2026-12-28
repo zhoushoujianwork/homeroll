@@ -18,6 +18,7 @@ type deletionPreview struct {
 }
 
 func (s *Server) deletionRoutes() {
+	s.markedTrashRoutes()
 	var mu sync.Mutex
 	var pending deletionPreview
 	s.mux.HandleFunc("POST /api/cleanup/mark/preview", func(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +43,9 @@ func (s *Server) deletionRoutes() {
 		e, err := s.db.GetCleanupLogByID(req.ID)
 		if err != nil || e.Status != "trashed" {
 			http.Error(w, "stale cleanup log", 409)
+			return
+		}
+		if !s.canChangeMark(w, e.ID) {
 			return
 		}
 		e.DeletionScope = req.Scope
@@ -85,6 +89,9 @@ func (s *Server) deletionRoutes() {
 			http.Error(w, "cleanup restored", 409)
 			return
 		}
+		if !s.canChangeMark(w, e.ID) {
+			return
+		}
 		e.DeletionScope = pending.scope
 		l, c, err := s.db.DeletionTargets(&e)
 		if err != nil || l != pending.Local || c != pending.Cloud {
@@ -97,7 +104,7 @@ func (s *Server) deletionRoutes() {
 		}
 		pending = deletionPreview{}
 		s.archivePreview.Store(nil)
-		if err = s.db.DeletionMetadata(&e); err != nil {
+		if err = s.enrichCleanupLog(&e); err != nil {
 			http.Error(w, "cannot read deletion mark", 500)
 			return
 		}
@@ -108,9 +115,19 @@ func (s *Server) deletionRoutes() {
 
 func (s *Server) cleanupMetadata(logs []ledger.CleanupLog) error {
 	for i := range logs {
-		if err := s.db.DeletionMetadata(&logs[i]); err != nil {
+		if err := s.enrichCleanupLog(&logs[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Server) enrichCleanupLog(e *ledger.CleanupLog) error {
+	if err := s.db.DeletionMetadata(e); err != nil {
+		return err
+	}
+	if e.DeletionScope != "local_archive" && e.DeletionScope != "all_archives" {
+		return nil
+	}
+	return s.db.ArchiveTrashMetadata(e)
 }
