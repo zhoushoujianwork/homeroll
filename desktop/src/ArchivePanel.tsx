@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArchiveConfig, CloudPreviewStatus, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
+import type { ArchiveCloud, ArchiveConfig, CloudPreviewStatus, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
 import { archiveAutoLabel, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
@@ -34,108 +34,116 @@ function LocalFolder({ state, volumes, detecting, refresh, choose }: LocalProps)
   function select(path: string) {
     state.edit({ target_location: path, volume_name: matchingVolume(path, volumes)?.name || "" });
   }
+  const [editing, setEditing] = useState(false);
+  const free = volume?.free_bytes ?? (saved?.volume_online ? saved.free_bytes : null);
+  const offline = saved && !saved.volume_online && !volume;
+  const alternatives = volumes.filter(v => v !== volume);
   return (
-    <div className="archive-folder">
+    <section className="archive-destination">
       <div className="group-header-row">
-        <label htmlFor="archive-directory" className="row-title">{tr("本地归档目录")}</label>
-        <div className="form-row">
-          {saved?.volume_online && !volume && <span className="muted">{tr("剩余")} {formatBytes(saved.free_bytes)}</span>}
-          {saved && location && !saved.volume_online && !volume && <span className="pill warn">{tr("请检查目录或磁盘连接")}</span>}
-          {volumes.length > 0 && (
-            <select className="apple-input" aria-label={tr("本地外接盘")} value={volume?.mount_path ?? ""}
-              onChange={e => {
-                const drive = volumes.find(v => v.mount_path === e.target.value);
-                if (drive) select(drive.suggested_path);
-              }}>
-              <option value="" disabled>{tr("选择外接盘")}</option>
-              {volumes.map(v => <option key={v.mount_path} value={v.mount_path} disabled={!v.writable}>
-                {v.name} · {v.writable ? tr("可用 {0}", formatBytes(v.free_bytes)) : tr("只读")}
-              </option>)}
-            </select>
-          )}
-          <button className="icon-btn" type="button" title={tr("重新检测外接盘")} aria-label={tr("重新检测外接盘")}
-            disabled={detecting} onClick={refresh}><IconRefresh /></button>
-        </div>
+        <strong>{tr("本地归档目录")}</strong>
+        <button type="button" className="mini-btn" aria-expanded={editing}
+          onClick={() => setEditing(!editing)}>{editing ? tr("完成") : tr("更改目录")}</button>
       </div>
-      <div className="form-row">
-        <input id="archive-directory" className="apple-input grow" value={location}
-          onChange={e => select(e.target.value)} placeholder="/Volumes/Backup/HomeRoll" />
-        <button className="apple-btn secondary" type="button" onClick={async () => {
-          const [path] = await choose();
-          if (path) select(path);
-        }}>{tr("选择目录…")}</button>
-      </div>
-    </div>
+      {location && (
+        <button type="button" className="archive-choice" aria-pressed="true" aria-expanded={editing}
+          onClick={() => setEditing(!editing)} title={location}>
+          <span className="archive-choice-name">
+            <IconDrive /> {volume?.name || saved?.volume_name || location.split(/[\/]/).filter(Boolean).pop() || location}
+          </span>
+          <span className="archive-path">{location}</span>
+          {offline || volume?.writable === false
+            ? <span className="archive-warning">{offline ? tr("请检查目录或磁盘连接") : tr("只读")}</span>
+            : free !== null && <span className="archive-capacity">{tr("可用 {0}", formatBytes(free))}</span>}
+        </button>
+      )}
+      {(editing || !location) && (
+        <>
+          <div className="form-row">
+            <input id="archive-directory" className="apple-input grow" aria-label={tr("本地归档目录")}
+              value={location} onChange={e => { setEditing(true); select(e.target.value); }} placeholder="/Volumes/Backup/HomeRoll" />
+            <button className="mini-btn" type="button" onClick={async () => {
+              const [path] = await choose();
+              if (path) { select(path); setEditing(false); }
+            }}>{tr("选择目录…")}</button>
+            <button className="icon-btn" type="button" title={tr("重新检测外接盘")} aria-label={tr("重新检测外接盘")}
+              disabled={detecting} onClick={refresh}><IconRefresh /></button>
+          </div>
+          {alternatives.map(v => (
+            <button type="button" className="archive-choice" aria-pressed="false"
+              key={v.mount_path} disabled={!v.writable} onClick={() => { select(v.suggested_path); setEditing(false); }}>
+              <span className="archive-choice-name"><IconDrive /> {v.name}</span>
+              <span className="archive-path">{v.suggested_path}</span>
+              <span className="archive-capacity">{v.writable ? tr("可用 {0}", formatBytes(v.free_bytes)) : tr("只读")}</span>
+            </button>
+          ))}
+        </>
+      )}
+    </section>
   );
 }
 
-function CloudSettings({ state }: { state: ArchiveState }) {
-  const { draft: { cloud, target_kind: mode }, changeCloud, keys, enterKeys } = state;
+interface CloudPickerProps {
+  cloudSources: ArchiveCloud[];
+  onManageCloud: (cloud?: ArchiveCloud) => void;
+}
+
+function CloudPicker({ state, cloudSources, onManageCloud }: CloudPickerProps & { state: ArchiveState }) {
+  const { cloud, target_kind: mode } = state.draft;
+  const currentKey = cloudKey(cloud);
+  const sources = new Map(cloudSources.filter(hasCloud).map(source => [cloudKey(source), source]));
+  if (hasCloud(cloud)) sources.set(currentKey, cloud);
+  const ready = hasKeys(state.keys);
   const local = mode === "local";
-  const ready = hasCloud(cloud);
-  const title = local ? tr("家庭台账云端设置") : tr("云端归档目录");
   return (
-    <div className="archive-cloud">
+    <section className="archive-destination">
       <div className="group-header-row">
-        <span className="row-title">{title}</span>
-        <label className="archive-check"><input type="checkbox" checked={cloud.path_style}
-          onChange={e => changeCloud({ path_style: e.target.checked })} />{tr("路径式寻址（MinIO）")}</label>
+        <strong>{local ? tr("家庭台账云端设置") : tr("云端输入源")}</strong>
+        <button type="button" className="mini-btn" onClick={() => onManageCloud(hasCloud(cloud) ? cloud : undefined)}>
+          {hasCloud(cloud) ? ready ? tr("管理输入源") : tr("配置凭据") : tr("添加输入源")}
+        </button>
       </div>
-      <div className="archive-fields">
-        <label>{tr("服务地址（Endpoint）")}
-          <input className="apple-input" type="url" spellCheck={false} value={cloud.endpoint}
-            placeholder="https://oss-cn-hangzhou.aliyuncs.com" onChange={e => changeCloud({ endpoint: e.target.value })} />
-        </label>
-        <label>{tr("区域（Region）")}
-          <input className="apple-input" spellCheck={false} value={cloud.region}
-            placeholder="oss-cn-hangzhou" onChange={e => changeCloud({ region: e.target.value })} />
-        </label>
-        <label>{tr("存储桶（Bucket）")}
-          <input className="apple-input" spellCheck={false} value={cloud.bucket}
-            placeholder="my-bucket" onChange={e => changeCloud({ bucket: e.target.value })} />
-        </label>
-        <label>{tr("目录前缀（可选）")}
-          <input className="apple-input" spellCheck={false} value={cloud.prefix}
-            placeholder="family" onChange={e => changeCloud({ prefix: e.target.value })} />
-        </label>
-        <label>Access Key ID
-          <input className="apple-input" type="password" autoComplete="off" disabled={!ready} value={keys.access_key_id}
-            placeholder={tr("执行时需要")} onChange={e => enterKeys({ access_key_id: e.target.value.trim() })} />
-        </label>
-        <label>Secret Access Key
-          <input className="apple-input" type="password" autoComplete="off" disabled={!ready} value={keys.secret_access_key}
-            placeholder={tr("执行时需要")} onChange={e => enterKeys({ secret_access_key: e.target.value.trim() })} />
-        </label>
-      </div>
-      <div className="group-header-row">
-        <div className="row-sub">
-          {local ? tr("仅供家庭台账同步，照片仍归档到本地。") : tr("支持兼容 S3 的 OSS、COS、R2 和 MinIO。")}
-          {" "}{tr("密钥仅在本次运行中使用。")}
-        </div>
-        {local && <button type="button" className="mini-btn" onClick={() => changeCloud(emptyCloud)}>{tr("清空配置")}</button>}
-      </div>
-    </div>
+      {[...sources].map(([key, source]) => {
+        const selected = key === currentKey;
+        return (
+          <button key={key} type="button" className="archive-choice" aria-pressed={selected}
+            title={source.endpoint + " · " + cloudPath(source, local)}
+            onClick={() => { if (!selected) state.edit({ cloud: source }); }}>
+            <span className="archive-choice-name"><CloudIcon /> {source.bucket}</span>
+            <span className="archive-path">{source.region || source.endpoint} · {cloudPath(source, local).slice(source.bucket.length + 1)}</span>
+            {selected && <span className={ready ? "archive-capacity" : "archive-warning"}>
+              {ready ? tr("凭据已就绪") : tr("请在输入源配置凭据")}
+            </span>}
+          </button>
+        );
+      })}
+      {!sources.size && <button type="button" className="archive-choice archive-new" onClick={() => onManageCloud()}>
+        <span className="archive-choice-name"><CloudIcon /> {tr("添加对象存储")}</span>
+        <span className="archive-path">{tr("支持兼容 S3 的 OSS、COS、R2 和 MinIO。")}</span>
+      </button>}
+      {local && <div className="group-header-row">
+        <div className="row-sub">{tr("仅供家庭台账同步，照片仍归档到本地。")}</div>
+        {hasCloud(cloud) && <button type="button" className="mini-btn" onClick={() => state.edit({ cloud: emptyCloud })}>{tr("取消选择")}</button>}
+      </div>}
+    </section>
   );
 }
 
 function ArchiveRules({ state }: { state: ArchiveState }) {
   const { draft, edit, saved } = state;
-  const compact = draft.target_kind !== "local" || state.showCloud;
   const [expanded, setExpanded] = useState(false);
   const screenshot = draft.screenshot_mode === "compress"
     ? tr("压缩为 JPG") : draft.screenshot_mode === "skip" ? tr("跳过不归档") : tr("原样归档");
   const burst = draft.burst_mode === "best_only" ? tr("只归档最佳张") : tr("归档全部连拍");
   return (
     <section className="group-section">
-      {compact ? (
-        <button className="archive-disclosure archive-rules" type="button" aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}>
-          <span>{tr("归档规则")}</span>
-          <small>{tr("截图")} · {screenshot}　{tr("连拍")} · {burst}</small>
-          <span aria-hidden>{expanded ? "⌃" : "⌄"}</span>
-        </button>
-      ) : <div className="group-header">{tr("归档规则")}</div>}
-      <div className="inset-list" hidden={compact && !expanded}>
+      <button className="archive-disclosure archive-rules" type="button" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>
+        <span>{tr("归档规则")}</span>
+        <small>{tr("截图")} · {screenshot}　{tr("连拍")} · {burst}</small>
+        <span aria-hidden>{expanded ? "⌃" : "⌄"}</span>
+      </button>
+      <div className="inset-list" hidden={!expanded}>
         <div className="list-row">
           <div className="row-main">
             <label className="row-title" htmlFor="archive-screenshots">{tr("截图")}</label>
@@ -320,7 +328,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   );
 }
 
-interface ArchivePanelProps extends LocalProps {
+interface ArchivePanelProps extends LocalProps, CloudPickerProps {
   online: boolean;
   busy: boolean;
   running: ScanJob[];
@@ -367,11 +375,14 @@ export function ArchivePanel({
   onUpdatePreviewSettings,
   onStartWarmup,
   notify,
+  cloudSources,
+  onManageCloud,
   ...localProps
 }: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
+  const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
   const waiting = busy || !online || !saved || phase !== "idle" || state.autoBusy || running.length > 0;
   const needsKeys = mode !== "local" && !hasKeys(keys);
   const writable = !!preview?.preview_id && preview.plans.some(plan => previewWrites(plan) > 0);
@@ -399,13 +410,12 @@ export function ArchivePanel({
       onClick={() => void state.previewTrial()}>{tr("预览试归档 · 最多 10 张")}</button>
   );
   const alert = useRef<HTMLDivElement>(null);
-  const counts = mode === "both"
-    ? tr("本地 {0} · 云端 {1} · 两端都有 {2}", saved?.local_archived_count ?? 0, saved?.cloud_archived_count ?? 0, saved?.both_archived_count ?? 0)
-    : tr("已归档 {0} 项", selectedCount ?? 0);
+  const sameLocal = saved?.target_location === draft.target_location;
+  const sameCloud = cloudKey(saved?.cloud) === cloudKey(draft.cloud);
   const modes = [
-    { id: "local", name: tr("本地"), note: tr("文件夹或外接盘"), icon: <IconDrive /> },
-    { id: "s3-oss", name: tr("云端"), note: tr("S3 兼容存储"), icon: <CloudIcon /> },
-    { id: "both", name: tr("双备份"), note: tr("本地和云端各一份"), icon: <IconCopy /> },
+    { id: "local", name: tr("本地"), count: sameLocal ? saved?.local_archived_count : undefined, icon: <IconDrive /> },
+    { id: "s3-oss", name: tr("云端"), count: sameCloud ? saved?.cloud_archived_count : undefined, icon: <CloudIcon /> },
+    { id: "both", name: tr("双备份"), count: sameLocal && sameCloud ? saved?.both_archived_count : undefined, icon: <IconCopy /> },
   ] as const;
 
   useEffect(() => {
@@ -435,25 +445,24 @@ export function ArchivePanel({
             retry={last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
               ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
         </div>
-      ) : showAuto ? null : (
-        <div className="archive-ready" data-busy={phase !== "idle"}>
-          {phase !== "idle" ? <IconRefresh /> : (
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
-              <circle cx="12" cy="12" r="9.5" /><path d="M12 6.5v5.7l3.8 2.2" />
-            </svg>
-          )}
-          <div className="row-main">
-            <strong role="status">{taskState}</strong>
-            <div className="row-sub">{!online ? tr("连接恢复后更新任务状态") :
-              preview ? tr("请在下方核对预览，确认后才会写入。") : tr("保存设置不会启动任务。预览并确认后开始归档。")}</div>
-          </div>
-        </div>
-      )}
+      ) : null}
       <fieldset className="archive-editor" disabled={waiting}>
         <section className="group-section">
-          <div className="group-header-row">
-            <span className="group-header">{tr("照片存到哪里")}</span>
-            <span className="archive-count">{!saved ? tr("读取中…") : current ? (saved.configured ? counts : tr("请选择归档位置")) : tr("未保存")}</span>
+          <div className="archive-actions archive-heading">
+            <div className="row-main">
+              <strong>{tr("照片存到哪里")}</strong>
+              <div role="status" className="row-sub">{activeId ? tr("正在归档") : taskState}
+                {saved && !current && " · " + tr("未保存")}
+                {current && saved?.last_aligned_at && " · " + tr("上次归档 {0}", new Date(saved.last_aligned_at).toLocaleString())}
+              </div>
+            </div>
+            {trialButton}
+            {!current && <button className="apple-btn secondary" type="button" disabled={missingCloud} onClick={() => void save(false)}>
+              {phase === "saving" ? tr("保存中...") : tr("保存设置")}
+            </button>}
+            {!preview && <button className="apple-btn primary" type="button" disabled={missingCloud} onClick={() => void save(true)}>
+              {phase === "preview" ? tr("计算中...") : current ? tr("预览归档") : tr("保存并预览")}
+            </button>}
           </div>
           <div className="archive-modes" role="group" aria-label={tr("照片存到哪里")}>
             {modes.map(m => (
@@ -464,69 +473,60 @@ export function ArchivePanel({
                   edit({ target_kind: m.id });
                 }}>
                 <span className="archive-mode-icon" aria-hidden>{m.icon}</span>
-                <span><strong>{m.name}</strong><small>{m.note}</small></span>
+                <span><strong>{m.name}</strong><small>{!saved ? tr("读取中…") : m.count == null ? "—" : m.id === "both"
+                  ? tr("两端都有 {0} 项", m.count.toLocaleString()) : tr("已归档 {0} 项", m.count.toLocaleString())}</small></span>
                 <span className="archive-tick" aria-hidden>{mode === m.id && "✓"}</span>
               </button>
             ))}
           </div>
-          <div className="inset-list">
+          <div className="archive-destinations">
             {mode !== "s3-oss" && <LocalFolder {...localProps} state={state} />}
+            {showCloud && <CloudPicker state={state} cloudSources={cloudSources} onManageCloud={onManageCloud} />}
+          </div>
+          <div className="archive-note">
+            <span>{tr("只归档可读取的本地文件，保留源文件。")}</span>
             {mode === "local" && (
-              <button className="archive-disclosure" type="button" aria-expanded={state.showCloud}
+              <button type="button" className="mini-btn" aria-expanded={state.showCloud}
                 onClick={() => state.setShowCloud(!state.showCloud)}>
-                <CloudIcon />
-                <span>{hasCloud(draft.cloud) ? tr("云端存储 · 对齐与生命周期策略") : tr("家庭台账云端设置")}</span>
-                <small>{hasCloud(draft.cloud) ? draft.cloud.bucket : tr("可选")}</small>
-                <span aria-hidden>{state.showCloud ? "⌃" : "⌄"}</span>
+                {tr("家庭台账云端设置")} {state.showCloud ? "⌃" : "⌄"}
               </button>
-            )}
-            {showCloud && (
-              <>
-                <CloudSettings state={state} />
-                <S3AlignPanel
-                  cloud={draft.cloud}
-                  keys={keys}
-                  disabled={waiting || !online}
-                  onAligned={async () => {
-                    await state.reload(true);
-                    onAligned?.();
-                  }}
-                  notify={notify}
-                />
-                {onRefreshPreviewStatus && onUpdatePreviewSettings && onStartWarmup && (
-                  <S3LifecyclePanel
-                    state={state}
-                    online={online}
-                    disabled={waiting || !online}
-                    defaultOpen={openLifecycle || hasCloud(draft.cloud)}
-                    cloudPreviewStatus={cloudPreviewStatus}
-                    warmupJob={warmupJob}
-                    onRefreshPreviewStatus={onRefreshPreviewStatus}
-                    onUpdatePreviewSettings={onUpdatePreviewSettings}
-                    onStartWarmup={onStartWarmup}
-                    onCancelJob={cancel}
-                    notify={notify}
-                  />
-                )}
-              </>
             )}
           </div>
         </section>
 
         <ArchiveRules state={state} />
-        <div className="archive-actions">
-          <div className="row-main">
-            <div className="row-sub">{tr("只归档可读取的本地文件，保留源文件。")}</div>
-            {current && saved?.last_aligned_at && <div className="row-sub">{tr("上次归档 {0}", new Date(saved.last_aligned_at).toLocaleString())}</div>}
-          </div>
-          {trialButton}
-          <button className="apple-btn secondary" type="button" onClick={() => void save(false)}>
-            {phase === "saving" ? tr("保存中...") : tr("保存设置")}
-          </button>
-          <button className="apple-btn primary" type="button" onClick={() => void save(true)}>
-            {phase === "preview" ? tr("计算中...") : current ? tr("预览归档") : tr("保存并预览")}
-          </button>
-        </div>
+        {showCloud && hasCloud(draft.cloud) && (
+          <section className="inset-list archive-tools">
+            <details open={state.showCloud && !openLifecycle}>
+              <summary>{tr("对齐桶内已有归档")}</summary>
+              <S3AlignPanel
+                cloud={draft.cloud}
+                keys={keys}
+                disabled={waiting || !online}
+                onAligned={async () => {
+                  await state.reload(true);
+                  onAligned?.();
+                }}
+                notify={notify}
+              />
+            </details>
+            {onRefreshPreviewStatus && onUpdatePreviewSettings && onStartWarmup && (
+              <S3LifecyclePanel
+                state={state}
+                online={online}
+                disabled={waiting || !online}
+                defaultOpen={openLifecycle}
+                cloudPreviewStatus={cloudPreviewStatus}
+                warmupJob={warmupJob}
+                onRefreshPreviewStatus={onRefreshPreviewStatus}
+                onUpdatePreviewSettings={onUpdatePreviewSettings}
+                onStartWarmup={onStartWarmup}
+                onCancelJob={cancel}
+                notify={notify}
+              />
+            )}
+          </section>
+        )}
       </fieldset>
 
       {error && <div ref={alert} role="alert" className="archive-warning">{error}</div>}
@@ -542,7 +542,9 @@ export function ArchivePanel({
           <div className="archive-actions">
             <div className="row-sub">{!writable ? (preview.trial ? tr("没有符合试归档条件的本地照片。") : tr("本次没有需要写入的文件")) :
               preview.trial ? tr("最多 10 张，原文件合计不超过 100 MiB。写入归档目录，保留源文件。") :
-              needsKeys ? tr("请先填写本次会话的云端密钥") : tr("确认后开始后台归档，源文件保持不变。")}</div>
+              needsKeys ? tr("请在输入源配置凭据") : tr("确认后开始后台归档，源文件保持不变。")}</div>
+            {needsKeys && writable && <button className="apple-btn secondary" type="button" disabled={waiting}
+              onClick={() => onManageCloud(draft.cloud)}>{tr("配置凭据")}</button>}
             {(writable || !state.canEnableAuto) && <button type="button" className={state.canEnableAuto ? "apple-btn secondary" : "apple-btn primary"} disabled={waiting || !writable || needsKeys}
               onClick={() => void confirm()}>
               {preview.trial ? tr("确认试归档 {0} 张", preview.plans[0]?.total_items ?? 0) : mode === "both" ? tr("确认双备份") : mode === "s3-oss" ? tr("确认上传云端") : state.canEnableAuto ? tr("仅归档本次") : tr("确认写入本地")}
@@ -592,8 +594,8 @@ export function FamilyCloud({ state, device, setDevice, configure, sync, disable
             <div className="row-sub">{tr("台账包含成员、照片信息和文件位置。")}</div>
             {connected
               ? <div className="archive-path">{cloud.endpoint} · {cloudPath(cloud, true)}</div>
-              : <div className="row-sub">{tr("在「归档同步」设置云端存储，照片仍可只保存在本地。")}</div>}
-            {connected && !ready && <div className="row-sub">{tr("请在「归档同步」填写本次会话的密钥。")}</div>}
+              : <div className="row-sub">{tr("在「归档同步」选择云端输入源，照片仍可只保存在本地。")}</div>}
+            {connected && !ready && <div className="row-sub">{tr("请在输入源配置凭据")}</div>}
           </div>
           <button className={`apple-btn ${ready ? "secondary" : "primary"}`} type="button" onClick={configure}>
             {connected ? tr("管理云端设置") : tr("设置云端存储")}
