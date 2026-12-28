@@ -6,6 +6,15 @@ import {
 import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
 
+export interface SourceStats {
+  total_items: number;
+  unique_assets: number;
+  contributed_assets: number;
+  duplicate_items: number;
+  exclusive_assets: number;
+  total_bytes: number;
+}
+
 export interface Source {
   id: string;
   family_id: string;
@@ -16,6 +25,7 @@ export interface Source {
   priority: number;
   read_only: boolean;
   last_scan_at?: string;
+  stats?: SourceStats;
 }
 
 export interface Member {
