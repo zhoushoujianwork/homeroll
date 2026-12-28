@@ -475,7 +475,7 @@ export function ArchivePanel({
               <button className="archive-disclosure" type="button" aria-expanded={state.showCloud}
                 onClick={() => state.setShowCloud(!state.showCloud)}>
                 <CloudIcon />
-                <span>{tr("家庭台账云端设置")}</span>
+                <span>{hasCloud(draft.cloud) ? tr("云端存储 · 对齐与生命周期策略") : tr("家庭台账云端设置")}</span>
                 <small>{hasCloud(draft.cloud) ? draft.cloud.bucket : tr("可选")}</small>
                 <span aria-hidden>{state.showCloud ? "⌃" : "⌄"}</span>
               </button>
@@ -498,7 +498,7 @@ export function ArchivePanel({
                     state={state}
                     online={online}
                     disabled={waiting || !online}
-                    defaultOpen={openLifecycle}
+                    defaultOpen={openLifecycle || hasCloud(draft.cloud)}
                     cloudPreviewStatus={cloudPreviewStatus}
                     warmupJob={warmupJob}
                     onRefreshPreviewStatus={onRefreshPreviewStatus}

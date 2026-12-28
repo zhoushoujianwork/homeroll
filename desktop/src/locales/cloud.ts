@@ -312,4 +312,5 @@ export const cloud: Record<string, string> = {
   "跨设备秒开 · 0 解冻费": "Instant across devices · 0 restore fee",
   "仅本机磁盘缓存预览": "Local disk preview cache only",
   "按标准 ¥0.12 / 低频 ¥0.08 / 归档 ¥0.015 / 冷归档 ¥0.008 / 深度冷归档 ¥0.0075 元/GB/月估算，不含偶发解冻取回与外网流量费；后台绝不会自动解冻冷归档文件。": "Estimated using Aliyun OSS China mainland LRS reference rates (Standard ¥0.12, IA ¥0.08, Archive ¥0.015, ColdArchive ¥0.008, DeepColdArchive ¥0.0075 per GB/mo), excluding occasional restore/egress fees. HomeRoll never auto-restores cold archives in the background.",
+  "云端存储 · 对齐与生命周期策略": "Cloud Storage · Alignment & Lifecycle Policy",
 };
