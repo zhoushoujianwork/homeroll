@@ -379,3 +379,13 @@ F is lowercase SHA-256 hex of the exact UTF-8 family_id. H is lowercase
   coverage. Other read failures must surface, never silently clear marks.
   Legacy unpaired sync remains independent. Resume at file boundaries, not
   multipart offsets. Offline changes converge on the next successful exchange.
+
+Use one private prefix per family and one publishing desktop per prefix.
+The built-in family ID can be identical on different installations. Its hash
+is a namespace, not an access control. Grant phones read access to the index
+and HEAD access to originals, with writes limited to mobile-inbox and receipts.
+Desktop snapshots are published only with an active pairing after successful
+cloud archive. Until then a phone retains the last known deletion marks.
+A restore or deletion made while away can therefore lag until the next
+publication or LAN manifest refresh. Old mobile-only hashes without object
+references cannot establish current coverage and may require a fresh upload.
