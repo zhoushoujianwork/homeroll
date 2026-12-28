@@ -452,7 +452,7 @@ export function ArchivePanel({
   }, [error]);
   useEffect(() => {
     if (preview) review.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, [preview]);
+  }, [preview?.preview_id]);
   useEffect(() => {
     if (manualId) progress.current?.scrollIntoView({ block: "start" });
   }, [manualId]);
@@ -526,7 +526,7 @@ export function ArchivePanel({
             )}
           </div>
           <div className="archive-note">
-            <span>{tr("只归档可读取的本地文件，保留源文件。")}</span>
+            <span>{mode === "both" ? tr("先核对两端索引，分别补齐缺失的文件。下载需单独确认。") : tr("只归档可读取的本地文件，保留源文件。")}</span>
             {mode === "local" && (
               <button type="button" className="mini-btn" aria-expanded={state.showCloud}
                 onClick={() => state.setShowCloud(!state.showCloud)}>

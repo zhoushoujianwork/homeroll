@@ -1,4 +1,5 @@
 export const archive: Record<string, string> = {
+  "先核对两端索引，分别补齐缺失的文件。下载需单独确认。": "Compare both indexes and fill missing copies on each side. Downloads require separate approval.",
   "本地 → 云端": "Local → Cloud",
   "云端 → 本地": "Cloud → Local",
   "可下载 {0} 项 · {1}": "Available to download: {0} · {1}",
