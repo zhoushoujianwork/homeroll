@@ -362,3 +362,91 @@ func TestBatchCanonicalOnFreshDuplicateAndChangedContent(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchUpdateAssetTagsAndCategory(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	src, err := db.UpsertSource("Local", domain.SourceLocal, dir, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aid1, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID:     src.ID,
+		URI:          filepath.Join(dir, "a1.jpg"),
+		OriginalName: "a1.jpg",
+		SizeBytes:    100,
+		SHA256:       "sha_batch_1",
+		MediaType:    domain.MediaPhoto,
+		DateSource:   domain.DateSourceMTime,
+		Category:     domain.CategoryFamily,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aid2, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
+		SourceID:     src.ID,
+		URI:          filepath.Join(dir, "a2.jpg"),
+		OriginalName: "a2.jpg",
+		SizeBytes:    200,
+		SHA256:       "sha_batch_2",
+		MediaType:    domain.MediaPhoto,
+		DateSource:   domain.DateSourceMTime,
+		Category:     domain.CategoryUnclassified,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// BatchUpdateAssetTags dedupes IDs, ignores blanks & unknown IDs, normalizes tags & source.
+	updated, err := db.BatchUpdateAssetTags([]string{aid1, aid2, aid1, " ", "ast_unknown"}, []string{" 待清理 ", "收藏", "收藏", ""}, nil, "")
+	if err != nil {
+		t.Fatalf("BatchUpdateAssetTags add: %v", err)
+	}
+	if updated != 2 {
+		t.Fatalf("expected 2 updated assets, got %d", updated)
+	}
+	tagMap, err := db.GetTagsForAssets([]string{aid1, aid2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(tagMap[aid1], []string{"待清理", "收藏"}) || !reflect.DeepEqual(tagMap[aid2], []string{"待清理", "收藏"}) {
+		t.Fatalf("unexpected tags after batch add: %+v", tagMap)
+	}
+
+	// Batch remove tag
+	updated, err = db.BatchUpdateAssetTags([]string{aid1}, nil, []string{"收藏"}, "user")
+	if err != nil {
+		t.Fatalf("BatchUpdateAssetTags remove: %v", err)
+	}
+	if updated != 1 {
+		t.Fatalf("expected 1 updated asset, got %d", updated)
+	}
+	tagMap, _ = db.GetTagsForAssets([]string{aid1, aid2})
+	if !reflect.DeepEqual(tagMap[aid1], []string{"待清理"}) || !reflect.DeepEqual(tagMap[aid2], []string{"待清理", "收藏"}) {
+		t.Fatalf("unexpected tags after batch remove: %+v", tagMap)
+	}
+
+	// BatchSetAssetCategory rejects invalid categories
+	if _, err := db.BatchSetAssetCategory([]string{aid1}, domain.AssetCategory("invalid")); err == nil {
+		t.Fatalf("expected error for invalid category")
+	}
+	updated, err = db.BatchSetAssetCategory([]string{aid1, aid2, aid1, "", "ast_unknown"}, domain.CategoryScreenshot)
+	if err != nil {
+		t.Fatalf("BatchSetAssetCategory: %v", err)
+	}
+	if updated != 2 {
+		t.Fatalf("expected 2 updated rows, got %d", updated)
+	}
+	meta, err := db.GetAssetTriageMeta([]string{aid1, aid2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta[aid1].Category != domain.CategoryScreenshot || meta[aid2].Category != domain.CategoryScreenshot {
+		t.Fatalf("unexpected categories after batch update: %+v", meta)
+	}
+}

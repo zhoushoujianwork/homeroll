@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,6 +64,7 @@ type CleanupPlan struct {
 
 type CleanupPreviewOptions struct {
 	AssetID        string            `json:"asset_id,omitempty"`
+	AssetIDs       []string          `json:"asset_ids,omitempty"`
 	Scope          string            `json:"scope"`
 	MaxDistance    int               `json:"max_distance"`
 	Window         int               `json:"window"`
@@ -378,25 +380,59 @@ func BuildCleanupPlanWithOptions(db *ledger.DB, opts CleanupPreviewOptions) (Cle
 		return BuildPostAlignCleanupPlan(db, opts.TargetLocation, opts.KeepOneSource)
 	}
 	if opts.Scope == "discarded" {
-		return BuildDiscardedCleanupPlan(db)
+		return buildDiscardedCleanupPlan(db, buildSelectedAssetSet(opts.AssetIDs))
 	}
 	return buildCleanupPlan(context.Background(), db, opts)
+}
+
+func buildSelectedAssetSet(assetIDs []string) map[string]bool {
+	if len(assetIDs) == 0 {
+		return nil
+	}
+	selected := make(map[string]bool, len(assetIDs))
+	for _, raw := range assetIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			selected[id] = true
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	return selected
 }
 
 // BuildDiscardedCleanupPlan previews recoverable OS Trash moves for local replicas explicitly
 // tagged 「待清理」 (by Mobile or Desktop triage). Read-only Apple Photos / remote replicas and
 // files inside the active local archive target are safely skipped.
 func BuildDiscardedCleanupPlan(db *ledger.DB) (CleanupPlan, error) {
+	return buildDiscardedCleanupPlan(db, nil)
+}
+
+func buildDiscardedCleanupPlan(db *ledger.DB, selectedSet map[string]bool) (CleanupPlan, error) {
 	plan := CleanupPlan{
 		Scope:  "discarded",
 		Groups: []CleanupGroup{},
 	}
-	assets, err := db.SearchAssets(ledger.AssetQuery{
-		Tag:   "待清理",
-		Limit: 5000,
-	})
-	if err != nil {
-		return plan, err
+	seenAssets := make(map[string]bool)
+	assets := make([]domain.Asset, 0)
+	for _, tag := range []string{"待清理", "discard"} {
+		found, err := db.SearchAssets(ledger.AssetQuery{
+			Tag:   tag,
+			Limit: 5000,
+		})
+		if err != nil {
+			return plan, err
+		}
+		for _, a := range found {
+			if seenAssets[a.ID] {
+				continue
+			}
+			if len(selectedSet) > 0 && !selectedSet[a.ID] {
+				continue
+			}
+			seenAssets[a.ID] = true
+			assets = append(assets, a)
+		}
 	}
 	if len(assets) == 0 {
 		return plan, nil
@@ -404,7 +440,7 @@ func BuildDiscardedCleanupPlan(db *ledger.DB) (CleanupPlan, error) {
 
 	cfg, _ := db.GetArchiveConfig()
 	localArchiveRoot := ""
-	if cfg.Configured && cfg.TargetKind == domain.SourceLocal && isLocalTrashableURI(cfg.TargetLocation) {
+	if cfg.Configured && (cfg.TargetKind == domain.SourceLocal || cfg.TargetKind == domain.ArchiveBoth) && isLocalTrashableURI(cfg.TargetLocation) {
 		localArchiveRoot = filepath.Clean(strings.TrimSpace(cfg.TargetLocation))
 	}
 
@@ -445,12 +481,16 @@ func BuildDiscardedCleanupPlan(db *ledger.DB) (CleanupPlan, error) {
 				cand.Action = "skip_unverified"
 				cand.Reason = "归档目标目录内受保护文件，已跳过"
 				plan.SkippedOfflineCount++
-			case dirs.checkPath(r.URI) != nil:
-				cand.Action = "skip_unverified"
-				cand.Reason = "文件所在磁盘未挂载或路径不可访问"
-				plan.SkippedOfflineCount++
 			default:
-				if st, sErr := os.Lstat(r.URI); sErr != nil || !st.Mode().IsRegular() {
+				if checkErr := dirs.checkPath(r.URI); checkErr != nil {
+					cand.Action = "skip_unverified"
+					if errors.Is(checkErr, errPhotoLibrary) {
+						cand.Reason = errPhotoLibrary.Error()
+					} else {
+						cand.Reason = "文件所在磁盘未挂载或路径不可访问"
+					}
+					plan.SkippedOfflineCount++
+				} else if st, sErr := os.Lstat(r.URI); sErr != nil || !st.Mode().IsRegular() {
 					cand.Action = "skip_unverified"
 					cand.Reason = "本地文件已不存在或非普通文件"
 					plan.SkippedOfflineCount++
@@ -726,6 +766,7 @@ func buildCleanupPlan(ctx context.Context, db *ledger.DB, opts CleanupPreviewOpt
 	dedupeAcrossScopes := scope == "everything"
 	seenRedundant := map[string]bool{}
 	exactKeeps := map[string]bool{}
+	selectedSet := buildSelectedAssetSet(opts.AssetIDs)
 
 	if scope == "all" || scope == "exact" || scope == "everything" {
 		exactClusters, err := db.ListDuplicateClustersForAssetContext(ctx, opts.AssetID)
@@ -735,6 +776,9 @@ func buildCleanupPlan(ctx context.Context, db *ledger.DB, opts CleanupPreviewOpt
 		for _, c := range exactClusters {
 			if err := ctx.Err(); err != nil {
 				return plan, err
+			}
+			if len(selectedSet) > 0 && !selectedSet[c.AssetID] {
+				continue
 			}
 			keepID := c.CanonicalID
 			if ov := keepOverrides[c.AssetID]; ov != "" {
