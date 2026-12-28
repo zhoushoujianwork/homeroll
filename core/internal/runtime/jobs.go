@@ -20,6 +20,7 @@ const (
 
 // ArchiveTarget is a per-destination snapshot, including partial failures.
 type ArchiveTarget struct {
+	Direction       string    `json:"direction,omitempty"`
 	TargetKind      string    `json:"target_kind"`
 	TargetLocation  string    `json:"target_location"`
 	Status          JobStatus `json:"status"`

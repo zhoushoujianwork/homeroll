@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS cleanup_logs (
 CREATE TABLE IF NOT EXISTS archive_deletion_events (
     revision INTEGER PRIMARY KEY AUTOINCREMENT,
     log_id TEXT NOT NULL REFERENCES cleanup_logs(id),
+    family_id TEXT NOT NULL DEFAULT '',
     asset_id TEXT NOT NULL,
     sha256 TEXT NOT NULL,
     scope TEXT NOT NULL CHECK(scope IN ('replica','local_archive','cloud_archive','all_archives')),
@@ -287,6 +288,9 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 		return err
 	}
 	// Idempotent column migrations for existing SQLite ledgers
+	if err := db.migrateMobileDeletionMarks(); err != nil {
+		return err
+	}
 	if err := db.ensureColumn("assets", "burst_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -1288,20 +1292,21 @@ func parseDHash(value string) (uint64, bool) {
 }
 
 type CleanupLog struct {
-	DeletionScope string    `json:"deletion_scope"`
-	LocalState    string    `json:"local_state,omitempty"`
-	CloudState    string    `json:"cloud_state,omitempty"`
-	MarkedAt      string    `json:"marked_at,omitempty"`
-	ID            string    `json:"id"`
-	ReplicaID     string    `json:"replica_id"`
-	AssetID       string    `json:"asset_id"`
-	OriginalName  string    `json:"original_name"`
-	OriginalURI   string    `json:"original_uri"`
-	TrashedURI    string    `json:"trashed_uri"`
-	SizeBytes     int64     `json:"size_bytes"`
-	Reason        string    `json:"reason"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
+	ArchiveTrashed bool      `json:"archive_trashed,omitempty"`
+	DeletionScope  string    `json:"deletion_scope"`
+	LocalState     string    `json:"local_state,omitempty"`
+	CloudState     string    `json:"cloud_state,omitempty"`
+	MarkedAt       string    `json:"marked_at,omitempty"`
+	ID             string    `json:"id"`
+	ReplicaID      string    `json:"replica_id"`
+	AssetID        string    `json:"asset_id"`
+	OriginalName   string    `json:"original_name"`
+	OriginalURI    string    `json:"original_uri"`
+	TrashedURI     string    `json:"trashed_uri"`
+	SizeBytes      int64     `json:"size_bytes"`
+	Reason         string    `json:"reason"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // A move changes the status of every index entry for the same asset and

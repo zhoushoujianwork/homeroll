@@ -3,8 +3,9 @@ import type { ArchiveCloud, ArchiveConfig, CloudPreviewStatus, GooglePhotosStatu
 import { archiveAutoLabel, archiveSelection, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
-import { IconDrive, IconCopy, IconRefresh } from "./icons";
+import { IconDrive, IconRefresh } from "./icons";
 import "./archive.css";
+import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
 import { S3AlignPanel } from "./S3AlignPanel";
@@ -356,6 +357,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
 }
 
 interface ArchivePanelProps extends LocalProps, CloudPickerProps {
+  receiver: import("./api").MobileStatus | null;
   online: boolean;
   busy: boolean;
   running: ScanJob[];
@@ -384,6 +386,7 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps {
 }
 
 export function ArchivePanel({
+  receiver,
   state,
   online,
   busy,
@@ -441,12 +444,6 @@ export function ArchivePanel({
   const alert = useRef<HTMLDivElement>(null);
   const sameLocal = saved?.target_location === draft.target_location;
   const sameCloud = cloudKey(saved?.cloud) === cloudKey(draft.cloud);
-  const modes = [
-    { id: "local", name: tr("本地"), count: sameLocal ? saved?.local_archived_count : undefined, icon: <IconDrive /> },
-    { id: "s3-oss", name: tr("云端"), count: sameCloud ? saved?.cloud_archived_count : undefined, icon: <CloudIcon /> },
-    { id: "both", name: tr("双备份"), count: sameLocal && sameCloud ? saved?.both_archived_count : undefined, icon: <IconCopy /> },
-  ] as const;
-
   useEffect(() => {
     if (error) alert.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
@@ -497,21 +494,15 @@ export function ArchivePanel({
               {phase === "preview" ? tr("计算中...") : current ? tr("预览归档") : tr("保存并预览")}
             </button>}
           </div>
-          <div className="archive-modes" role="group" aria-label={tr("照片存到哪里")}>
-            {modes.map(m => (
-              <button type="button" key={m.id} aria-pressed={mode === m.id}
-                onClick={() => {
-                  if (mode === m.id) return;
-                  state.setShowCloud(m.id === "local" && !!(draft.cloud.endpoint || draft.cloud.bucket) && !hasCloud(draft.cloud));
-                  edit({ target_kind: m.id });
-                }}>
-                <span className="archive-mode-icon" aria-hidden>{m.icon}</span>
-                <span><strong>{m.name}</strong><small>{!saved ? tr("读取中…") : m.count == null ? "—" : m.id === "both"
-                  ? tr("两端都有 {0} 项", m.count.toLocaleString()) : tr("已归档 {0} 项", m.count.toLocaleString())}</small></span>
-                <span className="archive-tick" aria-hidden>{mode === m.id && "✓"}</span>
-              </button>
-            ))}
-          </div>
+          <ArchiveFlow receiver={receiver} online={online} mode={mode} job={running.find(j => j.archive_targets?.length)}
+            local={sameLocal ? saved?.local_archived_count : undefined}
+            cloud={sameCloud ? saved?.cloud_archived_count : undefined}
+            both={sameLocal && sameCloud ? saved?.both_archived_count : undefined}
+            onMode={next => {
+              if (mode === next) return;
+              state.setShowCloud(next === "local" && !!(draft.cloud.endpoint || draft.cloud.bucket) && !hasCloud(draft.cloud));
+              edit({ target_kind: next });
+            }} />
           <div className="archive-destinations">
             {mode !== "s3-oss" && <LocalFolder {...localProps} state={state} />}
             {showCloud && (

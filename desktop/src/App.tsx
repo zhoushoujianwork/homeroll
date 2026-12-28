@@ -2260,7 +2260,10 @@ export function App() {
     setCleanupLogs(previous => previous.map(log => log.id === updated.id ? updated : log));
     archive.closePreview();
     refreshExtras();
-    showToast(tr("已更新删除标记，归档文件保持不变。"));
+    const wasTrashed = cleanupLogs.find(log => log.id === updated.id)?.archive_trashed;
+    showToast(updated.archive_trashed ? tr("本地归档已移入废纸篓，可在清理历史中恢复。")
+      : wasTrashed ? tr("本地归档已恢复，删除标记仍保留。")
+      : tr("已更新删除标记，归档文件保持不变。"));
   }
 
   function renderCleanupHistory() {
@@ -7624,6 +7627,7 @@ export function App() {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                receiver={mobileReceiver.status}
                 cloudSources={cloudSources}
                 onManageCloud={cloud=>openSourceConfig("s3",cloud)}
                 state={archive}

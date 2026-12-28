@@ -421,19 +421,20 @@ func (s *Server) mobileStatusSnapshotWithError() (running bool, host string, por
 
 // MobileManifestResponse is returned by GET /api/v1/mobile/manifest.
 type MobileManifestResponse struct {
-	ProtocolVersion     int                      `json:"protocol_version"`
-	FamilyID            string                   `json:"family_id"`
-	FamilyName          string                   `json:"family_name"`
-	DesktopName         string                   `json:"desktop_name"`
-	DeviceID            string                   `json:"device_id"`
-	DeviceName          string                   `json:"device_name"`
-	AssetCount          int                      `json:"asset_count"`
-	DeviceUploadedCount int                      `json:"device_uploaded_count"`
-	SHA256Hashes        []string                 `json:"sha256_hashes"`
-	LocalSHA256Hashes   *[]string                `json:"local_sha256_hashes,omitempty"`
-	CloudMD5Sizes       []string                 `json:"cloud_md5_sizes,omitempty"`
-	GeneratedAt         string                   `json:"generated_at"`
-	SyncConfig          *mobile.MobileSyncConfig `json:"sync_config,omitempty"`
+	DeletionMarks       ledger.MobileDeletionMarks `json:"deletion_marks"`
+	ProtocolVersion     int                        `json:"protocol_version"`
+	FamilyID            string                     `json:"family_id"`
+	FamilyName          string                     `json:"family_name"`
+	DesktopName         string                     `json:"desktop_name"`
+	DeviceID            string                     `json:"device_id"`
+	DeviceName          string                     `json:"device_name"`
+	AssetCount          int                        `json:"asset_count"`
+	DeviceUploadedCount int                        `json:"device_uploaded_count"`
+	SHA256Hashes        []string                   `json:"sha256_hashes"`
+	LocalSHA256Hashes   *[]string                  `json:"local_sha256_hashes,omitempty"`
+	CloudMD5Sizes       []string                   `json:"cloud_md5_sizes,omitempty"`
+	GeneratedAt         string                     `json:"generated_at"`
+	SyncConfig          *mobile.MobileSyncConfig   `json:"sync_config,omitempty"`
 }
 
 func (s *Server) buildMobileSyncConfig(dev *ledger.MobileDevice) *mobile.MobileSyncConfig {
@@ -933,6 +934,11 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	marks, err := s.db.MobileDeletionSnapshot(r.Context(), dev.FamilyID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot read deletion marks"})
+		return
+	}
 	shas, err := s.db.ListActiveAssetSHA256s()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -955,6 +961,7 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, MobileManifestResponse{
+		DeletionMarks:       marks,
 		LocalSHA256Hashes:   local,
 		CloudMD5Sizes:       cloud,
 		ProtocolVersion:     mobile.ProtocolVersion,
@@ -1390,6 +1397,7 @@ func isMobileSyncEventType(evType string) bool {
 		"mobile_photo_triaged",
 		"cleanup_executed",
 		"cleanup_restored",
+		"cleanup_scope_changed",
 		"mobile_ingested",
 		"scan_completed",
 		"archive_config_updated":
@@ -1679,6 +1687,17 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	// must see the first copy before choosing another destination path.
 	s.mobileIngestMu.Lock()
 	defer s.mobileIngestMu.Unlock()
+	// A mark may have arrived while the client was scanning or streaming.
+	// Hold the scope lock from this check through replica registration.
+	s.archiveScope.RLock()
+	defer s.archiveScope.RUnlock()
+	if blocked, err := s.db.MobileLocalMarked(r.Context(), dev.FamilyID, actualSHA); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot read deletion marks"})
+		return
+	} else if blocked {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "deletion_marked"})
+		return
+	}
 	if existingAssetID, found, err := s.db.FindMobileDuplicate(actualSHA); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

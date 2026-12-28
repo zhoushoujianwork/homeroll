@@ -358,6 +358,7 @@ export interface ArchiveAuto {
 }
 
 export interface ArchiveTarget {
+  direction?: "local" | "upload" | "download";
   target_kind: Exclude<ArchiveMode, "both"> | "google-photos";
   target_location: string;
   status: ScanJob["status"] | "pending";
@@ -567,6 +568,7 @@ export interface CleanupMarkPreview {
 }
 
 export interface CleanupLog {
+  archive_trashed?: boolean;
   deletion_scope?: DeletionScope;
   local_state?: ArchiveDeletionState;
   cloud_state?: ArchiveDeletionState;
@@ -1270,6 +1272,14 @@ export const api = {
     request<CleanupMarkPreview>("/api/cleanup/mark/preview", {
       method: "POST",
       body: JSON.stringify({ log_id: logId, scope }),
+    }),
+  previewMarkedTrash: (logId: string, restore: boolean) =>
+    request<{ preview_id: string; path: string; bytes: number }>("/api/cleanup/marked-trash/preview", {
+      method: "POST", body: JSON.stringify({ log_id: logId, restore }),
+    }),
+  applyMarkedTrash: (previewId: string) =>
+    request<CleanupLog>("/api/cleanup/marked-trash/apply", {
+      method: "POST", body: JSON.stringify({ preview_id: previewId, confirm: true }),
     }),
   applyCleanupMark: (previewId: string) =>
     request<CleanupLog>("/api/cleanup/mark/apply", {
