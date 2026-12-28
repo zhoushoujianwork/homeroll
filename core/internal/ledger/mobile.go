@@ -695,3 +695,36 @@ func (db *DB) ListActiveMobileInboxReplicas(inboxDir, deviceID string) ([]domain
 	}
 	return out, rows.Err()
 }
+
+// MobilePreviewCandidates returns active files, local archives (newest first),
+// then remote identities for disk-cache lookup. Release the SQL cursor before
+// touching removable disks or decoding media.
+func (db *DB) MobilePreviewCandidates(assetID string) ([]domain.Replica, error) {
+	rows, err := db.sql.Query(`
+		SELECT uri, sha FROM (
+		  SELECT r.uri AS uri, r.sha256 AS sha,
+		         CASE WHEN instr(r.uri, '://') = 0 THEN 0 ELSE 2 END AS tier,
+		         r.id = a.canonical_replica_id AS preferred, r.quality_score AS quality,
+		         r.size_bytes AS size, NULL AS archived, r.discovered_at AS discovered
+		  FROM replicas r JOIN assets a ON a.id = r.asset_id
+		  WHERE r.asset_id = ? AND r.status = 'active' AND r.uri <> ''
+		  UNION ALL
+		  SELECT dest_abs_path, primary_sha256, 1, 0, 0, 0, archived_at, NULL
+		  FROM archived_records WHERE asset_id = ? AND target_kind = 'local'
+		    AND dest_abs_path <> '' AND instr(dest_abs_path, '://') = 0
+		) ORDER BY tier, preferred DESC, quality DESC, size DESC, archived DESC, discovered
+	`, assetID, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Replica
+	for rows.Next() {
+		var rep domain.Replica
+		if err := rows.Scan(&rep.URI, &rep.SHA256); err != nil {
+			return nil, err
+		}
+		out = append(out, rep)
+	}
+	return out, rows.Err()
+}

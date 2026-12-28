@@ -26,6 +26,7 @@ import (
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
@@ -1958,4 +1959,85 @@ func TestMobileAutoConfigSyncOnConnectAndSSE(t *testing.T) {
 	for range frames {
 	}
 	<-done
+}
+
+func TestMobilePreviewLocalFallbacks(t *testing.T) {
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := New(db, hruntime.NewHub())
+	defer srv.Close()
+	const token = "test-preview"
+	if _, err := db.CreateMobileDevice("Phone", "iPhone", "", "", "ios", "1", token); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.MobileHandler()
+	dir := t.TempDir()
+	t.Cleanup(media.SetCloudThumbCacheDirForTest(t.TempDir()))
+	local, err := db.UpsertSource("Local", domain.SourceLocal, dir, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud, err := db.UpsertSource("Cloud", domain.SourceS3OSS, "s3://test/", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := makeTestJPEG(t, 110)
+	path := filepath.Join(dir, "pair.jpg")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(source, uri, sha, pair string, quality int) string {
+		t.Helper()
+		id, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{SourceID: source, URI: uri, OriginalName: filepath.Base(uri), SizeBytes: int64(len(data)), SHA256: sha, MediaType: domain.MediaPhoto, PairGroup: pair, QualityScore: quality})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check := func(id, auth string, status int) {
+		t.Helper()
+		for _, route := range []string{"thumb", "photo"} {
+			req := httptest.NewRequest("GET", "/api/v1/mobile/"+route+"/"+id, nil)
+			req.Header.Set("Authorization", "Bearer "+auth)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != status {
+				t.Fatalf("%s %s got %d want %d", route, id, w.Code, status)
+			}
+			if status == 200 {
+				if _, err := jpeg.Decode(w.Body); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	sha := sha256Hex(makeTestJPEG(t, 55))
+	id := add(cloud.ID, "s3://test/cloud.jpg", sha, "", 50)
+	check(id, token, 404)
+	if _, err := media.SaveCachedCloudPreview(sha, data, ".jpg"); err != nil {
+		t.Fatal(err)
+	}
+	check(id, "wrong", 401)
+	check(id, token, 200)
+	add(local.ID, path, sha256Hex(data), "pair", 10)
+	raw := add(cloud.ID, "s3://test/cloud.raw", sha256Hex([]byte("raw")), "pair", 50)
+	check(raw, token, 200)
+	stale := add(local.ID, filepath.Join(dir, "missing.jpg"), sha256Hex(data), "pair", 100)
+	check(stale, token, 200)
+
+	// An offline primary disk and a missing newer archive must not hide an older local archive.
+	archived := add(local.ID, filepath.Join(dir, "offline.jpg"), sha256Hex([]byte("archived")), "", 100)
+	check(archived, token, 404)
+	for i, dest := range []string{path, filepath.Join(dir, "newer", "missing.jpg")} {
+		if err := db.UpsertArchivedRecord(domain.ArchivedRecord{
+			AssetID: archived, TargetKind: domain.SourceLocal, TargetLocation: filepath.Dir(dest),
+			DestAbsPath: dest, ArchivedAt: time.Unix(int64(i+1), 0),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(archived, token, 200)
 }

@@ -1442,56 +1442,68 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMobileThumb(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authenticateMobileRequest(r); !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
-		return
-	}
-	assetID := strings.TrimSpace(r.PathValue("asset_id"))
-	rep, err := s.db.ResolveLocalReplicaForAsset(assetID)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	servePath, contentType, err := media.ResolveDisplayMedia(rep.URI, rep.SHA256)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if thumbBytes, tErr := media.ReviewThumbnail(servePath); tErr == nil && len(thumbBytes) > 0 {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(thumbBytes)
-		return
-	}
-	if contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	}
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeFile(w, r, servePath)
+	s.serveMobilePreview(w, r, true)
 }
 
 func (s *Server) handleMobilePhoto(w http.ResponseWriter, r *http.Request) {
+	s.serveMobilePreview(w, r, false)
+}
+
+// Unlike desktop's on-demand S3 preview, scrolling a phone gallery must
+// never initiate cloud reads, even if the desktop has opted into them.
+func (s *Server) serveMobilePreview(w http.ResponseWriter, r *http.Request, thumb bool) {
 	if _, ok := s.authenticateMobileRequest(r); !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
-	assetID := strings.TrimSpace(r.PathValue("asset_id"))
-	rep, err := s.db.ResolveLocalReplicaForAsset(assetID)
-	if err != nil {
+	id := strings.TrimSpace(r.PathValue("asset_id"))
+	candidates, err := s.db.MobilePreviewCandidates(id)
+	if err != nil || len(candidates) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	servePath, contentType, err := media.ResolveDisplayMedia(rep.URI, rep.SHA256)
-	if err != nil {
-		http.NotFound(w, r)
+	serveLocal := func(rep domain.Replica) bool {
+		path, ct, err := media.ResolveDisplayMediaContext(r.Context(), rep.URI, rep.SHA256)
+		if err != nil {
+			return false
+		}
+		st, err := os.Lstat(path)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			return false
+		}
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		if thumb {
+			if data, err := media.ReviewThumbnailContext(r.Context(), path); err == nil && len(data) > 0 {
+				w.Header().Set("Content-Type", "image/jpeg")
+				_, _ = w.Write(data)
+				return true
+			}
+		}
+		w.Header().Set("Content-Type", ct)
+		http.ServeFile(w, r, path)
+		return true
+	}
+	for _, rep := range candidates {
+		if r.Context().Err() != nil {
+			return
+		}
+		if !strings.Contains(rep.URI, "://") && serveLocal(rep) {
+			return
+		}
+	}
+	for _, rep := range candidates {
+		if path, ct, ok := media.FindCachedCloudPreview(rep.SHA256); ok {
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("X-HomeRoll-Preview-Source", "local-cache")
+			http.ServeFile(w, r, path)
+			return
+		}
+	}
+	if rep, ok, err := s.db.FindBestLocalOrCachedReplicaForAsset(id); err == nil && ok && rep.AssetID != id && serveLocal(rep) {
 		return
 	}
-	if contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	}
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeFile(w, r, servePath)
+	http.NotFound(w, r)
 }
 
 func (s *Server) handleMobileVideo(w http.ResponseWriter, r *http.Request) {
