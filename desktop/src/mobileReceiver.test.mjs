@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  credentialApproval,
   isMobileListenerStalled,
   mobileArchiveStagePill,
   mobileInboxSummary,
@@ -236,3 +237,30 @@ assert.deepEqual(
 );
 
 console.log("Mobile receiver status, tone, notice, pipeline, partitioning, and retry checks passed");
+
+const now = 1_800_000_000_000;
+const request = {
+  request_id: "abc",
+  purpose: "cloud_credentials",
+  cloud_target: "test/photos",
+  device_name: "Phone",
+  expires_at: now / 1000 + 120,
+  sas_code: "",
+};
+for (const input of ["012345", "012-345", "012 345"]) {
+  assert.deepEqual(credentialApproval(request, input, now), {
+    request_id: "abc",
+    confirm_credentials: true,
+    sas_code: "012-345",
+  });
+}
+for (const input of ["", "12345", "123-4567", "A12-345", "123_456"]) {
+  assert.equal(credentialApproval(request, input, now), null);
+}
+for (const patch of [
+  { purpose: undefined, sas_code: "012-345" }, { purpose: "other" },
+  { cloud_target: "" }, { device_name: " " }, { request_id: "" },
+  { expires_at: now }, { expires_at: now / 1000 }, { expires_at: NaN },
+]) {
+  assert.equal(credentialApproval({ ...request, ...patch }, "012345", now), null);
+}

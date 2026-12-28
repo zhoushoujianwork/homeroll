@@ -1,4 +1,4 @@
-import type { MobileStatus } from "./api";
+import type { MobileStatus, PendingMobileRequest } from "./api";
 import { tr } from "./i18n.ts";
 
 export type MobileReceiverStatus = Pick<
@@ -154,4 +154,22 @@ export function partitionMobileDevices<T extends { revoked: boolean }>(
     }
   }
   return { activeDevices, revokedDevices };
+}
+
+/** The desktop never receives the expected code. Only a phone's displayed SAS can authorize export. */
+export function credentialApproval(
+  request: PendingMobileRequest,
+  code: string,
+  nowMs: number
+) {
+  const deadline = request.expires_at > 1e12 ? request.expires_at : request.expires_at * 1000;
+  const digits = /^(\d{3})[- ]?(\d{3})$/.exec(code.trim());
+  if (request.purpose !== "cloud_credentials" || !request.cloud_target?.trim() ||
+      !request.device_name.trim() || !request.request_id || !Number.isFinite(deadline) ||
+      deadline <= nowMs || !digits) return null;
+  return {
+    request_id: request.request_id,
+    confirm_credentials: true as const,
+    sas_code: digits[1] + "-" + digits[2],
+  };
 }
