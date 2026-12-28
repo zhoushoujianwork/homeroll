@@ -26,7 +26,7 @@ import {
 } from "./dedupePolicy";
 import { tr } from "./i18n";
 
-export type DedupeSubView = "exact" | "insights" | "similar" | "history";
+export type DedupeSubView = "exact" | "insights" | "similar" | "discarded" | "history";
 
 export interface DedupeWorkspaceProps {
   subView: DedupeSubView;
@@ -51,6 +51,9 @@ export interface DedupeWorkspaceProps {
   similarPending: boolean;
   similarError?: string;
   onRetrySimilar: () => void;
+  discardedCount: number;
+  discardedLoading: boolean;
+  onPreviewAllDiscarded: () => void;
   keepOverrides: Record<string, string>;
   onApplyKeepOverrides: (next: Record<string, string>) => void;
   skippedAssetIds: ReadonlySet<string>;
@@ -84,6 +87,7 @@ export interface DedupeWorkspaceProps {
     onToggleSkip: (assetId: string) => void
   ) => ReactNode;
   renderSimilarGrid: () => ReactNode;
+  renderDiscardedGrid: () => ReactNode;
 }
 
 const INSIGHT_CATEGORIES = [
@@ -118,6 +122,9 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     similarPending,
     similarError,
     onRetrySimilar,
+    discardedCount,
+    discardedLoading,
+    onPreviewAllDiscarded,
     keepOverrides,
     onApplyKeepOverrides,
     skippedAssetIds,
@@ -144,6 +151,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     formatBytes,
     renderExactGrid,
     renderSimilarGrid,
+    renderDiscardedGrid,
   } = props;
 
   const [policy, setPolicy] = useState<KeepPolicyId>("auto");
@@ -266,6 +274,20 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               <span className="dd-tab-badge">{similarClusters.length.toLocaleString()}</span>
             )}
           </button>
+          {(discardedCount > 0 || subView === "discarded") && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === "discarded"}
+              className={`seg-btn ${subView === "discarded" ? "active" : ""}`}
+              onClick={() => onSubViewChange("discarded")}
+            >
+              <span>{tr("待清理")}</span>
+              {discardedCount > 0 && (
+                <span className="dd-tab-badge warn">{discardedCount.toLocaleString()}</span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="dd-topbar-right">
@@ -595,7 +617,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 {tr("{0} 组画面相似的照片", similarClusters.length.toLocaleString())}
               </strong>
               <span className="dd-action-sub">
-                {tr("画面接近但文件不同，点开可对比清晰度、体积与保存位置")}
+                {tr("画面接近但文件不同，可拖选批量移入废纸篓，或点开对比清晰度与保存位置")}
               </span>
             </div>
             {similarClusters.length > 0 && (
@@ -644,6 +666,55 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </div>
           ) : (
             renderSimilarGrid()
+          )}
+        </>
+      )}
+
+      {/* ==================== 视图 2.5：待清理队列（仅存在待清理项时显示） ==================== */}
+      {subView === "discarded" && (
+        <>
+          <div className="dd-action-strip">
+            <div className="dd-action-summary">
+              <strong>
+                {tr("已标记 {0} 张待清理照片", discardedCount.toLocaleString())}
+              </strong>
+              <span className="dd-action-sub">
+                {tr("拖选照片可批量取消标记或移入可恢复废纸篓，随时可还原")}
+              </span>
+            </div>
+            <div className="dd-action-controls">
+              <button
+                type="button"
+                className="apple-btn primary compact-btn"
+                onClick={onPreviewAllDiscarded}
+                disabled={
+                  busy ||
+                  !coreOnline ||
+                  runningCleanupJobs.length > 0 ||
+                  discardedCount === 0
+                }
+              >
+                {tr("全部移入废纸篓…")}
+              </button>
+            </div>
+          </div>
+
+          {discardedLoading && discardedCount === 0 ? (
+            <div className="empty-card dd-loading-card">
+              <div className="empty-title">{tr("正在加载待清理照片…")}</div>
+            </div>
+          ) : discardedCount === 0 ? (
+            <div className="empty-card">
+              <div className="empty-icon">
+                <IconShield />
+              </div>
+              <div className="empty-title">{tr("当前没有待清理照片")}</div>
+              <p className="empty-desc">
+                {tr("在照片时间轴或画面相似中拖选照片并标为待清理，即可在此统一移入废纸篓。")}
+              </p>
+            </div>
+          ) : (
+            renderDiscardedGrid()
           )}
         </>
       )}

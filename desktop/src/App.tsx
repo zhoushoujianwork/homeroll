@@ -71,6 +71,9 @@ import {
 } from "./sourceStats";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
 import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
+import { BatchSelectionBar, type BatchSelectionAction } from "./BatchSelectionBar";
+import { computeRangeSelection } from "./marqueeSelect";
+import { useMarqueeSelect } from "./useMarqueeSelect";
 import { filterExactClustersBySource } from "./dedupePolicy";
 import {
   canAttemptMediaPreview,
@@ -680,6 +683,7 @@ const MediaThumb = React.memo(function MediaThumb({
         className="thumb-img"
         src={appleDataUrl}
         alt={name || "apple photo"}
+        draggable={false}
         loading={highRes ? "eager" : "lazy"}
         decoding="async"
         onError={() => setFailed(true)}
@@ -720,6 +724,7 @@ const MediaThumb = React.memo(function MediaThumb({
         className="thumb-img"
         src={imgSrc}
         alt={name || "photo"}
+        draggable={false}
         loading={highRes ? "eager" : "lazy"}
         decoding="async"
         onError={() => setFailed(true)}
@@ -1161,6 +1166,18 @@ export function App() {
   const [dedupeSourceId, setDedupeSourceId] = useState<string>("");
   const [dedupeInsightCategory, setDedupeInsightCategory] = useState<string>("");
   const [skippedDedupeAssets, setSkippedDedupeAssets] = useState<Set<string>>(() => new Set());
+  const [selectedTimelineIds, setSelectedTimelineIds] = useState<Set<string>>(() => new Set());
+  const timelineAnchorRef = useRef<string | null>(null);
+  const [selectedSimilarIds, setSelectedSimilarIds] = useState<Set<string>>(() => new Set());
+  const similarAnchorRef = useRef<string | null>(null);
+  const [selectedExactGroupIds, setSelectedExactGroupIds] = useState<Set<string>>(() => new Set());
+  const exactAnchorRef = useRef<string | null>(null);
+  const [selectedDiscardedIds, setSelectedDiscardedIds] = useState<Set<string>>(() => new Set());
+  const discardedAnchorRef = useRef<string | null>(null);
+  const [discardedAssets, setDiscardedAssets] = useState<Asset[]>([]);
+  const [discardedLoading, setDiscardedLoading] = useState(false);
+  const [discardedReady, setDiscardedReady] = useState(false);
+  const [discardedRefreshTick, setDiscardedRefreshTick] = useState(0);
   const [dedupeOverview, setDedupeOverview] = useState<DedupeOverviewResponse | null>(null);
   const [dedupeOverviewLoading, setDedupeOverviewLoading] = useState(false);
   const [dedupeOverviewError, setDedupeOverviewError] = useState("");
@@ -1243,7 +1260,92 @@ export function App() {
       }
       return changed ? next : prev;
     });
+    setSelectedExactGroupIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(clusters.map((c) => c.asset_id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
   }, [clusters]);
+
+  useEffect(() => {
+    setSelectedSimilarIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set<string>();
+      for (const sc of similarClusters) {
+        for (const m of sc.members) validIds.add(m.asset_id);
+      }
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [similarClusters]);
+
+  useEffect(() => {
+    if (!coreOnline || (tab !== "dedupe" && discardedRefreshTick === 0)) return;
+    const controller = new AbortController();
+    setDiscardedLoading(true);
+    void api
+      .assets(
+        {
+          limit: 300,
+          tag: "待清理",
+          source_id: dedupeSourceId || undefined,
+        },
+        controller.signal
+      )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const list = res.assets ?? [];
+        setDiscardedAssets(list);
+        setDiscardedReady(true);
+        setSelectedDiscardedIds((prev) => {
+          if (prev.size === 0) return prev;
+          const valid = new Set(list.map((a) => a.id));
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (valid.has(id)) next.add(id);
+            else changed = true;
+          }
+          return changed ? next : prev;
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setDiscardedLoading(false);
+      });
+    return () => controller.abort();
+  }, [coreOnline, tab, dedupeSubView, dedupeSourceId, groupRevision, discardedRefreshTick]);
+
+  useEffect(() => {
+    setSelectedTimelineIds(new Set());
+    timelineAnchorRef.current = null;
+  }, [tab, timelineFilter, activeTag, selectedSourceId]);
+
+  useEffect(() => {
+    setSelectedSimilarIds(new Set());
+    similarAnchorRef.current = null;
+  }, [tab, dedupeSubView]);
+
+  useEffect(() => {
+    setSelectedExactGroupIds(new Set());
+    exactAnchorRef.current = null;
+  }, [tab, dedupeSubView, dedupeSourceId]);
+
+  useEffect(() => {
+    setSelectedDiscardedIds(new Set());
+    discardedAnchorRef.current = null;
+  }, [tab, dedupeSubView, dedupeSourceId]);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [directLightboxAsset, setDirectLightboxAsset] = useState<Asset | null>(null);
   const directExploreAssetCtrlRef = useRef<AbortController | null>(null);
@@ -2118,6 +2220,11 @@ export function App() {
     try {
       const job = await api.startCleanupJob({ items, confirm: true, label });
       setPendingCleanup(null);
+      setSelectedTimelineIds(new Set());
+      setSelectedSimilarIds(new Set());
+      setSelectedExactGroupIds(new Set());
+      setSelectedDiscardedIds(new Set());
+      setDiscardedRefreshTick((n) => n + 1);
       upsertJobState(job);
       if (finishedCleanupRef.current !== job.id) {
         showToast(tr("已加入后台低占用清理队列（{0} 份），可自由切换页面浏览照片", items.length));
@@ -2180,15 +2287,17 @@ export function App() {
   async function previewExact(
     group?: DedupeCluster,
     filteredList?: DedupeCluster[],
-    skippedIds?: ReadonlySet<string>
+    skippedIds?: ReadonlySet<string>,
+    selectedIds?: ReadonlySet<string>
   ) {
     if (!groups.exact.ready || busy) return;
     const activeSkipped = skippedIds ?? skippedDedupeAssets;
+    const baseList = filteredList ?? filterExactClustersBySource(clusters, dedupeSourceId);
     const candidateGroups = group
       ? [group]
-      : (filteredList ?? filterExactClustersBySource(clusters, dedupeSourceId)).filter(
-          (c) => !activeSkipped.has(c.asset_id)
-        );
+      : selectedIds && selectedIds.size > 0
+      ? baseList.filter((c) => selectedIds.has(c.asset_id))
+      : baseList.filter((c) => !activeSkipped.has(c.asset_id));
     if (!candidateGroups.length) {
       showToast(tr("当前没有待清理的重复组，请取消跳过或切换筛选来源。"));
       return;
@@ -2198,7 +2307,13 @@ export function App() {
     setBusy(true);
     try {
       const plan = await api.previewCleanup({
-        scope: "exact", asset_id: group?.asset_id, keep_overrides: keepOverrides,
+        scope: "exact",
+        asset_id: group?.asset_id,
+        asset_ids:
+          !group && selectedIds && selectedIds.size > 0
+            ? candidateGroups.map((c) => c.asset_id)
+            : undefined,
+        keep_overrides: keepOverrides,
       }, controller.signal);
       if (controller.signal.aborted) return;
       const preview = exactPreview(plan, candidateGroups, keepOverrides);
@@ -3846,6 +3961,153 @@ export function App() {
     }
   }
 
+  const filteredExactClusters = useMemo(
+    () => filterExactClustersBySource(clusters, dedupeSourceId),
+    [clusters, dedupeSourceId]
+  );
+
+  const selectableTimelineAssets = useMemo(
+    () => displayTimelineEntries.filter((e) => !e.burst).map((e) => e.asset),
+    [displayTimelineEntries]
+  );
+  const selectableTimelineIds = useMemo(
+    () => selectableTimelineAssets.map((a) => a.id),
+    [selectableTimelineAssets]
+  );
+  const timelineAssetSizeById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of selectableTimelineAssets) map.set(a.id, a.size_bytes ?? 0);
+    return map;
+  }, [selectableTimelineAssets]);
+
+  const { orderedSimilarIds, similarSizeById } = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    const sizes = new Map<string, number>();
+    for (const sc of similarClusters) {
+      for (const m of sc.members) {
+        if (!seen.has(m.asset_id)) {
+          seen.add(m.asset_id);
+          ids.push(m.asset_id);
+          sizes.set(m.asset_id, m.replica.size_bytes ?? 0);
+        }
+      }
+    }
+    return { orderedSimilarIds: ids, similarSizeById: sizes };
+  }, [similarClusters]);
+
+  const orderedExactIds = useMemo(
+    () => filteredExactClusters.map((c) => c.asset_id),
+    [filteredExactClusters]
+  );
+
+  const orderedDiscardedIds = useMemo(
+    () => discardedAssets.map((a) => a.id),
+    [discardedAssets]
+  );
+
+  const hasSelectionBlockingModal = Boolean(
+    settingsSection ||
+      showShortcuts ||
+      pendingCleanup ||
+      activeSheet ||
+      discoverModalOpen ||
+      showOnboarding ||
+      lightboxAssetId ||
+      activeBurstId ||
+      traceSelection
+  );
+
+  const activeSelectionScope: "timeline" | "similar" | "exact" | "discarded" | null =
+    hasSelectionBlockingModal
+      ? null
+      : tab === "timeline" &&
+        timelineFilter !== "bursts" &&
+        (timelineFilter !== "tags" || activeTag !== null || Boolean(searchQuery.trim()))
+      ? "timeline"
+      : tab === "dedupe" && dedupeSubView === "similar" && similarClusters.length > 0
+      ? "similar"
+      : tab === "dedupe" && dedupeSubView === "exact" && filteredExactClusters.length > 0
+      ? "exact"
+      : tab === "dedupe" && dedupeSubView === "discarded" && discardedAssets.length > 0
+      ? "discarded"
+      : null;
+
+  const activeSelectedIds: ReadonlySet<string> =
+    activeSelectionScope === "timeline"
+      ? selectedTimelineIds
+      : activeSelectionScope === "similar"
+      ? selectedSimilarIds
+      : activeSelectionScope === "exact"
+      ? selectedExactGroupIds
+      : activeSelectionScope === "discarded"
+      ? selectedDiscardedIds
+      : new Set<string>();
+
+  const handleMarqueeSelectionChange = (next: Set<string>) => {
+    if (activeSelectionScope === "timeline") {
+      setSelectedTimelineIds(next);
+    } else if (activeSelectionScope === "similar") {
+      setSelectedSimilarIds(next);
+    } else if (activeSelectionScope === "exact") {
+      setSelectedExactGroupIds(next);
+    } else if (activeSelectionScope === "discarded") {
+      setSelectedDiscardedIds(next);
+    }
+  };
+
+  const { marqueeRect } = useMarqueeSelect({
+    enabled: activeSelectionScope !== null,
+    containerRef: scrollMainRef,
+    selectedIds: activeSelectedIds,
+    onChange: handleMarqueeSelectionChange,
+  });
+
+  function toggleSelectionItem(
+    id: string,
+    orderedIds: readonly string[],
+    anchorRef: React.MutableRefObject<string | null>,
+    setSelected: React.Dispatch<React.SetStateAction<Set<string>>>,
+    shiftKey: boolean
+  ) {
+    setSelected((prev) => {
+      if (shiftKey) {
+        const next = computeRangeSelection(orderedIds, anchorRef.current, id, prev);
+        if (!anchorRef.current) anchorRef.current = id;
+        return next;
+      }
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      anchorRef.current = id;
+      return next;
+    });
+  }
+
+  function clearActiveSelection(): boolean {
+    if (tab === "timeline" && selectedTimelineIds.size > 0) {
+      setSelectedTimelineIds(new Set());
+      timelineAnchorRef.current = null;
+      return true;
+    }
+    if (tab === "dedupe" && dedupeSubView === "similar" && selectedSimilarIds.size > 0) {
+      setSelectedSimilarIds(new Set());
+      similarAnchorRef.current = null;
+      return true;
+    }
+    if (tab === "dedupe" && dedupeSubView === "exact" && selectedExactGroupIds.size > 0) {
+      setSelectedExactGroupIds(new Set());
+      exactAnchorRef.current = null;
+      return true;
+    }
+    if (tab === "dedupe" && dedupeSubView === "discarded" && selectedDiscardedIds.size > 0) {
+      setSelectedDiscardedIds(new Set());
+      discardedAnchorRef.current = null;
+      return true;
+    }
+    return false;
+  }
+
   const previewAssets =
     tab === "explore"
       ? explorer.view.dimension === "photos"
@@ -3853,6 +4115,8 @@ export function App() {
         : directLightboxAsset
           ? [directLightboxAsset]
           : []
+      : tab === "dedupe" && dedupeSubView === "discarded"
+      ? discardedAssets
       : filteredAssets;
   const lightboxIndex = useMemo(
     () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
@@ -3954,6 +4218,37 @@ export function App() {
           lightboxOpen ||
           updatePopoverOpen
       );
+
+      // ⌘A / Ctrl+A selects all visible items in the active grid view
+      if (
+        mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !isTypingTarget &&
+        !hasFrontModal &&
+        e.key.toLowerCase() === "a"
+      ) {
+        if (activeSelectionScope === "timeline" && selectableTimelineIds.length > 0) {
+          e.preventDefault();
+          setSelectedTimelineIds(new Set(selectableTimelineIds));
+          return;
+        }
+        if (activeSelectionScope === "similar" && orderedSimilarIds.length > 0) {
+          e.preventDefault();
+          setSelectedSimilarIds(new Set(orderedSimilarIds));
+          return;
+        }
+        if (activeSelectionScope === "exact" && orderedExactIds.length > 0) {
+          e.preventDefault();
+          setSelectedExactGroupIds(new Set(orderedExactIds));
+          return;
+        }
+        if (activeSelectionScope === "discarded" && orderedDiscardedIds.length > 0) {
+          e.preventDefault();
+          setSelectedDiscardedIds(new Set(orderedDiscardedIds));
+          return;
+        }
+      }
 
       const activeChord = pendingChordRef.current?.key ?? null;
       if (activeChord) {
@@ -4071,6 +4366,8 @@ export function App() {
             setDiscoverModalOpen(false);
           } else if (lightboxAssetId) {
             setLightboxAssetId(null);
+          } else if (clearActiveSelection()) {
+            // Cleared active drag/batch selection first
           } else if (searchQuery) {
             setSearchQuery("");
           } else if (tab === "explore" && explorer.canBack) {
@@ -4132,7 +4429,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
+  }, [traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedSimilarIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedSimilarIds, selectedExactGroupIds, selectedDiscardedIds]);
 
   const exactCount =
     summary?.dedupe_breakdown?.reclaimable_groups ??
@@ -4362,11 +4659,16 @@ export function App() {
     }
   }
 
-  async function handlePreviewDiscardedCleanup() {
+  async function handlePreviewDiscardedCleanup(assetIds?: string[]) {
     setBusy(true);
     try {
-      const res = await api.previewCleanup({ scope: "discarded" });
+      const scoped = assetIds && assetIds.length > 0 ? assetIds : undefined;
+      const res = await api.previewCleanup({
+        scope: "discarded",
+        asset_ids: scoped,
+      });
       const items: CleanupActionItem[] = [];
+      const previewItems: PreviewRow[] = [];
       for (const g of res.groups ?? []) {
         for (const cand of g.redundant ?? []) {
           if (cand.action === "move_to_trash") {
@@ -4376,13 +4678,20 @@ export function App() {
               replica_id: cand.replica_id,
               reason: cand.reason || "手机/桌面标记「待清理」",
             });
+            previewItems.push({
+              name: cand.original_name,
+              uri: cand.uri,
+              sizeBytes: cand.size_bytes,
+            });
           }
         }
       }
       if (items.length === 0 || res.trashable_count === 0) {
         showToast(
           res.skipped_remote_count > 0
-            ? tr("已标记待清理的 {0} 项位于只读系统相册/云端，已自动排除出归档且不修改原图库", res.skipped_remote_count)
+            ? scoped
+              ? tr("所选 {0} 张位于只读苹果相册或云端，已标为「待清理」并排除出归档，不会修改原图库", res.skipped_remote_count)
+              : tr("已标记待清理的 {0} 项位于只读系统相册/云端，已自动排除出归档且不修改原图库", res.skipped_remote_count)
             : tr("当前暂无可移入废纸篓的本地「待清理」文件")
         );
         return;
@@ -4390,6 +4699,7 @@ export function App() {
       setPendingCleanup({
         title: tr("将 {0} 份「待清理」本地照片移入废纸篓", items.length),
         items,
+        previewItems,
         totalBytes: res.reclaimable_bytes,
         note:
           res.skipped_remote_count > 0
@@ -4401,6 +4711,148 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleBatchMarkDiscarded(assetIds: string[], onDone?: () => void) {
+    if (assetIds.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.batchAssetTags({
+        asset_ids: assetIds,
+        add: ["待清理"],
+        remove: ["收藏", "favorite"],
+        source: "user",
+      });
+      const idSet = new Set(assetIds);
+      const applyTags = (list: Asset[]) =>
+        list.map((item) =>
+          idSet.has(item.id)
+            ? {
+                ...item,
+                tags: Array.from(
+                  new Set([
+                    ...(item.tags ?? []).filter((t) => t !== "收藏" && t !== "favorite"),
+                    "待清理",
+                  ])
+                ),
+              }
+            : item
+        );
+      setAssets(applyTags);
+      setQueryAssets((prev) => (prev ? applyTags(prev) : prev));
+      setDiscardedRefreshTick((n) => n + 1);
+      void refreshTags();
+      onDone?.();
+      showToast(tr("已将 {0} 张照片标为「待清理」", res.updated || assetIds.length));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBatchRemoveDiscarded(assetIds: string[], onDone?: () => void) {
+    if (assetIds.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.batchAssetTags({
+        asset_ids: assetIds,
+        remove: ["待清理", "discard"],
+        source: "user",
+      });
+      const idSet = new Set(assetIds);
+      const stripTags = (list: Asset[]) =>
+        list.map((item) =>
+          idSet.has(item.id)
+            ? {
+                ...item,
+                tags: (item.tags ?? []).filter((t) => t !== "待清理" && t !== "discard"),
+              }
+            : item
+        );
+      setAssets(stripTags);
+      setQueryAssets((prev) => (prev ? stripTags(prev) : prev));
+      setDiscardedAssets((prev) => prev.filter((item) => !idSet.has(item.id)));
+      setDiscardedRefreshTick((n) => n + 1);
+      void refreshTags();
+      onDone?.();
+      showToast(tr("已取消 {0} 张照片的「待清理」标记", res.updated || assetIds.length));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBatchSetCategory(
+    assetIds: string[],
+    category: "family" | "non_photo",
+    onDone?: () => void
+  ) {
+    if (assetIds.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.batchAssetCategory({ asset_ids: assetIds, category });
+      const idSet = new Set(assetIds);
+      const applyCat = (list: Asset[]) =>
+        list.map((item) => (idSet.has(item.id) ? { ...item, category } : item));
+      setAssets(applyCat);
+      setQueryAssets((prev) => (prev ? applyCat(prev) : prev));
+      onDone?.();
+      showToast(
+        category === "family"
+          ? tr("已将 {0} 张照片移回「全部」", res.updated || assetIds.length)
+          : tr("已将 {0} 张照片标为杂图", res.updated || assetIds.length)
+      );
+      void refreshAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBatchTrashAssets(
+    assetIds: string[],
+    opts?: { tagFirst?: boolean }
+  ) {
+    if (assetIds.length === 0 || busy) return;
+    if (opts?.tagFirst !== false) {
+      setBusy(true);
+      try {
+        await api.batchAssetTags({
+          asset_ids: assetIds,
+          add: ["待清理"],
+          remove: ["收藏", "favorite"],
+          source: "user",
+        });
+        const idSet = new Set(assetIds);
+        const applyTags = (list: Asset[]) =>
+          list.map((item) =>
+            idSet.has(item.id)
+              ? {
+                  ...item,
+                  tags: Array.from(
+                    new Set([
+                      ...(item.tags ?? []).filter((t) => t !== "收藏" && t !== "favorite"),
+                      "待清理",
+                    ])
+                  ),
+                }
+              : item
+          );
+        setAssets(applyTags);
+        setQueryAssets((prev) => (prev ? applyTags(prev) : prev));
+        setDiscardedRefreshTick((n) => n + 1);
+        void refreshTags();
+      } catch (err) {
+        setBusy(false);
+        showToast(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      setBusy(false);
+    }
+    await handlePreviewDiscardedCleanup(assetIds);
   }
 
   async function handleStartTagIndex() {
@@ -4939,6 +5391,230 @@ export function App() {
   );
   const activeCardMeta = BUILTIN_SOURCE_CARDS.find((c) => c.id === activeSheet);
 
+  const tagDiscardedCount = tagData?.tags?.find((t) => t.tag === "待清理")?.count ?? 0;
+  const dedupeDiscardedCount = discardedReady ? discardedAssets.length : tagDiscardedCount;
+
+  const renderCheckGlyph = (size = 12) => (
+    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d="M2.4 6.3L4.9 8.8L9.6 3.5"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+
+  const batchBarConfig: {
+    count: number;
+    totalBytes?: number;
+    itemUnit?: string;
+    onSelectAll?: () => void;
+    canSelectAll?: boolean;
+    onClear: () => void;
+    actions: BatchSelectionAction[];
+  } | null = (() => {
+    const disabledAll = busy || !coreOnline || runningCleanupJobs.length > 0;
+    if (tab === "timeline" && selectedTimelineIds.size > 0) {
+      const ids = Array.from(selectedTimelineIds);
+      let bytes = 0;
+      for (const id of ids) bytes += timelineAssetSizeById.get(id) ?? 0;
+      const inClutter = timelineFilter === "clutter";
+      return {
+        count: ids.length,
+        totalBytes: bytes,
+        itemUnit: tr("张"),
+        canSelectAll: ids.length < selectableTimelineIds.length,
+        onSelectAll: () => setSelectedTimelineIds(new Set(selectableTimelineIds)),
+        onClear: () => {
+          setSelectedTimelineIds(new Set());
+          timelineAnchorRef.current = null;
+        },
+        actions: [
+          {
+            id: "mark-discard",
+            label: tr("标为待清理"),
+            disabled: disabledAll,
+            onClick: () =>
+              void handleBatchMarkDiscarded(ids, () => {
+                setSelectedTimelineIds(new Set());
+                timelineAnchorRef.current = null;
+              }),
+          },
+          {
+            id: "toggle-clutter",
+            label: inClutter ? tr("移回照片") : tr("标为杂图"),
+            disabled: disabledAll,
+            onClick: () =>
+              void handleBatchSetCategory(ids, inClutter ? "family" : "non_photo", () => {
+                setSelectedTimelineIds(new Set());
+                timelineAnchorRef.current = null;
+              }),
+          },
+          {
+            id: "trash-selected",
+            label: tr("移入废纸篓…"),
+            tone: "danger",
+            disabled: disabledAll,
+            onClick: () => void handleBatchTrashAssets(ids, { tagFirst: true }),
+          },
+        ],
+      };
+    }
+
+    if (tab === "dedupe" && dedupeSubView === "similar" && selectedSimilarIds.size > 0) {
+      const ids = Array.from(selectedSimilarIds);
+      let bytes = 0;
+      for (const id of ids) bytes += similarSizeById.get(id) ?? 0;
+      return {
+        count: ids.length,
+        totalBytes: bytes,
+        itemUnit: tr("张"),
+        canSelectAll: ids.length < orderedSimilarIds.length,
+        onSelectAll: () => setSelectedSimilarIds(new Set(orderedSimilarIds)),
+        onClear: () => {
+          setSelectedSimilarIds(new Set());
+          similarAnchorRef.current = null;
+        },
+        actions: [
+          {
+            id: "similar-mark-discard",
+            label: tr("标为待清理"),
+            disabled: disabledAll,
+            onClick: () =>
+              void handleBatchMarkDiscarded(ids, () => {
+                setSelectedSimilarIds(new Set());
+                similarAnchorRef.current = null;
+              }),
+          },
+          {
+            id: "similar-trash",
+            label: tr("移入废纸篓…"),
+            tone: "danger",
+            disabled: disabledAll,
+            onClick: () => void handleBatchTrashAssets(ids, { tagFirst: true }),
+          },
+        ],
+      };
+    }
+
+    if (tab === "dedupe" && dedupeSubView === "exact" && selectedExactGroupIds.size > 0) {
+      const ids = Array.from(selectedExactGroupIds);
+      const selectedClusterMap = new Map(filteredExactClusters.map((c) => [c.asset_id, c]));
+      let bytes = 0;
+      let anySkipped = false;
+      let anyUnskipped = false;
+      for (const id of ids) {
+        const c = selectedClusterMap.get(id);
+        if (c) bytes += c.reclaimable_bytes || 0;
+        if (skippedDedupeAssets.has(id)) anySkipped = true;
+        else anyUnskipped = true;
+      }
+      const actions: BatchSelectionAction[] = [];
+      if (anyUnskipped) {
+        actions.push({
+          id: "exact-skip",
+          label: tr("跳过已选"),
+          disabled: disabledAll,
+          onClick: () => {
+            setSkippedDedupeAssets((prev) => {
+              const next = new Set(prev);
+              for (const id of ids) next.add(id);
+              return next;
+            });
+            setSelectedExactGroupIds(new Set());
+            exactAnchorRef.current = null;
+            showToast(tr("已跳过 {0} 组重复照片", ids.length));
+          },
+        });
+      }
+      if (anySkipped) {
+        actions.push({
+          id: "exact-unskip",
+          label: tr("取消跳过"),
+          disabled: disabledAll,
+          onClick: () => {
+            setSkippedDedupeAssets((prev) => {
+              const next = new Set(prev);
+              for (const id of ids) next.delete(id);
+              return next;
+            });
+            setSelectedExactGroupIds(new Set());
+            exactAnchorRef.current = null;
+            showToast(tr("已恢复 {0} 组重复照片参与清理", ids.length));
+          },
+        });
+      }
+      actions.push({
+        id: "exact-clean",
+        label: tr("清理已选 {0} 组…", ids.length),
+        tone: "danger",
+        disabled: disabledAll || Boolean(previewRequest) || !groups.exact.ready,
+        onClick: () =>
+          void previewExact(
+            undefined,
+            filteredExactClusters,
+            skippedDedupeAssets,
+            selectedExactGroupIds
+          ),
+      });
+      return {
+        count: ids.length,
+        totalBytes: bytes,
+        itemUnit: tr("组"),
+        canSelectAll: ids.length < orderedExactIds.length,
+        onSelectAll: () => setSelectedExactGroupIds(new Set(orderedExactIds)),
+        onClear: () => {
+          setSelectedExactGroupIds(new Set());
+          exactAnchorRef.current = null;
+        },
+        actions,
+      };
+    }
+
+    if (tab === "dedupe" && dedupeSubView === "discarded" && selectedDiscardedIds.size > 0) {
+      const ids = Array.from(selectedDiscardedIds);
+      const sizeMap = new Map(discardedAssets.map((a) => [a.id, a.size_bytes ?? 0]));
+      let bytes = 0;
+      for (const id of ids) bytes += sizeMap.get(id) ?? 0;
+      return {
+        count: ids.length,
+        totalBytes: bytes,
+        itemUnit: tr("张"),
+        canSelectAll: ids.length < orderedDiscardedIds.length,
+        onSelectAll: () => setSelectedDiscardedIds(new Set(orderedDiscardedIds)),
+        onClear: () => {
+          setSelectedDiscardedIds(new Set());
+          discardedAnchorRef.current = null;
+        },
+        actions: [
+          {
+            id: "discarded-unmark",
+            label: tr("取消待清理"),
+            disabled: disabledAll,
+            onClick: () =>
+              void handleBatchRemoveDiscarded(ids, () => {
+                setSelectedDiscardedIds(new Set());
+                discardedAnchorRef.current = null;
+              }),
+          },
+          {
+            id: "discarded-trash",
+            label: tr("移入废纸篓…"),
+            tone: "danger",
+            disabled: disabledAll,
+            onClick: () => void handlePreviewDiscardedCleanup(ids),
+          },
+        ],
+      };
+    }
+
+    return null;
+  })();
+
+  const hasBatchBar = Boolean(batchBarConfig);
+
   return (
     <div className="mac-app">
       <aside className="mac-sidebar">
@@ -5441,7 +6117,7 @@ export function App() {
         </div>
       </aside>
 
-      <div className="mac-main">
+      <div className={`mac-main${hasBatchBar ? " has-batch-bar" : ""}`}>
         <header
           className="mac-toolbar"
           {...windowDragProps}
@@ -5611,7 +6287,7 @@ export function App() {
           </div>
         )}
 
-        <main className="mac-scroll" ref={scrollMainRef}>
+        <main className={`mac-scroll${hasBatchBar ? " has-batch-bar" : ""}`} ref={scrollMainRef}>
           {tab === "explore" && (
             <PhotoExplorer state={explorer} onOpen={setLightboxAssetId}
               onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
@@ -5628,14 +6304,35 @@ export function App() {
           {/* 主页：聚合照片浏览（含连拍组图、App 级智能标签聚合墙、杂图隔离与全库搜索） */}
           {tab === "timeline" && (() => {
             const renderPhotoGrid = (entries: Array<{ asset: Asset; burst?: BurstStack }>) => (
-              <PhotoGrid key={pageKey} initialOffset={initialOffset} scroll={scrollMainRef} items={entries} size={tileSize}>
+              <PhotoGrid
+                key={pageKey}
+                initialOffset={initialOffset}
+                scroll={scrollMainRef}
+                items={entries}
+                size={tileSize}
+                className={selectedTimelineIds.size > 0 ? "selection-active" : undefined}
+              >
                 {({ asset: a, burst }) => {
                   const isClutter = isClutterCategory(a.category);
+                  const isSelected = !burst && selectedTimelineIds.has(a.id);
                   const displayTags = burst ? [] : pickCardDisplayTags(a.tags);
                   const frameEl = (
                     <div
                       className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
-                      onClick={() => {
+                      draggable={false}
+                      onClick={(e) => {
+                        if (!burst && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          toggleSelectionItem(
+                            a.id,
+                            selectableTimelineIds,
+                            timelineAnchorRef,
+                            setSelectedTimelineIds,
+                            e.shiftKey
+                          );
+                          return;
+                        }
                         if (burst) {
                           openBurstPicker(burst);
                         } else {
@@ -5656,6 +6353,26 @@ export function App() {
                         cloudPreviewRevision={cloudPreviewRevision}
                         hasLocalCompanion={hasLocalCompanionOrigin(a)}
                       />
+                      {!burst && (
+                        <button
+                          type="button"
+                          className={`tile-select-check${isSelected ? " is-selected" : ""}`}
+                          aria-label={tr("选择照片")}
+                          aria-pressed={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectionItem(
+                              a.id,
+                              selectableTimelineIds,
+                              timelineAnchorRef,
+                              setSelectedTimelineIds,
+                              e.shiftKey
+                            );
+                          }}
+                        >
+                          {isSelected && renderCheckGlyph(12)}
+                        </button>
+                      )}
                       {burst ? (
                         <>
                           <span className="burst-pill">
@@ -5721,7 +6438,11 @@ export function App() {
                     </div>
                   );
                   return (
-                    <div className="photo-tile" key={burst ? burst.stack_id : a.id}>
+                    <div
+                      className={`photo-tile${isSelected ? " is-selected" : ""}`}
+                      data-select-id={burst ? undefined : a.id}
+                      key={burst ? burst.stack_id : a.id}
+                    >
                       {burst ? (
                         <div className="burst-stack-shell">
                           <div className="stack-card-back stack-back-2" aria-hidden="true" />
@@ -6402,6 +7123,9 @@ export function App() {
               similarPending={groups.similar.pending}
               similarError={groups.similar.error}
               onRetrySimilar={groups.similar.retry}
+              discardedCount={dedupeDiscardedCount}
+              discardedLoading={discardedLoading}
+              onPreviewAllDiscarded={() => void handlePreviewDiscardedCleanup()}
               keepOverrides={keepOverrides}
               onApplyKeepOverrides={setKeepOverrides}
               skippedAssetIds={skippedDedupeAssets}
@@ -6447,17 +7171,39 @@ export function App() {
                   scroll={scrollMainRef}
                   items={filteredList}
                   count={replicaCount}
+                  className={selectedExactGroupIds.size > 0 ? "selection-active" : undefined}
+                  getCardSelectId={(c) => c.asset_id}
+                  isCardSelected={(c) => selectedExactGroupIds.has(c.asset_id)}
                 >
                   {(c, start, end) => {
                     const keepId = selectedCopy(c, keepOverrides);
                     const keep = c.replicas.find((r) => r.id === keepId);
                     const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
                     const isSkipped = skippedIds.has(c.asset_id);
+                    const isGroupSelected = selectedExactGroupIds.has(c.asset_id);
                     return (
                       <div className={isSkipped ? "dedupe-card-skipped" : undefined}>
                         {start === 0 && (
                           <div className="dedupe-card-head">
                             <div className="dedupe-head-left">
+                              <button
+                                type="button"
+                                className={`dedupe-group-check${isGroupSelected ? " is-selected" : ""}`}
+                                aria-label={tr("选择重复组")}
+                                aria-pressed={isGroupSelected}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSelectionItem(
+                                    c.asset_id,
+                                    orderedExactIds,
+                                    exactAnchorRef,
+                                    setSelectedExactGroupIds,
+                                    e.shiftKey
+                                  );
+                                }}
+                              >
+                                {isGroupSelected && renderCheckGlyph(10)}
+                              </button>
                               <span>{tr("{0} 份文件 · 扫描时 SHA-256 一致", c.replica_count)}</span>
                               {isSkipped && <span className="pill subtle">{tr("已跳过")}</span>}
                               {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
@@ -6513,15 +7259,28 @@ export function App() {
                                 aria-pressed={isMaster}
                                 className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
                                 key={r.id}
+                                draggable={false}
                                 disabled={
                                   busy ||
                                   isSkipped ||
                                   !groups.exact.ready ||
                                   runningCleanupJobs.length > 0
                                 }
-                                onClick={() =>
-                                  setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
-                                }
+                                onClick={(e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    toggleSelectionItem(
+                                      c.asset_id,
+                                      orderedExactIds,
+                                      exactAnchorRef,
+                                      setSelectedExactGroupIds,
+                                      e.shiftKey
+                                    );
+                                    return;
+                                  }
+                                  setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }));
+                                }}
                                 title={r.uri}
                               >
                                 <div className="dedupe-thumb">
@@ -6567,18 +7326,48 @@ export function App() {
                     scroll={scrollMainRef}
                     items={similarClusters}
                     count={memberCount}
+                    className={selectedSimilarIds.size > 0 ? "selection-active" : undefined}
                   >
                     {(sc, start, end) => {
                       const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
+                      const nonRefIds = sc.members
+                        .filter((m) => m.replica.id !== sc.canonical_replica_id)
+                        .map((m) => m.asset_id);
+                      const allNonRefSelected =
+                        nonRefIds.length > 0 &&
+                        nonRefIds.every((id) => selectedSimilarIds.has(id));
                       return (
                         <>
                           {start === 0 && (
                             <div className="dedupe-card-head">
                               <div className="dedupe-head-left">
                                 <span>{tr("{0} 张相似照片", sc.members.length)}</span>
-                                <span className="muted">{tr("点击照片核对位置与归档")}</span>
+                                <span className="muted">{tr("拖选批量清理，或点击核对位置与归档")}</span>
                                 {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                               </div>
+                              {nonRefIds.length > 0 && (
+                                <div className="header-actions">
+                                  <button
+                                    type="button"
+                                    className={`mini-btn${allNonRefSelected ? " active-toggle" : ""}`}
+                                    onClick={() => {
+                                      setSelectedSimilarIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (allNonRefSelected) {
+                                          for (const id of nonRefIds) next.delete(id);
+                                        } else {
+                                          for (const id of nonRefIds) next.add(id);
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                  >
+                                    {allNonRefSelected
+                                      ? tr("取消选其余 {0} 张", nonRefIds.length)
+                                      : tr("保留参考图，选其余 {0} 张", nonRefIds.length)}
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           )}
                           <div className="dedupe-grid">
@@ -6586,6 +7375,7 @@ export function App() {
                               const r = m.replica;
                               const reference = r.id === sc.canonical_replica_id;
                               const compressed = m.relation === "possible_compressed";
+                              const isSelected = selectedSimilarIds.has(m.asset_id);
                               const details = reference
                                 ? tr("参考图仅用于比较画面，无法据此认定原图。")
                                 : compressed
@@ -6594,21 +7384,44 @@ export function App() {
                               const size =
                                 (r.width && r.height ? `${r.width}×${r.height} · ` : "") +
                                 formatBytes(r.size_bytes);
+                              const openTrace = () =>
+                                setTraceSelection({
+                                  assetId: m.asset_id,
+                                  replicaId: r.id,
+                                  uri: r.uri,
+                                  name: r.original_name,
+                                  details,
+                                  captureTime: m.date_reliable ? m.capture_time : undefined,
+                                });
                               return (
-                                <button
-                                  type="button"
-                                  className="dedupe-item clickable-card"
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  className={`dedupe-item clickable-card${isSelected ? " is-selected" : ""}`}
+                                  data-select-id={m.asset_id}
+                                  draggable={false}
                                   key={r.id}
-                                  onClick={() =>
-                                    setTraceSelection({
-                                      assetId: m.asset_id,
-                                      replicaId: r.id,
-                                      uri: r.uri,
-                                      name: r.original_name,
-                                      details,
-                                      captureTime: m.date_reliable ? m.capture_time : undefined,
-                                    })
-                                  }
+                                  onClick={(e) => {
+                                    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      toggleSelectionItem(
+                                        m.asset_id,
+                                        orderedSimilarIds,
+                                        similarAnchorRef,
+                                        setSelectedSimilarIds,
+                                        e.shiftKey
+                                      );
+                                      return;
+                                    }
+                                    openTrace();
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      openTrace();
+                                    }
+                                  }}
                                   title={details}
                                 >
                                   <div className="dedupe-thumb">
@@ -6618,6 +7431,24 @@ export function App() {
                                       uri={r.uri}
                                       appleAuthorized={isAppleAuthorized}
                                     />
+                                    <button
+                                      type="button"
+                                      className={`tile-select-check${isSelected ? " is-selected" : ""}`}
+                                      aria-label={tr("选择照片")}
+                                      aria-pressed={isSelected}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleSelectionItem(
+                                          m.asset_id,
+                                          orderedSimilarIds,
+                                          similarAnchorRef,
+                                          setSelectedSimilarIds,
+                                          e.shiftKey
+                                        );
+                                      }}
+                                    >
+                                      {isSelected && renderCheckGlyph(11)}
+                                    </button>
                                   </div>
                                   <div className="dedupe-info">
                                     <div className="dedupe-top">
@@ -6636,7 +7467,7 @@ export function App() {
                                       {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
                                     </div>
                                   </div>
-                                </button>
+                                </div>
                               );
                             })}
                           </div>
@@ -6646,6 +7477,100 @@ export function App() {
                   </ClusterGrid>
                 )
               }
+              renderDiscardedGrid={() => (
+                <PhotoGrid
+                  key={`discarded:${dedupeSourceId}`}
+                  initialOffset={initialOffset}
+                  scroll={scrollMainRef}
+                  items={discardedAssets}
+                  size={tileSize}
+                  className={selectedDiscardedIds.size > 0 ? "selection-active" : undefined}
+                >
+                  {(a) => {
+                    const isSelected = selectedDiscardedIds.has(a.id);
+                    return (
+                      <div
+                        className={`photo-tile${isSelected ? " is-selected" : ""}`}
+                        data-select-id={a.id}
+                        key={a.id}
+                      >
+                        <div className="single-frame-shell">
+                          <div
+                            className="photo-frame clickable"
+                            draggable={false}
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                toggleSelectionItem(
+                                  a.id,
+                                  orderedDiscardedIds,
+                                  discardedAnchorRef,
+                                  setSelectedDiscardedIds,
+                                  e.shiftKey
+                                );
+                                return;
+                              }
+                              setLightboxAssetId(a.id);
+                            }}
+                          >
+                            <MediaThumb
+                              replicaId={a.canonical_replica_id}
+                              name={a.original_name}
+                              uri={a.canonical_uri}
+                              mediaType={a.media_type}
+                              appleAuthorized={isAppleAuthorized}
+                              storageClass={a.storage_class}
+                              restoreStatus={a.restore_status}
+                              previewCached={a.preview_cached}
+                              cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
+                              cloudPreviewRevision={cloudPreviewRevision}
+                              hasLocalCompanion={hasLocalCompanionOrigin(a)}
+                            />
+                            <button
+                              type="button"
+                              className={`tile-select-check${isSelected ? " is-selected" : ""}`}
+                              aria-label={tr("选择照片")}
+                              aria-pressed={isSelected}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelectionItem(
+                                  a.id,
+                                  orderedDiscardedIds,
+                                  discardedAnchorRef,
+                                  setSelectedDiscardedIds,
+                                  e.shiftKey
+                                );
+                              }}
+                            >
+                              {isSelected && renderCheckGlyph(12)}
+                            </button>
+                            <button
+                              className="tile-action"
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleBatchRemoveDiscarded([a.id]);
+                              }}
+                            >
+                              {tr("取消待清理")}
+                            </button>
+                            <span className="tile-date">{photoDate(a)}</span>
+                          </div>
+                        </div>
+                        <div className="tile-caption">
+                          <span className="tile-name">
+                            {a.original_name || a.primary_sha256.slice(0, 10)}
+                          </span>
+                          <span className="tile-size">
+                            {a.size_bytes ? formatBytes(a.size_bytes) : a.media_type}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }}
+                </PhotoGrid>
+              )}
             />
           )}
 
@@ -7455,6 +8380,21 @@ export function App() {
             </div>
           )}
         </main>
+        {batchBarConfig && (
+          <BatchSelectionBar {...batchBarConfig} formatBytes={formatBytes} />
+        )}
+        {marqueeRect && marqueeRect.width > 0 && marqueeRect.height > 0 && (
+          <div
+            className="marquee-selection-box"
+            style={{
+              left: marqueeRect.left,
+              top: marqueeRect.top,
+              width: marqueeRect.width,
+              height: marqueeRect.height,
+            }}
+            aria-hidden="true"
+          />
+        )}
       </div>
 
       {settingsSection && (
