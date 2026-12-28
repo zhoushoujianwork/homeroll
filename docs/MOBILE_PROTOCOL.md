@@ -413,3 +413,14 @@ desktop config before storing only in Keychain. Never expose credentials in QR,
 manifest, plain HTTP, UI, logs or defaults. Do not auto-enable public or
 cellular uploads. Import is one-time. Revoking pairing cannot revoke an
 exported key, rotate it with the provider if needed.
+
+### Legacy cold gallery previews
+Within the authorized prefix, a legacy object's preview is a Standard JPEG at
+`homeroll-thumbs/by-key-v1/<hash>.jpg`. Hash = lowercase SHA-256 hex of the
+exact UTF-8 object key (including configured prefix, excluding bucket and
+leading slash) followed by a single LF then the ASCII decimal object size
+in bytes, LF, and the lowercase single-part MD5 ETag without quotes.
+Only valid single-part ETags may use this lookup. Originals are never
+restored or changed. Desktop publication requires a local preview and
+explicit confirmation. Only verified matching local content may be used.
+Phone lists available warm previews and uses them in read-only mode.
