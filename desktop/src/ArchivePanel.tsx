@@ -8,6 +8,7 @@ import "./archive.css";
 import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
+import { MobilePreviewPanel } from "./MobilePreviewPanel";
 import { S3AlignPanel } from "./S3AlignPanel";
 import { S3CredentialsBar } from "./S3CredentialsBar";
 import { S3LifecyclePanel } from "./S3LifecyclePanel";
@@ -527,6 +528,12 @@ export function ArchivePanel({
           </div>
         </section>
 
+        {mode !== "local" && hasCloud(draft.cloud) && (
+          <MobilePreviewPanel key={cloudKey(draft.cloud)} cloud={draft.cloud}
+            saved={Boolean(sameCloud && saved?.configured && saved.target_kind !== "local")}
+            online={online} vaultReady={state.vaultMatchesDraft} disabled={waiting}
+            configure={() => onManageCloud(draft.cloud)} />
+        )}
         <ArchiveRules state={state} />
         {showCloud && hasCloud(draft.cloud) && (
           <section key={cloudKey(draft.cloud)} className="inset-list archive-tools">

@@ -11,6 +11,8 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
+  restoreResultMessage,
+  publishablePlan,
   restoreTierLabel,
 } from "./cloudPreview.ts";
 
@@ -238,3 +240,19 @@ assert.equal(isWarmupPreviewJob({ kind: "archive_align" }), false);
 assert.match(restoreTierLabel("Standard"), /Standard/);
 
 console.log("Cloud preview helpers and cold-archive placeholder logic passed");
+
+const plan = { state: "ready", target: "photos/a", generated: 7, bytes: 90, plan_id: "p" };
+assert.equal(publishablePlan(plan, "photos/a"), "p");
+assert.equal(publishablePlan(plan, "photos/b"), null);
+for (const patch of [{ state: "publishing" }, { state: "failed" }, { generated: 0 }, { bytes: 0 }, { plan_id: "" }]) {
+  assert.equal(publishablePlan({ ...plan, ...patch }, "photos/a"), null);
+}
+const restore = { requested_count: 0, already_restored_count: 0, errors: null };
+assert.equal(restoreResultMessage(restore).failed, true);
+assert.equal(restoreResultMessage({ ...restore, requested_count: 1 }).failed, false);
+assert.equal(restoreResultMessage({ ...restore, already_restored_count: 2 }).failed, false);
+for (const requested_count of [0, 1]) {
+  const message = restoreResultMessage({ ...restore, requested_count, errors: ["HTTP 403"] });
+  assert.equal(message.failed, true);
+  assert.match(message.message, /HTTP 403/);
+}

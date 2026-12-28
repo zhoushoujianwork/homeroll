@@ -1063,40 +1063,34 @@ export interface S3LifecycleApplyResult {
   preserved_rule_count?: number;
 }
 
-export interface S3RestorePreviewItem {
-  asset_id: string;
-  replica_id?: string;
-  key?: string;
-  original_name?: string;
-  storage_class: string;
-  restore_status?: string;
-  size_bytes: number;
-  action?: string;
-  reason?: string;
-  estimated_hours?: string;
-}
-
 export interface S3RestorePreviewResult {
   preview_id: string;
-  tier: "Standard" | "Expedited" | "Bulk" | string;
+  tier: string;
   days: number;
-  eligible_count: number;
-  already_restoring_count?: number;
-  already_restored_count?: number;
-  skipped_count?: number;
+  count: number;
   total_bytes: number;
-  estimated_wait?: string;
+  storage_classes: Record<string, number>;
+  estimated_hours: string;
   warnings?: string[];
-  items?: S3RestorePreviewItem[];
 }
 
 export interface S3RestoreApplyResult {
-  preview_id?: string;
-  submitted_count: number;
-  already_restoring_count?: number;
-  skipped_count?: number;
-  failed_count?: number;
-  errors?: string[];
+  requested_count: number;
+  already_restored_count: number;
+  errors: string[] | null;
+}
+
+export interface MobilePreviewStatus {
+  state: "idle" | "preparing" | "ready" | "publishing" | "completed" | "failed";
+  candidates: number;
+  generated: number;
+  skipped: number;
+  bytes: number;
+  plan_id: string;
+  published: number;
+  failed: number;
+  error?: string;
+  target?: string;
 }
 
 export interface GooglePhotosStatus {
@@ -1533,6 +1527,20 @@ export const api = {
     request<S3AlignReport>("/api/s3/align/preview", { method: "POST", body: JSON.stringify(payload) }),
   applyS3Align: (payload: S3AlignApplyRequest) =>
     request<S3AlignReport>("/api/s3/align/apply", { method: "POST", body: JSON.stringify(payload) }),
+  getMobilePreviewStatus: () =>
+    request<MobilePreviewStatus>("/api/s3/mobile-previews/status", { cache: "no-store" }),
+  prepareMobilePreviews: () =>
+    request<MobilePreviewStatus>("/api/s3/mobile-previews/preview", { method: "POST", body: "{}" }),
+  prepareRestoredPreview: (assetID: string) =>
+    request<MobilePreviewStatus>("/api/s3/mobile-previews/preview", {
+      method: "POST",
+      body: JSON.stringify({ restored_asset_id: assetID, confirm_download: true }),
+    }),
+  publishMobilePreviews: (planId: string) =>
+    request<MobilePreviewStatus>("/api/s3/mobile-previews/apply", {
+      method: "POST",
+      body: JSON.stringify({ plan_id: planId, confirm: true }),
+    }),
   getCloudPreviewStatus: () =>
     request<CloudPreviewStatus>("/api/s3/preview/status", { cache: "no-store" }),
   setCloudPreviewSettings: (payload: {

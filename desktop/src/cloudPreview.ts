@@ -1,5 +1,5 @@
 import { isVideoAsset } from "./mediaKind.ts";
-import type { Asset, CloudPreviewStatus, ScanJob } from "./api";
+import type { Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, ScanJob } from "./api";
 import { formatBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
 import { isColdStorageClass } from "./s3Align.ts";
@@ -304,4 +304,19 @@ export function restoreTierLabel(tier: string): string {
     default:
       return tr("标准解冻 (Standard)");
   }
+}
+
+export function restoreResultMessage(result: S3RestoreApplyResult) {
+  const { requested_count: sent, already_restored_count: restored, errors } = result;
+  if (errors?.length) {
+    return { failed: true, message: tr("解冻失败 {0} 项 · 已提交 {1} 项 · 已解冻 {2} 项", errors.length, sent, restored) + " · " + errors[0] };
+  }
+  if (sent > 0) return { failed: false, message: tr("已提交 {0} 项冷归档解冻申请，解冻完成后可按需查看", sent) };
+  if (restored > 0) return { failed: false, message: tr("已有 {0} 项解冻完成", restored) };
+  return { failed: true, message: tr("未提交解冻申请，请重新预览。") };
+}
+
+export function publishablePlan(status: MobilePreviewStatus | null, target: string) {
+  return status?.state === "ready" && status.generated > 0 && status.bytes > 0 &&
+    target && status.target === target && status.plan_id?.trim() ? status.plan_id : null;
 }

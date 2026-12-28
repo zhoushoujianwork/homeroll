@@ -6,6 +6,7 @@ import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { RestoredPreview } from "./MobilePreviewPanel";
 import { CloudPreviewBar } from "./CloudPreviewBar";
 import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import "./cloudPreview.css";
@@ -88,6 +89,7 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
+  restoreResultMessage,
   restoreTierLabel,
 } from "./cloudPreview";
 import { isColdStorageClass } from "./s3Align";
@@ -1459,6 +1461,7 @@ export function App() {
   const [restoreDays, setRestoreDays] = useState<number>(1);
   const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
   const [restoreError, setRestoreError] = useState("");
+  const restoreRequest = useRef(0);
   const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
 
   const refreshCloudPreviewStatus = async () => {
@@ -1489,6 +1492,7 @@ export function App() {
   }, [coreOnline, cloudPreviewStatus?.enabled]);
 
   useEffect(() => {
+    restoreRequest.current++;
     setRestorePreview(null);
     setRestoreError("");
     setRestorePhase("idle");
@@ -5263,6 +5267,8 @@ export function App() {
     days: number = restoreDays
   ) {
     if (restorePhase !== "idle" || !coreOnline) return;
+    setRestorePreview(null);
+    const request = ++restoreRequest.current;
     setRestorePhase("previewing");
     setRestoreError("");
     try {
@@ -5271,11 +5277,11 @@ export function App() {
         tier,
         days,
       });
-      setRestorePreview(res);
+      if (request === restoreRequest.current) setRestorePreview(res);
     } catch (err) {
-      setRestoreError(s3LifecycleErrorMessage(err));
+      if (request === restoreRequest.current) setRestoreError(s3LifecycleErrorMessage(err));
     } finally {
-      setRestorePhase("idle");
+      if (request === restoreRequest.current) setRestorePhase("idle");
     }
   }
 
@@ -5285,6 +5291,7 @@ export function App() {
       setRestoreError(tr("请在输入源配置凭据"));
       return;
     }
+    const request = ++restoreRequest.current;
     setRestorePhase("applying");
     setRestoreError("");
     try {
@@ -5294,17 +5301,20 @@ export function App() {
         access_key_id: hasKeys(archive.familyKeys) ? archive.familyKeys.access_key_id.trim() : "",
         secret_access_key: hasKeys(archive.familyKeys) ? archive.familyKeys.secret_access_key.trim() : "",
       });
-      setRestorePreview(null);
-      showToast(
-        res.submitted_count > 0
-          ? tr("已提交 {0} 项冷归档解冻申请，解冻完成后可按需查看", res.submitted_count)
-          : tr("解冻请求已提交或正在解冻中")
-      );
+      const result = restoreResultMessage(res);
+      if (request === restoreRequest.current) {
+        setRestorePreview(null);
+        if (result.failed) setRestoreError(result.message);
+      }
+      if (!result.failed || request !== restoreRequest.current) showToast(result.message);
       scheduleRefresh();
     } catch (err) {
-      setRestoreError(s3LifecycleErrorMessage(err));
+      if (request === restoreRequest.current) {
+        setRestorePreview(null);
+        setRestoreError(s3LifecycleErrorMessage(err));
+      } else showToast(s3LifecycleErrorMessage(err));
     } finally {
-      setRestorePhase("idle");
+      if (request === restoreRequest.current) setRestorePhase("idle");
     }
   }
   const runningCleanupJobs = useMemo(
@@ -9550,7 +9560,6 @@ export function App() {
 
               {isS3URI(lightboxAsset.canonical_uri) &&
                 isColdStorageClass(lightboxAsset.storage_class || "") &&
-                !lightboxAsset.preview_cached &&
                 !hasLocalCompanionOrigin(lightboxAsset) && (() => {
                   const lbRestorePhase = parseRestoreStatus(lightboxAsset.restore_status);
                   const tierBadge = cloudTierShortLabel(lightboxAsset.storage_class);
@@ -9560,18 +9569,18 @@ export function App() {
                         <div className="lightbox-cold-note">
                           <span className="pill warn">{tierBadge}</span>
                           <span>
-                            {lbRestorePhase === "in_progress"
+                            {lbRestorePhase === "restored" ? tr("原片已解冻，可临时取回。") : lbRestorePhase === "in_progress"
                               ? tr("该冷归档原片正在云端解冻中，完成后即可按需查看，绝不重复触发解冻费用。")
                               : tr("冷归档原片默认零解冻费、零自动取回。如需查看原片，可先预览解冻申请评估时间与范围。")}
                           </span>
                         </div>
-                        {lbRestorePhase === "in_progress" ? (
+                        {lbRestorePhase === "restored" ? null : lbRestorePhase === "in_progress" ? (
                           <span className="pill info">{tr("解冻中…")}</span>
                         ) : (
                           <button
                             type="button"
                             className="mini-btn"
-                            disabled={!coreOnline || restorePhase !== "idle"}
+                            disabled={!coreOnline || !lightboxAsset.id || restorePhase !== "idle"}
                             onClick={() => void handlePreviewRestore(lightboxAsset)}
                           >
                             {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("预览解冻申请")}
@@ -9579,6 +9588,11 @@ export function App() {
                         )}
                       </div>
 
+                      {!isLightboxVideo && !restorePreview && (
+                        <RestoredPreview key={lightboxAsset.id} assetID={lightboxAsset.id}
+                          bytes={lightboxAsset.size_bytes} disabled={!coreOnline || restorePhase !== "idle"}
+                          openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }} />
+                      )}
                       {restoreError && (
                         <div role="alert" className="archive-warning">
                           {restoreError}
@@ -9592,11 +9606,11 @@ export function App() {
                             <span className="row-sub">
                               {tr(
                                 "预计解冻 {0} 项 · {1}",
-                                restorePreview.eligible_count,
+                                restorePreview.count,
                                 formatBytes(restorePreview.total_bytes || lightboxAsset.size_bytes || 0)
                               )}
-                              {restorePreview.estimated_wait
-                                ? ` · ${tr("预计等待 {0}", restorePreview.estimated_wait)}`
+                              {restorePreview.estimated_hours
+                                ? ` · ${tr("预计等待 {0}", restorePreview.estimated_hours)}`
                                 : ""}
                             </span>
                           </div>
@@ -9672,7 +9686,7 @@ export function App() {
                                 disabled={
                                   !coreOnline ||
                                   restorePhase !== "idle" ||
-                                  restorePreview.eligible_count <= 0 ||
+                                  !restorePreview.preview_id || !restorePreview.count ||
                                   (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved)
                                 }
                                 onClick={() => void handleApplyRestore()}
