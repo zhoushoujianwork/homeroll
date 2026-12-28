@@ -1,5 +1,6 @@
 mod background_process;
 mod ollama;
+mod s3_vault;
 
 use background_process::BackgroundProcess;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -1240,6 +1241,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            s3_vault::s3_source_keys_save,
+            s3_vault::s3_source_keys_load,
+            s3_vault::s3_source_keys_delete,
             set_ui_preferences,
             stage_update_install,
             cancel_install_on_quit,
