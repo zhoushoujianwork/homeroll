@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,6 +18,67 @@ const latestMarks = ` FROM archive_deletion_events e JOIN cleanup_logs c ON c.id
 
 type ArchiveBlocks struct {
 	Local, Cloud map[string]bool
+}
+
+// Preserve the family at the point a user marks a file. Removing an input
+// later can remove the asset row. Never assign orphaned history to a new family.
+func (db *DB) migrateMobileDeletionMarks() error {
+	if err := db.ensureColumn("archive_deletion_events", "family_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	_, err := db.sql.Exec(`
+        CREATE INDEX IF NOT EXISTS deletion_events_digest ON archive_deletion_events(family_id,sha256);
+        UPDATE archive_deletion_events SET family_id=(SELECT family_id FROM assets WHERE id=archive_deletion_events.asset_id)
+        WHERE family_id='' AND EXISTS(SELECT 1 FROM assets WHERE id=archive_deletion_events.asset_id)`)
+	return err
+}
+
+type MobileDeletionMarks struct {
+	Local []string `json:"local"`
+	Cloud []string `json:"cloud"`
+}
+
+// Only reversible moves of physical files provide mobile content identities.
+// Remote placeholders and asset IDs must never appear as file SHA-256s.
+const mobileMarks = latestMarks + ` AND e.family_id=? AND c.original_uri<>'' AND instr(c.original_uri,'://')=0
+    AND length(e.sha256)=64 AND e.sha256 NOT GLOB '*[^0-9a-f]*' AND e.scope<>'replica'`
+
+func (db *DB) MobileDeletionSnapshot(ctx context.Context, familyID string) (MobileDeletionMarks, error) {
+	marks := MobileDeletionMarks{Local: []string{}, Cloud: []string{}}
+	if familyID == "" {
+		return marks, errors.New("missing paired family")
+	}
+	rows, err := db.sql.QueryContext(ctx, `SELECT e.sha256,MAX(e.scope IN ('local_archive','all_archives')),
+        MAX(e.scope IN ('cloud_archive','all_archives'))`+mobileMarks+` GROUP BY e.sha256 ORDER BY e.sha256`, familyID)
+	if err != nil {
+		return marks, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sha string
+		var local, cloud bool
+		if err := rows.Scan(&sha, &local, &cloud); err != nil {
+			return marks, err
+		}
+		if local {
+			marks.Local = append(marks.Local, sha)
+		}
+		if cloud {
+			marks.Cloud = append(marks.Cloud, sha)
+		}
+	}
+	return marks, rows.Err()
+}
+
+// Probe the indexed digest, not the whole snapshot, for each late upload.
+func (db *DB) MobileLocalMarked(ctx context.Context, familyID, sha string) (bool, error) {
+	if familyID == "" {
+		return false, errors.New("missing paired family")
+	}
+	var found bool
+	err := db.sql.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+mobileMarks+`
+        AND e.sha256=? AND e.scope IN ('local_archive','all_archives'))`, familyID, sha).Scan(&found)
+	return found, err
 }
 
 func (db *DB) ArchiveDeletionBlocks() (ArchiveBlocks, error) {
@@ -47,9 +109,12 @@ func (db *DB) ArchiveDeletionBlocks() (ArchiveBlocks, error) {
 }
 
 func (db *DB) SetDeletionScope(logID, scope string) error {
-	res, err := db.sql.Exec(`INSERT INTO archive_deletion_events(log_id,asset_id,sha256,scope,marked_at)
- SELECT c.id,c.asset_id,lower(coalesce(a.primary_sha256,r.sha256,'')),?,?
- FROM cleanup_logs c LEFT JOIN assets a ON a.id=c.asset_id LEFT JOIN replicas r ON r.id=c.replica_id
+	res, err := db.sql.Exec(`INSERT INTO archive_deletion_events(log_id,family_id,asset_id,sha256,scope,marked_at)
+ SELECT c.id,coalesce(a.family_id,prior.family_id,''),c.asset_id,
+        lower(coalesce(nullif(r.sha256,''),nullif(prior.sha256,''),a.primary_sha256,'')),?,?
+ FROM cleanup_logs c LEFT JOIN assets a ON a.id=c.asset_id
+ LEFT JOIN replicas r ON r.id=c.replica_id AND r.asset_id=c.asset_id AND r.uri=c.original_uri
+ LEFT JOIN archive_deletion_events prior ON prior.revision=(SELECT MAX(revision) FROM archive_deletion_events WHERE log_id=c.id)
  WHERE c.id=? AND c.status='trashed'`, scope, time.Now().UTC().Format(time.RFC3339Nano), logID)
 	if err != nil {
 		return err
