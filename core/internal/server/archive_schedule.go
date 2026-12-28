@@ -125,7 +125,12 @@ func (s *Server) autoCycle(ctx context.Context, grant *autoAuthorization, pendin
 	// Drain any pending wake right before planning so photos ingested while
 	// this continuous run is active immediately trigger a follow-up check.
 	a.drainWake()
+	s.archiveScope.RLock()
+	defer s.archiveScope.RUnlock()
 	plans, err := planner.BuildArchiveTargets(s.db, cfg)
+	if err == nil {
+		_, err = s.reconcileArchive(ctx, cfg, plans)
+	}
 	if err != nil || len(plans) != 1 {
 		return "retry"
 	}

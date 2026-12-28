@@ -185,6 +185,16 @@ CREATE TABLE IF NOT EXISTS cleanup_logs (
 	created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS archive_deletion_events (
+    revision INTEGER PRIMARY KEY AUTOINCREMENT,
+    log_id TEXT NOT NULL REFERENCES cleanup_logs(id),
+    asset_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK(scope IN ('replica','local_archive','cloud_archive','all_archives')),
+    marked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deletion_events_log ON archive_deletion_events(log_id,revision);
+
 CREATE TABLE IF NOT EXISTS archive_configs (
 	id TEXT PRIMARY KEY,
 	target_kind TEXT NOT NULL DEFAULT 'local',
@@ -1278,16 +1288,20 @@ func parseDHash(value string) (uint64, bool) {
 }
 
 type CleanupLog struct {
-	ID           string    `json:"id"`
-	ReplicaID    string    `json:"replica_id"`
-	AssetID      string    `json:"asset_id"`
-	OriginalName string    `json:"original_name"`
-	OriginalURI  string    `json:"original_uri"`
-	TrashedURI   string    `json:"trashed_uri"`
-	SizeBytes    int64     `json:"size_bytes"`
-	Reason       string    `json:"reason"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
+	DeletionScope string    `json:"deletion_scope"`
+	LocalState    string    `json:"local_state,omitempty"`
+	CloudState    string    `json:"cloud_state,omitempty"`
+	MarkedAt      string    `json:"marked_at,omitempty"`
+	ID            string    `json:"id"`
+	ReplicaID     string    `json:"replica_id"`
+	AssetID       string    `json:"asset_id"`
+	OriginalName  string    `json:"original_name"`
+	OriginalURI   string    `json:"original_uri"`
+	TrashedURI    string    `json:"trashed_uri"`
+	SizeBytes     int64     `json:"size_bytes"`
+	Reason        string    `json:"reason"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // A move changes the status of every index entry for the same asset and
@@ -1340,16 +1354,17 @@ func (db *DB) recordLocationChange(entry CleanupLog, restore bool) error {
 func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) (CleanupLog, error) {
 	now := time.Now().UTC()
 	entry := CleanupLog{
-		ID:           newID("cln"),
-		ReplicaID:    rep.ID,
-		AssetID:      rep.AssetID,
-		OriginalName: rep.OriginalName,
-		OriginalURI:  rep.URI,
-		TrashedURI:   trashedURI,
-		SizeBytes:    rep.SizeBytes,
-		Reason:       reason,
-		Status:       "trashed",
-		CreatedAt:    now,
+		DeletionScope: "replica",
+		ID:            newID("cln"),
+		ReplicaID:     rep.ID,
+		AssetID:       rep.AssetID,
+		OriginalName:  rep.OriginalName,
+		OriginalURI:   rep.URI,
+		TrashedURI:    trashedURI,
+		SizeBytes:     rep.SizeBytes,
+		Reason:        reason,
+		Status:        "trashed",
+		CreatedAt:     now,
 	}
 	if err := db.recordLocationChange(entry, false); err != nil {
 		return CleanupLog{}, err
@@ -1359,6 +1374,7 @@ func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) 
 
 func (db *DB) GetCleanupLogByID(logID string) (CleanupLog, error) {
 	var entry CleanupLog
+	entry.DeletionScope = "replica"
 	var createdStr string
 	err := db.sql.QueryRow(`
 		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
@@ -1396,7 +1412,8 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
 		FROM cleanup_logs
 		WHERE status = 'trashed'
-		ORDER BY created_at DESC
+        ORDER BY COALESCE((SELECT e.scope <> 'replica' FROM archive_deletion_events e
+            WHERE e.log_id=cleanup_logs.id ORDER BY e.revision DESC LIMIT 1),0) DESC, created_at DESC
 		LIMIT ?
 	`, limit)
 	if err != nil {
@@ -1407,6 +1424,7 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 	out := []CleanupLog{}
 	for rows.Next() {
 		var entry CleanupLog
+		entry.DeletionScope = "replica"
 		var createdStr string
 		if err := rows.Scan(
 			&entry.ID, &entry.ReplicaID, &entry.AssetID, &entry.OriginalName, &entry.OriginalURI,

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1643,8 +1644,9 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	hasher := sha256.New()
+	etag := md5.New() // single-part OSS metadata comparison only
 	limited := io.LimitReader(r.Body, maxMobileIngestBytes+1)
-	written, copyErr := io.Copy(tmpFile, io.TeeReader(limited, hasher))
+	written, copyErr := io.Copy(tmpFile, io.TeeReader(limited, io.MultiWriter(hasher, etag)))
 	closeErr := tmpFile.Close()
 	if copyErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("read upload body: %v", copyErr)})
@@ -1774,6 +1776,7 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		OriginalName:   filepath.Base(destPath),
 		SizeBytes:      written,
 		SHA256:         actualSHA,
+		MD5:            hex.EncodeToString(etag.Sum(nil)),
 		PerceptualHash: fp.PerceptualHash,
 		Width:          fp.Width,
 		Height:         fp.Height,

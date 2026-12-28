@@ -129,11 +129,13 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 // The full plans stay here and cannot be edited by a client or individually
 // applied using legacy plan IDs. No credentials are retained with a preview.
 type archivePreview struct {
-	AutoID   string            `json:"auto_preview_id,omitempty"`
-	Trial    bool              `json:"trial,omitempty"`
-	ID       string            `json:"preview_id"`
-	Plans    []domain.SyncPlan `json:"plans"`
-	settings domain.ArchiveConfig
+	Pull          *pullPreview `json:"pull,omitempty"`
+	pullConfirmed bool
+	AutoID        string            `json:"auto_preview_id,omitempty"`
+	Trial         bool              `json:"trial,omitempty"`
+	ID            string            `json:"preview_id"`
+	Plans         []domain.SyncPlan `json:"plans"`
+	settings      domain.ArchiveConfig
 }
 
 func (s *Server) archiveRoutes() {
@@ -183,14 +185,24 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	s.archiveScope.RLock()
+	defer s.archiveScope.RUnlock()
+	pull, err := s.reconcileArchive(r.Context(), cfg, plans)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
 	var eligible int
+	if pull != nil {
+		eligible = pull.Count
+	}
 	for _, plan := range plans {
 		eligible += plan.CopyCount + plan.CompressCount + plan.QuarantineCount
 	}
 	if r.Context().Err() != nil {
 		return
 	}
-	preview := &archivePreview{ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
+	preview := &archivePreview{Pull: pull, ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
 	if eligible == 0 {
 		// An empty or fully skipped preview has no write authorization.
 		preview.ID = ""
@@ -199,7 +211,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		s.archivePreview.Store(preview)
 	}
 	// Bound JSON size and show actual transfers before skipped items.
-	summary := archivePreview{ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
+	summary := archivePreview{Pull: pull, ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
 	if localAutoRequest(r) {
 		if grant != nil {
 			_, eligible, _ = planner.AutoPlan(plans[0])
@@ -229,6 +241,7 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 		Trial           bool   `json:"trial,omitempty"`
 		ID              string `json:"preview_id"`
 		Confirm         bool   `json:"confirm"`
+		Downloads       bool   `json:"confirm_downloads"`
 		AccessKeyID     string `json:"access_key_id"`
 		SecretAccessKey string `json:"secret_access_key"`
 	}
@@ -262,13 +275,29 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if preview.Pull != nil && preview.Pull.Count > 0 && !req.Downloads {
+		writes := 0
+		for _, plan := range preview.Plans {
+			writes += plan.CopyCount + plan.QuarantineCount + plan.CompressCount
+		}
+		if writes == 0 {
+			writeJSON(w, 400, map[string]string{"error": "confirm_downloads is required for a download-only preview"})
+			return
+		}
+	}
+	s.archiveScope.RLock()
 	if !s.archivePreview.CompareAndSwap(preview, nil) {
+		s.archiveScope.RUnlock()
 		writeJSON(w, 409, map[string]string{"error": "archive preview already used; preview again"})
 		return
 	}
+	preview.pullConfirmed = req.Downloads && preview.Pull != nil && preview.Pull.Count > 0
 	targets := make([]hruntime.ArchiveTarget, len(preview.Plans))
 	for i, p := range preview.Plans {
 		targets[i] = hruntime.ArchiveTarget{TargetKind: string(p.TargetKind), TargetLocation: p.TargetLocation, TotalItems: len(p.Items), Status: "pending"}
+		if p.TargetKind == domain.SourceLocal && preview.pullConfirmed {
+			targets[i].TotalItems += preview.Pull.Count
+		}
 	}
 	job, ctx, already := s.hub.StartJobWithProgress("archive_align", "归档同步", "archive-targets", func(j *hruntime.ScanJob) {
 		j.PlanID = preview.ID
@@ -276,10 +305,11 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 		updateTargets(j, targets)
 	})
 	if already {
+		s.archiveScope.RUnlock()
 		writeJSON(w, 409, map[string]string{"error": "an archive job is already running"})
 		return
 	}
-	go s.runArchive(ctx, job.ID, preview, targets, dest)
+	go func() { defer s.archiveScope.RUnlock(); s.runArchive(ctx, job.ID, preview, targets, dest) }()
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -305,7 +335,7 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
 		defer func() { <-s.ioSem }()
 	}
-	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial, nil)
+	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial && (preview.Pull == nil || (preview.Pull.Cold+preview.Pull.Deleted+preview.Pull.Unverified == 0 && (preview.Pull.Count == 0 || preview.pullConfirmed))), nil)
 }
 
 // The caller either owns the I/O slot or has already been cancelled. Auto
@@ -389,6 +419,9 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 						SkippedArchived: v.SkippedArchived, SkippedExisting: v.SkippedExisting, SkippedNonLocal: v.SkippedNonLocal,
 						BytesWritten: v.BytesWritten, BytesSaved: v.BytesSaved})
 				})
+				if err == nil && len(result.Errors) == 0 && preview.pullConfirmed {
+					err = s.applyPull(legCtx, preview, dest, len(p.Items), &result, progress)
+				}
 			case domain.SourceS3OSS:
 				result, err = connector.ArchiveToS3(legCtx, s.db, p, dest, true, progress)
 			}

@@ -61,11 +61,12 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
-	photoBeta          bool
-	photoReviewTask    photoTaskSlot
-	photoIndexTask     photoTaskSlot
-	autoArchive        archiveScheduler
+	photoBeta            bool
+	photoReviewTask      photoTaskSlot
+	photoIndexTask       photoTaskSlot
+	autoArchive          archiveScheduler
 	archivePreview       atomic.Pointer[archivePreview]
+	archiveScope         sync.RWMutex
 	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
 	s3LifecyclePreview   atomic.Pointer[s3LifecyclePreviewState]
 	s3RestorePreview     atomic.Pointer[s3RestorePreviewState]
@@ -163,12 +164,12 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	hub.SetUpdaterState(initState)
 
 	s := &Server{
-		photoBeta:        version.PhotoBetaEnabled(initState.Channel),
-		db:               db,
-		hub:              hub,
-		updater:          upd,
-		mux:              http.NewServeMux(),
-		appleVideoPaths:  make(map[string]string),
+		photoBeta:           version.PhotoBetaEnabled(initState.Channel),
+		db:                  db,
+		hub:                 hub,
+		updater:             upd,
+		mux:                 http.NewServeMux(),
+		appleVideoPaths:     make(map[string]string),
 		ioSem:               make(chan struct{}, 1),
 		aiSem:               make(chan struct{}, 1),
 		cloudPreview:        cloudPreviewState{budgetBytes: defaultCloudPreviewBudgetBytes},
@@ -177,9 +178,9 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		googleSecretStore:   &connector.GoogleSecretStore{},
 		googleOAuthSessions: make(map[string]*connector.GoogleOAuthSession),
 		mobilePairing:       mobile.NewPairingManager(),
-		mobileListenAddr: defaultMobileListenAddr(),
-		mobileInboxDir:   defaultMobileInboxDir(),
-		mobileSpace:      connector.VolumeSpaceForPath,
+		mobileListenAddr:    defaultMobileListenAddr(),
+		mobileInboxDir:      defaultMobileInboxDir(),
+		mobileSpace:         connector.VolumeSpaceForPath,
 	}
 	s.routes()
 	s.maybeAutoStartMobileListener()
@@ -1939,8 +1940,12 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusAccepted, job)
 	})
 
+	s.deletionRoutes()
 	s.mux.HandleFunc("GET /api/cleanup/logs", func(w http.ResponseWriter, r *http.Request) {
 		logs, err := s.db.ListCleanupLogs(60)
+		if err == nil {
+			err = s.cleanupMetadata(logs)
+		}
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
