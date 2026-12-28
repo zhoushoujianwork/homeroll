@@ -1,0 +1,41 @@
+.storage-hint {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(330px, calc(100vw - 16px));
+  padding: 8px 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--sep-strong);
+  border-radius: 9px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
+}
+
+.storage-hint:has(.s3-cost-box) {
+  max-width: min(540px, calc(100vw - 16px));
+  padding: 0;
+}
+
+.storage-hint .s3-cost-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.storage-cost-help {
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  padding: 3px 6px;
+  margin-inline-start: 6px;
+  font: inherit;
+  font-size: 12px;
+  border-radius: 5px;
+  cursor: help;
+}
+
+.storage-cost-help:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+}
