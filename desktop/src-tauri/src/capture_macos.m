@@ -1,6 +1,18 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 
+// Called during Tauri setup on the AppKit main thread. Keep the resizable
+// style so the green button uses standard desktop zoom and restore.
+void homeroll_configure_window(void *window_ptr) {
+    NSWindow *window = (__bridge NSWindow *)window_ptr;
+    NSWindowCollectionBehavior behavior = window.collectionBehavior;
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary |
+                  NSWindowCollectionBehaviorFullScreenAuxiliary |
+                  NSWindowCollectionBehaviorFullScreenAllowsTiling);
+    window.collectionBehavior = behavior | NSWindowCollectionBehaviorFullScreenNone |
+                                NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+}
+
 typedef void (*HomeRollCaptureCallback)(void *ctx, int ok, int width, int height, const char *err_msg);
 
 void homeroll_capture_wkwebview(void *wkwebview_ptr, const char *out_path, void *ctx, HomeRollCaptureCallback cb) {
