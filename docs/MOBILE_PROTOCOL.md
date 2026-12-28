@@ -350,3 +350,32 @@ A late POST `/api/v1/mobile/ingest` for a locally marked digest returns HTTP
 authorizes deletion of phone originals, cloud objects or archive files.
 Refresh after `cleanup_scope_changed` and `cleanup_restored` ledger mutations
 on the existing event stream. No QR or credential format changes.
+
+### OSS handoff v1
+
+LAN pairing and manifest stay unchanged. Only a phone with explicitly enabled
+public sync and its own Keychain credentials can use this route. Keep Wi-Fi
+and backup date restrictions. Never transfer desktop credentials. On LAN
+return refresh the LAN manifest independently, including local coverage.
+
+All keys below are relative to the configured bucket and normalized prefix.
+F is lowercase SHA-256 hex of the exact UTF-8 family_id. H is lowercase
+64-character SHA-256 of original bytes. Skip family exchange when unpaired.
+
+* Desktop alone publishes `.homeroll/sync-v1/F/desktop.json` during authorized
+  cloud archive (never during preview, read-only scan or LAN manifest GET).
+  JSON fields: `{"version":1,"family":"F","updated_at":"2026-12-28T12:00:00Z","cloud_deleted":[],"objects":{"H":{"key":"prefix/path/photo.jpg","size":123}}}`.
+  UTC RFC3339, complete cloud deletion snapshot for this target, only
+  target-matched cloud objects. Empty deletions mean restored. Ignore snapshots
+  older than the last LAN marks for this destination. Never delete originals.
+* After successful background PUT, paired phones PUT a separate receipt at
+  `.homeroll/sync-v1/F/receipts/H.json` with
+  `{"version":1,"family":"F","sha256":"H","key":"prefix/mobile-inbox/path/photo.jpg","size":123}`.
+  One hash per key avoids lost updates across phones. The normal desktop
+  S3 scan discovers originals, never treating JSON receipts as media.
+  Paired clients no longer rewrite the shared legacy mobile-manifest.json.
+* Treat object references as hints only. Check family, version, prefix boundary,
+  size and live HEAD before skipping. Missing index or receipt (404) is not
+  coverage. Other read failures must surface, never silently clear marks.
+  Legacy unpaired sync remains independent. Resume at file boundaries, not
+  multipart offsets. Offline changes converge on the next successful exchange.
