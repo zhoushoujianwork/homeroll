@@ -106,13 +106,69 @@ func buildArchiveTargets(db *ledger.DB, cfg domain.ArchiveConfig, trial bool) ([
 		plans = append(plans, local)
 	}
 	if cfg.TargetKind == domain.SourceS3OSS || cfg.TargetKind == domain.ArchiveBoth {
+		var originals map[string]bool
+		if cfg.TargetKind == domain.ArchiveBoth {
+			originals, err = input.preferLocalArchive(db, cfg)
+			if err != nil {
+				return nil, err
+			}
+		}
 		cloud, err := input.build(db, domain.SourceS3OSS, cfg.CloudLocation, false, opts)
 		if err != nil {
 			return nil, err
 		}
+		for i := range cloud.Items {
+			item := &cloud.Items[i]
+			if originals[item.AssetID] && (item.Action == domain.ActionArchiveCopy || item.Action == domain.ActionArchiveCompress || item.Action == domain.ActionQuarantine) {
+				item.Reason = "local_archive_backfill"
+			}
+		}
 		plans = append(plans, cloud)
 	}
 	return plans, nil
+}
+
+// Prefer exact local archive bytes for the cloud leg, including assets whose
+// last active input was released. Feed them through the normal policy filters.
+func (in *archiveInput) preferLocalArchive(db *ledger.DB, cfg domain.ArchiveConfig) (map[string]bool, error) {
+	originals, err := db.LocalArchiveOriginals(cfg.TargetLocation)
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]int, len(in.assets))
+	for i, a := range in.assets {
+		existing[a.ID] = i
+	}
+	selected := make(map[string]bool)
+	released := make(map[string]bool)
+	dirs := cleanupDirs{}
+	for _, a := range originals {
+		if _, err := dirs.archiveSource(canonicalSource(a)); err != nil || !ledger.ArchiveOriginalPath(cfg.TargetLocation, a.CanonicalURI) {
+			continue
+		}
+		if i, ok := existing[a.ID]; ok {
+			in.assets[i] = a
+		} else {
+			in.assets = append(in.assets, a)
+			released[a.ID] = true
+		}
+		selected[a.ID] = true
+		delete(in.unavailable, a.ID)
+	}
+	if cfg.BurstMode == "best_only" && len(released) > 0 {
+		stacks, err := db.ListArchiveBurstStacks(cfg.TargetLocation, released)
+		if err != nil {
+			return nil, err
+		}
+		for _, stack := range stacks {
+			for _, frame := range stack.Assets {
+				if frame.ID != stack.CoverAssetID {
+					in.skipBurst[frame.ID] = true
+				}
+			}
+		}
+	}
+	return selected, nil
 }
 
 type archiveInput struct {

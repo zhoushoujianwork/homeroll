@@ -334,9 +334,18 @@ func uploadArchiveItem(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig, 
 	if item.TargetRelPath == "." || !fs.ValidPath(item.TargetRelPath) || strings.Contains(item.TargetRelPath, "\\") {
 		return s3ItemOutcome{}, errors.New("invalid S3 archive relative path")
 	}
-	rep, err := db.GetReplicaByID(item.ReplicaID)
-	if err != nil || rep.Status != "active" || rep.AssetID != item.AssetID || rep.URI != item.SourceURI || !filepath.IsAbs(rep.URI) {
-		return s3ItemOutcome{}, errors.New("S3 archive source unavailable or changed; rescan and preview again")
+	var rep domain.Replica
+	var err error
+	if item.Reason == "local_archive_backfill" {
+		rep, err = db.ArchiveOriginalForUpload(item, targetLocation)
+		if err != nil {
+			return s3ItemOutcome{}, err
+		}
+	} else {
+		rep, err = db.GetReplicaByID(item.ReplicaID)
+		if err != nil || rep.Status != "active" || rep.AssetID != item.AssetID || rep.URI != item.SourceURI || !filepath.IsAbs(rep.URI) {
+			return s3ItemOutcome{}, errors.New("S3 archive source unavailable or changed; rescan and preview again")
+		}
 	}
 	info, err := os.Lstat(rep.URI)
 	if err != nil || !info.Mode().IsRegular() {
