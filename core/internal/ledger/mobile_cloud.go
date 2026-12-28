@@ -80,3 +80,53 @@ func (db *DB) MobileCloudFingerprints(ctx context.Context, cfg domain.ArchiveCon
 	}
 	return out, rows.Err()
 }
+
+// MobileArchiveObject is a hint for the phone to verify with HEAD, never
+// evidence of a local backup. Publish no source paths or device identifiers.
+type MobileArchiveObject struct {
+	Key  string `json:"key"`
+	Size int64  `json:"size"`
+}
+
+// MobileArchiveObjects omits compressed derivatives, inferred matches from
+// bucket listings and other families' archives. Only a verified upload has
+// a plan and an original local replica with the same full digest.
+func (db *DB) MobileArchiveObjects(ctx context.Context, family, target, bucket, root string) (map[string]MobileArchiveObject, error) {
+	rows, err := db.sql.QueryContext(ctx, `
+        SELECT a.primary_sha256,a.dest_abs_path,a.written_bytes
+        FROM archived_records a JOIN assets x ON a.asset_id=x.id
+        JOIN replicas r ON r.id=a.replica_id AND r.asset_id=x.id
+        WHERE x.family_id=? AND a.target_kind='s3-oss' AND a.target_location=?
+          AND a.plan_id<>'' AND a.compressed=0 AND a.source_bytes=a.written_bytes AND a.written_bytes>0
+          AND instr(r.uri,'://')=0 AND r.sha256=a.primary_sha256
+          AND length(a.primary_sha256)=64 AND a.primary_sha256 NOT GLOB '*[^0-9a-f]*'
+        ORDER BY a.archived_at,a.rowid`, family, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	objects := make(map[string]MobileArchiveObject)
+	for rows.Next() {
+		var hash, uri string
+		var size int64
+		if err := rows.Scan(&hash, &uri, &size); err != nil {
+			return nil, err
+		}
+		key, ok := strings.CutPrefix(uri, "s3://"+bucket+"/")
+		if ok && strings.HasPrefix(key, root+"/") && path.Clean(key) == key && !strings.Contains(key, "\\") {
+			objects[hash] = MobileArchiveObject{Key: key, Size: size}
+		}
+	}
+	return objects, rows.Err()
+}
+
+// PairedArchiveFamily returns the default family only if it still has a
+// paired device. No pairing tokens or device names are needed to publish.
+func (db *DB) PairedArchiveFamily(ctx context.Context) (string, error) {
+	var family string
+	err := db.sql.QueryRowContext(ctx, `SELECT COALESCE((
+        SELECT family_id FROM mobile_devices WHERE revoked_at=''
+          AND family_id=(SELECT id FROM families ORDER BY created_at ASC LIMIT 1) LIMIT 1
+    ),'')`).Scan(&family)
+	return family, err
+}
