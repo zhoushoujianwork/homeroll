@@ -44,6 +44,20 @@ assert.equal(
   false
 );
 
+// Newly indexed originals retain all cloud traffic and restore gates.
+for (const [ext, mediaType] of [["MTS", "video"], ["WMV", "video"], ["INSP", "panorama360"]]) {
+  const name = "camera." + ext;
+  const item = { uri: "s3://bucket/" + name, name, mediaType, cloudPreviewEnabled: true };
+  assert.equal(canAttemptMediaPreview({ uri: "/tmp/" + name }), true);
+  assert.equal(canAttemptMediaPreview({ ...item, cloudPreviewEnabled: false }), false);
+  const cold = { ...item, storageClass: "DeepColdArchive" };
+  assert.equal(canAttemptMediaPreview(cold), false);
+  assert.equal(canAttemptMediaPreview({ ...cold, restoreStatus: "in_progress" }), false);
+  assert.equal(canAttemptMediaPreview({ ...cold, previewCached: true }), true);
+  assert.equal(cloudPlaceholderState(cold).tone, "cold");
+  assert.ok(cloudPlaceholderState(cold).subLabel.includes(ext));
+}
+
 // S3 cold archive: NEVER attempt without previewCached or restored or local companion
 assert.equal(
   canAttemptMediaPreview({

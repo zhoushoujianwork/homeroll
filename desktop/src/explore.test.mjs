@@ -120,6 +120,10 @@ assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVid
 assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVideoGroup, cover_media_type: "photo", cover_name: "IMG_1.JPG", cover_uri: "/tmp/IMG_1.JPG" }), false);
 assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, { ...singleVideoGroup, cover_media_type: "", cover_name: "clip.MOV" }), true);
 assert.equal(isDirectVideoGroup({ dimension: "photos", facets: {} }, singleVideoGroup), false);
+for (const [ext, video] of [["MtS", true], ["WMV", true], ["INSP", false], ["insv", true]]) {
+  const cover = { ...singleVideoGroup, cover_media_type: "", cover_name: "", cover_uri: "s3://family/clip." + ext };
+  assert.equal(isDirectVideoGroup({ dimension: "day", facets: {} }, cover), video, ext);
+}
 const placeholder = directVideoPlaceholder(singleVideoGroup);
 assert.equal(placeholder.id, "ast_vid1");
 assert.equal(placeholder.media_type, "video");

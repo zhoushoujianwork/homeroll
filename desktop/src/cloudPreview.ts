@@ -1,3 +1,4 @@
+import { isVideoAsset } from "./mediaKind.ts";
 import type { Asset, CloudPreviewStatus, ScanJob } from "./api";
 import { formatBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
@@ -34,20 +35,7 @@ const RENDERABLE_IMAGE_EXTENSIONS = [
   ".raf",
   ".orf",
   ".rw2",
-];
-
-const RENDERABLE_VIDEO_EXTENSIONS = [
-  ".mp4",
-  ".mov",
-  ".m4v",
-  ".3gp",
-  ".mkv",
-  ".avi",
-  ".webm",
-  ".mts",
-  ".m2ts",
-  ".ts",
-  ".insv",
+  ".insp",
 ];
 
 export function isS3URI(uri?: string): boolean {
@@ -75,11 +63,11 @@ export function hasLocalCompanionOrigin(asset: Pick<Asset, "canonical_uri" | "or
 }
 
 function hasRenderableExtension(mediaType?: string, name?: string, uri?: string): boolean {
-  if (mediaType === "video") return true;
+  if (isVideoAsset(mediaType, name, uri)) return true;
   const lower = (name || uri || "").toLowerCase();
   return (
     RENDERABLE_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
-    RENDERABLE_VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext))
+    lower.endsWith(".ts")
   );
 }
 
