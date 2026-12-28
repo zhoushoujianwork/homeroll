@@ -73,6 +73,6 @@ export function useLibraryGroups(revision: number, tab: string, mode: string, fi
   const duplicates = tab === "dedupe";
   const bursts = useGroups(readBursts, revision, tab === "timeline" && filter === "bursts", 40);
   const exact = useGroups(readExact, revision, duplicates && mode === "exact", 320);
-  const similar = useGroups(readSimilar, revision, duplicates || tab === "ai", 900);
+  const similar = useGroups(readSimilar, revision, (duplicates && mode === "similar") || tab === "ai", 900);
   return { bursts, exact, similar };
 }

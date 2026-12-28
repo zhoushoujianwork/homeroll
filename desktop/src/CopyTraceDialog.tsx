@@ -29,9 +29,10 @@ type FormatBytes = (n: number) => string;
 
 // Hashing large files must stay off the navigation path. Only the opened
 // asset is checked, with cancellation on close or switching assets.
-export function CopyTraceDialog({ selection, onClose, formatBytes, children }: {
+export function CopyTraceDialog({ selection, onClose, onCleanupExact, formatBytes, children }: {
   selection: TraceSelection;
   onClose: () => void;
+  onCleanupExact?: () => void;
   formatBytes: FormatBytes;
   children?: ReactNode;
 }) {
@@ -157,6 +158,16 @@ export function CopyTraceDialog({ selection, onClose, formatBytes, children }: {
           </div>
         )}
         <div className="trace-description">{tr("仅显示已接入的来源。多个路径可能指向同一文件，位置数量不能证明已有独立备份。")}</div>
+        <div className="sheet-actions">
+          {onCleanupExact && (
+            <button type="button" className="apple-btn secondary" onClick={onCleanupExact}>
+              {tr("预览清理本地重复…")}
+            </button>
+          )}
+          <button type="button" className="apple-btn primary" onClick={onClose}>
+            {tr("关闭")}
+          </button>
+        </div>
       </div>
     </dialog>
   );

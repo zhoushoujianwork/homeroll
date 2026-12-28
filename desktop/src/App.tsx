@@ -33,6 +33,7 @@ import {
   CleanupPlan,
   CloudPreviewStatus,
   DedupeCluster,
+  DedupeOverviewResponse,
   getCoreBase,
   GooglePhotosStatus,
   HarnessReport,
@@ -63,6 +64,8 @@ import {
   formatSourceChipTooltip,
 } from "./sourceStats";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
+import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
+import { filterExactClustersBySource } from "./dedupePolicy";
 import {
   canAttemptMediaPreview,
   cloudPlaceholderState,
@@ -126,7 +129,7 @@ const QuickPhotoSearch = React.lazy(() => import("./QuickPhotoSearch").then(m =>
 const showsAIBeta = (info: AppInfo) => info.channel === "dev" || info.channel === "beta";
 
 function isAIBetaTab(tab: string | undefined) {
-  return tab === "ai_search" || tab === "dedupe";
+  return tab === "ai_search";
 }
 type BuiltinSourceKind = "local" | "apple" | "s3" | "takeout" | "yike";
 
@@ -1167,6 +1170,14 @@ export function App() {
   const scrollMainRef = useRef<HTMLElement | null>(null);
   const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
+  const [dedupeSubView, setDedupeSubView] = useState<DedupeSubView>("exact");
+  const [dedupeSourceId, setDedupeSourceId] = useState<string>("");
+  const [dedupeInsightCategory, setDedupeInsightCategory] = useState<string>("");
+  const [skippedDedupeAssets, setSkippedDedupeAssets] = useState<Set<string>>(() => new Set());
+  const [dedupeOverview, setDedupeOverview] = useState<DedupeOverviewResponse | null>(null);
+  const [dedupeOverviewLoading, setDedupeOverviewLoading] = useState(false);
+  const [dedupeOverviewError, setDedupeOverviewError] = useState("");
+  const [dedupeOverviewRetry, setDedupeOverviewRetry] = useState(0);
   const [dedupeMode, setDedupeMode] = useState<"exact" | "similar">("exact");
   const [searchQuery, setSearchQuery] = useState("");
   const [tileSize, setTileSize] = useState(DEFAULT_TILE_SIZE);
@@ -1174,9 +1185,78 @@ export function App() {
   const { items: clusters } = groups.exact;
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
-  const selectedGroups = groups[dedupeMode];
   const [previewRequest, setPreviewRequest] = useState<AbortController | null>(null);
   useEffect(() => () => previewRequest?.abort(), [previewRequest, tab, dedupeMode, groupRevision]);
+
+  function handleDedupeSubViewChange(next: DedupeSubView) {
+    setDedupeSubView(next);
+    setDedupeMode(next === "similar" ? "similar" : "exact");
+  }
+
+  function handleToggleSkipDedupeAsset(assetId: string) {
+    setSkippedDedupeAssets((prev) => {
+      const next = new Set(prev);
+      if (next.has(assetId)) next.delete(assetId);
+      else next.add(assetId);
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    if (!coreOnline || tab !== "dedupe") return;
+    let cancelled = false;
+    setDedupeOverviewLoading(true);
+    setDedupeOverviewError("");
+    void api
+      .dedupeOverview({
+        source_id: dedupeSourceId || undefined,
+        category: dedupeInsightCategory || undefined,
+        limit: 80,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setDedupeOverview(res);
+          setDedupeOverviewLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDedupeOverviewError(err instanceof Error ? err.message : String(err));
+          setDedupeOverviewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    coreOnline,
+    tab,
+    groupRevision,
+    dedupeSourceId,
+    dedupeInsightCategory,
+    dedupeOverviewRetry,
+  ]);
+
+  useEffect(() => {
+    if (!dedupeSourceId || !summary?.sources) return;
+    if (!summary.sources.some((s) => s.id === dedupeSourceId)) {
+      setDedupeSourceId("");
+    }
+  }, [dedupeSourceId, summary?.sources]);
+
+  useEffect(() => {
+    setSkippedDedupeAssets((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(clusters.map((c) => c.asset_id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [clusters]);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [directLightboxAsset, setDirectLightboxAsset] = useState<Asset | null>(null);
   const directExploreAssetCtrlRef = useRef<AbortController | null>(null);
@@ -1218,7 +1298,7 @@ export function App() {
     tab === "timeline"
       ? `${tab}:${timelineFilter}:${selectedSourceId}`
       : tab === "dedupe"
-      ? tab + ":" + dedupeMode
+      ? `${tab}:${dedupeSubView}:${dedupeSourceId}:${dedupeInsightCategory}`
       : tab;
   const initialOffset = scrollPositions.current.get(pageKey) ?? 0;
   React.useLayoutEffect(() => {
@@ -2106,8 +2186,22 @@ export function App() {
     );
   }
 
-  async function previewExact(group?: DedupeCluster) {
-    if (dedupeMode !== "exact" || !groups.exact.ready || busy) return;
+  async function previewExact(
+    group?: DedupeCluster,
+    filteredList?: DedupeCluster[],
+    skippedIds?: ReadonlySet<string>
+  ) {
+    if (!groups.exact.ready || busy) return;
+    const activeSkipped = skippedIds ?? skippedDedupeAssets;
+    const candidateGroups = group
+      ? [group]
+      : (filteredList ?? filterExactClustersBySource(clusters, dedupeSourceId)).filter(
+          (c) => !activeSkipped.has(c.asset_id)
+        );
+    if (!candidateGroups.length) {
+      showToast(tr("当前没有待清理的重复组，请取消跳过或切换筛选来源。"));
+      return;
+    }
     const controller = new AbortController();
     setPreviewRequest(controller);
     setBusy(true);
@@ -2116,7 +2210,7 @@ export function App() {
         scope: "exact", asset_id: group?.asset_id, keep_overrides: keepOverrides,
       }, controller.signal);
       if (controller.signal.aborted) return;
-      const preview = exactPreview(plan, group ? [group] : clusters, keepOverrides);
+      const preview = exactPreview(plan, candidateGroups, keepOverrides);
       if (!preview.items.length) {
         showToast(tr("没有可清理的本地副本。请核对保留位置、文件状态和访问权限。"));
         return;
@@ -2356,11 +2450,11 @@ export function App() {
     if (job.location === "bursts") {
       setTimelineFilter("bursts");
       navigateTab("timeline");
-    } else if (aiBeta) {
-      if (job.location === "exact" || job.location === "similar") setDedupeMode(job.location);
-      navigateTab("dedupe");
     } else {
-      navigateTab("ai");
+      if (job.location === "exact" || job.location === "similar") {
+        handleDedupeSubViewChange(job.location);
+      }
+      navigateTab("dedupe");
     }
     if (job.status === "running") {
       requestAnimationFrame(() => scrollMainRef.current?.querySelector(".advisor-activity")?.scrollIntoView({ block: "start" }));
@@ -3795,7 +3889,6 @@ export function App() {
   }
 
   function handleRunSuggestedAction(actionId: SuggestedShortcutActionId) {
-    if (actionId === "goto_dedupe" && !aiBeta) return;
     if (actionId === "cycle_theme") {
       handleCycleTheme();
       return;
@@ -4050,7 +4143,12 @@ export function App() {
     };
   }, [traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, explorer.canBack, explorer.back]);
 
-  const exactCount = groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups;
+  const exactCount =
+    summary?.dedupe_breakdown?.reclaimable_groups ??
+    (groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? summary?.duplicate_groups);
+  const reclaimableGroupsCount =
+    summary?.dedupe_breakdown?.reclaimable_groups ??
+    (groups.exact.ready ? clusters.length : summary?.local_duplicate_groups ?? 0);
   const totalDupCount = (exactCount ?? 0) + similarClusters.length;
   const detectedHarnesses: HarnessStatus[] = useMemo(
     () => (harnessReport?.harnesses ?? []).filter((h) => h.detected),
@@ -4567,7 +4665,7 @@ export function App() {
   const pageTitle: Record<Exclude<Tab, "settings">, string> = {
     timeline: tr("照片"),
     explore: tr("探索"),
-    dedupe: tr("重复项目"),
+    dedupe: tr("去重清理"),
     overview: tr("输入源"),
     plan: tr("归档同步"),
     family: tr("家庭空间"),
@@ -5203,6 +5301,19 @@ export function App() {
             <span className="nav-count">{summary?.sources_count ?? 0}</span>
           </button>
           <button
+            type="button"
+            className={`nav-item ${tab === "dedupe" ? "active" : ""}`}
+            aria-current={tab === "dedupe" ? "page" : undefined}
+            onClick={() => navigateTab("dedupe")}
+            title={tr("去重清理 (⌘2)")}
+          >
+            <span className="nav-icon"><IconCopy /></span>
+            <span className="nav-label">{tr("去重清理")}</span>
+            {reclaimableGroupsCount > 0 && (
+              <span className="nav-count">{reclaimableGroupsCount}</span>
+            )}
+          </button>
+          <button
             className={`nav-item ${tab === "plan" ? "active" : ""}`}
             onClick={() => navigateTab("plan")}
             title={tr("归档同步 (⌘4)")}
@@ -5263,13 +5374,6 @@ export function App() {
               <span className="nav-label">{tr("AI 搜图")}</span>
               <span className="ai-beta-badge">Beta</span>
             </button>
-            <button type="button" className={`nav-item ai-feature-link ${tab === "dedupe" ? "active" : ""}`}
-              aria-current={tab === "dedupe" ? "page" : undefined} onClick={() => navigateTab("dedupe")}
-              title={tr("重复项目 (⌘2)")}>
-              <span className="nav-icon" aria-hidden><IconCopy /></span>
-              <span className="nav-label">{tr("重复项目")}</span>
-              <span className="ai-beta-badge">Beta</span>
-            </button>
           </div>}
           <button
             className="nav-item"
@@ -5290,7 +5394,7 @@ export function App() {
               <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
             )}
             {runningCleanupJobs.length > 0 && (
-              <button className="footer-job-pill" type="button" onClick={() => navigateTab(!aiBeta || tab === "plan" ? "plan" : "dedupe")}
+              <button className="footer-job-pill" type="button" onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
                 title={tr("点击查看后台清理进度")}>
                 <span className="status-dot scanning" />
                 <span>{tr("后台清理 (")}{runningCleanupJobs.length})</span>
@@ -5418,23 +5522,6 @@ export function App() {
                 <span className="toggle-label-full">{tr("隐藏已归档")}</span>
                 <span className="toggle-label-compact">{tr("隐归档")}</span>
               </button>
-            )}
-
-            {aiBeta && tab === "dedupe" && (
-              <div className="segmented no-drag" {...windowNoDragProps}>
-                <button
-                  className={dedupeMode === "exact" ? "active" : ""}
-                  onClick={() => setDedupeMode("exact")}
-                >
-                  {tr("精确重复 (")}{exactCount ?? "…"})
-                </button>
-                <button
-                  className={dedupeMode === "similar" ? "active" : ""}
-                  onClick={() => setDedupeMode("similar")}
-                >
-                  {tr("视觉相似 (")}{groups.similar.ready || similarClusters.length ? similarClusters.length : "…"})
-                </button>
-              </div>
             )}
           </div>
 
@@ -6240,9 +6327,16 @@ export function App() {
                 if (openCloud) archive.setShowCloud(true);
                 navigateTab("plan", true);
               }}
-              onNavigateDedupe={
-                aiBeta ? () => navigateTab("dedupe", true) : undefined
-              }
+              onNavigateDedupe={(sourceId?: string) => {
+                setDedupeSourceId(sourceId || "");
+                setDedupeInsightCategory("");
+                handleDedupeSubViewChange(
+                  (summary?.dedupe_breakdown?.reclaimable_groups ?? reclaimableGroupsCount) > 0
+                    ? "exact"
+                    : "insights"
+                );
+                navigateTab("dedupe", true);
+              }}
               onViewSourcePhotos={(sourceId) => {
                 setSelectedSourceId(sourceId);
                 navigateTab("timeline", true);
@@ -6276,146 +6370,239 @@ export function App() {
             />
           )}
 
-          {/* 精确重复可预览清理，视觉相似仅供对比 */}
-          {aiBeta && tab === "dedupe" && (
-            <div className="page-stack">
-              {((dedupeMode === "exact" && clusters.length > 0) ||
-                (dedupeMode === "similar" && similarClusters.length > 0)) && (
-                <div className="cleanup-bar">
-                  <div className="cleanup-bar-left">
-                    {dedupeMode === "exact" ? (
-                      <>
-                        <strong>{tr("{0} 组完全重复", clusters.length)}</strong>
-                        <span className="muted">{tr("绿色标出保留位置，点击可改选。跳过 Apple 照片图库、已识别的序列帧和无法核验的文件。")}</span>
-                      </>
-                    ) : (
-                      <>
-                        <strong>{tr("{0} 组视觉相似", similarClusters.length)}</strong>
-                        <span className="pill info">{tr("只读 · 全部保留")}</span>
-                        <span className="muted">{tr("与参考图的距离为 0–64，越小越像。即使为 0，也可能是不同照片。")}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="header-actions">
-                    <button
-                      className="mini-btn"
-                      onClick={() => void handleRunBYOKAdvisor()}
-                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || ollama.busy || !coreOnline}
-                      title={tr("仅供参考，不会更改保留位置")}
-                    >
-                      {runningAIAdviseJobs.length > 0
-                        ? tr("AI 后台审图中...")
-                        : aiBusy
-                        ? tr("AI 审图中...")
-                        : tr("AI 参谋审图")}
-                    </button>
-                    {dedupeMode === "exact" && (
-                      <button className="apple-btn primary compact-btn" onClick={() => void previewExact()}
-                        disabled={busy || !selectedGroups.ready || !coreOnline || runningCleanupJobs.length > 0}>
-                        {previewRequest ? tr("正在准备预览…") : tr("预览批量清理")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {dedupeMode === "exact" && runningCleanupJobs.length > 0 && (
-                <div className="group-section">
-                  {runningCleanupJobs.map((job) => {
-                    const total = job.total_items ?? 0;
-                    const done = job.processed_items ?? 0;
-                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+          {/* 全局可控去重清理工作台 */}
+          {tab === "dedupe" && (
+            <DedupeWorkspace
+              subView={dedupeSubView}
+              onSubViewChange={handleDedupeSubViewChange}
+              sourceId={dedupeSourceId}
+              onSourceIdChange={setDedupeSourceId}
+              insightCategory={dedupeInsightCategory}
+              onInsightCategoryChange={setDedupeInsightCategory}
+              sources={summary?.sources ?? []}
+              summary={summary}
+              overview={dedupeOverview}
+              overviewLoading={dedupeOverviewLoading}
+              overviewError={dedupeOverviewError}
+              onRetryOverview={() => setDedupeOverviewRetry((n) => n + 1)}
+              exactClusters={clusters}
+              exactReady={groups.exact.ready}
+              exactPending={groups.exact.pending}
+              exactError={groups.exact.error}
+              onRetryExact={groups.exact.retry}
+              similarClusters={similarClusters}
+              similarReady={groups.similar.ready}
+              similarPending={groups.similar.pending}
+              similarError={groups.similar.error}
+              onRetrySimilar={groups.similar.retry}
+              keepOverrides={keepOverrides}
+              onApplyKeepOverrides={setKeepOverrides}
+              skippedAssetIds={skippedDedupeAssets}
+              onToggleSkipAsset={handleToggleSkipDedupeAsset}
+              onResetSkippedAssets={() => setSkippedDedupeAssets(new Set())}
+              cleanupLogs={cleanupLogs}
+              onRestoreCleanup={(id, name) => void handleRestoreCleanup(id, name)}
+              runningCleanupJobs={runningCleanupJobs}
+              onCancelJob={(jobId) => void handleCancelJob(jobId)}
+              advisorJobs={advisorJobsFor("duplicates")}
+              stoppingAdvice={stoppingAdvice}
+              onCancelAdvisor={cancelAdvisor}
+              onDismissAdvisor={dismissAdvisor}
+              aiBusy={aiBusy}
+              runningAIAdviseCount={runningAIAdviseJobs.length}
+              ollamaBusy={ollama.busy}
+              onRunAdvisor={() => void handleRunBYOKAdvisor()}
+              onPreviewExact={(filteredList, skippedIds) =>
+                void previewExact(undefined, filteredList, skippedIds)
+              }
+              previewBusy={Boolean(previewRequest)}
+              busy={busy}
+              coreOnline={coreOnline}
+              onNavigatePlan={() => navigateTab("plan", true)}
+              onInspectInsight={(item) => {
+                const rep =
+                  item.replicas.find((r) => r.id === item.canonical_replica_id) ??
+                  item.replicas[0];
+                setTraceSelection({
+                  assetId: item.asset_id,
+                  name: item.original_name,
+                  keepId: item.canonical_replica_id || rep?.id,
+                  replicaId: rep?.id,
+                  uri: rep?.uri,
+                  details: item.reason || undefined,
+                });
+              }}
+              formatBytes={formatBytes}
+              renderExactGrid={(filteredList, skippedIds, onToggleSkip) => (
+                <ClusterGrid
+                  key={`clusters:${dedupeSourceId}`}
+                  initialOffset={initialOffset}
+                  scroll={scrollMainRef}
+                  items={filteredList}
+                  count={replicaCount}
+                >
+                  {(c, start, end) => {
+                    const keepId = selectedCopy(c, keepOverrides);
+                    const keep = c.replicas.find((r) => r.id === keepId);
+                    const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
+                    const isSkipped = skippedIds.has(c.asset_id);
                     return (
-                      <div className="align-job-card" key={job.id}>
-                        <div className="align-job-top">
-                          <div className="job-title-row">
-                            <span className="status-dot scanning" />
-                            <span className="row-title">
-                              {tr("后台清理 ·")} {job.source_name || tr("低占用移入废纸篓")}
-                            </span>
-                            <span className={`pill ${job.queued ? "warn" : "info"}`}>
-                              {job.queued ? tr("排队中") : total > 0 ? `${pct}%` : tr("准备中")}
-                            </span>
-                          </div>
-                          <button
-                            className="mini-btn danger"
-                            type="button"
-                            onClick={() => void handleCancelJob(job.id)}
-                          >
-                            {tr("停止清理")}
-                          </button>
-                        </div>
-                        <div className="align-progress-track">
-                          <div
-                            className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
-                            style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
-                          />
-                        </div>
-                        <div className="row-sub mono">
-                          {tr(
-                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
-                            done,
-                            total,
-                            job.trashed_count ?? 0,
-                            formatBytes(job.reclaimed_bytes ?? 0)
-                          )}
-                        </div>
-                        {job.current_file && (
-                          <div className="row-sub mono">{tr("当前文件：")}{job.current_file}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <AdvisorActivity jobs={advisorJobsFor("duplicates")} online={coreOnline}
-                stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor} />
-
-              {selectedGroups.error && <LoadError message={selectedGroups.error} retry={selectedGroups.retry} />}
-              {!selectedGroups.ready && !selectedGroups.items.length ? (
-                selectedGroups.pending && <LoadingGrid />
-              ) : dedupeMode === "exact" ? (
-                clusters.length === 0 ? (
-                  <div className="empty-card">
-                    <div className="empty-icon"><IconCopy /></div>
-                    <div className="empty-title">{tr("没有发现完全重复的照片")}</div>
-                    <p className="empty-desc">{tr("仅列扫描时 SHA-256 一致的本地文件。Apple 照片图库和已识别的序列帧受保护。")}</p>
-                  </div>
-                ) : (
-                  <ClusterGrid key="clusters" initialOffset={initialOffset} scroll={scrollMainRef} items={clusters} count={replicaCount}>
-                    {(c, start, end) => {
-                      const keepId = selectedCopy(c, keepOverrides);
-                      const keep = c.replicas.find(r => r.id === keepId);
-                      const adv = aiAdvice?.advices?.find((a) => a.cluster_id === c.asset_id);
-                      return (
-                        <>
-                          {start === 0 && <div className="dedupe-card-head">
+                      <div className={isSkipped ? "dedupe-card-skipped" : undefined}>
+                        {start === 0 && (
+                          <div className="dedupe-card-head">
                             <div className="dedupe-head-left">
                               <span>{tr("{0} 份文件 · 扫描时 SHA-256 一致", c.replica_count)}</span>
+                              {isSkipped && <span className="pill subtle">{tr("已跳过")}</span>}
                               {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                             </div>
                             <div className="header-actions">
-                              <button type="button" className="mini-btn" disabled={busy} onClick={() => setTraceSelection({
-                                assetId: c.asset_id, keepId, name: keep?.original_name || c.replicas[0].original_name,
-                                replicaId: keepId, uri: keep?.uri,
-                              })}>{tr("位置与归档")}</button>
-                              <button type="button" className="mini-btn" onClick={() => void previewExact(c)}
-                                disabled={busy || !selectedGroups.ready || !coreOnline || runningCleanupJobs.length > 0}>
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                disabled={busy || runningCleanupJobs.length > 0}
+                                onClick={() => onToggleSkip(c.asset_id)}
+                              >
+                                {isSkipped ? tr("恢复清理") : tr("跳过本组")}
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                disabled={busy}
+                                onClick={() =>
+                                  setTraceSelection({
+                                    assetId: c.asset_id,
+                                    keepId,
+                                    name: keep?.original_name || c.replicas[0].original_name,
+                                    replicaId: keepId,
+                                    uri: keep?.uri,
+                                  })
+                                }
+                              >
+                                {tr("位置与归档")}
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-btn"
+                                onClick={() => void previewExact(c)}
+                                disabled={
+                                  busy ||
+                                  isSkipped ||
+                                  !groups.exact.ready ||
+                                  !coreOnline ||
+                                  runningCleanupJobs.length > 0
+                                }
+                              >
                                 {tr("预览本组清理")}
                               </button>
                             </div>
-                          </div>}
+                          </div>
+                        )}
+                        <div className="dedupe-grid">
+                          {c.replicas.slice(start, end).map((r) => {
+                            const isMaster = r.id === keepId;
+                            return (
+                              <button
+                                type="button"
+                                aria-pressed={isMaster}
+                                className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                                key={r.id}
+                                disabled={
+                                  busy ||
+                                  isSkipped ||
+                                  !groups.exact.ready ||
+                                  runningCleanupJobs.length > 0
+                                }
+                                onClick={() =>
+                                  setKeepOverrides((prev) => ({ ...prev, [c.asset_id]: r.id }))
+                                }
+                                title={r.uri}
+                              >
+                                <div className="dedupe-thumb">
+                                  <MediaThumb
+                                    replicaId={r.id}
+                                    name={r.original_name}
+                                    uri={r.uri}
+                                    appleAuthorized={isAppleAuthorized}
+                                  />
+                                </div>
+                                <div className="dedupe-info">
+                                  <div className="dedupe-top">
+                                    <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
+                                      {isMaster ? tr("将保留") : tr("改为保留此处")}
+                                    </span>
+                                    <span className="muted">{formatBytes(r.size_bytes)}</span>
+                                  </div>
+                                  <div className="row-title">{r.original_name}</div>
+                                  <div className="row-sub mono">{r.uri}</div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }}
+                </ClusterGrid>
+              )}
+              renderSimilarGrid={() =>
+                similarClusters.length === 0 ? (
+                  <div className="empty-card dd-empty-card">
+                    <div className="empty-icon"><IconCopy /></div>
+                    <div className="empty-title">{tr("没有发现视觉相似照片")}</div>
+                    <p className="empty-desc">
+                      {tr("有相似照片时可在这里对比画面、查看文件位置和归档记录。")}
+                    </p>
+                  </div>
+                ) : (
+                  <ClusterGrid
+                    key="similarClusters"
+                    initialOffset={initialOffset}
+                    scroll={scrollMainRef}
+                    items={similarClusters}
+                    count={memberCount}
+                  >
+                    {(sc, start, end) => {
+                      const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
+                      return (
+                        <>
+                          {start === 0 && (
+                            <div className="dedupe-card-head">
+                              <div className="dedupe-head-left">
+                                <span>{tr("{0} 张相似照片", sc.members.length)}</span>
+                                <span className="muted">{tr("点击照片核对位置与归档")}</span>
+                                {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
+                              </div>
+                            </div>
+                          )}
                           <div className="dedupe-grid">
-                            {c.replicas.slice(start, end).map((r) => {
-                              const isMaster = r.id === keepId;
+                            {sc.members.slice(start, end).map((m) => {
+                              const r = m.replica;
+                              const reference = r.id === sc.canonical_replica_id;
+                              const compressed = m.relation === "possible_compressed";
+                              const details = reference
+                                ? tr("参考图仅用于比较画面，无法据此认定原图。")
+                                : compressed
+                                ? tr("拍摄时间相同，画面接近，尺寸和文件大小均小于参考图。仍需人工核对。")
+                                : tr("画面与参考图相近，文件内容可能不同。");
+                              const size =
+                                (r.width && r.height ? `${r.width}×${r.height} · ` : "") +
+                                formatBytes(r.size_bytes);
                               return (
-                                <button type="button" aria-pressed={isMaster}
-                                  className={`dedupe-item clickable-card ${isMaster ? "master" : ""}`}
+                                <button
+                                  type="button"
+                                  className="dedupe-item clickable-card"
                                   key={r.id}
-                                  disabled={busy || !selectedGroups.ready || runningCleanupJobs.length > 0}
-                                  onClick={() => setKeepOverrides(prev => ({ ...prev, [c.asset_id]: r.id }))}
-                                  title={r.uri}
+                                  onClick={() =>
+                                    setTraceSelection({
+                                      assetId: m.asset_id,
+                                      replicaId: r.id,
+                                      uri: r.uri,
+                                      name: r.original_name,
+                                      details,
+                                      captureTime: m.date_reliable ? m.capture_time : undefined,
+                                    })
+                                  }
+                                  title={details}
                                 >
                                   <div className="dedupe-thumb">
                                     <MediaThumb
@@ -6427,13 +6614,20 @@ export function App() {
                                   </div>
                                   <div className="dedupe-info">
                                     <div className="dedupe-top">
-                                      <span className={`pill ${isMaster ? "ok" : "subtle"}`}>
-                                        {isMaster ? tr("将保留") : tr("改为保留此处")}
+                                      <span className={`pill ${reference ? "info" : "subtle"}`}>
+                                        {reference ? tr("参考图") : tr("距离 {0}", m.hamming_distance)}
                                       </span>
-                                      <span className="muted">{formatBytes(r.size_bytes)}</span>
+                                      {compressed && (
+                                        <span className="pill warn">{tr("疑似压缩")}</span>
+                                      )}
+                                      <span className="muted" title={size}>
+                                        {size}
+                                      </span>
                                     </div>
                                     <div className="row-title">{r.original_name}</div>
-                                    <div className="row-sub mono">{r.uri}</div>
+                                    <div className="row-sub trace-link">
+                                      {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
+                                    </div>
                                   </div>
                                 </button>
                               );
@@ -6444,68 +6638,8 @@ export function App() {
                     }}
                   </ClusterGrid>
                 )
-              ) : similarClusters.length === 0 ? (
-                <div className="empty-card">
-                  <div className="empty-icon"><IconCopy /></div>
-                  <div className="empty-title">{tr("没有发现视觉相似照片")}</div>
-                  <p className="empty-desc">{tr("有相似照片时可在这里对比画面、查看文件位置和归档记录。")}</p>
-                </div>
-              ) : (
-                <ClusterGrid key="similarClusters" initialOffset={initialOffset} scroll={scrollMainRef} items={similarClusters} count={memberCount}>
-                  {(sc, start, end) => {
-                    const adv = aiAdvice?.advices?.find(a => a.cluster_id === sc.cluster_id);
-                    return (
-                      <>
-                        {start === 0 && <div className="dedupe-card-head">
-                          <div className="dedupe-head-left">
-                            <span>{tr("{0} 张相似照片", sc.members.length)}</span>
-                            <span className="muted">{tr("点击照片核对位置与归档")}</span>
-                            {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
-                          </div>
-                        </div>}
-                        <div className="dedupe-grid">
-                          {sc.members.slice(start, end).map(m => {
-                            const r = m.replica;
-                            const reference = r.id === sc.canonical_replica_id;
-                            const compressed = m.relation === "possible_compressed";
-                            const details = reference ? tr("参考图仅用于比较画面，无法据此认定原图。")
-                              : compressed ? tr("拍摄时间相同，画面接近，尺寸和文件大小均小于参考图。仍需人工核对。")
-                              : tr("画面与参考图相近，文件内容可能不同。");
-                            const size = (r.width && r.height ? `${r.width}×${r.height} · ` : "") + formatBytes(r.size_bytes);
-                            return (
-                              <button type="button" className="dedupe-item clickable-card" key={r.id}
-                                onClick={() => setTraceSelection({
-                                  assetId: m.asset_id, replicaId: r.id, uri: r.uri, name: r.original_name, details,
-                                  captureTime: m.date_reliable ? m.capture_time : undefined,
-                                })} title={details}>
-                                <div className="dedupe-thumb">
-                                  <MediaThumb replicaId={r.id} name={r.original_name} uri={r.uri} appleAuthorized={isAppleAuthorized} />
-                                </div>
-                                <div className="dedupe-info">
-                                  <div className="dedupe-top">
-                                    <span className={`pill ${reference ? "info" : "subtle"}`}>
-                                      {reference ? tr("参考图") : tr("距离 {0}", m.hamming_distance)}
-                                    </span>
-                                    {compressed && <span className="pill warn">{tr("疑似压缩")}</span>}
-                                    <span className="muted" title={size}>{size}</span>
-                                  </div>
-                                  <div className="row-title">{r.original_name}</div>
-                                  <div className="row-sub trace-link">
-                                    {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </>
-                    );
-                  }}
-                </ClusterGrid>
-              )}
-
-              {dedupeMode === "exact" && renderCleanupHistory()}
-            </div>
+              }
+            />
           )}
 
           {tab === "plan" && (
@@ -6796,7 +6930,7 @@ export function App() {
             <div className="page-stack">
               <AdvisorActivity jobs={advisorJobsFor("all")} online={coreOnline}
                 stopping={stoppingAdvice} cancel={cancelAdvisor} dismiss={dismissAdvisor}
-                showResult={openAdvisorResult} showDuplicateResult={aiBeta} />
+                showResult={openAdvisorResult} showDuplicateResult={true} />
 
               <DiscoveryPanel task={indexBuild} online={coreOnline} />
 
@@ -6829,7 +6963,6 @@ export function App() {
                     </button>
                   </>
                 )}
-                {aiBeta && (
                   <>
                     <div className="metric-divider" />
                     <button
@@ -6842,7 +6975,6 @@ export function App() {
                       <div className="metric-label">{tr("待审重复与相似")}</div>
                     </button>
                   </>
-                )}
               </div>
 
               <PhotoReviewPanel state={photoReview} online={coreOnline} configure={openAIModels}
@@ -7099,7 +7231,7 @@ export function App() {
                   <OllamaPanel
                     state={ollama}
                     advising={aiBusy || runningAIAdviseJobs.length > 0}
-                    showDuplicateAdvisor={aiBeta}
+                    showDuplicateAdvisor={true}
                     openDownload={() => void handleOpenAIProviderConsole(activeAIProvider)}
                     advise={scope => void handleRunBYOKAdvisor(scope)}
                   />
@@ -7285,16 +7417,14 @@ export function App() {
                     >
                       {aiBusy ? tr("测试中...") : tr("一键测试并保存")}
                     </button>
-                    {aiBeta && (
-                      <button
-                        className="apple-btn primary"
-                        type="button"
-                        onClick={() => void handleRunBYOKAdvisor("all")}
-                        disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
-                      >
-                        {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
-                      </button>
-                    )}
+                    <button
+                      className="apple-btn primary"
+                      type="button"
+                      onClick={() => void handleRunBYOKAdvisor("all")}
+                      disabled={aiBusy || runningAIAdviseJobs.length > 0 || !coreOnline}
+                    >
+                      {runningAIAdviseJobs.length > 0 ? tr("AI 后台审图中...") : aiBusy ? tr("AI 审图中...") : tr("AI 审重复与相似")}
+                    </button>
                     <button
                       className="apple-btn secondary"
                       type="button"
@@ -8750,14 +8880,31 @@ export function App() {
         );
       })()}
 
-      {traceSelection && (
-        <CopyTraceDialog selection={traceSelection} formatBytes={formatBytes} onClose={() => setTraceSelection(null)}>
-          <div className="dedupe-thumb">
-            <MediaThumb replicaId={traceSelection.replicaId} uri={traceSelection.uri} name={traceSelection.name}
-              appleAuthorized={isAppleAuthorized} />
-          </div>
-        </CopyTraceDialog>
-      )}
+      {traceSelection && (() => {
+        const matchingExactCluster = groups.exact.ready
+          ? clusters.find((c) => c.asset_id === traceSelection.assetId)
+          : undefined;
+        return (
+          <CopyTraceDialog
+            selection={traceSelection}
+            formatBytes={formatBytes}
+            onClose={() => setTraceSelection(null)}
+            onCleanupExact={
+              matchingExactCluster && coreOnline && !busy && runningCleanupJobs.length === 0
+                ? () => {
+                    setTraceSelection(null);
+                    void previewExact(matchingExactCluster);
+                  }
+                : undefined
+            }
+          >
+            <div className="dedupe-thumb">
+              <MediaThumb replicaId={traceSelection.replicaId} uri={traceSelection.uri} name={traceSelection.name}
+                appleAuthorized={isAppleAuthorized} />
+            </div>
+          </CopyTraceDialog>
+        );
+      })()}
 
       {/* 安全移入废纸篓确认弹窗 */}
       {pendingCleanup && (
@@ -8781,9 +8928,7 @@ export function App() {
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
                   <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
-                <div>{aiBeta
-                  ? tr("清空废纸篓前，可在「精确重复」底部恢复。")
-                  : tr("清空废纸篓前，可在「归档同步」底部恢复。")}</div>
+                <div>{tr("清空废纸篓前，可在「去重清理 → 回收记录」中随时恢复。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>
