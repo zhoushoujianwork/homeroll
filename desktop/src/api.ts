@@ -48,6 +48,7 @@ export interface LedgerSummary {
   reclaimable_bytes: number;
   by_media_type: Record<string, number>;
   by_source_kind: Record<string, number>;
+  dedupe_breakdown?: DedupeBreakdown;
   members?: Member[];
   sources: Source[];
 }
@@ -136,6 +137,8 @@ export interface Replica {
   height?: number;
   quality_score: number;
   status: string;
+  storage_class?: string;
+  restore_status?: string;
 }
 
 export interface DedupeCluster {
@@ -145,6 +148,53 @@ export interface DedupeCluster {
   replica_count: number;
   reclaimable_bytes: number;
   replicas: Replica[];
+}
+
+export interface DedupeCategorySummary {
+  key:
+    | "reclaimable_local"
+    | "cloud_backed_up"
+    | "photos_library"
+    | "sequence_frames"
+    | "cloud_intra_dup"
+    | "same_path_overlap"
+    | string;
+  groups: number;
+  extra_replicas: number;
+  bytes: number;
+  actionable: boolean;
+}
+
+export interface DedupeBreakdown {
+  total_multi_assets: number;
+  total_extra_replicas: number;
+  reclaimable_groups: number;
+  reclaimable_copies: number;
+  reclaimable_bytes: number;
+  cloud_backed_groups: number;
+  protected_groups: number;
+  protected_replicas: number;
+  protected_bytes: number;
+  overlap_groups: number;
+  overlap_replicas: number;
+  categories: DedupeCategorySummary[];
+}
+
+export interface DedupeInsightItem {
+  asset_id: string;
+  category: string;
+  original_name: string;
+  replica_count: number;
+  extra_bytes: number;
+  canonical_replica_id: string;
+  reason: string;
+  replicas: Replica[];
+}
+
+export interface DedupeOverviewResponse {
+  source_id: string;
+  breakdown: DedupeBreakdown;
+  insights: DedupeInsightItem[];
 }
 
 export type CopyStatus = "verified" | "changed" | "unavailable" | "unverified";
@@ -1516,6 +1566,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  dedupeOverview: (params?: { source_id?: string; category?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.source_id) qs.set("source_id", params.source_id);
+    if (params?.category) qs.set("category", params.category);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const q = qs.toString();
+    return request<DedupeOverviewResponse>(`/api/duplicates/overview${q ? "?" + q : ""}`);
+  },
   previewPlan: (payload: {
     target_kind: string;
     target_location: string;

@@ -42,7 +42,7 @@ export interface SourcesWorkspaceProps {
   alignNudgeDismissed: boolean;
   onDismissAlignNudge: () => void;
   onNavigatePlan: (openCloud?: boolean) => void;
-  onNavigateDedupe?: () => void;
+  onNavigateDedupe?: (sourceId?: string) => void;
   onViewSourcePhotos: (sourceId: string) => void;
   runningScanJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
@@ -516,17 +516,30 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
 
                   <div className="src-kpi">
                     <div className="src-kpi-label">{tr("已去重合并")}</div>
-                    <div className={`src-kpi-value ${board.deduplicatedItems > 0 ? "accent-warn" : ""}`}>
-                      {board.deduplicatedItems.toLocaleString()}
-                    </div>
+                    {board.deduplicatedItems > 0 && onNavigateDedupe ? (
+                      <button
+                        type="button"
+                        className="src-kpi-value src-kpi-value-btn accent-warn"
+                        onClick={() => onNavigateDedupe("")}
+                        title={tr("前往去重清理查看明细")}
+                      >
+                        {board.deduplicatedItems.toLocaleString()}
+                      </button>
+                    ) : (
+                      <div className={`src-kpi-value ${board.deduplicatedItems > 0 ? "accent-warn" : ""}`}>
+                        {board.deduplicatedItems.toLocaleString()}
+                      </div>
+                    )}
                     <div className="src-kpi-sub">
-                      {board.reclaimableBytes > 0 && onNavigateDedupe ? (
+                      {board.deduplicatedItems > 0 && onNavigateDedupe ? (
                         <button
                           type="button"
                           className="src-kpi-link"
-                          onClick={onNavigateDedupe}
+                          onClick={() => onNavigateDedupe("")}
                         >
-                          {tr("可释放 {0}", formatBytes(board.reclaimableBytes))}
+                          {board.reclaimableBytes > 0
+                            ? tr("可释放 {0}", formatBytes(board.reclaimableBytes))
+                            : tr("查看去重明细 · {0}", formatPercent1(board.dedupeRatePercent))}
                         </button>
                       ) : (
                         tr("去重占比 {0}", formatPercent1(board.dedupeRatePercent))
@@ -782,18 +795,36 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
 
                           {/* 列 4：重复项 + 重复占比 */}
                           <div className="src-col-metric" title={tooltip}>
-                            <div
-                              className={`src-metric-primary ${
-                                st.duplicateItems > 0 ? "is-dupe" : "is-muted"
-                              }`}
-                            >
-                              {st.hasStats ? st.duplicateItems.toLocaleString() : "—"}
-                            </div>
-                            <div className="src-metric-sub">
-                              {st.duplicateItems > 0
-                                ? `${st.duplicatePercent}%`
-                                : tr("无重复")}
-                            </div>
+                            {st.duplicateItems > 0 && onNavigateDedupe ? (
+                              <button
+                                type="button"
+                                className="src-metric-drill-btn"
+                                onClick={() => onNavigateDedupe(s.id)}
+                                title={tr("在去重清理中查看此来源的重复项")}
+                              >
+                                <span className="src-metric-primary is-dupe">
+                                  {st.duplicateItems.toLocaleString()}
+                                </span>
+                                <span className="src-metric-sub src-metric-drill-sub">
+                                  {st.duplicatePercent}% ›
+                                </span>
+                              </button>
+                            ) : (
+                              <>
+                                <div
+                                  className={`src-metric-primary ${
+                                    st.duplicateItems > 0 ? "is-dupe" : "is-muted"
+                                  }`}
+                                >
+                                  {st.hasStats ? st.duplicateItems.toLocaleString() : "—"}
+                                </div>
+                                <div className="src-metric-sub">
+                                  {st.duplicateItems > 0
+                                    ? `${st.duplicatePercent}%`
+                                    : tr("无重复")}
+                                </div>
+                              </>
+                            )}
                           </div>
 
                           {/* 列 5：精简操作 */}
