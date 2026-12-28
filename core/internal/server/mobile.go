@@ -426,11 +426,17 @@ type MobileManifestResponse struct {
 	AssetCount          int                      `json:"asset_count"`
 	DeviceUploadedCount int                      `json:"device_uploaded_count"`
 	SHA256Hashes        []string                 `json:"sha256_hashes"`
+	CloudMD5Sizes       []string                 `json:"cloud_md5_sizes,omitempty"`
 	GeneratedAt         string                   `json:"generated_at"`
 	SyncConfig          *mobile.MobileSyncConfig `json:"sync_config,omitempty"`
 }
 
 func (s *Server) buildMobileSyncConfig(dev *ledger.MobileDevice) *mobile.MobileSyncConfig {
+	cfg, err := s.db.GetArchiveConfig()
+	return s.mobileSyncConfigFor(dev, cfg, err)
+}
+
+func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.ArchiveConfig, err error) *mobile.MobileSyncConfig {
 	_, _, _, _, inboxDir := s.mobileStatusSnapshot()
 	autoSt := s.autoArchiveStatus()
 	deviceID := ""
@@ -441,7 +447,6 @@ func (s *Server) buildMobileSyncConfig(dev *ledger.MobileDevice) *mobile.MobileS
 	}
 	inboxStats, _ := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
 
-	cfg, err := s.db.GetArchiveConfig()
 	if err != nil {
 		return &mobile.MobileSyncConfig{
 			ArchiveMode:          string(domain.SourceLocal),
@@ -928,7 +933,15 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	var cloud []string
+	cfg, cfgErr := s.db.GetArchiveConfig()
+	if cfgErr == nil {
+		if hints, err := s.db.MobileCloudFingerprints(r.Context(), cfg); err == nil {
+			cloud = hints
+		}
+	}
 	writeJSON(w, http.StatusOK, MobileManifestResponse{
+		CloudMD5Sizes:       cloud,
 		ProtocolVersion:     mobile.ProtocolVersion,
 		FamilyID:            famID,
 		FamilyName:          famName,
@@ -939,7 +952,7 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 		DeviceUploadedCount: dev.UploadedCount,
 		SHA256Hashes:        shas,
 		GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
-		SyncConfig:          s.buildMobileSyncConfig(&dev),
+		SyncConfig:          s.mobileSyncConfigFor(&dev, cfg, cfgErr),
 	})
 }
 

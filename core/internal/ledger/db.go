@@ -806,7 +806,7 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 	} else {
 		_, err = db.sql.Exec(`
 			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?,
-				md5 = CASE WHEN ? <> '' THEN ? ELSE md5 END,
+				md5 = CASE WHEN ? <> '' OR uri LIKE 's3://%' THEN ? ELSE md5 END,
 				perceptual_hash = ?, width = ?, height = ?, quality_score = ?,
 				storage_class = CASE WHEN ? <> '' THEN ? ELSE storage_class END,
 				restore_status = CASE WHEN ? <> '' THEN ? ELSE restore_status END,

@@ -383,6 +383,7 @@ func ApplyS3ArchiveAlignment(
 		sourceName = fmt.Sprintf("S3/OSS: %s", cfg.Bucket)
 	}
 	location := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(cfg.Prefix, "/"))
+	started := time.Now()
 	src, err := db.UpsertSource(sourceName, domain.SourceS3OSS, location, 50)
 	if err != nil {
 		return S3AlignReport{}, err
@@ -536,7 +537,9 @@ func ApplyS3ArchiveAlignment(
 		return report, err
 	}
 
-	_ = db.MarkSourceScanned(src.ID)
+	if err := db.MarkS3Index(src.ID, targetLocation, started); err != nil {
+		return report, err
+	}
 	if notInCloud, err := db.CountActiveLocalCanonicalAssetsNotArchived(targetLocation); err == nil {
 		report.LocalNotInCloudCount = notInCloud
 	}
