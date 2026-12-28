@@ -1,6 +1,28 @@
-import type { Source, SourceStats } from "./api";
+import type { LedgerSummary, Source, SourceStats } from "./api";
+
+const MOBILE_PREFIX_RE = /^手机直传\s*·\s*/;
+const OSS_ARCHIVE_PREFIX_RE = /^阿里云\s*OSS\s*归档桶\s*·\s*/;
+const TRAILING_PAREN_RE = /(?:\s*\([^()]+\)|\s*（[^（）]+）)$/;
+
+function compactBoardLabel(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  if (OSS_ARCHIVE_PREFIX_RE.test(trimmed)) {
+    return "阿里云 OSS";
+  }
+  let label = trimmed.replace(MOBILE_PREFIX_RE, "").trim();
+  if (label.length > 16) {
+    const stripped = label.replace(TRAILING_PAREN_RE, "").trim();
+    if (stripped) label = stripped;
+  }
+  return label;
+}
 
 export type SourceStatsTranslator = (text: string, ...args: Array<string | number>) => string;
+
+export type SourceSortKey = "default" | "total" | "contributed" | "duplicates";
+export type SourceKindFilter = "all" | "local" | "apple-photos" | "cloud";
+export type BuiltinConnectorId = "apple" | "local" | "s3" | "takeout" | "yike";
 
 export interface SourceStatsView {
   hasStats: boolean;
@@ -13,13 +35,96 @@ export interface SourceStatsView {
   intraSourceDuplicates: number;
   totalBytes: number;
   contributionPercent: number;
+  duplicatePercent: number;
 }
+
+export interface SourceBoardRow {
+  source: Source;
+  stats: SourceStatsView;
+  shortName: string;
+  sharePercent: number;
+  color: string;
+  group: "local" | "apple-photos" | "cloud";
+}
+
+export interface CompositionSegment {
+  id: string;
+  label: string;
+  contributed: number;
+  percent: number;
+  color: string;
+  isOther?: boolean;
+  sourceIds: string[];
+}
+
+export interface ConnectorAggregate {
+  count: number;
+  totalItems: number;
+  contributedAssets: number;
+  duplicateItems: number;
+  totalBytes: number;
+}
+
+export interface SourcesBoardSummary {
+  sourcesCount: number;
+  totalItems: number;
+  uniqueAssets: number;
+  deduplicatedItems: number;
+  dedupeRatePercent: number;
+  contributionRatePercent: number;
+  totalBytes: number;
+  reclaimableBytes: number;
+  kindCounts: {
+    local: number;
+    apple: number;
+    cloud: number;
+  };
+  connectors: Record<BuiltinConnectorId, ConnectorAggregate>;
+  segments: CompositionSegment[];
+  rows: SourceBoardRow[];
+}
+
+const LOCAL_PALETTE = [
+  "#0a84ff",
+  "#5e5ce6",
+  "#32ade6",
+  "#64d2ff",
+  "#30b0c7",
+  "#007aff",
+];
+
+const KIND_COLOR: Record<string, string> = {
+  "apple-photos": "#ff375f",
+  "s3-oss": "#ff9f0a",
+  "google-photos": "#30d158",
+  "yike-import": "#bf5af2",
+};
+
+const OTHER_SEGMENT_COLOR = "#8e8e93";
 
 function cleanNonNegInt(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return 0;
   }
   return Math.round(value);
+}
+
+function round1(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value * 10) / 10;
+}
+
+export function formatPercent1(value: number): string {
+  const clamped = Math.min(100, Math.max(0, round1(value)));
+  if (clamped === 0) return "0%";
+  if (clamped === 100) return "100%";
+  return Number.isInteger(clamped) ? `${clamped}%` : `${clamped.toFixed(1)}%`;
+}
+
+export function sourceKindGroup(kind: string): "local" | "apple-photos" | "cloud" {
+  if (kind === "apple-photos") return "apple-photos";
+  if (kind === "local") return "local";
+  return "cloud";
 }
 
 export function summarizeSourceStats(stats?: SourceStats | null): SourceStatsView {
@@ -35,6 +140,7 @@ export function summarizeSourceStats(stats?: SourceStats | null): SourceStatsVie
       intraSourceDuplicates: 0,
       totalBytes: 0,
       contributionPercent: 0,
+      duplicatePercent: 0,
     };
   }
 
@@ -51,6 +157,10 @@ export function summarizeSourceStats(stats?: SourceStats | null): SourceStatsVie
     totalItems <= 0
       ? 0
       : Math.min(100, Math.max(0, Math.round((contributedAssets / totalItems) * 100)));
+  const duplicatePercent =
+    totalItems <= 0 || duplicateItems <= 0
+      ? 0
+      : Math.min(100, Math.max(0, 100 - contributionPercent));
 
   return {
     hasStats: true,
@@ -63,7 +173,197 @@ export function summarizeSourceStats(stats?: SourceStats | null): SourceStatsVie
     intraSourceDuplicates,
     totalBytes,
     contributionPercent,
+    duplicatePercent,
   };
+}
+
+function emptyConnectorAgg(): ConnectorAggregate {
+  return { count: 0, totalItems: 0, contributedAssets: 0, duplicateItems: 0, totalBytes: 0 };
+}
+
+function connectorIdForKind(kind: string): BuiltinConnectorId {
+  switch (kind) {
+    case "apple-photos":
+      return "apple";
+    case "s3-oss":
+      return "s3";
+    case "google-photos":
+      return "takeout";
+    case "yike-import":
+      return "yike";
+    default:
+      return "local";
+  }
+}
+
+export function buildSourcesBoardSummary(
+  summary: Pick<
+    LedgerSummary,
+    "sources" | "sources_count" | "assets_count" | "replicas_count" | "reclaimable_bytes"
+  > | null | undefined,
+  tr: SourceStatsTranslator,
+  maxNamedSegments = 5
+): SourcesBoardSummary {
+  const sources = summary?.sources ?? [];
+  const connectors: Record<BuiltinConnectorId, ConnectorAggregate> = {
+    apple: emptyConnectorAgg(),
+    local: emptyConnectorAgg(),
+    s3: emptyConnectorAgg(),
+    takeout: emptyConnectorAgg(),
+    yike: emptyConnectorAgg(),
+  };
+
+  let sumItems = 0;
+  let sumContributed = 0;
+  let totalBytes = 0;
+  const kindCounts = { local: 0, apple: 0, cloud: 0 };
+
+  const preliminary = sources.map((source) => {
+    const stats = summarizeSourceStats(source.stats);
+    const group = sourceKindGroup(source.kind);
+    if (group === "apple-photos") kindCounts.apple++;
+    else if (group === "local") kindCounts.local++;
+    else kindCounts.cloud++;
+
+    const cid = connectorIdForKind(source.kind);
+    connectors[cid].count++;
+    connectors[cid].totalItems += stats.totalItems;
+    connectors[cid].contributedAssets += stats.contributedAssets;
+    connectors[cid].duplicateItems += stats.duplicateItems;
+    connectors[cid].totalBytes += stats.totalBytes;
+
+    sumItems += stats.totalItems;
+    sumContributed += stats.contributedAssets;
+    totalBytes += stats.totalBytes;
+
+    return {
+      source,
+      stats,
+      group,
+      shortName: compactBoardLabel(source.name) || source.name,
+    };
+  });
+
+  // Assign stable distinct colors: rank local sources by contribution descending
+  // so the largest local contributors always get the primary distinct blues/indigos.
+  const localColorById = new Map<string, string>();
+  const localSorted = preliminary
+    .filter((p) => p.group === "local")
+    .sort((a, b) => b.stats.contributedAssets - a.stats.contributedAssets || b.stats.totalItems - a.stats.totalItems);
+  localSorted.forEach((p, idx) => {
+    localColorById.set(p.source.id, LOCAL_PALETTE[idx % LOCAL_PALETTE.length]);
+  });
+
+  const uniqueAssets = Math.max(0, cleanNonNegInt(summary?.assets_count ?? sumContributed));
+  const totalItems = Math.max(
+    uniqueAssets,
+    cleanNonNegInt(summary?.replicas_count ?? sumItems),
+    sumItems
+  );
+  const deduplicatedItems = Math.max(0, totalItems - uniqueAssets);
+  const dedupeRatePercent =
+    totalItems > 0 ? round1((deduplicatedItems / totalItems) * 100) : 0;
+  const contributionRatePercent =
+    totalItems > 0 ? round1((uniqueAssets / totalItems) * 100) : 0;
+
+  const denom = sumContributed > 0 ? sumContributed : uniqueAssets;
+  const rows: SourceBoardRow[] = preliminary.map((p) => {
+    const color =
+      p.group === "local"
+        ? localColorById.get(p.source.id) ?? LOCAL_PALETTE[0]
+        : KIND_COLOR[p.source.kind] ?? LOCAL_PALETTE[0];
+    const sharePercent =
+      denom > 0 && p.stats.contributedAssets > 0
+        ? round1((p.stats.contributedAssets / denom) * 100)
+        : 0;
+    return {
+      source: p.source,
+      stats: p.stats,
+      shortName: p.shortName,
+      sharePercent,
+      color,
+      group: p.group,
+    };
+  });
+
+  // Build stacked contribution segments sorted by contribution descending.
+  const contributors = rows
+    .filter((r) => r.stats.contributedAssets > 0)
+    .sort((a, b) => b.stats.contributedAssets - a.stats.contributedAssets);
+
+  const segments: CompositionSegment[] = [];
+  if (denom > 0 && contributors.length > 0) {
+    const topLimit = Math.max(1, maxNamedSegments);
+    const top = contributors.slice(0, topLimit);
+    const rest = contributors.slice(topLimit);
+    for (const r of top) {
+      segments.push({
+        id: r.source.id,
+        label: r.shortName,
+        contributed: r.stats.contributedAssets,
+        percent: round1((r.stats.contributedAssets / denom) * 100),
+        color: r.color,
+        sourceIds: [r.source.id],
+      });
+    }
+    if (rest.length > 0) {
+      const restSum = rest.reduce((acc, r) => acc + r.stats.contributedAssets, 0);
+      segments.push({
+        id: "__other__",
+        label: tr("其他 {0} 个源", rest.length),
+        contributed: restSum,
+        percent: round1((restSum / denom) * 100),
+        color: OTHER_SEGMENT_COLOR,
+        isOther: true,
+        sourceIds: rest.map((r) => r.source.id),
+      });
+    }
+  }
+
+  return {
+    sourcesCount: summary?.sources_count ?? sources.length,
+    totalItems,
+    uniqueAssets,
+    deduplicatedItems,
+    dedupeRatePercent,
+    contributionRatePercent,
+    totalBytes,
+    reclaimableBytes: cleanNonNegInt(summary?.reclaimable_bytes ?? 0),
+    kindCounts,
+    connectors,
+    segments,
+    rows,
+  };
+}
+
+export function sortAndFilterBoardRows(
+  rows: SourceBoardRow[],
+  kindFilter: SourceKindFilter,
+  sortKey: SourceSortKey
+): SourceBoardRow[] {
+  const filtered =
+    kindFilter === "all" ? rows.slice() : rows.filter((r) => r.group === kindFilter);
+
+  if (sortKey === "default") return filtered;
+
+  return filtered.sort((a, b) => {
+    if (sortKey === "total") {
+      return (
+        b.stats.totalItems - a.stats.totalItems ||
+        b.stats.contributedAssets - a.stats.contributedAssets
+      );
+    }
+    if (sortKey === "contributed") {
+      return (
+        b.stats.contributedAssets - a.stats.contributedAssets ||
+        b.stats.totalItems - a.stats.totalItems
+      );
+    }
+    return (
+      b.stats.duplicateItems - a.stats.duplicateItems ||
+      b.stats.totalItems - a.stats.totalItems
+    );
+  });
 }
 
 export function formatSourceStatsTooltip(

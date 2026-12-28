@@ -61,9 +61,8 @@ import {
 } from "./provenance";
 import {
   formatSourceChipTooltip,
-  formatSourceStatsTooltip,
-  summarizeSourceStats,
 } from "./sourceStats";
+import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
 import {
   canAttemptMediaPreview,
   cloudPlaceholderState,
@@ -1280,7 +1279,7 @@ export function App() {
   const [restoreDays, setRestoreDays] = useState<number>(1);
   const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
   const [restoreError, setRestoreError] = useState("");
-  const builtinSourcesRef = useRef<HTMLDivElement>(null);
+  const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
 
   const refreshCloudPreviewStatus = async () => {
     if (!coreOnline) return;
@@ -3823,8 +3822,8 @@ export function App() {
         navigateTab("explore", true);
         break;
       case "new_source":
+        setSourcesView("config");
         navigateTab("overview", true);
-        showToast(tr("选择下方内置数据源卡片即可接入"));
         break;
       case "open_settings":
         openSettings("appearance");
@@ -3951,8 +3950,8 @@ export function App() {
           void refreshAll(true);
           break;
         case "new_source":
+          setSourcesView("config");
           navigateTab("overview", true);
-          showToast(tr("选择下方内置数据源卡片即可接入"));
           break;
         case "focus_search":
           searchInputRef.current?.focus();
@@ -5469,10 +5468,8 @@ export function App() {
             <button
               className="apple-btn primary"
               onClick={() => {
-                navigateTab("overview");
-                window.requestAnimationFrame(() => {
-                  builtinSourcesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                });
+                setSourcesView("config");
+                navigateTab("overview", true);
               }}
               disabled={!coreOnline}
               title={tr("新增输入源 (⌘T)")}
@@ -6224,332 +6221,59 @@ export function App() {
             );
           })()}
 
-          {/* 输入源配置页：已接入数量 + 内置各种数据源卡片 */}
+          {/* 输入源工作台：数据看板 + 接入配置 */}
           {tab === "overview" && (
-            <div className="page-stack">
-              <div className="metrics-strip four-col">
-                <div className="metric-cell">
-                  <div className="metric-num">{(summary?.sources_count ?? 0).toLocaleString()}</div>
-                  <div className="metric-label">{tr("已接入输入源")}</div>
-                </div>
-                <div className="metric-divider" />
-                <div className="metric-cell">
-                  <div className="metric-num">{(summary?.replicas_count ?? 0).toLocaleString()}</div>
-                  <div className="metric-label">{tr("各源总数据")}</div>
-                </div>
-                <div className="metric-divider" />
-                <div className="metric-cell">
-                  <div className="metric-num">{(summary?.assets_count ?? 0).toLocaleString()}</div>
-                  <div className="metric-label">{tr("聚合后唯一照片")}</div>
-                </div>
-                <div className="metric-divider" />
-                <div className="metric-cell">
-                  <div className="metric-num">{formatBytes(summary?.reclaimable_bytes ?? 0)}</div>
-                  <div className="metric-label">{tr("可释放重复空间")}</div>
-                </div>
-              </div>
-
-              {/* 推动配置对齐存储（仅已接入输入源且未配置对齐目标时展示，可随时关闭） */}
-              {needsAlignConfig && !alignNudgeDismissed && (
-                <div className="align-nudge-card">
-                  <div className="align-nudge-body">
-                    <div className="align-nudge-icon">
-                      <IconDrive />
-                    </div>
-                    <div className="row-main">
-                      <div className="row-title">{tr("选择照片归档位置")}</div>
-                      <div className="align-nudge-sub">
-                        {tr("可归档到本地或云端，也可在两边各保留一份。先看预览，确认后再写入。")}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="align-nudge-actions">
-                    <button
-                      className="apple-btn primary compact-btn"
-                      type="button"
-                      onClick={() => navigateTab("plan", true)}
-                    >
-                      {tr("设置归档")}
-                    </button>
-                    <button
-                      className="banner-close"
-                      type="button"
-                      onClick={() => setAlignNudgeDismissed(true)}
-                      title={tr("暂不提醒")}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* 后台独立运行中的扫描任务（不阻塞界面，可随时停止） */}
-              {runningScanJobs.length > 0 && (
-                <div className="group-section">
-                  <div className="group-header">{tr("后台扫描任务 (")}{runningScanJobs.length}{tr(") · 不阻塞界面，可自由切换页面")}</div>
-                  <div className="inset-list">
-                    {runningScanJobs.map((job) => (
-                      <div className="list-row" key={job.id}>
-                        <div className="row-main">
-                          <div className="job-title-row">
-                            <span className="status-dot scanning" />
-                            <span className="row-title">{job.source_name}</span>
-                            <span className="pill info">{tr("后台运行中")}</span>
-                          </div>
-                          <div className="row-sub mono">
-                            {tr("已索引")} {job.media_indexed} {tr("项（新增")} {job.new_assets} {tr("· 去重")} {job.duplicate_hits} {tr("· 跳过")}{" "}
-                            {job.skipped_unchanged}{tr("）")}
-                            {job.bytes_hashed > 0 ? tr(" · 已读取 {0}", formatBytes(job.bytes_hashed)) : ""}
-                            {job.current_file ? ` · ${job.current_file}` : ""}
-                          </div>
-                        </div>
-                        <div className="row-meta">
-                          <button
-                            className="mini-btn danger"
-                            onClick={() => void handleCancelJob(job.id)}
-                          >
-                            {tr("停止")}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* 内置数据源接入与实时启用状态（置于首屏，+ 新增源直接定位至此） */}
-              <div className="group-section" ref={builtinSourcesRef}>
-                <div className="group-header-row">
-                  <span className="group-header">{tr("新增输入源 · 选择内置数据源")}</span>
-                  <div className="header-actions">
-                    {(() => {
-                      const pendingDiscoverCount = candidates.filter((c) => !c.already_connected).length;
-                      return (
-                        <button
-                          type="button"
-                          className={`mini-btn ${pendingDiscoverCount > 0 ? "primary-lite" : ""}`}
-                          onClick={() => {
-                            setDiscoverModalOpen(true);
-                            if (candidates.length === 0 && !discovering) {
-                              void runDiscoverLocal(true);
-                            }
-                          }}
-                          disabled={!coreOnline}
-                        >
-                          {discovering
-                            ? tr("探测本机目录中…")
-                            : pendingDiscoverCount > 0
-                            ? tr("自动发现本机目录 ({0} 待接入)", pendingDiscoverCount)
-                            : candidates.length > 0
-                            ? tr("自动发现本机目录 ({0})", candidates.length)
-                            : tr("自动发现本机目录")}
-                        </button>
-                      );
-                    })()}
-                  </div>
-                </div>
-                <div className="source-card-grid">
-                  {BUILTIN_SOURCE_CARDS.map((card) => {
-                    const sourcesList = summary?.sources ?? [];
-                    const appleCount = sourcesList.filter((s) => s.kind === "apple-photos").length;
-                    const localCount = sourcesList.filter((s) => s.kind === "local").length;
-                    const s3Sources = sourcesList.filter((s) => s.kind === "s3-oss");
-                    const s3Count = s3Sources.length;
-                    const yikeCount = sourcesList.filter((s) => s.kind === "yike-import").length;
-                    const gpCount = sourcesList.filter((s) => s.kind === "google-photos").length;
-                    const savedBucket = archive.saved?.cloud?.bucket?.trim() || "";
-
-                    let statusBadge = tr(card.tag);
-                    let connected = false;
-                    let cta = tr("配置接入");
-
-                    if (card.id === "apple" && appleCount > 0) {
-                      connected = true;
-                      statusBadge = tr("已启用 · 只读");
-                      cta = tr("管理 / 重新索引");
-                    } else if (card.id === "local" && localCount > 0) {
-                      connected = true;
-                      statusBadge = tr("已启用 · {0} 个", localCount);
-                      cta = tr("添加更多目录");
-                    } else if (card.id === "s3" && (s3Count > 0 || savedBucket)) {
-                      connected = true;
-                      statusBadge = savedBucket
-                        ? tr("已启用 · {0}", savedBucket)
-                        : tr("已启用 · {0} 个桶", s3Count);
-                      cta = tr("管理 / 对齐桶");
-                    } else if (card.id === "takeout") {
-                      if (googlePhotosStatus?.connected) {
-                        connected = true;
-                        statusBadge = googlePhotosStatus.write_enabled
-                          ? tr("已启用 · 读写备份点")
-                          : tr("已启用 · 只读");
-                        cta = tr("管理授权 / 选图");
-                      } else if (gpCount > 0) {
-                        connected = true;
-                        statusBadge = tr("已启用 · {0} 个", gpCount);
-                        cta = tr("管理导入 / 授权");
-                      }
-                    } else if (card.id === "yike" && yikeCount > 0) {
-                      connected = true;
-                      statusBadge = tr("已启用 · {0} 个", yikeCount);
-                      cta = tr("导入更多目录");
-                    }
-
-                    return (
-                      <button
-                        key={card.id}
-                        className={`source-card ${connected ? "connected" : ""}`}
-                        onClick={() => openSourceConfig(card.id)}
-                        disabled={!coreOnline}
-                      >
-                        <div className="source-card-top">
-                          <span
-                            className="source-dot-badge"
-                            style={{ background: card.accent }}
-                          />
-                          <span className={`pill ${connected ? "ok" : "subtle"}`}>{statusBadge}</span>
-                        </div>
-                        <div className="source-card-title">{tr(card.title)}</div>
-                        <div className="source-card-desc">{tr(card.subtitle)}</div>
-                        <div className="source-card-cta">
-                          <IconPlus />
-                          <span>{cta}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {filteredSources.length > 0 && (
-                <div className="group-section">
-                  <div className="group-header-row">
-                    <span className="group-header">{tr("已接入 (")}{filteredSources.length})</span>
-                    <div className="header-actions">
-                      <button
-                        className={`mini-btn ${autoScanEnabled ? "active-toggle" : ""}`}
-                        onClick={toggleAutoScan}
-                        title={tr("开启后每 10 分钟自动增量扫描已接入的本地目录")}
-                      >
-                        {autoScanEnabled ? tr("自动增量扫描：开") : tr("自动增量扫描：关")}
-                      </button>
-                      <button
-                        className="mini-btn"
-                        onClick={() => void handleRescanSources("")}
-                        disabled={busy || !coreOnline}
-                      >
-                        {tr("全部重扫")}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="source-stats-legend">
-                    {tr("标注各源扫描到的所有数据与首次汇入总库的新增贡献（各源新增之和 = 聚合后唯一照片）")}
-                  </div>
-                  <div className="inset-list">
-                    {filteredSources.map((s) => {
-                      const canRescanLocal =
-                        s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
-                      const isAppleSource = s.kind === "apple-photos";
-                      const isS3Source = s.kind === "s3-oss";
-                      const isGoogleSource = s.kind === "google-photos";
-                      const statsView = summarizeSourceStats(s.stats);
-                      return (
-                        <div className="list-row source-list-row" key={s.id}>
-                          <div className="row-main">
-                            <div className="row-title">{s.name}</div>
-                            <div className="row-sub mono">
-                              {s.location}
-                              {s.last_scan_at ? tr(" · 更新于 {0}", s.last_scan_at.slice(0, 16).replace("T", " ")) : ""}
-                            </div>
-                            {statsView.hasStats && (
-                              <div
-                                className="source-stats-row"
-                                title={formatSourceStatsTooltip(statsView, tr)}
-                              >
-                                {statsView.totalItems > 0 && (
-                                  <span className="source-contrib-bar" aria-hidden="true">
-                                    <span
-                                      className="source-contrib-fill"
-                                      style={{ width: `${statsView.contributionPercent}%` }}
-                                    />
-                                  </span>
-                                )}
-                                <span className="source-stat-chip total">
-                                  {tr("所有数据 {0}", statsView.totalItems.toLocaleString())}
-                                </span>
-                                <span
-                                  className={`source-stat-chip contributed${statsView.contributedAssets === 0 ? " zero" : ""}`}
-                                >
-                                  {statsView.contributedAssets > 0
-                                    ? tr("新增贡献 +{0}", statsView.contributedAssets.toLocaleString())
-                                    : tr("新增贡献 0")}
-                                </span>
-                                {statsView.duplicateItems > 0 && (
-                                  <span className="source-stat-chip duplicate">
-                                    {tr("重复 {0}", statsView.duplicateItems.toLocaleString())}
-                                  </span>
-                                )}
-                                {statsView.totalBytes > 0 && (
-                                  <span className="source-stat-size mono">
-                                    {formatBytes(statsView.totalBytes)}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                          <div className="row-meta">
-                            <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
-                            <span className="pill ok">{tr("只读")}</span>
-                            {isS3Source && (
-                              <button
-                                className="mini-btn"
-                                onClick={() => {
-                                  archive.setShowCloud(true);
-                                  navigateTab("plan", true);
-                                }}
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("对齐设置")}
-                              </button>
-                            )}
-                            {isGoogleSource && (
-                              <button
-                                className="mini-btn"
-                                onClick={() => openSourceConfig("takeout")}
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("管理授权")}
-                              </button>
-                            )}
-                            {(canRescanLocal || isAppleSource) && (
-                              <button
-                                className="mini-btn"
-                                onClick={() =>
-                                  void (isAppleSource
-                                    ? scanApplePhotosDirect({ navigateToTimeline: false })
-                                    : handleRescanSources(s.id))
-                                }
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("重扫")}
-                              </button>
-                            )}
-                            <button
-                              className="mini-btn danger"
-                              onClick={() => void handleDeleteSource(s.id, s.name, s.kind)}
-                              disabled={busy || !coreOnline}
-                              title={tr("仅移除台账索引，不删除磁盘原文件")}
-                            >
-                              {tr("移除")}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+            <SourcesWorkspace
+              summary={summary}
+              filteredSources={filteredSources}
+              searchQuery={searchQuery}
+              view={
+                summary && (summary.sources_count ?? 0) === 0
+                  ? "config"
+                  : sourcesView
+              }
+              onViewChange={setSourcesView}
+              needsAlignConfig={needsAlignConfig}
+              alignNudgeDismissed={alignNudgeDismissed}
+              onDismissAlignNudge={() => setAlignNudgeDismissed(true)}
+              onNavigatePlan={(openCloud) => {
+                if (openCloud) archive.setShowCloud(true);
+                navigateTab("plan", true);
+              }}
+              onNavigateDedupe={
+                aiBeta ? () => navigateTab("dedupe", true) : undefined
+              }
+              onViewSourcePhotos={(sourceId) => {
+                setSelectedSourceId(sourceId);
+                navigateTab("timeline", true);
+              }}
+              runningScanJobs={runningScanJobs}
+              onCancelJob={(jobId) => void handleCancelJob(jobId)}
+              candidates={candidates}
+              discovering={discovering}
+              onOpenDiscoverModal={() => {
+                setDiscoverModalOpen(true);
+                if (candidates.length === 0 && !discovering) {
+                  void runDiscoverLocal(true);
+                }
+              }}
+              autoScanEnabled={autoScanEnabled}
+              onToggleAutoScan={toggleAutoScan}
+              onRescanSources={(sourceId) => void handleRescanSources(sourceId)}
+              onRescanApplePhotos={() =>
+                void scanApplePhotosDirect({ navigateToTimeline: false })
+              }
+              onDeleteSource={(sourceId, name, kind) =>
+                void handleDeleteSource(sourceId, name, kind)
+              }
+              onOpenSourceConfig={(kind) => openSourceConfig(kind)}
+              googlePhotosStatus={googlePhotosStatus}
+              savedCloudBucket={archive.saved?.cloud?.bucket?.trim() || ""}
+              busy={busy}
+              coreOnline={coreOnline}
+              formatBytes={formatBytes}
+              sourceKindLabel={sourceKindLabel}
+            />
           )}
 
           {/* 精确重复可预览清理，视觉相似仅供对比 */}

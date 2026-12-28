@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import {
+  buildSourcesBoardSummary,
+  formatPercent1,
   formatSourceChipTooltip,
   formatSourceStatsTooltip,
+  sortAndFilterBoardRows,
   summarizeSourceStats,
 } from "./sourceStats.ts";
 import { translate } from "./i18n.ts";
@@ -22,6 +25,7 @@ for (const input of [undefined, null]) {
     intraSourceDuplicates: 0,
     totalBytes: 0,
     contributionPercent: 0,
+    duplicatePercent: 0,
   });
 }
 assert.equal(formatSourceStatsTooltip(summarizeSourceStats(undefined), zhTr), "");
@@ -46,15 +50,14 @@ assert.deepEqual(appleView, {
   intraSourceDuplicates: 0,
   totalBytes: 5_242_880_000,
   contributionPercent: 100,
+  duplicatePercent: 0,
 });
-const appleTipZh = formatSourceStatsTooltip(appleView, zhTr);
 assert.equal(
-  appleTipZh,
+  formatSourceStatsTooltip(appleView, zhTr),
   "所有数据 1,471 项 · 新增贡献 1,471 张（100%） · 仅此源独有 1,471 张"
 );
-const appleTipEn = formatSourceStatsTooltip(appleView, enTr);
 assert.equal(
-  appleTipEn,
+  formatSourceStatsTooltip(appleView, enTr),
   "Total 1,471 items · New +1,471 (100%) · Exclusive to this source 1,471"
 );
 
@@ -78,15 +81,14 @@ assert.deepEqual(ossView, {
   intraSourceDuplicates: 421,
   totalBytes: 34_896_609_280,
   contributionPercent: 73,
+  duplicatePercent: 27,
 });
-const ossTipZh = formatSourceStatsTooltip(ossView, zhTr);
 assert.equal(
-  ossTipZh,
+  formatSourceStatsTooltip(ossView, zhTr),
   "所有数据 8,777 项 · 源内去重后 8,356 张 · 新增贡献 6,403 张（73%） · 跨源重复 1,953 张 · 源内重复 421 项 · 仅此源独有 6,403 张"
 );
-const ossTipEn = formatSourceStatsTooltip(ossView, enTr);
 assert.equal(
-  ossTipEn,
+  formatSourceStatsTooltip(ossView, enTr),
   "Total 8,777 items · Unique in source 8,356 · New +6,403 (73%) · Cross-source overlap 1,953 · Intra-source duplicates 421 · Exclusive to this source 6,403"
 );
 
@@ -110,6 +112,7 @@ assert.deepEqual(overlapView, {
   intraSourceDuplicates: 0,
   totalBytes: 120_000_000,
   contributionPercent: 0,
+  duplicatePercent: 100,
 });
 assert.equal(
   formatSourceStatsTooltip(overlapView, zhTr),
@@ -136,16 +139,11 @@ assert.deepEqual(emptyView, {
   intraSourceDuplicates: 0,
   totalBytes: 0,
   contributionPercent: 0,
+  duplicatePercent: 0,
 });
 assert.equal(Number.isNaN(emptyView.contributionPercent), false);
-assert.equal(
-  formatSourceStatsTooltip(emptyView, zhTr),
-  "所有数据 0 项 · 新增贡献 0 张"
-);
-assert.equal(
-  formatSourceStatsTooltip(emptyView, enTr),
-  "Total 0 items · New 0"
-);
+assert.equal(formatSourceStatsTooltip(emptyView, zhTr), "所有数据 0 项 · 新增贡献 0 张");
+assert.equal(formatSourceStatsTooltip(emptyView, enTr), "Total 0 items · New 0");
 
 // 6. Clamping / sanity on malformed numbers
 const malformedNegative = summarizeSourceStats({
@@ -167,6 +165,7 @@ assert.deepEqual(malformedNegative, {
   intraSourceDuplicates: 0,
   totalBytes: 0,
   contributionPercent: 0,
+  duplicatePercent: 0,
 });
 
 const malformedOverflow = summarizeSourceStats({
@@ -188,14 +187,12 @@ assert.deepEqual(malformedOverflow, {
   intraSourceDuplicates: 0,
   totalBytes: 512,
   contributionPercent: 100,
+  duplicatePercent: 0,
 });
 
 // 7. formatSourceChipTooltip with and without stats
 assert.equal(
-  formatSourceChipTooltip(
-    { name: "本地照片", location: "/Users/mikas/Pictures" },
-    zhTr
-  ),
+  formatSourceChipTooltip({ name: "本地照片", location: "/Users/mikas/Pictures" }, zhTr),
   "本地照片\n/Users/mikas/Pictures"
 );
 assert.equal(
@@ -221,4 +218,90 @@ assert.equal(
   "阿里云 OSS\ns3://family-bucket/photos\n所有数据 8,777 项 · 源内去重后 8,356 张 · 新增贡献 6,403 张（73%） · 跨源重复 1,953 张 · 源内重复 421 项 · 仅此源独有 6,403 张"
 );
 
-console.log("Per-source stats summarization and tooltip formatting tests passed");
+// 8. Board summary, composition segments, connector aggregates, sorting & filtering
+assert.equal(formatPercent1(0), "0%");
+assert.equal(formatPercent1(38.49), "38.5%");
+assert.equal(formatPercent1(100), "100%");
+assert.equal(formatPercent1(73.0), "73%");
+
+const makeSource = (id, name, kind, total, contrib, dup, bytes) => ({
+  id,
+  family_id: "fam_default",
+  member_id: "mem_owner",
+  name,
+  kind,
+  location: `/${id}`,
+  priority: 60,
+  read_only: true,
+  stats: {
+    total_items: total,
+    unique_assets: contrib,
+    contributed_assets: contrib,
+    duplicate_items: dup,
+    exclusive_assets: contrib,
+    total_bytes: bytes,
+  },
+});
+
+const board = buildSourcesBoardSummary(
+  {
+    sources_count: 7,
+    assets_count: 28555,
+    replicas_count: 46425,
+    reclaimable_bytes: 0,
+    sources: [
+      makeSource("s_apple", "Mac 苹果相册", "apple-photos", 1471, 1471, 0, 8_000_000_000),
+      makeSource("s_drive", "1TB / 媒体库", "local", 23155, 16774, 6381, 290_000_000_000),
+      makeSource("s_browse", "图片 / 照片浏览库", "local", 1937, 1937, 0, 238_000_000_000),
+      makeSource("s_pics", "本机图片目录 (Pictures)", "local", 10963, 1848, 9115, 282_000_000_000),
+      makeSource("s_ip17", "手机直传 · iPhone 17", "local", 109, 109, 0, 1_600_000_000),
+      makeSource("s_desk", "桌面 (Desktop)", "local", 13, 13, 0, 66_000_000),
+      makeSource("s_oss", "阿里云 OSS 归档桶 · test", "s3-oss", 8777, 6403, 2374, 307_000_000_000),
+    ],
+  },
+  zhTr,
+  5
+);
+
+assert.equal(board.totalItems, 46425);
+assert.equal(board.uniqueAssets, 28555);
+assert.equal(board.deduplicatedItems, 17870);
+assert.equal(board.dedupeRatePercent, 38.5);
+assert.equal(board.contributionRatePercent, 61.5);
+assert.deepEqual(board.kindCounts, { local: 5, apple: 1, cloud: 1 });
+assert.equal(board.connectors.s3.count, 1);
+assert.equal(board.connectors.s3.totalItems, 8777);
+assert.equal(board.connectors.s3.contributedAssets, 6403);
+assert.equal(board.connectors.local.count, 5);
+assert.equal(board.connectors.local.totalItems, 23155 + 1937 + 10963 + 109 + 13);
+
+// Top 5 named + 1 "other" roll-up = 6 segments
+assert.equal(board.segments.length, 6);
+assert.equal(board.segments[0].id, "s_drive");
+assert.equal(board.segments[1].id, "s_oss");
+assert.equal(board.segments[5].isOther, true);
+assert.equal(board.segments[5].label, "其他 2 个源");
+assert.equal(board.segments[5].contributed, 122);
+
+// Sorting & filtering
+const byDupes = sortAndFilterBoardRows(board.rows, "all", "duplicates");
+assert.equal(byDupes[0].source.id, "s_pics");
+assert.equal(byDupes[1].source.id, "s_drive");
+assert.equal(byDupes[2].source.id, "s_oss");
+
+const byContrib = sortAndFilterBoardRows(board.rows, "all", "contributed");
+assert.equal(byContrib[0].source.id, "s_drive");
+assert.equal(byContrib[1].source.id, "s_oss");
+
+const cloudOnly = sortAndFilterBoardRows(board.rows, "cloud", "default");
+assert.equal(cloudOnly.length, 1);
+assert.equal(cloudOnly[0].source.id, "s_oss");
+
+// Empty ledger safety
+const emptyBoard = buildSourcesBoardSummary(null, enTr);
+assert.equal(emptyBoard.sourcesCount, 0);
+assert.equal(emptyBoard.totalItems, 0);
+assert.equal(emptyBoard.segments.length, 0);
+assert.equal(emptyBoard.rows.length, 0);
+
+console.log("Per-source stats summarization, board aggregation, and tooltip tests passed");
