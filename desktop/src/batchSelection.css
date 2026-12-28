@@ -1,0 +1,300 @@
+/* macOS-style Marquee Drag-Selection & Floating Batch Action Bar */
+
+body.is-marquee-dragging,
+body.is-marquee-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.marquee-selection-box {
+  position: fixed;
+  z-index: 48;
+  pointer-events: none;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28);
+}
+
+/* Give bottom clearance inside scroll area while floating batch bar is shown */
+.mac-scroll.has-batch-bar {
+  padding-bottom: 92px;
+}
+
+.mac-main.has-batch-bar .apple-toast {
+  inset-block-end: 78px;
+}
+
+/* Circular Top-Left Tile Selection Checkbox */
+.tile-select-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 6;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(20, 20, 24, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 0.12s ease, transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+}
+
+.tile-select-check:hover {
+  background: rgba(20, 20, 24, 0.68);
+  transform: scale(1.04);
+}
+
+.photo-tile:hover .tile-select-check,
+.photo-tile.is-selected .tile-select-check,
+.selection-active .photo-tile .tile-select-check,
+.dedupe-item:hover .tile-select-check,
+.dedupe-item.is-selected .tile-select-check,
+.selection-active .dedupe-item .tile-select-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.tile-select-check.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Avoid colliding with top-left tag pills when checkbox appears */
+.photo-tile:hover .tile-tag-pills,
+.photo-tile.is-selected .tile-tag-pills,
+.selection-active .photo-tile .tile-tag-pills {
+  left: 34px;
+}
+
+/* Selected Photo Tile Highlight */
+.photo-tile.is-selected .photo-frame {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent);
+}
+
+.photo-tile.is-selected .photo-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+
+/* Similar Photo Item Selection */
+.dedupe-item.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dedupe-item .tile-select-check {
+  top: 5px;
+  left: 5px;
+  width: 20px;
+  height: 20px;
+}
+
+/* Exact Duplicate Group Header Selection Checkbox & Card Highlight */
+.dedupe-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--bg-subtle));
+}
+
+.dedupe-group-check {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--sep-strong);
+  background: var(--surface);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.dedupe-group-check:hover {
+  border-color: var(--accent);
+}
+
+.dedupe-group-check.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Floating Translucent Batch Selection Pill Bar (Anchored in .mac-main) */
+.batch-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 42;
+  max-width: calc(100% - 28px);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 0.5px solid var(--sep-strong);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.2), 0 1px 3px rgba(0, 0, 0, 0.08);
+  animation: batch-bar-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root[data-theme="dark"] .batch-bar {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+}
+
+@keyframes batch-bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.batch-bar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.batch-bar-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-bar-bytes {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-bar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--sep-strong);
+  flex-shrink: 0;
+}
+
+.batch-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.batch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.batch-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.batch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.batch-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+.batch-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.batch-btn.danger {
+  background: #ff3b30;
+  border-color: transparent;
+  color: #fff;
+}
+
+.batch-btn.danger:hover:not(:disabled) {
+  background: #e03228;
+}
+
+:root[data-theme="dark"] .batch-btn.danger {
+  background: #ff453a;
+}
+
+:root[data-theme="dark"] .batch-btn.danger:hover:not(:disabled) {
+  background: #ff5c52;
+}
+
+.batch-btn.subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0 8px;
+}
+
+.batch-btn.subtle:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Narrow Window Responsive (880×620) */
+@media (max-width: 960px) {
+  .batch-bar {
+    gap: 7px;
+    padding: 7px 10px 7px 11px;
+    max-width: calc(100% - 20px);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .batch-bar-divider {
+    display: none;
+  }
+
+  .batch-btn {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+}

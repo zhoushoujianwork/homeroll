@@ -1405,6 +1405,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  batchAssetTags: (payload: {
+    asset_ids: string[];
+    add?: string[];
+    remove?: string[];
+    source?: string;
+  }) =>
+    request<{ updated: number }>("/api/assets/batch-tags", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  batchAssetCategory: (payload: {
+    asset_ids: string[];
+    category: "family" | "non_photo" | "screenshot" | "unclassified";
+  }) =>
+    request<{ updated: number; category: string }>("/api/assets/batch-category", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   startTagIndexJob: (payload?: { mode?: string; limit?: number; reprocess?: boolean }) =>
     request<ScanJob>("/api/jobs/tag-index", {
       method: "POST",
@@ -1678,6 +1696,7 @@ export const api = {
   previewCleanup: (payload: {
     scope?: string;
     asset_id?: string;
+    asset_ids?: string[];
     window?: number;
     max_distance?: number;
     keep_overrides?: Record<string, string>;

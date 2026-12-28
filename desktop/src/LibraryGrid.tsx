@@ -32,8 +32,9 @@ interface GridProps<T> {
   items: T[];
 }
 
-export function PhotoGrid<T>({ scroll, initialOffset, items, size, children }: GridProps<T> & {
+export function PhotoGrid<T>({ scroll, initialOffset, items, size, className, children }: GridProps<T> & {
   size: number;
+  className?: string;
   children: (item: T) => ReactNode;
 }) {
   const { host, width, margin } = useGridBounds(scroll);
@@ -47,7 +48,7 @@ export function PhotoGrid<T>({ scroll, initialOffset, items, size, children }: G
   });
   useLayoutEffect(() => list.measure(), [list, columns, width]);
   return (
-    <div ref={host} className="virtual-grid" style={{ height: list.getTotalSize() }}>
+    <div ref={host} className={`virtual-grid${className ? ` ${className}` : ""}`} style={{ height: list.getTotalSize() }}>
       {list.getVirtualItems().map(row => (
         <div key={row.key} className="photo-grid virtual-row"
           data-index={row.index}
@@ -61,8 +62,20 @@ export function PhotoGrid<T>({ scroll, initialOffset, items, size, children }: G
 
 // Only split the *display* of large clusters. Selection, totals and previews
 // always receive the original group, even when it has thousands of members.
-export function ClusterGrid<T>({ scroll, initialOffset, items, count, children }: GridProps<T> & {
+export function ClusterGrid<T>({
+  scroll,
+  initialOffset,
+  items,
+  count,
+  className,
+  getCardSelectId,
+  isCardSelected,
+  children,
+}: GridProps<T> & {
   count: (group: T) => number;
+  className?: string;
+  getCardSelectId?: (group: T) => string;
+  isCardSelected?: (group: T) => boolean;
   children: (group: T, start: number, end: number) => ReactNode;
 }) {
   const { host, width, margin } = useGridBounds(scroll);
@@ -80,13 +93,18 @@ export function ClusterGrid<T>({ scroll, initialOffset, items, count, children }
   });
   useLayoutEffect(() => list.measure(), [list, width, rows]);
   return (
-    <div ref={host} className="virtual-grid" style={{ height: list.getTotalSize() }}>
+    <div ref={host} className={`virtual-grid${className ? ` ${className}` : ""}`} style={{ height: list.getTotalSize() }}>
       {list.getVirtualItems().map(row => {
         const { group, start, end, last } = rows[row.index];
+        const selectId = getCardSelectId?.(group);
+        const selected = isCardSelected?.(group) ?? false;
         return (
           <div key={row.key} data-index={row.index} ref={list.measureElement}
             className="virtual-row" style={{ top: row.start - margin, paddingBottom: last && row.index < rows.length - 1 ? 24 : 0 }}>
-            <div className={`dedupe-card${start ? " continued" : ""}${last ? "" : " continues"}`}>
+            <div
+              className={`dedupe-card${start ? " continued" : ""}${last ? "" : " continues"}${selected ? " is-selected" : ""}`}
+              data-select-id={selectId}
+            >
               {children(group, start, end)}
             </div>
           </div>
