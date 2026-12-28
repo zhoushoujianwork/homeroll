@@ -31,6 +31,7 @@ import {
   CleanupPlan,
   DedupeCluster,
   getCoreBase,
+  GooglePhotosStatus,
   HarnessReport,
   HarnessStatus,
   LedgerSummary,
@@ -1216,6 +1217,17 @@ export function App() {
   const [s3SK, setS3SK] = useState("");
   const [s3PathStyle, setS3PathStyle] = useState(false);
   const [googleStatusVersion, setGoogleStatusVersion] = useState(0);
+  const [googlePhotosStatus, setGooglePhotosStatus] = useState<GooglePhotosStatus | null>(null);
+  const builtinSourcesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!coreOnline) return;
+    let active = true;
+    void api.getGooglePhotosStatus().then((st) => {
+      if (active) setGooglePhotosStatus(st);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [coreOnline, googleStatusVersion]);
 
   // Plan, Aligned Storage & Family controls
   const [storageVolumes, setStorageVolumes] = useState<StorageVolume[]>([]);
@@ -1777,7 +1789,16 @@ export function App() {
     setSheetError("");
     setSheetProgress("");
     if (kind === "s3") {
-      setS3PathStyle(false);
+      const savedCloud = archive.saved?.cloud;
+      if (savedCloud?.endpoint && savedCloud?.bucket) {
+        setS3Endpoint(savedCloud.endpoint);
+        setS3Region(savedCloud.region || "oss-cn-hangzhou");
+        setS3Bucket(savedCloud.bucket);
+        setS3Prefix(savedCloud.prefix || "");
+        setS3PathStyle(Boolean(savedCloud.path_style));
+      } else {
+        setS3PathStyle(false);
+      }
     }
     setActiveSheet(kind);
     if (kind === "apple") {
@@ -5183,7 +5204,12 @@ export function App() {
             </button>
             <button
               className="apple-btn primary"
-              onClick={() => navigateTab("overview")}
+              onClick={() => {
+                navigateTab("overview");
+                window.requestAnimationFrame(() => {
+                  builtinSourcesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                });
+              }}
               disabled={!coreOnline}
               title={tr("新增输入源 (⌘T)")}
             >
@@ -5982,6 +6008,82 @@ export function App() {
                 </div>
               )}
 
+              {/* 内置数据源接入与实时启用状态（置于首屏，+ 新增源直接定位至此） */}
+              <div className="group-section" ref={builtinSourcesRef}>
+                <div className="group-header">{tr("新增输入源 · 选择内置数据源")}</div>
+                <div className="source-card-grid">
+                  {BUILTIN_SOURCE_CARDS.map((card) => {
+                    const sourcesList = summary?.sources ?? [];
+                    const appleCount = sourcesList.filter((s) => s.kind === "apple-photos").length;
+                    const localCount = sourcesList.filter((s) => s.kind === "local").length;
+                    const s3Sources = sourcesList.filter((s) => s.kind === "s3-oss");
+                    const s3Count = s3Sources.length;
+                    const yikeCount = sourcesList.filter((s) => s.kind === "yike-import").length;
+                    const gpCount = sourcesList.filter((s) => s.kind === "google-photos").length;
+                    const savedBucket = archive.saved?.cloud?.bucket?.trim() || "";
+
+                    let statusBadge = tr(card.tag);
+                    let connected = false;
+                    let cta = tr("配置接入");
+
+                    if (card.id === "apple" && appleCount > 0) {
+                      connected = true;
+                      statusBadge = tr("已启用 · 只读");
+                      cta = tr("管理 / 重新索引");
+                    } else if (card.id === "local" && localCount > 0) {
+                      connected = true;
+                      statusBadge = tr("已启用 · {0} 个", localCount);
+                      cta = tr("添加更多目录");
+                    } else if (card.id === "s3" && (s3Count > 0 || savedBucket)) {
+                      connected = true;
+                      statusBadge = savedBucket
+                        ? tr("已启用 · {0}", savedBucket)
+                        : tr("已启用 · {0} 个桶", s3Count);
+                      cta = tr("管理 / 对齐桶");
+                    } else if (card.id === "takeout") {
+                      if (googlePhotosStatus?.connected) {
+                        connected = true;
+                        statusBadge = googlePhotosStatus.write_enabled
+                          ? tr("已启用 · 读写备份点")
+                          : tr("已启用 · 只读");
+                        cta = tr("管理授权 / 选图");
+                      } else if (gpCount > 0) {
+                        connected = true;
+                        statusBadge = tr("已启用 · {0} 个", gpCount);
+                        cta = tr("管理导入 / 授权");
+                      }
+                    } else if (card.id === "yike" && yikeCount > 0) {
+                      connected = true;
+                      statusBadge = tr("已启用 · {0} 个", yikeCount);
+                      cta = tr("导入更多目录");
+                    }
+
+                    return (
+                      <button
+                        key={card.id}
+                        className={`source-card ${connected ? "connected" : ""}`}
+                        onClick={() => openSourceConfig(card.id)}
+                        disabled={!coreOnline}
+                      >
+                        <div className="source-card-top">
+                          <span
+                            className="source-dot-badge"
+                            style={{ background: card.accent }}
+                          />
+                          <span className={`pill ${connected ? "ok" : "subtle"}`}>{statusBadge}</span>
+                        </div>
+                        <div className="source-card-title">{tr(card.title)}</div>
+                        <div className="source-card-desc">{tr(card.subtitle)}</div>
+                        <div className="source-card-cta">
+                          <IconPlus />
+                          <span>{cta}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {filteredSources.length > 0 && (
                 <div className="group-section">
                   <div className="group-header-row">
@@ -6008,6 +6110,8 @@ export function App() {
                       const canRescanLocal =
                         s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
                       const isAppleSource = s.kind === "apple-photos";
+                      const isS3Source = s.kind === "s3-oss";
+                      const isGoogleSource = s.kind === "google-photos";
                       return (
                         <div className="list-row" key={s.id}>
                           <div className="row-main">
@@ -6020,6 +6124,27 @@ export function App() {
                           <div className="row-meta">
                             <span className="pill subtle">{sourceKindLabel(s.kind)}</span>
                             <span className="pill ok">{tr("只读")}</span>
+                            {isS3Source && (
+                              <button
+                                className="mini-btn"
+                                onClick={() => {
+                                  archive.setShowCloud(true);
+                                  navigateTab("plan", true);
+                                }}
+                                disabled={busy || !coreOnline}
+                              >
+                                {tr("对齐设置")}
+                              </button>
+                            )}
+                            {isGoogleSource && (
+                              <button
+                                className="mini-btn"
+                                onClick={() => openSourceConfig("takeout")}
+                                disabled={busy || !coreOnline}
+                              >
+                                {tr("管理授权")}
+                              </button>
+                            )}
                             {(canRescanLocal || isAppleSource) && (
                               <button
                                 className="mini-btn"
@@ -6163,34 +6288,6 @@ export function App() {
                     )}
                   </div>
                 )}
-              </div>
-
-              <div className="group-section">
-                <div className="group-header">{tr("新增输入源 · 选择内置数据源")}</div>
-                <div className="source-card-grid">
-                  {BUILTIN_SOURCE_CARDS.map((card) => (
-                    <button
-                      key={card.id}
-                      className="source-card"
-                      onClick={() => openSourceConfig(card.id)}
-                      disabled={!coreOnline}
-                    >
-                      <div className="source-card-top">
-                        <span
-                          className="source-dot-badge"
-                          style={{ background: card.accent }}
-                        />
-                        <span className="pill subtle">{tr(card.tag)}</span>
-                      </div>
-                      <div className="source-card-title">{tr(card.title)}</div>
-                      <div className="source-card-desc">{tr(card.subtitle)}</div>
-                      <div className="source-card-cta">
-                        <IconPlus />
-                        <span>{tr("配置接入")}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
               </div>
             </div>
           )}
@@ -8005,6 +8102,19 @@ export function App() {
               )}
 
               <div className="sheet-actions">
+                {activeSheet === "s3" && (
+                  <button
+                    className="apple-btn secondary"
+                    type="button"
+                    onClick={() => {
+                      setActiveSheet(null);
+                      archive.setShowCloud(true);
+                      navigateTab("plan", true);
+                    }}
+                  >
+                    {tr("去归档同步对齐桶")}
+                  </button>
+                )}
                 <button
                   className="apple-btn secondary"
                   type="button"

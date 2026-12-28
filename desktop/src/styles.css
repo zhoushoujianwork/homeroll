@@ -736,8 +736,8 @@ body,
 /* Built-in Source Cards Grid */
 .source-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 10px;
 }
 
 .source-card {
@@ -745,13 +745,17 @@ body,
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep-strong);
   border-radius: 12px;
-  padding: 16px;
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   cursor: pointer;
   color: var(--text);
   transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.source-card.connected {
+  border-color: color-mix(in srgb, var(--ok) 36%, var(--sep-strong));
 }
 
 .source-card:hover:not(:disabled) {
