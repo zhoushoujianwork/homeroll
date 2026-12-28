@@ -99,6 +99,9 @@ export interface Asset {
   source_kind?: string;
   origin_dir?: string;
   origins?: AssetOrigin[];
+  storage_class?: string;
+  restore_status?: string;
+  preview_cached?: boolean;
 }
 
 export interface TagSummary {
@@ -236,12 +239,23 @@ export interface SyncPlanItem {
 
 export type ArchiveMode = "local" | "s3-oss" | "both";
 
+export type LifecycleStorageClass = "IA" | "Archive" | "ColdArchive" | "DeepColdArchive";
+
+export interface CloudTierRule {
+  after_days: number;
+  storage_class: LifecycleStorageClass;
+}
+
 export interface ArchiveCloud {
   endpoint: string;
   region: string;
   bucket: string;
   prefix: string;
   path_style: boolean;
+  default_storage_class?: "" | "Standard" | LifecycleStorageClass | "auto_by_age";
+  require_local_preview?: boolean;
+  upload_standard_thumbnail?: boolean;
+  lifecycle_rules?: CloudTierRule[];
 }
 
 export interface ArchiveKeys {
@@ -815,6 +829,122 @@ export interface S3AlignApplyRequest {
   index_cloud_only: boolean;
 }
 
+export interface CloudPreviewStatus {
+  enabled: boolean;
+  has_session_keys: boolean;
+  budget_bytes: number;
+  bytes_downloaded: number;
+  fetched_count: number;
+  cache_hits: number;
+  blocked_cold_count: number;
+  local_cache_count: number;
+  local_cache_bytes: number;
+}
+
+export interface S3LifecycleTransition {
+  days: number;
+  storage_class: string;
+}
+
+export interface S3LifecycleRemoteRule {
+  id: string;
+  prefix: string;
+  status: string;
+  managed_by_homeroll?: boolean;
+  transitions?: S3LifecycleTransition[];
+}
+
+export interface S3PreviewCoverage {
+  total_cloud_assets: number;
+  with_local_preview: number;
+  missing_preview_standard: number;
+  missing_preview_cold: number;
+  cold_archive_count: number;
+}
+
+export interface S3LifecycleInspectResult {
+  bucket: string;
+  prefix: string;
+  archive_prefix?: string;
+  thumbs_prefix?: string;
+  remote_rules_available?: boolean;
+  remote_error?: string;
+  remote_rules: S3LifecycleRemoteRule[];
+  homeroll_rules?: CloudTierRule[];
+  preserved_rule_count?: number;
+  coverage?: S3PreviewCoverage;
+  total_cloud_assets?: number;
+  with_local_preview?: number;
+  missing_preview_standard?: number;
+  missing_preview_cold?: number;
+  cold_archive_count?: number;
+}
+
+export interface S3LifecyclePreviewResult {
+  preview_id: string;
+  bucket: string;
+  archive_prefix: string;
+  thumbs_prefix?: string;
+  rules: CloudTierRule[];
+  existing_rules?: S3LifecycleRemoteRule[];
+  preserved_rules?: S3LifecycleRemoteRule[];
+  preserved_rule_count?: number;
+  blocked_by_missing_local_preview: boolean;
+  missing_local_preview_count?: number;
+  missing_standard_preview_count?: number;
+  missing_cold_preview_count?: number;
+  coverage?: S3PreviewCoverage;
+  warnings?: string[];
+  xml_preview?: string;
+  previous_xml?: string;
+}
+
+export interface S3LifecycleApplyResult {
+  ok?: boolean;
+  applied: boolean;
+  bucket: string;
+  archive_prefix: string;
+  rule_id?: string;
+  rules_applied: number;
+  preserved_rule_count?: number;
+}
+
+export interface S3RestorePreviewItem {
+  asset_id: string;
+  replica_id?: string;
+  key?: string;
+  original_name?: string;
+  storage_class: string;
+  restore_status?: string;
+  size_bytes: number;
+  action?: string;
+  reason?: string;
+  estimated_hours?: string;
+}
+
+export interface S3RestorePreviewResult {
+  preview_id: string;
+  tier: "Standard" | "Expedited" | "Bulk" | string;
+  days: number;
+  eligible_count: number;
+  already_restoring_count?: number;
+  already_restored_count?: number;
+  skipped_count?: number;
+  total_bytes: number;
+  estimated_wait?: string;
+  warnings?: string[];
+  items?: S3RestorePreviewItem[];
+}
+
+export interface S3RestoreApplyResult {
+  preview_id?: string;
+  submitted_count: number;
+  already_restoring_count?: number;
+  skipped_count?: number;
+  failed_count?: number;
+  errors?: string[];
+}
+
 export interface GooglePhotosStatus {
   configured: boolean;
   connected: boolean;
@@ -1213,6 +1343,86 @@ export const api = {
     request<S3AlignReport>("/api/s3/align/preview", { method: "POST", body: JSON.stringify(payload) }),
   applyS3Align: (payload: S3AlignApplyRequest) =>
     request<S3AlignReport>("/api/s3/align/apply", { method: "POST", body: JSON.stringify(payload) }),
+  getCloudPreviewStatus: () =>
+    request<CloudPreviewStatus>("/api/s3/preview/status", { cache: "no-store" }),
+  setCloudPreviewSettings: (payload: {
+    enabled: boolean;
+    budget_mb?: number;
+    access_key_id?: string;
+    secret_access_key?: string;
+  }) =>
+    request<CloudPreviewStatus>("/api/s3/preview/settings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startWarmupPreviewsJob: (payload: {
+    mode: "local_only" | "standard_cloud";
+    max_items?: number;
+    budget_mb?: number;
+    access_key_id?: string;
+    secret_access_key?: string;
+  }) =>
+    request<ScanJob>("/api/jobs/s3/warmup-previews", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  inspectS3Lifecycle: (payload: {
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix: string;
+    path_style: boolean;
+    access_key_id?: string;
+    secret_access_key?: string;
+  }) =>
+    request<S3LifecycleInspectResult>("/api/s3/lifecycle/inspect", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  previewS3Lifecycle: (payload: {
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix: string;
+    path_style: boolean;
+    access_key_id: string;
+    secret_access_key: string;
+    rules: CloudTierRule[];
+    require_local_preview: boolean;
+  }) =>
+    request<S3LifecyclePreviewResult>("/api/s3/lifecycle/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  applyS3Lifecycle: (payload: {
+    preview_id: string;
+    confirm: true;
+    access_key_id: string;
+    secret_access_key: string;
+  }) =>
+    request<S3LifecycleApplyResult>("/api/s3/lifecycle/apply", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  previewS3Restore: (payload: {
+    asset_ids: string[];
+    tier?: "Standard" | "Expedited" | "Bulk";
+    days?: number;
+  }) =>
+    request<S3RestorePreviewResult>("/api/s3/restore/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  applyS3Restore: (payload: {
+    preview_id: string;
+    confirm: true;
+    access_key_id: string;
+    secret_access_key: string;
+  }) =>
+    request<S3RestoreApplyResult>("/api/s3/restore/apply", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getGooglePhotosStatus: () =>
     request<GooglePhotosStatus>("/api/google-photos/status", { cache: "no-store" }),
   saveGooglePhotosConfig: (payload: { client_id: string; client_secret: string }) =>

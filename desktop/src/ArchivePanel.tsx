@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArchiveConfig, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
+import type { ArchiveConfig, CloudPreviewStatus, GooglePhotosStatus, ScanJob, StorageVolume, SyncPlan, SyncPlanItem } from "./api";
 import { archiveAutoLabel, archiveMessage, archivePacingLabel, cloudKey, cloudPath, emptyCloud, formatBytes, hasCloud, hasKeys, matchingVolume, previewWrites } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
@@ -8,6 +8,7 @@ import "./archive.css";
 import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
 import { S3AlignPanel } from "./S3AlignPanel";
+import { S3LifecyclePanel } from "./S3LifecyclePanel";
 import { GooglePhotosArchiveCard } from "./GooglePhotosArchiveCard";
 
 function CloudIcon() {
@@ -330,6 +331,20 @@ interface ArchivePanelProps extends LocalProps {
   onJob?: (job: ScanJob) => void;
   onGoogleStatusChanged?: (status: GooglePhotosStatus) => void;
   googleStatusVersion?: number;
+  cloudPreviewStatus?: CloudPreviewStatus | null;
+  warmupJob?: ScanJob | null;
+  openLifecycle?: boolean;
+  onRefreshPreviewStatus?: () => void | Promise<void>;
+  onUpdatePreviewSettings?: (payload: {
+    enabled: boolean;
+    budget_mb?: number;
+    access_key_id?: string;
+    secret_access_key?: string;
+  }) => Promise<CloudPreviewStatus | null>;
+  onStartWarmup?: (payload: {
+    mode: "local_only" | "standard_cloud";
+    budget_mb?: number;
+  }) => Promise<void>;
   notify?: (message: string) => void;
 }
 
@@ -345,6 +360,12 @@ export function ArchivePanel({
   onJob,
   onGoogleStatusChanged,
   googleStatusVersion = 0,
+  cloudPreviewStatus = null,
+  warmupJob = null,
+  openLifecycle = false,
+  onRefreshPreviewStatus,
+  onUpdatePreviewSettings,
+  onStartWarmup,
   notify,
   ...localProps
 }: ArchivePanelProps) {
@@ -472,6 +493,21 @@ export function ArchivePanel({
                   }}
                   notify={notify}
                 />
+                {onRefreshPreviewStatus && onUpdatePreviewSettings && onStartWarmup && (
+                  <S3LifecyclePanel
+                    state={state}
+                    online={online}
+                    disabled={waiting || !online}
+                    defaultOpen={openLifecycle}
+                    cloudPreviewStatus={cloudPreviewStatus}
+                    warmupJob={warmupJob}
+                    onRefreshPreviewStatus={onRefreshPreviewStatus}
+                    onUpdatePreviewSettings={onUpdatePreviewSettings}
+                    onStartWarmup={onStartWarmup}
+                    onCancelJob={cancel}
+                    notify={notify}
+                  />
+                )}
               </>
             )}
           </div>

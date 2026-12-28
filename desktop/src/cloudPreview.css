@@ -1,0 +1,530 @@
+/* Cloud Cold-Archive Card Indicators, Timeline Traffic Guard & S3 Lifecycle UI */
+
+.thumb-placeholder.cloud-placeholder {
+  padding: 10px 8px;
+  gap: 5px;
+  text-align: center;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 88%, var(--bg-subtle)) 0%,
+    var(--bg-subtle) 100%
+  );
+}
+
+.thumb-placeholder.cloud-placeholder.tone-cold {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent-soft) 55%, var(--surface)) 0%,
+    var(--bg-subtle) 100%
+  );
+}
+
+.thumb-placeholder.cloud-placeholder.tone-restoring {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--orange-bg) 70%, var(--surface)) 0%,
+    var(--bg-subtle) 100%
+  );
+}
+
+.thumb-cloud-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-secondary);
+}
+
+.thumb-placeholder.cloud-placeholder.tone-cold .thumb-cloud-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.thumb-placeholder.cloud-placeholder.tone-restoring .thumb-cloud-icon {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+
+.thumb-cloud-state {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.thumb-cloud-sub {
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--text-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Compact Timeline Cloud Preview Traffic Guard Banner */
+.cloud-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep-strong);
+  font-size: 12px;
+}
+
+.cloud-preview-bar.active {
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--bg-subtle));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--sep-strong));
+}
+
+.cloud-preview-bar-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cloud-preview-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cloud-preview-dot.off {
+  background: var(--green, #34c759);
+}
+
+.cloud-preview-dot.on {
+  background: var(--accent);
+}
+
+.cloud-preview-summary {
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-preview-mini-track {
+  width: 56px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cloud-preview-mini-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.cloud-preview-mini-fill.warn {
+  background: var(--orange);
+}
+
+.cloud-preview-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.cloud-preview-budget-select {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+/* Lightbox Cold-Archive Banner & Restore Preview */
+.lightbox-cold-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 0.5px solid var(--sep);
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--bg-subtle));
+}
+
+.lightbox-cold-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lightbox-cold-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+  flex: 1;
+}
+
+.lightbox-restore-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+  font-size: 12px;
+}
+
+.lightbox-restore-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lightbox-restore-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* S3 Lifecycle Policy Panel inside ArchivePanel */
+.s3-lifecycle-panel {
+  border-top: 1px solid var(--sep);
+}
+
+.s3-lifecycle-disclosure {
+  border-top: none;
+}
+
+.s3-lifecycle-body {
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-top: 1px solid var(--sep);
+}
+
+.s3-lifecycle-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+}
+
+.s3-lifecycle-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s3-lifecycle-section-head strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.s3-lifecycle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.s3-lifecycle-select {
+  max-width: 260px;
+  min-width: 180px;
+}
+
+.s3-lifecycle-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.s3-lifecycle-warmup-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.s3-warmup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.s3-warmup-progress-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.s3-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.s3-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.s3-progress-fill.warn {
+  background: var(--orange);
+}
+
+.s3-progress-fill.indeterminate {
+  opacity: 0.7;
+}
+
+.s3-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.s3-preset-chip {
+  border: 0.5px solid var(--sep-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.s3-preset-chip:hover:enabled {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+
+.s3-empty-rules {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 0.5px dashed var(--sep-strong);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.s3-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.s3-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+}
+
+.s3-rule-index {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  min-width: 20px;
+}
+
+.s3-rule-label,
+.s3-rule-arrow {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.s3-rule-days-select {
+  min-width: 128px;
+}
+
+.s3-rule-custom-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.s3-rule-days-input {
+  width: 74px;
+}
+
+.s3-rule-class-select {
+  flex: 1;
+  min-width: 185px;
+}
+
+.s3-rule-del {
+  margin-left: auto;
+}
+
+.s3-lifecycle-note.warn {
+  font-size: 12px;
+  color: var(--orange);
+  line-height: 1.4;
+}
+
+.s3-lifecycle-scope-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  overflow-wrap: anywhere;
+}
+
+.s3-lifecycle-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s3-lifecycle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep-strong);
+}
+
+.s3-coverage-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.s3-remote-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.s3-remote-rules-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.s3-remote-rule-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.s3-xml-details summary {
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.s3-xml-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.s3-traffic-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.s3-traffic-budget {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.s3-traffic-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 180px;
+}
+
+@media (max-width: 940px) {
+  .cloud-preview-bar {
+    padding: 7px 9px;
+  }
+  .cloud-preview-bar-actions {
+    margin-left: 0;
+  }
+  .s3-lifecycle-body {
+    padding: 8px 10px 10px;
+    gap: 10px;
+  }
+  .s3-lifecycle-section {
+    padding: 9px 10px;
+  }
+  .s3-lifecycle-select {
+    max-width: 100%;
+    width: 100%;
+  }
+  .s3-rule-class-select {
+    min-width: 150px;
+  }
+}
