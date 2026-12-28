@@ -696,3 +696,10 @@ func (db *DB) ListStandardS3ReplicasForPreviewWarmup(bucket string, limit int) (
 	}
 	return out, rows.Err()
 }
+
+// HasIndexedReplica includes inactive rows so a backfill cannot revive them.
+func (db *DB) HasIndexedReplica(sourceID, uri string) (bool, error) {
+	var found bool
+	err := db.sql.QueryRow("SELECT EXISTS(SELECT 1 FROM replicas WHERE source_id=? AND uri=?)", sourceID, uri).Scan(&found)
+	return found, err
+}

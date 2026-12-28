@@ -1462,6 +1462,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/scan/s3", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			OnlyMissing     bool   `json:"only_missing"`
 			SourceName      string `json:"source_name"`
 			Endpoint        string `json:"endpoint"`
 			Region          string `json:"region"`
@@ -1477,6 +1478,7 @@ func (s *Server) routes() {
 			return
 		}
 		stats, err := connector.ScanS3CompatibleBucket(r.Context(), s.db, connector.S3ScanConfig{
+			OnlyMissing:     req.OnlyMissing,
 			SourceName:      req.SourceName,
 			Endpoint:        req.Endpoint,
 			Region:          req.Region,

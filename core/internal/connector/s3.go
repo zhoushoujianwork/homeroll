@@ -23,6 +23,7 @@ import (
 // S3ScanConfig configures read-only scanning of Aliyun OSS (S3-compatible endpoint),
 // Tencent COS (S3-compatible endpoint), AWS S3, Cloudflare R2, or MinIO.
 type S3ScanConfig struct {
+	OnlyMissing     bool // Backfill new keys without reassigning existing archive replicas.
 	SourceName      string
 	Endpoint        string // e.g. https://oss-cn-hangzhou.aliyuncs.com or https://s3.amazonaws.com
 	Region          string // e.g. oss-cn-hangzhou or us-east-1
@@ -199,6 +200,17 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 				continue
 			}
 
+			uri := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(obj.Key, "/"))
+			if cfg.OnlyMissing {
+				exists, err := db.HasIndexedReplica(src.ID, uri)
+				if err != nil {
+					return stats, err
+				}
+				if exists {
+					stats.SkippedUnchanged++
+					continue
+				}
+			}
 			modTime, _ := time.Parse(time.RFC3339, obj.LastModified)
 			captureTime, dateSource, reliable := media.ExtractCaptureDate(baseName, modTime)
 			pairGroup, pairRole := media.PairSignature(obj.Key)
@@ -231,7 +243,6 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 				relDir = ledger.NormalizeOriginDir(dir)
 			}
 
-			uri := fmt.Sprintf("s3://%s/%s", cfg.Bucket, strings.TrimPrefix(obj.Key, "/"))
 			_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 				SourceID:      src.ID,
 				URI:           uri,
@@ -277,6 +288,11 @@ func ScanS3CompatibleBucketWithProgress(ctx context.Context, db *ledger.DB, cfg 
 	}
 
 	reportProgress("", true)
+	// A partial backfill cannot attest to the freshness of older ETags.
+	// Leave the mobile manifest's full-scan window intact.
+	if cfg.OnlyMissing {
+		return stats, nil
+	}
 	target, _ := ArchiveS3Location(CloudSyncConfig{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: cfg.PathStyle})
 	return stats, db.MarkS3Index(src.ID, target, started, domain.ArchiveCloud{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: cfg.PathStyle})
 }

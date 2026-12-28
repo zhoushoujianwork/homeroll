@@ -143,4 +143,9 @@ func TestS3ColdCameraFormatsListOnly(t *testing.T) {
 			t.Fatalf("stats=%+v error=%v", stats, err)
 		}
 	}
+	stats, err := connector.ScanS3CompatibleBucket(context.Background(), db, connector.S3ScanConfig{Endpoint: srv.URL, PathStyle: true, Bucket: "photos", OnlyMissing: true})
+	if err != nil || stats.MediaIndexed != 0 || stats.SkippedUnchanged != 3 || stats.SkippedNonMedia != 1 {
+		t.Fatalf("backfill stats=%+v error=%v", stats, err)
+	}
+
 }
