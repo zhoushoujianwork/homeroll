@@ -5,6 +5,7 @@ import {
   type MobilePairingSession,
   type PendingMobileRequest,
 } from "./api";
+import { credentialApproval } from "./mobileReceiver";
 import { formatBytes } from "./archive";
 import { tr } from "./i18n";
 import {
@@ -223,6 +224,62 @@ async function copyText(value: string): Promise<boolean> {
   }
 }
 
+function CredentialRequest({
+  request, nowMs, disabled, approve, reject,
+}: {
+  request: PendingMobileRequest;
+  nowMs: number;
+  disabled: boolean;
+  approve: (code: string) => void;
+  reject: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const seconds = Math.ceil((resolveEpochMs(request.expires_at) - nowMs) / 1000);
+  const expired = !(seconds > 0);
+  const inputID = "mobile-sas-" + request.request_id;
+  return (
+    <section className="mobile-discovery-banner" aria-label={tr("同步云归档凭证")}>
+      <div className="mobile-discovery-header">
+        <div className="mobile-discovery-heading">
+          <span className="mobile-discovery-icon"><IconShield /></span>
+          <span className="mobile-discovery-title">{tr("同步云归档凭证")}</span>
+        </div>
+        <span className="pill subtle">{expired ? tr("已过期") : tr("剩余 {0}", formatCountdown(seconds))}</span>
+      </div>
+      <div className="mobile-discovery-card">
+        <dl className="mobile-credential-preview">
+          <dt>{tr("接收设备")}</dt>
+          <dd><bdi>{request.device_name || "—"}</bdi></dd>
+          <dt>{tr("云归档目标")}</dt>
+          <dd className="mono"><bdi>{request.cloud_target || "—"}</bdi></dd>
+        </dl>
+        <p className="mobile-credential-warning">
+          {tr("手机将获得此密钥的全部权限，可能超出上面的目录。解除配对不会撤销密钥，需在云服务商处停用。")}
+        </p>
+        <div className="mobile-discovery-footer">
+          <label className="mobile-sas-block" htmlFor={inputID}>
+            <span className="mobile-sas-label">{tr("输入手机上的 6 位码，输错需重新申请")}</span>
+            <input id={inputID} className="mono mobile-sas-code" type="text"
+              autoComplete="off" spellCheck={false} inputMode="numeric" placeholder="000-000"
+              disabled={disabled || expired} value={expired ? "" : code}
+              onChange={event => {
+                const next = event.target.value;
+                if (next.length <= 7) setCode(next);
+              }} />
+          </label>
+          <div className="mobile-discovery-actions">
+            <button type="button" className="apple-btn secondary" disabled={disabled || expired}
+              onClick={reject}>{tr("拒绝")}</button>
+            <button type="button" className="apple-btn primary"
+              disabled={disabled || !credentialApproval(request, code, nowMs)}
+              onClick={() => { approve(code); setCode(""); }}>{tr("加密发送凭证")}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export interface MobileCompanionPanelProps {
   online: boolean;
   busy?: boolean;
@@ -274,17 +331,20 @@ export function MobileCompanionPanel({
     return () => window.clearInterval(timer);
   }, [pairing]);
 
-  const pendingRequests = useMemo(
+  const allRequests = useMemo(
     () => status?.pending_requests ?? [],
     [status?.pending_requests]
   );
 
   useEffect(() => {
-    if (pendingRequests.length === 0) return;
+    if (allRequests.length === 0) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [pendingRequests.length]);
+  }, [allRequests.length]);
+
+  const pendingRequests = allRequests.filter(req => !req.purpose);
+  const credentials = allRequests.filter(req => req.purpose === "cloud_credentials");
 
   useEffect(() => {
     if (!online || !status?.running) return;
@@ -292,7 +352,7 @@ export function MobileCompanionPanel({
       void receiver.refresh();
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [online, status?.running, receiver]);
+  }, [online, status?.running, receiver.refresh]);
 
   useEffect(() => {
     return () => {
@@ -390,6 +450,21 @@ export function MobileCompanionPanel({
     }
   }
 
+  async function handleApproveCredentials(req: PendingMobileRequest, code: string) {
+    const approval = credentialApproval(req, code, Date.now());
+    if (!approval || !online || busy || pendingAction) return;
+    setPendingAction({ id: req.request_id, kind: "approve" });
+    try {
+      await api.approveMobileCredentials(approval);
+      notify?.(tr("已批准发送，请在手机上确认导入结果。"));
+    } catch {
+      notify?.(tr("凭证发送未确认，请在手机上检查结果或重新申请。"));
+    } finally {
+      await receiver.refresh();
+      setPendingAction(null);
+    }
+  }
+
   async function handleApproveDiscovery(req: PendingMobileRequest) {
     if (!online || busy || pendingAction) return;
     setPendingAction({ id: req.request_id, kind: "approve" });
@@ -411,7 +486,9 @@ export function MobileCompanionPanel({
     setPendingAction({ id: req.request_id, kind: "reject" });
     try {
       await api.rejectMobileDiscovery(req.request_id);
-      notify?.(tr("已拒绝「{0}」的连接请求", req.device_name || req.request_id));
+      notify?.(req.purpose === "cloud_credentials"
+        ? tr("已拒绝发送云归档凭证。")
+        : tr("已拒绝「{0}」的连接请求", req.device_name || req.request_id));
       await receiver.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -547,6 +624,14 @@ export function MobileCompanionPanel({
               )}
             </div>
           )}
+
+          {credentials.map(req => (
+            <CredentialRequest key={JSON.stringify([req.request_id, req.device_name, req.cloud_target])}
+              request={req} nowMs={nowMs}
+              disabled={!online || !status?.running || busy || pendingAction !== null}
+              approve={code => void handleApproveCredentials(req, code)}
+              reject={() => void handleRejectDiscovery(req)} />
+          ))}
 
           {status && (
             <div className="mobile-pipeline-section" role="region" aria-label={tr("双阶段存储流转")}>

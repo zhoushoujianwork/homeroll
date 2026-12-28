@@ -793,6 +793,8 @@ export interface MobileDeviceInfo {
 }
 
 export interface PendingMobileRequest {
+  purpose?: string;
+  cloud_target?: string;
   request_id: string;
   device_name: string;
   device_model?: string;
@@ -1921,6 +1923,11 @@ export const api = {
         body: JSON.stringify({ request_id: requestId }),
       }
     ),
+  approveMobileCredentials: (approval: { request_id: string; confirm_credentials: true; sas_code: string }) =>
+    request<{ ok: boolean }>("/api/mobile/discovery/approve", {
+      method: "POST",
+      body: JSON.stringify(approval),
+    }),
   rejectMobileDiscovery: (requestId: string) =>
     request<{ ok: boolean; request_id?: string }>("/api/mobile/discovery/reject", {
       method: "POST",
