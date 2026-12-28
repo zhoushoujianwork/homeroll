@@ -49,7 +49,7 @@
 }
 
 .thumb-cloud-state {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.3;
   color: var(--text);
@@ -58,7 +58,7 @@
 }
 
 .thumb-cloud-sub {
-  font-size: 10.5px;
+  font-size: 0.65625rem;
   line-height: 1.25;
   color: var(--text-secondary);
   max-width: 100%;
@@ -78,7 +78,7 @@
   border-radius: 10px;
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep-strong);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .cloud-preview-bar.active {
@@ -147,7 +147,7 @@
 .cloud-preview-budget-select {
   height: 24px;
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
 }
 
 /* Lightbox Cold-Archive Banner & Restore Preview */
@@ -172,7 +172,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   min-width: 0;
   flex: 1;
@@ -186,7 +186,7 @@
   border-radius: 9px;
   background: var(--surface);
   border: 0.5px solid var(--sep-strong);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .lightbox-restore-controls {
@@ -200,7 +200,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -240,7 +240,7 @@
 }
 
 .s3-lifecycle-section-head strong {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -318,7 +318,7 @@
   color: var(--text-secondary);
   border-radius: 8px;
   padding: 5px 9px;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.3;
   cursor: pointer;
   text-align: left;
@@ -336,7 +336,7 @@
   border-radius: 8px;
   background: var(--surface);
   border: 0.5px dashed var(--sep-strong);
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -358,7 +358,7 @@
 }
 
 .s3-rule-index {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--text-tertiary);
   min-width: 20px;
@@ -366,7 +366,7 @@
 
 .s3-rule-label,
 .s3-rule-arrow {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -378,7 +378,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -396,13 +396,13 @@
 }
 
 .s3-lifecycle-note.warn {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--orange);
   line-height: 1.4;
 }
 
 .s3-lifecycle-scope-note {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.45;
   color: var(--text-secondary);
   padding: 7px 9px;
@@ -433,7 +433,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -444,7 +444,7 @@
 }
 
 .s3-remote-rules-title {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -454,14 +454,14 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   padding: 5px 8px;
   border-radius: 6px;
   background: var(--bg-subtle);
 }
 
 .s3-xml-details summary {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--accent);
   cursor: pointer;
 }
@@ -473,7 +473,7 @@
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1.45;
   max-height: 200px;
   overflow: auto;
@@ -493,7 +493,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   flex: none;
 }
@@ -542,11 +542,11 @@
   justify-content: space-between;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 
 .s3-preset-card-sub {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-secondary);
   line-height: 1.4;
 }
@@ -567,7 +567,7 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .s3-cost-sizes {
@@ -583,7 +583,7 @@
   color: var(--text-secondary);
   border-radius: 6px;
   padding: 2px 7px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   cursor: pointer;
 }
 
@@ -615,16 +615,16 @@
 }
 
 .s3-cost-item span {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
 }
 
 .s3-cost-item strong {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .s3-cost-item small {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
 }
 
@@ -671,7 +671,7 @@
   border-radius: 10px;
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep-strong);
-  font-size: 12px;
+  font-size: 0.75rem;
   min-width: 0;
 }
 
@@ -709,7 +709,7 @@
 }
 
 .s3-vault-hint {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text);
   background: var(--surface);
   border: 0.5px solid var(--sep);
@@ -718,7 +718,7 @@
 }
 
 .s3-vault-meta {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
   max-width: 190px;
   overflow: hidden;
@@ -727,13 +727,13 @@
 }
 
 .s3-vault-note {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.45;
   color: var(--text-secondary);
 }
 
 .s3-vault-other-note {
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-tertiary);
 }
 
@@ -820,7 +820,7 @@
   resize: vertical;
   min-height: 92px;
   padding: 8px 10px;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.45;
   height: auto;
 }
@@ -879,7 +879,7 @@
 }
 
 .s3-wizard-label {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -919,12 +919,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 
 .s3-mode-card p {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.4;
   color: var(--text-secondary);
 }

@@ -53,11 +53,12 @@ export function rememberCommand(id: string) {
   }
 }
 
-export function paletteResults(query: string, last: string | null) {
+export function paletteResults(query: string, last: string | null, showAI = true) {
+  const available = showAI ? items : items.filter(item => item.id !== "ai");
   const q = query.trim().toLowerCase();
   if (!q) {
-    const recent = items.find(item => item.id === last);
-    return recent ? [recent, ...items.filter(item => item !== recent)] : items;
+    const recent = available.find(item => item.id === last);
+    return recent ? [recent, ...available.filter(item => item !== recent)] : available;
   }
 
   const rank = (item: typeof items[number]) => {
@@ -67,5 +68,5 @@ export function paletteResults(query: string, last: string | null) {
     if (q.split(/\s+/).every(term => labels.some(label => label.includes(term)))) return 2;
     return 3;
   };
-  return items.filter(item => rank(item) < 3).sort((a, b) => rank(a) - rank(b));
+  return available.filter(item => rank(item) < 3).sort((a, b) => rank(a) - rank(b));
 }

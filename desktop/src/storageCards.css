@@ -14,7 +14,7 @@
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 .s3-storage-plans .s3-preset-card-top {
-  font-size: 14px;
+  font-size: 0.875rem;
   flex-wrap: nowrap;
 }
 .storage-check {
@@ -25,7 +25,7 @@
   height: 17px;
   border: 1px solid var(--sep-strong);
   border-radius: 50%;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 .s3-preset-card.active .storage-check {
@@ -34,7 +34,7 @@
   color: white;
 }
 .s3-storage-plans .s3-preset-card-sub {
-  font-size: 12px;
+  font-size: 0.75rem;
   margin-bottom: auto;
 }
 .storage-price {
@@ -43,18 +43,18 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 .storage-price strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .s3-storage-plans .s3-cost-size-btn {
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .storage-fold {
   border-top: 1px solid var(--sep);
@@ -65,11 +65,11 @@
   padding: 9px 0 3px;
   font-weight: 500;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .storage-fold summary span:not(.pill) {
   font-weight: 400;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 .storage-fold summary span {

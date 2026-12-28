@@ -1,21 +1,22 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { loadLastCommand, paletteResults, rememberCommand } from "./commandPalette";
+import { loadLastCommand, paletteResults, rememberCommand } from "./paletteCommands";
 import { formatShortcutForPlatform, type ShortcutCommand } from "./shortcuts";
 import "./commandPalette.css";
 
 interface Props {
   english: boolean;
+  showAI: boolean;
   onRun: (command: ShortcutCommand) => void;
   onClose: () => void;
 }
 
-export function CommandPalette({ english, onRun, onClose }: Props) {
+export function CommandPalette({ english, showAI, onRun, onClose }: Props) {
   const [last] = useState(loadLastCommand);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const selected = useRef<HTMLLIElement>(null);
-  const results = paletteResults(query, last);
+  const results = paletteResults(query, last, showAI);
   const title = english ? "Command palette" : "命令面板";
 
   useLayoutEffect(() => {

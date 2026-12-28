@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { loadLastCommand, paletteResults, rememberCommand } from "./commandPalette.ts";
+import { loadLastCommand, paletteResults, rememberCommand } from "./paletteCommands.ts";
 
 const prefs = new Map();
 globalThis.window = {

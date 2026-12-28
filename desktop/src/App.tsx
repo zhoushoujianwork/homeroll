@@ -1,3 +1,5 @@
+import { CommandPalette } from "./CommandPalette";
+import { changeFont } from "./fontZoom";
 import { clearOptions } from "./rememberedOptions";
 import { isVideoAsset } from "./mediaKind.ts";
 import { PhotoLocations } from "./PhotoLocations";
@@ -121,6 +123,8 @@ import { burstWithPick, currentJob, reconcileJobs, removeFromBursts } from "./li
 import {
   loadSingleKeyShortcutsEnabled,
   resolveShortcut,
+  globalCommand,
+  type ShortcutCommand,
   saveSingleKeyShortcutsEnabled,
   type SuggestedShortcutActionId,
 } from "./shortcuts";
@@ -1352,6 +1356,7 @@ export function App() {
   const [directLightboxAsset, setDirectLightboxAsset] = useState<Asset | null>(null);
   const directExploreAssetCtrlRef = useRef<AbortController | null>(null);
   const [lightboxVideoLocalPath, setLightboxVideoLocalPath] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [singleKeyShortcuts, setSingleKeyShortcuts] = useState<boolean>(() =>
     loadSingleKeyShortcutsEnabled()
@@ -4169,6 +4174,154 @@ export function App() {
     }
   }
 
+  function runCommand(cmd: ShortcutCommand) {
+    switch (cmd.type) {
+      case "switch_tab":
+        navigateTab(cmd.tab, true);
+        break;
+      case "open_settings":
+        openSettings(cmd.section ?? "appearance");
+        break;
+      case "cycle_theme":
+        handleCycleTheme();
+        break;
+      case "toggle_lightbox_info":
+        setShowLightboxInfo((v) => !v);
+        break;
+      case "history_back":
+        if (historyIdxRef.current > 0) {
+          historyIdxRef.current -= 1;
+          navigateTab(historyRef.current[historyIdxRef.current], false);
+        }
+        break;
+      case "history_forward":
+        if (historyIdxRef.current < historyRef.current.length - 1) {
+          historyIdxRef.current += 1;
+          navigateTab(historyRef.current[historyIdxRef.current], false);
+        }
+        break;
+      case "refresh":
+        void refreshAll(true);
+        break;
+      case "new_source":
+        setSourcesView("config");
+        navigateTab("overview", true);
+        break;
+      case "focus_search":
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        break;
+      case "command_palette":
+        setPaletteOpen(open => !open);
+        break;
+      case "zoom_in":
+      case "zoom_out":
+      case "zoom_reset":
+        changeFont(cmd.type);
+        break;
+      case "toggle_help":
+        setShowShortcuts((v) => !v);
+        break;
+      case "escape":
+        if (updatePopoverOpen) {
+          setPopoverOpen(false);
+        } else if (pendingCleanup) {
+          setPendingCleanup(null);
+        } else if (activeBurstId) {
+          setActiveBurstId(null);
+        } else if (showOnboarding) {
+          finishOnboarding();
+        } else if (showShortcuts) {
+          setShowShortcuts(false);
+        } else if (activeSheet) {
+          setActiveSheet(null);
+        } else if (discoverModalOpen) {
+          setDiscoverModalOpen(false);
+        } else if (lightboxAssetId) {
+          setLightboxAssetId(null);
+        } else if (clearActiveSelection()) {
+          // Cleared active drag/batch selection first
+        } else if (searchQuery) {
+          setSearchQuery("");
+        } else if (tab === "explore" && explorer.canBack) {
+          if (document.activeElement === searchInputRef.current) {
+            searchInputRef.current?.blur();
+          }
+          explorer.back();
+        } else if (activeTag) {
+          setActiveTag(null);
+        } else if (selectedSourceId) {
+          setSelectedSourceId("");
+        }
+        break;
+      case "close_or_dismiss":
+        if (updatePopoverOpen) {
+          setPopoverOpen(false);
+        } else if (pendingCleanup) {
+          setPendingCleanup(null);
+        } else if (activeBurstId) {
+          setActiveBurstId(null);
+        } else if (showOnboarding) {
+          finishOnboarding();
+        } else if (showShortcuts) {
+          setShowShortcuts(false);
+        } else if (activeSheet) {
+          setActiveSheet(null);
+        } else if (discoverModalOpen) {
+          setDiscoverModalOpen(false);
+        } else if (lightboxAssetId) {
+          setLightboxAssetId(null);
+        } else if (isTauriRuntime()) {
+          void getCurrentWindow().close().catch(() => {});
+        }
+        break;
+      case "minimize":
+        if (isTauriRuntime()) {
+          void getCurrentWindow().minimize().catch(() => {});
+        }
+        break;
+      case "lightbox_prev":
+        if (activeBurst && activeBurstIndex > 0) {
+          setActiveBurstIndex((i) => Math.max(0, i - 1));
+        } else if (lightboxIndex > 0) {
+          setLightboxAssetId(previewAssets[lightboxIndex - 1].id);
+        }
+        break;
+      case "lightbox_next":
+        if (activeBurst && activeBurstIndex < activeBurst.assets.length - 1) {
+          setActiveBurstIndex((i) => Math.min(activeBurst.assets.length - 1, i + 1));
+        } else if (lightboxIndex >= 0 && lightboxIndex < previewAssets.length - 1) {
+          setLightboxAssetId(previewAssets[lightboxIndex + 1].id);
+        }
+        break;
+    }
+  }
+
+  // Native menu accelerators consume their event. Capture remaining variants
+  // before modal dialogs and text fields handle their own local shortcuts.
+  useEffect(() => {
+    function dispatch(type: NonNullable<ReturnType<typeof globalCommand>>) {
+      if (type === "command_palette") setPaletteOpen(open => !open);
+      else changeFont(type);
+    }
+    function capture(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const type = globalCommand(event);
+      if (!type) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat || type !== "command_palette") dispatch(type);
+    }
+    window.addEventListener("keydown", capture, true);
+    const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
+      if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
+    });
+    return () => {
+      window.removeEventListener("keydown", capture, true);
+      if (subscription) void subscription.then(unlisten => unlisten());
+    };
+  }, []);
+
   // Global Chrome + Google Photos style keyboard shortcuts
   useEffect(() => {
     const clearPendingChord = () => {
@@ -4179,7 +4332,7 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -4290,128 +4443,7 @@ export function App() {
       }
 
       e.preventDefault();
-      switch (cmd.type) {
-        case "switch_tab":
-          navigateTab(cmd.tab, true);
-          break;
-        case "open_settings":
-          openSettings(cmd.section ?? "appearance");
-          break;
-        case "cycle_theme":
-          handleCycleTheme();
-          break;
-        case "toggle_lightbox_info":
-          setShowLightboxInfo((v) => !v);
-          break;
-        case "history_back":
-          if (historyIdxRef.current > 0) {
-            historyIdxRef.current -= 1;
-            navigateTab(historyRef.current[historyIdxRef.current], false);
-          }
-          break;
-        case "history_forward":
-          if (historyIdxRef.current < historyRef.current.length - 1) {
-            historyIdxRef.current += 1;
-            navigateTab(historyRef.current[historyIdxRef.current], false);
-          }
-          break;
-        case "refresh":
-          void refreshAll(true);
-          break;
-        case "new_source":
-          setSourcesView("config");
-          navigateTab("overview", true);
-          break;
-        case "focus_search":
-          searchInputRef.current?.focus();
-          searchInputRef.current?.select();
-          break;
-        case "zoom_in":
-          setTileSize((s) => Math.min(MAX_TILE_SIZE, s + 28));
-          break;
-        case "zoom_out":
-          setTileSize((s) => Math.max(MIN_TILE_SIZE, s - 28));
-          break;
-        case "zoom_reset":
-          setTileSize(DEFAULT_TILE_SIZE);
-          showToast(tr("照片网格已重置为默认尺寸"));
-          break;
-        case "toggle_help":
-          setShowShortcuts((v) => !v);
-          break;
-        case "escape":
-          if (updatePopoverOpen) {
-            setPopoverOpen(false);
-          } else if (pendingCleanup) {
-            setPendingCleanup(null);
-          } else if (activeBurstId) {
-            setActiveBurstId(null);
-          } else if (showOnboarding) {
-            finishOnboarding();
-          } else if (showShortcuts) {
-            setShowShortcuts(false);
-          } else if (activeSheet) {
-            setActiveSheet(null);
-          } else if (discoverModalOpen) {
-            setDiscoverModalOpen(false);
-          } else if (lightboxAssetId) {
-            setLightboxAssetId(null);
-          } else if (clearActiveSelection()) {
-            // Cleared active drag/batch selection first
-          } else if (searchQuery) {
-            setSearchQuery("");
-          } else if (tab === "explore" && explorer.canBack) {
-            if (document.activeElement === searchInputRef.current) {
-              searchInputRef.current?.blur();
-            }
-            explorer.back();
-          } else if (activeTag) {
-            setActiveTag(null);
-          } else if (selectedSourceId) {
-            setSelectedSourceId("");
-          }
-          break;
-        case "close_or_dismiss":
-          if (updatePopoverOpen) {
-            setPopoverOpen(false);
-          } else if (pendingCleanup) {
-            setPendingCleanup(null);
-          } else if (activeBurstId) {
-            setActiveBurstId(null);
-          } else if (showOnboarding) {
-            finishOnboarding();
-          } else if (showShortcuts) {
-            setShowShortcuts(false);
-          } else if (activeSheet) {
-            setActiveSheet(null);
-          } else if (discoverModalOpen) {
-            setDiscoverModalOpen(false);
-          } else if (lightboxAssetId) {
-            setLightboxAssetId(null);
-          } else if (isTauriRuntime()) {
-            void getCurrentWindow().close().catch(() => {});
-          }
-          break;
-        case "minimize":
-          if (isTauriRuntime()) {
-            void getCurrentWindow().minimize().catch(() => {});
-          }
-          break;
-        case "lightbox_prev":
-          if (activeBurst && activeBurstIndex > 0) {
-            setActiveBurstIndex((i) => Math.max(0, i - 1));
-          } else if (lightboxIndex > 0) {
-            setLightboxAssetId(previewAssets[lightboxIndex - 1].id);
-          }
-          break;
-        case "lightbox_next":
-          if (activeBurst && activeBurstIndex < activeBurst.assets.length - 1) {
-            setActiveBurstIndex((i) => Math.min(activeBurst.assets.length - 1, i + 1));
-          } else if (lightboxIndex >= 0 && lightboxIndex < previewAssets.length - 1) {
-            setLightboxAssetId(previewAssets[lightboxIndex + 1].id);
-          }
-          break;
-      }
+      runCommand(cmd);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -4419,7 +4451,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedSimilarIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedSimilarIds, selectedExactGroupIds, selectedDiscardedIds]);
+  }, [paletteOpen, traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedSimilarIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedSimilarIds, selectedExactGroupIds, selectedDiscardedIds]);
 
   const exactCount =
     summary?.dedupe_breakdown?.reclaimable_groups ??
@@ -8412,8 +8444,28 @@ export function App() {
         )}
       </div>
 
+      {paletteOpen && (
+        <CommandPalette showAI={aiBeta} english={locale === "en"} onClose={() => setPaletteOpen(false)}
+          onRun={cmd => {
+            if (cmd.type === "focus_search") return handleRunSuggestedAction("focus_search");
+            if (cmd.type === "switch_tab" || cmd.type === "new_source" || cmd.type === "toggle_help") {
+              if (settingsRef.current) closeSettings();
+              setShowShortcuts(false);
+            }
+            runCommand(cmd);
+          }} />
+      )}
+
       {settingsSection && (
         <SettingsDialog
+          gridControl={<div className="language-choice">
+            <span>{locale === "en" ? "Photo grid" : "照片网格"} · {tileSize} px</span>
+            <input type="range" aria-label={locale === "en" ? "Photo grid" : "照片网格"} min={MIN_TILE_SIZE} max={MAX_TILE_SIZE} step={4}
+              value={tileSize} onChange={event => setTileSize(event.currentTarget.valueAsNumber)} />
+            <button type="button" className="mini-btn" onClick={() => setTileSize(DEFAULT_TILE_SIZE)}>
+              {locale === "en" ? "Reset" : "重置"}
+            </button>
+          </div>}
           section={settingsSection}
           onSection={openSettings}
           onClose={closeSettings}

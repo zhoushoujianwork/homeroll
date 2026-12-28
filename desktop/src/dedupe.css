@@ -27,7 +27,7 @@
 }
 
 .dd-tab-badge {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 0 6px;
@@ -57,7 +57,7 @@
 .dd-source-select {
   height: 28px;
   padding: 0 24px 0 10px;
-  font-size: 12px;
+  font-size: 0.75rem;
   max-width: 210px;
 }
 
@@ -68,7 +68,7 @@
 }
 
 .dd-trash-count {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -95,13 +95,13 @@
 }
 
 .dd-action-summary strong {
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .dd-action-sub {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -117,7 +117,7 @@
 .dd-policy-source-select {
   height: 28px;
   padding: 0 22px 0 9px;
-  font-size: 12px;
+  font-size: 0.75rem;
   max-width: 195px;
 }
 
@@ -171,7 +171,7 @@
 }
 
 .dd-clean-title {
-  font-size: 16px;
+  font-size: 1.0rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
@@ -180,7 +180,7 @@
 .dd-clean-desc {
   margin: 0;
   max-width: 460px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.55;
   color: var(--text-secondary);
 }
@@ -230,18 +230,18 @@
 }
 
 .dd-why-title {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   color: var(--text);
 }
 
 .dd-why-sub {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-tertiary);
 }
 
 .dd-why-chevron {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--accent);
   white-space: nowrap;
@@ -283,18 +283,18 @@
 }
 
 .dd-why-row-text strong {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .dd-why-row-text span {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-secondary);
 }
 
 .dd-why-count {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -303,7 +303,7 @@
 
 .dd-why-foot {
   padding-top: 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   text-align: right;
 }
 
@@ -335,13 +335,13 @@
 }
 
 .dd-subpage-title-group strong {
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .dd-subpage-hint {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-tertiary);
 }
 
@@ -359,7 +359,7 @@
   border: 0.5px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -385,7 +385,7 @@
   padding: 10px 16px;
   background: color-mix(in srgb, var(--surface) 45%, transparent);
   border-bottom: 0.5px solid var(--sep);
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   line-height: 1.45;
 }
@@ -431,7 +431,7 @@
 }
 
 .dd-insight-name {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -440,7 +440,7 @@
 }
 
 .dd-insight-meta {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -457,7 +457,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-secondary);
   min-width: 0;
 }
@@ -477,7 +477,7 @@
 }
 
 .dd-rep-tier {
-  font-size: 10px;
+  font-size: 0.625rem;
   padding: 1px 6px;
 }
 
@@ -511,7 +511,7 @@
 
 .dd-history-status,
 .dd-mark-editor {
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.5;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
@@ -545,7 +545,7 @@
 }
 
 .dd-history-name {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -554,14 +554,14 @@
 }
 
 .dd-history-size {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-tertiary);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .dd-history-path {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -571,7 +571,7 @@
 .dd-list-empty {
   padding: 36px 20px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   color: var(--text-secondary);
 }
 
@@ -589,7 +589,7 @@
   background: color-mix(in srgb, #ff3b30 12%, transparent);
   border: 0.5px solid color-mix(in srgb, #ff3b30 35%, transparent);
   color: #ff453a;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* Per-group skipped styling inside ClusterGrid */

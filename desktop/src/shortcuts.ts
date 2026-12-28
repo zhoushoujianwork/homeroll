@@ -22,6 +22,7 @@ export type ShortcutCommand =
   | { type: "refresh" }
   | { type: "new_source" }
   | { type: "focus_search" }
+  | { type: "command_palette" }
   | { type: "zoom_in" }
   | { type: "zoom_out" }
   | { type: "zoom_reset" }
@@ -314,14 +315,24 @@ export const CHROME_SHORTCUT_DOCS: ShortcutDocItem[] = [
     keywords: ["refresh", "reload", "刷新", "台账"],
   },
   {
-    id: "grid-zoom",
-    keys: "⌘ + / ⌘ - / ⌘ 0",
-    keycaps: ["⌘", "+", "|", "⌘", "-", "|", "⌘", "0"],
-    label: "放大 / 缩小 / 重置照片网格密度",
-    labelEn: "Zoom in / Zoom out / Reset photo grid density",
+    id: "command-palette",
+    keys: "⌘ ⇧ P",
+    keycaps: ["⌘", "⇧", "P"],
+    label: "打开命令面板",
+    labelEn: "Open command palette",
     group: "搜索与浏览",
     groupEn: "Search & Browse",
-    keywords: ["zoom", "grid", "size", "放大", "缩小", "网格"],
+    keywords: ["command", "palette", "命令", "操作"],
+  },
+  {
+    id: "font-zoom",
+    keys: "⌘ + / ⌘ - / ⌘ 0",
+    keycaps: ["⌘", "+", "|", "⌘", "-", "|", "⌘", "0"],
+    label: "放大 / 缩小 / 重置界面字号",
+    labelEn: "Zoom in / Zoom out / Reset font size",
+    group: "搜索与浏览",
+    groupEn: "Search & Browse",
+    keywords: ["zoom", "font", "size", "放大", "缩小", "字体", "字号"],
   },
   {
     id: "cycle-theme",
@@ -511,6 +522,15 @@ export function resolveGoChord(key: string): ShortcutCommand | null {
   }
 }
 
+export function globalCommand(ev: Pick<KeyEventLike, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">) {
+  if (ev.metaKey === ev.ctrlKey || ev.altKey) return null;
+  if (ev.key === "+" || ev.key === "=") return "zoom_in";
+  if (!ev.shiftKey && ev.key === "-") return "zoom_out";
+  if (!ev.shiftKey && ev.key === "0") return "zoom_reset";
+  if (ev.shiftKey && ev.key.toLowerCase() === "p") return "command_palette";
+  return null;
+}
+
 /**
  * Pure Google / Chrome-style shortcut resolver (macOS Cmd + Windows/Linux Ctrl).
  */
@@ -548,6 +568,10 @@ export function resolveShortcut(ev: KeyEventLike): ShortcutCommand | null {
     return null;
   }
 
+  if (ev.metaKey && ev.ctrlKey) return null;
+  const global = globalCommand(ev);
+  if (global) return { type: global };
+
   // Theme cycle (Cmd/Ctrl + Shift + D)
   if (ev.shiftKey && !ev.altKey && k === "d") {
     return { type: "cycle_theme" };
@@ -578,9 +602,6 @@ export function resolveShortcut(ev: KeyEventLike): ShortcutCommand | null {
   if (k === "t" || k === "n") return { type: "new_source" };
   if (k === "f" || k === "l" || k === "k") return { type: "focus_search" };
   if (k === ",") return { type: "switch_tab", tab: "settings" };
-  if (ev.key === "+" || ev.key === "=") return { type: "zoom_in" };
-  if (ev.key === "-") return { type: "zoom_out" };
-  if (k === "0") return { type: "zoom_reset" };
   if (k === "w") return { type: "close_or_dismiss" };
   if (k === "m") return { type: "minimize" };
   if (ev.key === "/") return { type: "toggle_help" };

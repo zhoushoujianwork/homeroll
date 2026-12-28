@@ -129,3 +129,30 @@ console.log(
   SUGGESTED_SHORTCUT_ACTIONS.length,
   "suggested actions"
 );
+
+for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+  const event = { ...base, ...modifier, isTypingTarget: true, lightboxOpen: true, singleKeyEnabled: false };
+  for (const key of ["+", "="]) {
+    assert.deepEqual(resolveShortcut({ ...event, shiftKey: true, key }), { type: "zoom_in" });
+  }
+  assert.deepEqual(resolveShortcut({ ...event, key: "P", shiftKey: true }), { type: "command_palette" });
+  assert.equal(resolveShortcut({ ...event, key: "=", altKey: true }), null);
+}
+assert.equal(resolveShortcut({ ...base, key: "f", metaKey: true, ctrlKey: true }), null);
+
+const preferences = new Map();
+globalThis.window = { localStorage: {
+  getItem: key => preferences.get(key) ?? null,
+  setItem: (key, value) => preferences.set(key, value),
+} };
+const zoom = await import("./fontZoom.ts");
+assert.equal(zoom.getFontPercent(), 100);
+zoom.changeFont("zoom_in");
+assert.equal(zoom.getFontPercent(), 110);
+assert.equal((await import("./fontZoom.ts?relaunch")).getFontPercent(), 110);
+for (let i = 0; i < 10; i++) zoom.changeFont("zoom_in");
+assert.equal(zoom.getFontPercent(), 140);
+for (let i = 0; i < 10; i++) zoom.changeFont("zoom_out");
+assert.equal(zoom.getFontPercent(), 80);
+zoom.changeFont("zoom_reset");
+assert.equal(zoom.getFontPercent(), 100);

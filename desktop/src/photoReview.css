@@ -5,7 +5,7 @@
   gap: 10px;
 }
 
-.photo-review .apple-input { height: 28px; font-size: 12px; }
+.photo-review .apple-input { height: 28px; font-size: 0.75rem; }
 .photo-review input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 .review-options { padding: 12px 16px; }
 .review-options .form-row { margin-top: 7px; }
@@ -13,7 +13,7 @@
 .review-check:has(:disabled), .review-hint, .review-tags, .review-status {
   color: var(--text-secondary);
 }
-.review-options, .review-footer, .review-hint, .review-tags { font-size: 12px; overflow-wrap: anywhere; }
+.review-options, .review-footer, .review-hint, .review-tags { font-size: 0.75rem; overflow-wrap: anywhere; }
 .review-link { color: var(--accent); padding: 0; border: none; background: transparent; font: inherit; cursor: pointer; }
 .review-link:hover { text-decoration: underline; }
 .review-status:not(:empty), .review-warning { margin-top: 8px; }

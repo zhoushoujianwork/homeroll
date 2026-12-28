@@ -14,7 +14,7 @@
   height: 40px;
   border-radius: 10px;
 }
-.quick-search-bar .apple-btn { min-width: 76px; font-size: 14px; }
+.quick-search-bar .apple-btn { min-width: 76px; font-size: 0.875rem; }
 .quick-search-field {
   display: flex;
   align-items: center;
@@ -36,7 +36,7 @@
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
+  font-size: 0.875rem;
   user-select: text;
 }
 .quick-search-examples, .quick-search-actions, .quick-search-status {
@@ -47,7 +47,7 @@
 }
 .quick-search-examples, .quick-search-note, .quick-search-status, .quick-search-actions {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .quick-search-examples span:last-child { margin-left: auto; }
 .quick-search-examples button {
@@ -62,10 +62,10 @@
 .quick-search-examples button:hover:enabled { color: var(--accent); background: var(--accent-soft); }
 .quick-search-examples button:disabled { cursor: default; opacity: .55; }
 .quick-search-status:not(:empty) { border-top: 1px solid var(--sep); padding-top: 16px; }
-.quick-search-status strong { color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.quick-search-status strong { color: var(--text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .quick-search-status span { margin-left: auto; }
 .quick-search-status progress { width: 145px; accent-color: var(--accent); }
-.quick-search-warning { color: var(--orange); font-size: 13px; overflow-wrap: anywhere; }
+.quick-search-warning { color: var(--orange); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .quick-search-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
@@ -108,7 +108,7 @@
   color: white;
   border: none;
   cursor: pointer;
-  font-size: 24px;
+  font-size: 1.5rem;
 }
 .quick-search-viewer button:hover { background: #59595e; }
 .quick-search-close { top: 4px; right: 4px; }

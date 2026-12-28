@@ -1,3 +1,4 @@
+import { changeFont, getFontPercent, minFont, maxFont, subscribeFont } from "./fontZoom";
 import { windowDragProps } from "./windowDrag";
 import {
   Children,
@@ -6,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -101,6 +103,15 @@ interface SettingsSearchEntry {
 }
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
+  {
+    id: "appearance-font",
+    section: "appearance",
+    titleZh: "界面字号与照片网格",
+    titleEn: "Font size and photo grid",
+    subZh: "分别调整文字和缩略图大小",
+    subEn: "Adjust text and thumbnail sizes independently",
+    keywords: ["字体", "字号", "缩放", "放大", "缩小", "网格", "font", "zoom", "grid"],
+  },
   {
     id: "appearance-theme",
     section: "appearance",
@@ -362,7 +373,8 @@ function sectionDisplayName(id: SettingsSection, isEn: boolean): string {
   return found[1];
 }
 
-function AppearancePane({ isMac }: { isMac: boolean }) {
+function AppearancePane({ isMac, gridControl }: { isMac: boolean; gridControl: ReactNode }) {
+  const percent = useSyncExternalStore(subscribeFont, getFontPercent);
   const [appearance, setCurrentAppearance] = useState(() => getAppearance());
   const [failed, setFailed] = useState(false);
 
@@ -427,6 +439,27 @@ function AppearancePane({ isMac }: { isMac: boolean }) {
           })}
         </div>
       </div>
+
+      <div className="language-choice">
+        <div className="appearance-choice-copy">
+          <div className="appearance-choice-title-row">
+            {isEn ? "Font size" : "界面字号"}
+            <output className="appearance-live-badge">{percent}%</output>
+          </div>
+          <span className="appearance-choice-sub">
+            {isMac ? "⌘−  /  ⌘+  /  ⌘0" : "Ctrl+−  /  Ctrl++  /  Ctrl+0"}
+          </span>
+        </div>
+        <div className="font-controls">
+          <button type="button" className="mini-btn" disabled={percent <= minFont}
+            aria-label={isEn ? "Decrease font size" : "缩小字体"} onClick={() => changeFont("zoom_out")}>A−</button>
+          <button type="button" className="mini-btn" disabled={percent === 100}
+            onClick={() => changeFont("zoom_reset")}>{isEn ? "Reset" : "重置"}</button>
+          <button type="button" className="mini-btn" disabled={percent >= maxFont}
+            aria-label={isEn ? "Increase font size" : "放大字体"} onClick={() => changeFont("zoom_in")}>A+</button>
+        </div>
+      </div>
+      {gridControl}
 
       <fieldset className="theme-choices">
         <div className="appearance-card-head">
@@ -644,6 +677,7 @@ function ShortcutsPane({
 }
 
 interface Props {
+  gridControl: ReactNode;
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   onClose: () => void;
@@ -656,6 +690,7 @@ interface Props {
 }
 
 export function SettingsDialog({
+  gridControl,
   section,
   onSection,
   onClose,
@@ -969,7 +1004,7 @@ export function SettingsDialog({
 
       <div className={`preferences-content section-${section}`} key={section}>
         {section === "appearance" ? (
-          <AppearancePane isMac={isMac} />
+          <AppearancePane isMac={isMac} gridControl={gridControl} />
         ) : section === "shortcuts" && !hasCustomChildren ? (
           <ShortcutsPane
             isEn={isEn}

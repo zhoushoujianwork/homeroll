@@ -5,7 +5,7 @@
   width: max-content;
   max-width: min(330px, calc(100vw - 16px));
   padding: 8px 11px;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -31,7 +31,7 @@
   padding: 3px 6px;
   margin-inline-start: 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: 0.75rem;
   border-radius: 5px;
   cursor: help;
 }
