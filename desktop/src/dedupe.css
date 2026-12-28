@@ -1,306 +1,350 @@
-/* Dedupe Workspace — Global Controllable Deduplication & Cleanup (去重清理) */
+/* Dedupe Workspace — Radical Apple-HIG Simplicity */
 
 .dd-workspace {
   gap: 16px;
 }
 
-/* ==================== Top Mode & Source Filter Bar ==================== */
-.dd-mode-bar {
+/* Minimal Top Bar */
+.dd-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.dd-mode-segmented {
+.dd-primary-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex-wrap: nowrap;
-  max-width: 100%;
 }
 
-.dd-mode-segmented .seg-btn {
+.dd-primary-tabs .seg-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  white-space: nowrap;
+  gap: 6px;
+  padding: 5px 14px;
 }
 
-.dd-seg-count {
-  font-size: 10.5px;
+.dd-tab-badge {
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  padding: 0 5.5px;
-  height: 16px;
-  line-height: 16px;
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
   border-radius: 999px;
   background: var(--hover);
   color: var(--text-secondary);
 }
 
-.dd-seg-count.warn {
-  background: color-mix(in srgb, var(--orange) 18%, transparent);
+.dd-tab-badge.warn {
+  background: var(--orange-bg);
   color: var(--orange);
 }
 
-.dd-mode-segmented .seg-btn.active .dd-seg-count {
+.dd-primary-tabs .seg-btn.active .dd-tab-badge:not(.warn) {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.dd-mode-segmented .seg-btn.active .dd-seg-count.warn {
-  background: color-mix(in srgb, var(--orange) 22%, transparent);
-  color: var(--orange);
-}
-
-.dd-mode-actions {
+.dd-topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 
 .dd-source-select {
   height: 28px;
-  max-width: 185px;
-  min-width: 112px;
+  padding: 0 24px 0 10px;
   font-size: 12px;
-  padding: 0 24px 0 9px;
-  text-overflow: ellipsis;
+  max-width: 210px;
 }
 
-/* ==================== Hero Deduplication Ledger Card ==================== */
-.dd-hero-card {
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep-strong);
-  border-radius: 14px;
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.dd-hero-kpis {
-  display: grid;
-  grid-template-columns: 1fr 1px 1fr 1px 1fr 1px 1fr;
-  align-items: stretch;
-  gap: 0 12px;
-}
-
-.dd-kpi {
-  min-width: 0;
-  text-align: left;
-  border: 0.5px solid transparent;
-  background: transparent;
-  border-radius: 10px;
-  padding: 6px 8px;
-  margin: -6px -8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  cursor: pointer;
-  color: inherit;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.dd-kpi:hover {
-  background: color-mix(in srgb, var(--hover) 72%, transparent);
-}
-
-.dd-kpi.active {
-  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-.dd-kpi-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dd-kpi-value {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  font-size: 21px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.dd-kpi-value.accent-ok {
-  color: var(--green);
-}
-
-.dd-kpi-value.accent-warn {
-  color: var(--orange);
-}
-
-.dd-kpi-unit {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-.dd-kpi-sub {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dd-kpi-divider {
-  width: 1px;
-  align-self: center;
-  height: 36px;
-  background: var(--sep-strong);
-}
-
-/* Stacked Breakdown Bar */
-.dd-comp-section {
-  padding-top: 12px;
-  border-top: 0.5px solid var(--sep);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.dd-comp-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dd-comp-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.dd-comp-hint {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.dd-comp-bar {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  height: 10px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--hover);
-}
-
-.dd-comp-seg {
-  border: 0;
-  padding: 0;
-  min-width: 6px;
-  cursor: pointer;
-  transition: opacity 0.14s ease, filter 0.14s ease;
-}
-
-.dd-comp-seg:hover,
-.dd-comp-seg.active {
-  filter: brightness(1.12);
-}
-
-.dd-comp-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-
-.dd-legend-chip {
+.dd-trash-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 0.5px solid transparent;
-  background: transparent;
-  padding: 2px 8px;
-  margin: -2px 0;
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-.dd-legend-chip:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.dd-legend-chip.active {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  color: var(--text);
-}
-
-.dd-legend-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.dd-legend-name {
-  white-space: nowrap;
-}
-
-.dd-legend-count {
-  font-variant-numeric: tabular-nums;
+.dd-trash-count {
+  font-size: 11px;
   font-weight: 600;
-  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
 }
 
-.dd-legend-chip.active .dd-legend-count {
-  color: var(--accent);
-}
-
-/* ==================== Keep-Policy Control Strip ==================== */
-.dd-policy-bar {
+/* Crisp Single-Row Action Strip (for Exact duplicates & Similar view) */
+.dd-action-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 11px 14px;
+  padding: 12px 16px;
   border-radius: 12px;
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep-strong);
 }
 
-.dd-policy-left {
+.dd-action-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dd-action-summary strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dd-action-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dd-action-controls {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.dd-policy-select,
+.dd-policy-source-select {
+  height: 28px;
+  padding: 0 22px 0 9px;
+  font-size: 12px;
+  max-width: 195px;
+}
+
+.dd-inline-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dd-inline-link:hover {
+  text-decoration: underline;
+}
+
+/* Calm Clean State (when 0 cleanable exact duplicates) */
+.dd-clean-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dd-clean-card {
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep-strong);
+  border-radius: 16px;
+  padding: 44px 28px 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.dd-clean-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--green-bg);
+  color: var(--green);
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+
+.dd-clean-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.dd-clean-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.dd-clean-desc {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.dd-clean-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+/* Progressive-Disclosure "Why?" Card */
+.dd-why-card {
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.dd-why-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.dd-why-toggle:hover {
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+
+.dd-why-toggle-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-.dd-policy-label {
+.dd-why-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.dd-why-sub {
   font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.dd-why-chevron {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dd-why-body {
+  padding: 4px 16px 14px;
+  border-top: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+}
+
+.dd-why-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--sep);
+}
+
+.dd-why-row:last-of-type {
+  border-bottom: 0;
+}
+
+.dd-why-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dd-why-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dd-why-row-text strong {
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
+}
+
+.dd-why-row-text span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.dd-why-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
-.dd-policy-pills,
+.dd-why-foot {
+  padding-top: 8px;
+  font-size: 12px;
+  text-align: right;
+}
+
+/* Sub-pages (Read-only path insights & Trash Undo) */
+.dd-subpage-card {
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--sep-strong);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dd-subpage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid var(--sep);
+}
+
+.dd-subpage-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dd-subpage-title-group strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dd-subpage-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
 .dd-filter-pills {
   display: inline-flex;
   align-items: center;
@@ -309,10 +353,7 @@
 }
 
 .dd-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 25px;
+  height: 24px;
   padding: 0 9px;
   border-radius: 999px;
   border: 0.5px solid transparent;
@@ -325,7 +366,7 @@
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
-.dd-pill-btn:hover:not(:disabled) {
+.dd-pill-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -337,180 +378,62 @@
   font-weight: 600;
 }
 
-.dd-pill-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.dd-pill-count {
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-}
-
-.dd-pill-btn.active .dd-pill-count {
-  color: var(--accent);
-}
-
-.dd-policy-source-select {
-  height: 25px;
-  max-width: 165px;
-  font-size: 11.5px;
-  padding: 0 22px 0 8px;
-}
-
-.dd-policy-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-left: auto;
-}
-
-.dd-selection-summary {
+.dd-guidance-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  border-bottom: 0.5px solid var(--sep);
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+  line-height: 1.45;
 }
 
-.dd-inline-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.dd-inline-link:hover {
-  text-decoration: underline;
-}
-
-/* Skipped Exact Cluster Visual Treatment */
-.dedupe-card-skipped {
-  opacity: 0.58;
-}
-
-.dedupe-card-skipped .dedupe-grid {
-  filter: grayscale(0.35);
-}
-
-/* ==================== Protected & Cloud Insights ==================== */
-.dd-insights-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.dd-filter-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dd-guidance-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--green) 7%, var(--bg-subtle));
-  border: 0.5px solid color-mix(in srgb, var(--green) 24%, var(--sep-strong));
-}
-
-.dd-guidance-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  color: var(--green);
-  background: color-mix(in srgb, var(--green) 14%, transparent);
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.dd-guidance-icon svg {
+.dd-guidance-banner svg {
   width: 14px;
   height: 14px;
+  color: var(--green);
+  flex-shrink: 0;
 }
 
-.dd-guidance-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.dd-guidance-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.dd-guidance-text {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.dd-insight-list {
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep-strong);
-  border-radius: 14px;
-  overflow: hidden;
+.dd-insight-list,
+.dd-history-list {
   display: flex;
   flex-direction: column;
 }
 
 .dd-insight-row {
-  padding: 12px 15px;
+  padding: 12px 16px;
   border-bottom: 0.5px solid var(--sep);
   display: flex;
   flex-direction: column;
   gap: 7px;
-  min-width: 0;
 }
 
 .dd-insight-row:last-child {
   border-bottom: 0;
 }
 
-.dd-insight-head {
+.dd-insight-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-width: 0;
 }
 
-.dd-insight-title-wrap {
+.dd-insight-title-group {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  flex-wrap: wrap;
-}
-
-.dd-insight-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
+  flex: 1;
 }
 
 .dd-insight-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -521,130 +444,53 @@
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.dd-insight-reason {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  line-height: 1.4;
+  flex-shrink: 0;
 }
 
 .dd-insight-replicas {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  border: 0.5px solid var(--sep);
-  min-width: 0;
 }
 
-.dd-insight-replica {
+.dd-insight-rep {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
   font-size: 11.5px;
+  color: var(--text-secondary);
+  min-width: 0;
 }
 
-.dd-replica-source {
+.dd-rep-icon {
+  color: var(--text-tertiary);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--text);
+  flex-shrink: 0;
+}
+
+.dd-rep-source {
   font-weight: 500;
-  flex-shrink: 0;
-  max-width: 155px;
-}
-
-.dd-replica-source-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--text);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.dd-storage-pill {
-  flex-shrink: 0;
+.dd-rep-tier {
   font-size: 10px;
   padding: 1px 6px;
 }
 
-.dd-insight-uri {
-  min-width: 0;
-  flex: 1;
-  color: var(--text-secondary);
+.dd-rep-uri {
+  color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  flex: 1;
 }
 
-.dd-insight-more {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  padding-top: 2px;
-}
-
-/* ==================== Similar Header Banner ==================== */
-.dd-similar-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep-strong);
-}
-
-.dd-similar-banner-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-}
-
-.dd-similar-banner-left .muted {
-  font-size: 12px;
-}
-
-/* ==================== Trash Undo History ==================== */
-.dd-history-card {
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep-strong);
-  border-radius: 14px;
-  overflow: hidden;
-}
-
-.dd-history-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 11px 16px;
-  border-bottom: 0.5px solid var(--sep);
-  background: color-mix(in srgb, var(--surface) 45%, transparent);
-}
-
-.dd-history-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.dd-history-note {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-}
-
-.dd-history-list {
-  display: flex;
-  flex-direction: column;
-}
-
+/* Trash History Rows */
 .dd-history-row {
   display: flex;
   align-items: center;
@@ -652,7 +498,6 @@
   gap: 12px;
   padding: 11px 16px;
   border-bottom: 0.5px solid var(--sep);
-  min-width: 0;
 }
 
 .dd-history-row:last-child {
@@ -664,32 +509,29 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
-.dd-history-top {
+.dd-history-title-row {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .dd-history-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dd-history-size,
-.dd-history-time {
+.dd-history-size {
   font-size: 11.5px;
   color: var(--text-tertiary);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dd-history-path {
@@ -700,75 +542,47 @@
   white-space: nowrap;
 }
 
-/* ==================== Empty & Loading States ==================== */
-.dd-empty-card,
-.dd-state-card {
-  padding: 40px 24px;
-}
-
-.dd-empty-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 14px;
-}
-
-.dd-loading-card {
-  padding: 28px 18px;
+.dd-list-empty {
+  padding: 36px 20px;
   text-align: center;
   font-size: 12.5px;
   color: var(--text-secondary);
-  background: var(--bg-subtle);
-  border: 0.5px solid var(--sep);
-  border-radius: 14px;
 }
 
-/* ==================== Narrow Window (880×620) Adaptations ==================== */
+.dd-loading-card {
+  padding: 40px 20px;
+}
+
+.dd-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #ff3b30 12%, transparent);
+  border: 0.5px solid color-mix(in srgb, #ff3b30 35%, transparent);
+  color: #ff453a;
+  font-size: 12px;
+}
+
+/* Per-group skipped styling inside ClusterGrid */
+.dedupe-card.dd-skipped-card {
+  opacity: 0.58;
+}
+
+/* Responsive Narrow Window (880×620) */
 @media (max-width: 960px) {
-  .dd-mode-segmented .seg-btn {
-    padding: 4px 8px;
-    font-size: 11.5px;
-    gap: 4px;
-  }
-
   .dd-source-select {
-    max-width: 150px;
-    min-width: 96px;
+    max-width: 165px;
   }
 
-  .dd-hero-card {
-    padding: 13px 14px;
+  .dd-clean-card {
+    padding: 34px 20px 30px;
   }
 
-  .dd-hero-kpis {
-    gap: 0 8px;
-  }
-
-  .dd-kpi-value {
-    font-size: 18px;
-  }
-
-  .dd-policy-bar {
-    padding: 10px 12px;
-  }
-
-  .dd-policy-right {
-    width: 100%;
-    justify-content: space-between;
-    margin-left: 0;
-  }
-
-  .dd-insight-name {
-    max-width: 185px;
-  }
-
-  .dd-replica-source {
-    max-width: 120px;
-  }
-
-  .dd-history-name {
-    max-width: 180px;
+  .dd-policy-select,
+  .dd-policy-source-select {
+    max-width: 165px;
   }
 }

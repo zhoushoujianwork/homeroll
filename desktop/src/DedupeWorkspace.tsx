@@ -1,9 +1,7 @@
 import "./dedupe.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type {
   CleanupLog,
-  DedupeBreakdown,
-  DedupeCategorySummary,
   DedupeCluster,
   DedupeInsightItem,
   DedupeOverviewResponse,
@@ -14,6 +12,12 @@ import type {
 } from "./api";
 import { AdvisorActivity } from "./AdvisorActivity";
 import {
+  IconCopy,
+  IconShield,
+  SourceKindIcon,
+} from "./icons";
+import { sourceIconKind } from "./provenance";
+import {
   buildPolicyKeepOverrides,
   computeControlledSelectionStats,
   dedupeCategoryMeta,
@@ -21,8 +25,6 @@ import {
   type KeepPolicyId,
 } from "./dedupePolicy";
 import { tr } from "./i18n";
-import { IconCopy, IconShield, SourceKindIcon } from "./icons";
-import { sourceIconKind } from "./provenance";
 
 export type DedupeSubView = "exact" | "insights" | "similar" | "history";
 
@@ -30,9 +32,9 @@ export interface DedupeWorkspaceProps {
   subView: DedupeSubView;
   onSubViewChange: (next: DedupeSubView) => void;
   sourceId: string;
-  onSourceIdChange: (sourceId: string) => void;
+  onSourceIdChange: (next: string) => void;
   insightCategory: string;
-  onInsightCategoryChange: (category: string) => void;
+  onInsightCategoryChange: (next: string) => void;
   sources: Source[];
   summary: LedgerSummary | null;
   overview: DedupeOverviewResponse | null;
@@ -55,56 +57,42 @@ export interface DedupeWorkspaceProps {
   onToggleSkipAsset: (assetId: string) => void;
   onResetSkippedAssets: () => void;
   cleanupLogs: CleanupLog[];
-  onRestoreCleanup: (id: string, name: string) => void;
+  onRestoreCleanup: (logId: string, name: string) => void;
   runningCleanupJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
   advisorJobs: ScanJob[];
   stoppingAdvice: ReadonlySet<string>;
-  onCancelAdvisor: (id: string) => Promise<boolean>;
-  onDismissAdvisor: (id: string) => void;
+  onCancelAdvisor: (jobId: string) => Promise<boolean>;
+  onDismissAdvisor: (jobId: string) => void;
   aiBusy: boolean;
   runningAIAdviseCount: number;
   ollamaBusy: boolean;
   onRunAdvisor: () => void;
   onPreviewExact: (
     filteredClusters: DedupeCluster[],
-    skippedAssetIds: ReadonlySet<string>
+    skippedIds: ReadonlySet<string>
   ) => void;
-  previewBusy: boolean;
+  previewBusy?: boolean;
+  onInspectInsight: (item: DedupeInsightItem) => void;
+  onNavigatePlan: () => void;
   busy: boolean;
   coreOnline: boolean;
-  onNavigatePlan: () => void;
-  onInspectInsight: (item: DedupeInsightItem) => void;
   formatBytes: (n: number) => string;
   renderExactGrid: (
     filteredClusters: DedupeCluster[],
-    skippedAssetIds: ReadonlySet<string>,
+    skippedIds: ReadonlySet<string>,
     onToggleSkip: (assetId: string) => void
   ) => ReactNode;
   renderSimilarGrid: () => ReactNode;
 }
 
-const INSIGHT_CATEGORY_TABS = [
-  { key: "", label: "全部" },
-  { key: "cloud_backed_up", label: "跨端备份" },
-  { key: "photos_library", label: "苹果图库包" },
-  { key: "cloud_intra_dup", label: "云端桶内" },
-  { key: "sequence_frames", label: "序列帧" },
-  { key: "same_path_overlap", label: "同路径重叠" },
+const INSIGHT_CATEGORIES = [
+  "cloud_backed_up",
+  "photos_library",
+  "cloud_intra_dup",
+  "sequence_frames",
+  "same_path_overlap",
 ] as const;
-
-const KEEP_POLICY_OPTIONS: Array<{ id: KeepPolicyId; label: string }> = [
-  { id: "auto", label: "智能默认" },
-  { id: "prefer_source", label: "优先保留某源" },
-  { id: "clean_source", label: "优先清理某源" },
-  { id: "highest_quality", label: "画质最大优先" },
-  { id: "shortest_path", label: "最浅目录优先" },
-];
-
-function formatShortTime(iso?: string): string {
-  if (!iso) return "";
-  return iso.length >= 16 ? iso.slice(5, 16).replace("T", " ") : iso;
-}
 
 export function DedupeWorkspace(props: DedupeWorkspaceProps) {
   const {
@@ -149,10 +137,10 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     onRunAdvisor,
     onPreviewExact,
     previewBusy,
+    onInspectInsight,
+    onNavigatePlan,
     busy,
     coreOnline,
-    onNavigatePlan,
-    onInspectInsight,
     formatBytes,
     renderExactGrid,
     renderSimilarGrid,
@@ -160,180 +148,112 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
 
   const [policy, setPolicy] = useState<KeepPolicyId>("auto");
   const [policySourceId, setPolicySourceId] = useState<string>("");
+  const [whyExpanded, setWhyExpanded] = useState(false);
 
-  const sourceMap = useMemo(() => {
+  const sourceById = useMemo(() => {
     const map = new Map<string, Source>();
-    for (const src of sources) map.set(src.id, src);
+    for (const s of sources) map.set(s.id, s);
     return map;
   }, [sources]);
 
-  const filteredExactClusters = useMemo(
+  const breakdown = overview?.breakdown ?? summary?.dedupe_breakdown ?? null;
+
+  const filteredExact = useMemo(
     () => filterExactClustersBySource(exactClusters, sourceId),
     [exactClusters, sourceId]
-  );
-
-  // Keep inline policy source valid whenever sources or top source filter changes.
-  const effectivePolicySourceId = useMemo(() => {
-    if (policySourceId && sourceMap.has(policySourceId)) return policySourceId;
-    if (sourceId && sourceMap.has(sourceId)) return sourceId;
-    return sources[0]?.id || "";
-  }, [policySourceId, sourceId, sourceMap, sources]);
-
-  useEffect(() => {
-    if (sourceId && (policy === "prefer_source" || policy === "clean_source")) {
-      setPolicySourceId(sourceId);
-    }
-  }, [sourceId, policy]);
-
-  const effectiveBreakdown: DedupeBreakdown = useMemo(() => {
-    if (overview?.breakdown) return overview.breakdown;
-    if (!sourceId && summary?.dedupe_breakdown) return summary.dedupe_breakdown;
-    const fallbackGroups = exactReady
-      ? filteredExactClusters.length
-      : summary?.local_duplicate_groups ?? 0;
-    const fallbackBytes = exactReady
-      ? filteredExactClusters.reduce((acc, c) => acc + (c.reclaimable_bytes || 0), 0)
-      : summary?.reclaimable_bytes ?? 0;
-    const fallbackCopies = exactReady
-      ? filteredExactClusters.reduce((acc, c) => acc + Math.max(0, c.replica_count - 1), 0)
-      : 0;
-    return {
-      total_multi_assets: fallbackGroups,
-      total_extra_replicas: fallbackCopies,
-      reclaimable_groups: fallbackGroups,
-      reclaimable_copies: fallbackCopies,
-      reclaimable_bytes: fallbackBytes,
-      cloud_backed_groups: 0,
-      protected_groups: 0,
-      protected_replicas: 0,
-      protected_bytes: 0,
-      overlap_groups: 0,
-      overlap_replicas: 0,
-      categories:
-        fallbackGroups > 0
-          ? [
-              {
-                key: "reclaimable_local",
-                groups: fallbackGroups,
-                extra_replicas: fallbackCopies,
-                bytes: fallbackBytes,
-                actionable: true,
-              },
-            ]
-          : [],
-    };
-  }, [overview, sourceId, summary, exactReady, filteredExactClusters]);
-
-  const reclaimableGroups = exactReady
-    ? filteredExactClusters.length
-    : effectiveBreakdown.reclaimable_groups;
-  const reclaimableBytes = exactReady && filteredExactClusters.length > 0
-    ? filteredExactClusters.reduce((sum, c) => sum + (c.reclaimable_bytes || 0), 0)
-    : effectiveBreakdown.reclaimable_bytes;
-  const cloudBackedGroups = effectiveBreakdown.cloud_backed_groups;
-  const protectedAndOverlapGroups =
-    effectiveBreakdown.protected_groups + effectiveBreakdown.overlap_groups;
-  const insightsTotalGroups = cloudBackedGroups + protectedAndOverlapGroups;
-
-  const categoryMap = useMemo(() => {
-    const map = new Map<string, DedupeCategorySummary>();
-    for (const cat of effectiveBreakdown.categories ?? []) {
-      map.set(cat.key, cat);
-    }
-    return map;
-  }, [effectiveBreakdown.categories]);
-
-  const nonZeroCategories = useMemo(
-    () =>
-      (effectiveBreakdown.categories ?? []).filter(
-        (cat) => cat.groups > 0 || cat.extra_replicas > 0
-      ),
-    [effectiveBreakdown.categories]
   );
 
   const selectionStats = useMemo(
     () =>
       computeControlledSelectionStats(
-        filteredExactClusters,
+        filteredExact,
         keepOverrides,
         skippedAssetIds
       ),
-    [filteredExactClusters, keepOverrides, skippedAssetIds]
+    [filteredExact, keepOverrides, skippedAssetIds]
   );
 
-  const visibleInsights = useMemo(
-    () =>
-      (overview?.insights ?? []).filter(
-        (item) => item.category !== "reclaimable_local"
-      ),
-    [overview?.insights]
-  );
+  const categoryCountMap = useMemo(() => {
+    const map = new Map<string, { groups: number; extra: number; bytes: number }>();
+    for (const c of breakdown?.categories ?? []) {
+      map.set(c.key, {
+        groups: c.groups,
+        extra: c.extra_replicas,
+        bytes: c.bytes,
+      });
+    }
+    return map;
+  }, [breakdown]);
+
+  const cloudBackedGroups = breakdown?.cloud_backed_groups ?? 0;
+  const protectedLibraryAndSeqGroups =
+    (categoryCountMap.get("photos_library")?.groups ?? 0) +
+    (categoryCountMap.get("sequence_frames")?.groups ?? 0);
+  const cloudDupAndOverlapGroups =
+    (categoryCountMap.get("cloud_intra_dup")?.groups ?? 0) +
+    (categoryCountMap.get("same_path_overlap")?.groups ?? 0);
+  const nonActionableTotal =
+    cloudBackedGroups + protectedLibraryAndSeqGroups + cloudDupAndOverlapGroups;
+
+  const activeSourceName = sourceId ? sourceById.get(sourceId)?.name || "" : "";
 
   function applyPolicy(nextPolicy: KeepPolicyId, nextTargetSourceId: string) {
     setPolicy(nextPolicy);
-    if (nextTargetSourceId) setPolicySourceId(nextTargetSourceId);
-    const nextOverrides = buildPolicyKeepOverrides(
-      filteredExactClusters,
+    setPolicySourceId(nextTargetSourceId);
+    if (filteredExact.length === 0) return;
+    if (
+      (nextPolicy === "prefer_source" || nextPolicy === "clean_source") &&
+      !nextTargetSourceId
+    ) {
+      return;
+    }
+    const overrides = buildPolicyKeepOverrides(
+      filteredExact,
       nextPolicy,
       nextTargetSourceId
     );
-    onApplyKeepOverrides({ ...keepOverrides, ...nextOverrides });
+    onApplyKeepOverrides({ ...keepOverrides, ...overrides });
   }
 
-  function handleSelectCategory(key: string) {
-    if (key === "reclaimable_local") {
-      onSubViewChange("exact");
+  function handlePolicyChange(nextPolicy: KeepPolicyId) {
+    if (nextPolicy === "prefer_source" || nextPolicy === "clean_source") {
+      const target = policySourceId || sourceId || sources[0]?.id || "";
+      applyPolicy(nextPolicy, target);
       return;
     }
-    onInsightCategoryChange(key);
+    applyPolicy(nextPolicy, "");
+  }
+
+  function openInsightsFor(category: string) {
+    onInsightCategoryChange(category);
     onSubViewChange("insights");
   }
 
-  const showAdvisorButton =
-    (subView === "exact" && filteredExactClusters.length > 0) ||
-    (subView === "similar" && similarClusters.length > 0);
-
-  const activeGuidanceMeta = insightCategory
-    ? dedupeCategoryMeta(insightCategory)
-    : null;
-
-  const selectedSourceName = sourceId ? sourceMap.get(sourceId)?.name || "" : "";
+  const activeInsightGuidance = insightCategory
+    ? tr(dedupeCategoryMeta(insightCategory).guidance)
+    : tr("以下文件属于云端备份或受系统保护的只读副本，不会自动删除；可点开任意一行核对保存位置。");
 
   return (
     <div className="page-stack dd-workspace">
-      {/* 顶部模式切换与来源筛选栏 */}
-      <div className="dd-mode-bar">
+      {/* 极简顶部导航栏：仅保留「完全相同 / 画面相似」两个核心视图 + 来源筛选 + 回收站 */}
+      <div className="dd-topbar">
         <div
-          className="segmented dd-mode-segmented"
+          className="segmented dd-primary-tabs"
           role="tablist"
-          aria-label={tr("去重清理视图切换")}
+          aria-label={tr("去重视图切换")}
         >
           <button
             type="button"
             role="tab"
-            aria-selected={subView === "exact"}
-            className={`seg-btn ${subView === "exact" ? "active" : ""}`}
+            aria-selected={subView === "exact" || subView === "insights"}
+            className={`seg-btn ${subView === "exact" || subView === "insights" ? "active" : ""}`}
             onClick={() => onSubViewChange("exact")}
           >
-            <span>{tr("可清理重复")}</span>
-            {reclaimableGroups > 0 && (
-              <span className="dd-seg-count warn">{reclaimableGroups}</span>
+            <span>{tr("完全相同")}</span>
+            {filteredExact.length > 0 && (
+              <span className="dd-tab-badge warn">{filteredExact.length.toLocaleString()}</span>
             )}
           </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subView === "insights"}
-            className={`seg-btn ${subView === "insights" ? "active" : ""}`}
-            onClick={() => onSubViewChange("insights")}
-          >
-            <span>{tr("受保护与云端")}</span>
-            {insightsTotalGroups > 0 && (
-              <span className="dd-seg-count">{insightsTotalGroups}</span>
-            )}
-          </button>
-
           <button
             type="button"
             role="tab"
@@ -341,464 +261,432 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             className={`seg-btn ${subView === "similar" ? "active" : ""}`}
             onClick={() => onSubViewChange("similar")}
           >
-            <span>{tr("视觉相似")}</span>
+            <span>{tr("画面相似")}</span>
             {similarClusters.length > 0 && (
-              <span className="dd-seg-count">{similarClusters.length}</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subView === "history"}
-            className={`seg-btn ${subView === "history" ? "active" : ""}`}
-            onClick={() => onSubViewChange("history")}
-          >
-            <span>{tr("回收记录")}</span>
-            {cleanupLogs.length > 0 && (
-              <span className="dd-seg-count">{cleanupLogs.length}</span>
+              <span className="dd-tab-badge">{similarClusters.length.toLocaleString()}</span>
             )}
           </button>
         </div>
 
-        <div className="dd-mode-actions">
-          <select
-            className="apple-input compact-select dd-source-select"
-            aria-label={tr("按来源筛选重复")}
-            value={sourceId}
-            onChange={(e) => onSourceIdChange(e.target.value)}
-          >
-            <option value="">{tr("全部来源")}</option>
-            {sources.map((src) => (
-              <option key={src.id} value={src.id}>
-                {src.name}
-              </option>
-            ))}
-          </select>
+        <div className="dd-topbar-right">
+          {sources.length > 1 && (
+            <select
+              className="apple-input dd-source-select"
+              aria-label={tr("按输入源筛选重复项")}
+              value={sourceId}
+              onChange={(e) => onSourceIdChange(e.target.value)}
+            >
+              <option value="">{tr("全部来源")}</option>
+              {sources.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
 
-          {showAdvisorButton && (
+          {(cleanupLogs.length > 0 || subView === "history") && (
             <button
               type="button"
-              className="mini-btn"
-              onClick={onRunAdvisor}
-              disabled={
-                aiBusy || runningAIAdviseCount > 0 || ollamaBusy || !coreOnline
+              className={`mini-btn dd-trash-btn ${subView === "history" ? "active-toggle" : ""}`}
+              onClick={() =>
+                onSubViewChange(subView === "history" ? "exact" : "history")
               }
-              title={tr("仅供参考，不会更改保留位置")}
             >
-              {runningAIAdviseCount > 0
-                ? tr("AI 后台审图中...")
-                : aiBusy
-                ? tr("AI 审图中...")
-                : tr("AI 参谋审图")}
+              <span>{tr("回收站")}</span>
+              {cleanupLogs.length > 0 && (
+                <span className="dd-trash-count">{cleanupLogs.length}</span>
+              )}
             </button>
           )}
         </div>
       </div>
 
-      {/* 英雄去重台账总览卡：4 KPI + 多副本构成堆叠条 */}
-      <section className="dd-hero-card" aria-label={tr("去重台账总览")}>
-        <div className="dd-hero-kpis">
-          <button
-            type="button"
-            className={`dd-kpi ${subView === "exact" ? "active" : ""}`}
-            onClick={() => onSubViewChange("exact")}
-          >
-            <div className="dd-kpi-label">{tr("可清理本地重复")}</div>
-            <div
-              className={`dd-kpi-value ${reclaimableGroups > 0 ? "accent-warn" : ""}`}
-            >
-              {reclaimableGroups.toLocaleString()}
-              <span className="dd-kpi-unit">{tr("组")}</span>
-            </div>
-            <div className="dd-kpi-sub">
-              {reclaimableBytes > 0
-                ? tr("预计释放 {0}", formatBytes(reclaimableBytes))
-                : tr("当前本地无待清理副本")}
-            </div>
-          </button>
-
-          <div className="dd-kpi-divider" />
-
-          <button
-            type="button"
-            className={`dd-kpi ${
-              subView === "insights" && insightCategory === "cloud_backed_up"
-                ? "active"
-                : ""
-            }`}
-            onClick={() => {
-              onInsightCategoryChange("cloud_backed_up");
-              onSubViewChange("insights");
-            }}
-          >
-            <div className="dd-kpi-label">{tr("跨端安全备份")}</div>
-            <div
-              className={`dd-kpi-value ${cloudBackedGroups > 0 ? "accent-ok" : ""}`}
-            >
-              {cloudBackedGroups.toLocaleString()}
-              <span className="dd-kpi-unit">{tr("组")}</span>
-            </div>
-            <div className="dd-kpi-sub">{tr("本地与云端双份保护")}</div>
-          </button>
-
-          <div className="dd-kpi-divider" />
-
-          <button
-            type="button"
-            className={`dd-kpi ${
-              subView === "insights" && insightCategory !== "cloud_backed_up"
-                ? "active"
-                : ""
-            }`}
-            onClick={() => {
-              onInsightCategoryChange("");
-              onSubViewChange("insights");
-            }}
-          >
-            <div className="dd-kpi-label">{tr("受保护 / 只读重复")}</div>
-            <div className="dd-kpi-value">
-              {protectedAndOverlapGroups.toLocaleString()}
-              <span className="dd-kpi-unit">{tr("组")}</span>
-            </div>
-            <div className="dd-kpi-sub">{tr("图库包 · 云桶内 · 序列帧")}</div>
-          </button>
-
-          <div className="dd-kpi-divider" />
-
-          <button
-            type="button"
-            className={`dd-kpi ${subView === "history" ? "active" : ""}`}
-            onClick={() => onSubViewChange("history")}
-          >
-            <div className="dd-kpi-label">{tr("可撤回废纸篓")}</div>
-            <div className="dd-kpi-value">
-              {cleanupLogs.length.toLocaleString()}
-              <span className="dd-kpi-unit">{tr("份")}</span>
-            </div>
-            <div className="dd-kpi-sub">{tr("支持随时一键还原")}</div>
-          </button>
-        </div>
-
-        {effectiveBreakdown.total_extra_replicas > 0 && nonZeroCategories.length > 0 && (
-          <div className="dd-comp-section">
-            <div className="dd-comp-head">
-              <span className="dd-comp-title">
-                {selectedSourceName
-                  ? tr("「{0}」多副本构成 · 共 {1} 份冗余", selectedSourceName, effectiveBreakdown.total_extra_replicas.toLocaleString())
-                  : tr("全库多副本构成 · 共 {0} 份冗余", effectiveBreakdown.total_extra_replicas.toLocaleString())}
-              </span>
-              <span className="dd-comp-hint">
-                {tr("点击任意分类快速定位明细")}
-              </span>
-            </div>
-
-            <div className="dd-comp-bar" role="list" aria-label={tr("多副本分类占比")}>
-              {nonZeroCategories.map((cat) => {
-                const meta = dedupeCategoryMeta(cat.key);
-                const isSelected =
-                  (cat.key === "reclaimable_local" && subView === "exact") ||
-                  (subView === "insights" && insightCategory === cat.key);
-                return (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    className={`dd-comp-seg ${isSelected ? "active" : ""}`}
-                    style={{
-                      flexGrow: Math.max(cat.extra_replicas || cat.groups, 1),
-                      background: meta.color,
-                    }}
-                    title={`${tr(meta.label)} · ${tr("{0} 组 · {1} 份", cat.groups.toLocaleString(), cat.extra_replicas.toLocaleString())}${cat.bytes > 0 ? ` · ${formatBytes(cat.bytes)}` : ""}`}
-                    onClick={() => handleSelectCategory(cat.key)}
-                  />
-                );
-              })}
-            </div>
-
-            <div className="dd-comp-legend">
-              {nonZeroCategories.map((cat) => {
-                const meta = dedupeCategoryMeta(cat.key);
-                const isSelected =
-                  (cat.key === "reclaimable_local" && subView === "exact") ||
-                  (subView === "insights" && insightCategory === cat.key);
-                return (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    className={`dd-legend-chip ${isSelected ? "active" : ""}`}
-                    onClick={() => handleSelectCategory(cat.key)}
-                    title={tr(meta.guidance)}
-                  >
-                    <span
-                      className="dd-legend-dot"
-                      style={{ background: meta.color }}
-                    />
-                    <span className="dd-legend-name">{tr(meta.shortLabel)}</span>
-                    <span className="dd-legend-count">
-                      {cat.groups.toLocaleString()}
+      {/* 后台清理进度（有任务时始终可见） */}
+      {runningCleanupJobs.length > 0 && (
+        <div className="group-section">
+          {runningCleanupJobs.map((job) => {
+            const total = job.total_items ?? 0;
+            const done = job.processed_items ?? 0;
+            const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+            return (
+              <div className="align-job-card" key={job.id}>
+                <div className="align-job-top">
+                  <div className="job-title-row">
+                    <span className="status-dot scanning" />
+                    <span className="row-title">
+                      {tr("后台清理 ·")} {job.source_name || tr("低占用移入废纸篓")}
                     </span>
+                    <span className={`pill ${job.queued ? "warn" : "info"}`}>
+                      {job.queued ? tr("排队中") : total > 0 ? `${pct}%` : tr("准备中")}
+                    </span>
+                  </div>
+                  <button
+                    className="mini-btn danger"
+                    type="button"
+                    onClick={() => onCancelJob(job.id)}
+                  >
+                    {tr("停止清理")}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
+                </div>
+                <div className="align-progress-track">
+                  <div
+                    className={`align-progress-fill ${job.queued || total === 0 ? "indeterminate" : ""}`}
+                    style={{ width: !job.queued && total > 0 ? `${pct}%` : "38%" }}
+                  />
+                </div>
+                <div className="row-sub mono">
+                  {tr(
+                    "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                    done,
+                    total,
+                    job.trashed_count ?? 0,
+                    formatBytes(job.reclaimed_bytes ?? 0)
+                  )}
+                </div>
+                {job.current_file && (
+                  <div className="row-sub mono">
+                    {tr("当前文件：")}
+                    {job.current_file}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-      {/* ==================== 视图 1：可清理重复 ==================== */}
+      {/* AI 参谋任务条（仅在运行或有结果时显示） */}
+      <AdvisorActivity
+        jobs={advisorJobs}
+        online={coreOnline}
+        stopping={stoppingAdvice}
+        cancel={onCancelAdvisor}
+        dismiss={onDismissAdvisor}
+      />
+
+      {/* ==================== 视图 1：完全相同（核心清理页） ==================== */}
       {subView === "exact" && (
         <>
-          {runningCleanupJobs.length > 0 && (
-            <div className="group-section">
-              {runningCleanupJobs.map((job) => {
-                const total = job.total_items ?? 0;
-                const done = job.processed_items ?? 0;
-                const pct =
-                  total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-                return (
-                  <div className="align-job-card" key={job.id}>
-                    <div className="align-job-top">
-                      <div className="job-title-row">
-                        <span className="status-dot scanning" />
-                        <span className="row-title">
-                          {tr("后台清理 ·")} {job.source_name || tr("低占用移入废纸篓")}
-                        </span>
-                        <span className={`pill ${job.queued ? "warn" : "info"}`}>
-                          {job.queued
-                            ? tr("排队中")
-                            : total > 0
-                            ? `${pct}%`
-                            : tr("准备中")}
-                        </span>
-                      </div>
-                      <button
-                        className="mini-btn danger"
-                        type="button"
-                        onClick={() => onCancelJob(job.id)}
-                      >
-                        {tr("停止清理")}
-                      </button>
-                    </div>
-                    <div className="align-progress-track">
-                      <div
-                        className={`align-progress-fill ${
-                          job.queued || total === 0 ? "indeterminate" : ""
-                        }`}
-                        style={{
-                          width: !job.queued && total > 0 ? `${pct}%` : "38%",
-                        }}
-                      />
-                    </div>
-                    <div className="row-sub mono">
-                      {tr(
-                        "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
-                        done,
-                        total,
-                        job.trashed_count ?? 0,
-                        formatBytes(job.reclaimed_bytes ?? 0)
-                      )}
-                    </div>
-                    {job.current_file && (
-                      <div className="row-sub mono">
-                        {tr("当前文件：")}
-                        {job.current_file}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <AdvisorActivity
-            jobs={advisorJobs}
-            online={coreOnline}
-            stopping={stoppingAdvice}
-            cancel={onCancelAdvisor}
-            dismiss={onDismissAdvisor}
-          />
-
           {exactError && (
-            <div className="empty-card dd-state-card">
-              <div className="empty-title">{tr("加载重复列表失败")}</div>
-              <p className="empty-desc">{exactError}</p>
-              <button type="button" className="apple-btn secondary" onClick={onRetryExact}>
+            <div className="dd-error-banner">
+              <span>{exactError}</span>
+              <button type="button" className="mini-btn" onClick={onRetryExact}>
                 {tr("重试")}
               </button>
             </div>
           )}
 
-          {!exactError && !exactReady && !exactClusters.length ? (
+          {!exactReady && exactClusters.length === 0 ? (
             exactPending && (
-              <div className="dd-loading-card" role="status">
-                {tr("正在读取可清理重复列表…")}
+              <div className="empty-card dd-loading-card">
+                <div className="empty-title">{tr("正在检查重复照片…")}</div>
               </div>
             )
-          ) : filteredExactClusters.length > 0 ? (
+          ) : filteredExact.length > 0 ? (
             <>
-              {/* 保留策略与可控批量清理控制条 */}
-              <div className="dd-policy-bar">
-                <div className="dd-policy-left">
-                  <span className="dd-policy-label">{tr("保留策略")}</span>
-                  <div
-                    className="dd-policy-pills"
-                    role="group"
-                    aria-label={tr("批量保留策略")}
+              {/* 一行清晰的保留策略与清理动作条 */}
+              <div className="dd-action-strip">
+                <div className="dd-action-summary">
+                  <strong>
+                    {tr("发现 {0} 组完全相同的照片", selectionStats.activeGroups.toLocaleString())}
+                  </strong>
+                  <span className="dd-action-sub">
+                    {tr(
+                      "将移入废纸篓 {0} 份 · 可省 {1}",
+                      selectionStats.trashableCopies.toLocaleString(),
+                      formatBytes(selectionStats.reclaimableBytes)
+                    )}
+                    {selectionStats.skippedGroups > 0 && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          className="dd-inline-link"
+                          onClick={onResetSkippedAssets}
+                        >
+                          {tr("已跳过 {0} 组（恢复）", selectionStats.skippedGroups)}
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div className="dd-action-controls">
+                  <select
+                    className="apple-input dd-policy-select"
+                    aria-label={tr("批量保留规则")}
+                    value={policy}
+                    onChange={(e) => handlePolicyChange(e.target.value as KeepPolicyId)}
+                    disabled={busy || runningCleanupJobs.length > 0}
                   >
-                    {KEEP_POLICY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={`dd-pill-btn ${policy === opt.id ? "active" : ""}`}
-                        onClick={() => applyPolicy(opt.id, effectivePolicySourceId)}
-                        disabled={busy || runningCleanupJobs.length > 0}
-                      >
-                        {tr(opt.label)}
-                      </button>
-                    ))}
-                  </div>
+                    <option value="auto">{tr("保留方式：智能默认")}</option>
+                    <option value="prefer_source">{tr("保留方式：优先保留指定来源")}</option>
+                    <option value="clean_source">{tr("保留方式：优先清理指定来源")}</option>
+                    <option value="highest_quality">{tr("保留方式：画质最大优先")}</option>
+                    <option value="shortest_path">{tr("保留方式：最浅目录优先")}</option>
+                  </select>
+
                   {(policy === "prefer_source" || policy === "clean_source") &&
                     sources.length > 0 && (
                       <select
-                        className="apple-input compact-select dd-policy-source-select"
+                        className="apple-input dd-policy-source-select"
                         aria-label={tr("选择策略目标来源")}
-                        value={effectivePolicySourceId}
+                        value={policySourceId}
                         onChange={(e) => applyPolicy(policy, e.target.value)}
                         disabled={busy || runningCleanupJobs.length > 0}
                       >
-                        {sources.map((src) => (
-                          <option key={src.id} value={src.id}>
-                            {src.name}
+                        {sources.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
                           </option>
                         ))}
                       </select>
                     )}
-                </div>
 
-                <div className="dd-policy-right">
-                  <div className="dd-selection-summary">
-                    <span>
-                      {tr(
-                        "已选 {0} 组 · 待移走 {1} 份 · 释放 {2}",
-                        selectionStats.activeGroups,
-                        selectionStats.trashableCopies,
-                        formatBytes(selectionStats.reclaimableBytes)
-                      )}
-                    </span>
-                    {selectionStats.skippedGroups > 0 && (
-                      <button
-                        type="button"
-                        className="dd-inline-link"
-                        onClick={onResetSkippedAssets}
-                      >
-                        {tr("已跳过 {0} 组（恢复全部）", selectionStats.skippedGroups)}
-                      </button>
-                    )}
-                  </div>
                   <button
                     type="button"
                     className="apple-btn primary compact-btn"
-                    onClick={() =>
-                      onPreviewExact(filteredExactClusters, skippedAssetIds)
-                    }
+                    onClick={() => onPreviewExact(filteredExact, skippedAssetIds)}
                     disabled={
                       busy ||
+                      Boolean(previewBusy) ||
                       !exactReady ||
                       !coreOnline ||
                       runningCleanupJobs.length > 0 ||
                       selectionStats.activeGroups === 0
                     }
                   >
-                    {previewBusy ? tr("正在准备预览…") : tr("预览清理清单")}
+                    {previewBusy ? tr("正在准备预览…") : tr("预览并清理")}
                   </button>
                 </div>
               </div>
 
-              {renderExactGrid(
-                filteredExactClusters,
-                skippedAssetIds,
-                onToggleSkipAsset
-              )}
+              {renderExactGrid(filteredExact, skippedAssetIds, onToggleSkipAsset)}
             </>
           ) : (
-            <div className="empty-card dd-empty-card">
-              <div className="empty-icon">
-                <IconShield />
-              </div>
-              <div className="empty-title">
-                {sourceId
-                  ? tr("当前来源下没有可清理的本地重复")
-                  : tr("暂无需要清理的本地重复")}
-              </div>
-              <p className="empty-desc">
-                {effectiveBreakdown.total_extra_replicas > 0
-                  ? tr(
-                      "当前全部 {0} 组多副本均为安全备份或受保护项（跨端备份 {1} 组 · 受保护图库/云端/序列帧 {2} 组），无需清理本地磁盘文件。",
-                      effectiveBreakdown.total_multi_assets.toLocaleString(),
-                      cloudBackedGroups.toLocaleString(),
-                      protectedAndOverlapGroups.toLocaleString()
-                    )
-                  : tr(
-                      "仅列扫描时 SHA-256 一致的本地文件。Apple 照片图库和已识别的序列帧受保护。"
-                    )}
-              </p>
-              <div className="dd-empty-actions">
-                {insightsTotalGroups > 0 && (
-                  <button
-                    type="button"
-                    className="apple-btn primary compact-btn"
-                    onClick={() => {
-                      onInsightCategoryChange("");
-                      onSubViewChange("insights");
-                    }}
-                  >
-                    {tr("查看受保护与云端明细")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="apple-btn secondary compact-btn"
-                  onClick={onNavigatePlan}
-                >
-                  {tr("前往归档同步释放已归档源")}
-                </button>
-                {sourceId && (
+            /* 无可清理完全重复时：清爽、一句话说清的 Apple 风格状态卡 */
+            <div className="dd-clean-stack">
+              <div className="dd-clean-card">
+                <div className="dd-clean-icon">
+                  <IconShield />
+                </div>
+                <div className="dd-clean-title">
+                  {activeSourceName
+                    ? tr("「{0}」暂无可清理的完全重复", activeSourceName)
+                    : tr("本地照片很干净，暂无可清理的完全重复")}
+                </div>
+                <p className="dd-clean-desc">
+                  {nonActionableTotal > 0
+                    ? cloudBackedGroups > 0
+                      ? tr(
+                          "另有 {0} 张已同步到云端作为安全备份，苹果相册与只读文件已自动保护，不会误删。",
+                          cloudBackedGroups.toLocaleString()
+                        )
+                      : tr("其余多份记录均位于系统相册或只读来源中，已自动保护，不会误删。")
+                    : tr("所有本地照片均为独立文件，没有占用额外空间的完全重复副本。")}
+                </p>
+
+                <div className="dd-clean-actions">
+                  {similarClusters.length > 0 && (
+                    <button
+                      type="button"
+                      className="apple-btn primary compact-btn"
+                      onClick={() => onSubViewChange("similar")}
+                    >
+                      {tr("查看 {0} 组相似照片", similarClusters.length.toLocaleString())}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="apple-btn secondary compact-btn"
-                    onClick={() => onSourceIdChange("")}
+                    onClick={onNavigatePlan}
                   >
-                    {tr("查看全部来源")}
+                    {tr("前往归档同步")}
                   </button>
-                )}
+                </div>
               </div>
+
+              {/* 渐进式披露：仅当存在安全备份/受保护重复时，提供一行安静的可折叠说明 */}
+              {nonActionableTotal > 0 && (
+                <div className="dd-why-card">
+                  <button
+                    type="button"
+                    className="dd-why-toggle"
+                    aria-expanded={whyExpanded}
+                    onClick={() => setWhyExpanded((v) => !v)}
+                  >
+                    <div className="dd-why-toggle-left">
+                      <span className="dd-why-title">{tr("为什么「输入源」显示有重复？")}</span>
+                      <span className="dd-why-sub">
+                        {tr("共 {0} 组已自动归类为安全备份或系统保护", nonActionableTotal.toLocaleString())}
+                      </span>
+                    </div>
+                    <span className="dd-why-chevron">
+                      {whyExpanded ? tr("收起") : tr("展开说明")} ›
+                    </span>
+                  </button>
+
+                  {whyExpanded && (
+                    <div className="dd-why-body">
+                      {cloudBackedGroups > 0 && (
+                        <div className="dd-why-row">
+                          <span className="dd-why-dot" style={{ background: "#30d158" }} />
+                          <div className="dd-why-row-text">
+                            <strong>{tr("云端安全备份")}</strong>
+                            <span>{tr("本地与云端各存一份，属于正常双份备份，无需清理")}</span>
+                          </div>
+                          <span className="dd-why-count">
+                            {tr("{0} 组", cloudBackedGroups.toLocaleString())}
+                          </span>
+                        </div>
+                      )}
+
+                      {protectedLibraryAndSeqGroups > 0 && (
+                        <div className="dd-why-row">
+                          <span className="dd-why-dot" style={{ background: "#ff375f" }} />
+                          <div className="dd-why-row-text">
+                            <strong>{tr("系统相册与工程文件（已保护）")}</strong>
+                            <span>{tr("位于苹果相册图库包或视频剪辑帧内，单删会损坏原库")}</span>
+                          </div>
+                          <span className="dd-why-count">
+                            {tr("{0} 组", protectedLibraryAndSeqGroups.toLocaleString())}
+                          </span>
+                        </div>
+                      )}
+
+                      {cloudDupAndOverlapGroups > 0 && (
+                        <div className="dd-why-row">
+                          <span className="dd-why-dot" style={{ background: "#0a84ff" }} />
+                          <div className="dd-why-row-text">
+                            <strong>{tr("云端桶内重复 / 目录重叠")}</strong>
+                            <span>{tr("只读云端重复副本或父子目录重复扫描，不额外占本地空间")}</span>
+                          </div>
+                          <span className="dd-why-count">
+                            {tr("{0} 组", cloudDupAndOverlapGroups.toLocaleString())}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="dd-why-foot">
+                        <button
+                          type="button"
+                          className="dd-inline-link"
+                          onClick={() => openInsightsFor("")}
+                        >
+                          {tr("查看具体文件路径明细 →")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </>
       )}
 
-      {/* ==================== 视图 2：受保护与云端 ==================== */}
+      {/* ==================== 视图 2：画面相似（并排对比） ==================== */}
+      {subView === "similar" && (
+        <>
+          <div className="dd-action-strip">
+            <div className="dd-action-summary">
+              <strong>
+                {tr("{0} 组画面相似的照片", similarClusters.length.toLocaleString())}
+              </strong>
+              <span className="dd-action-sub">
+                {tr("画面接近但文件不同，点开可对比清晰度、体积与保存位置")}
+              </span>
+            </div>
+            {similarClusters.length > 0 && (
+              <div className="dd-action-controls">
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={onRunAdvisor}
+                  disabled={aiBusy || runningAIAdviseCount > 0 || ollamaBusy || !coreOnline}
+                  title={tr("仅供参考，不会更改保留位置")}
+                >
+                  {runningAIAdviseCount > 0
+                    ? tr("AI 审图中…")
+                    : aiBusy
+                    ? tr("AI 审图中…")
+                    : tr("AI 帮我挑")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {similarError && (
+            <div className="dd-error-banner">
+              <span>{similarError}</span>
+              <button type="button" className="mini-btn" onClick={onRetrySimilar}>
+                {tr("重试")}
+              </button>
+            </div>
+          )}
+
+          {!similarReady && similarClusters.length === 0 ? (
+            similarPending && (
+              <div className="empty-card dd-loading-card">
+                <div className="empty-title">{tr("正在分析画面相似照片…")}</div>
+              </div>
+            )
+          ) : similarClusters.length === 0 ? (
+            <div className="empty-card">
+              <div className="empty-icon">
+                <IconCopy />
+              </div>
+              <div className="empty-title">{tr("没有发现视觉相似照片")}</div>
+              <p className="empty-desc">
+                {tr("有相似照片时可在这里对比画面、查看文件位置和归档记录。")}
+              </p>
+            </div>
+          ) : (
+            renderSimilarGrid()
+          )}
+        </>
+      )}
+
+      {/* ==================== 视图 3：按需展开的只读路径明细（下钻页） ==================== */}
       {subView === "insights" && (
-        <section className="dd-insights-section" aria-label={tr("受保护与云端明细")}>
-          <div className="dd-filter-bar">
-            <div className="dd-filter-pills" role="group" aria-label={tr("按分类筛选只读明细")}>
-              {INSIGHT_CATEGORY_TABS.map((item) => {
-                const count =
-                  item.key === ""
-                    ? insightsTotalGroups
-                    : categoryMap.get(item.key)?.groups ?? 0;
-                const active = insightCategory === item.key;
+        <section className="dd-subpage-card">
+          <div className="dd-subpage-head">
+            <div className="dd-subpage-title-group">
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => onSubViewChange("exact")}
+              >
+                ← {tr("返回")}
+              </button>
+              <strong>
+                {activeSourceName
+                  ? tr("{0} · 只读重复明细", activeSourceName)
+                  : tr("已保护与云端重复明细")}
+              </strong>
+            </div>
+
+            <div className="dd-filter-pills" role="group" aria-label={tr("按分类筛选")}>
+              <button
+                type="button"
+                className={`dd-pill-btn ${insightCategory === "" ? "active" : ""}`}
+                onClick={() => onInsightCategoryChange("")}
+              >
+                {tr("全部")}
+              </button>
+              {INSIGHT_CATEGORIES.map((key) => {
+                const cnt = categoryCountMap.get(key)?.groups ?? 0;
+                if (cnt === 0 && insightCategory !== key) return null;
+                const meta = dedupeCategoryMeta(key);
                 return (
                   <button
-                    key={item.key || "all"}
+                    key={key}
                     type="button"
-                    className={`dd-pill-btn ${active ? "active" : ""}`}
-                    onClick={() => onInsightCategoryChange(item.key)}
+                    className={`dd-pill-btn ${insightCategory === key ? "active" : ""}`}
+                    onClick={() => onInsightCategoryChange(key)}
                   >
-                    <span>{tr(item.label)}</span>
-                    {count > 0 && (
-                      <span className="dd-pill-count">{count.toLocaleString()}</span>
-                    )}
+                    {tr(meta.shortLabel)} ({cnt.toLocaleString()})
                   </button>
                 );
               })}
@@ -806,140 +694,80 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           </div>
 
           <div className="dd-guidance-banner">
-            <span className="dd-guidance-icon" aria-hidden="true">
-              <IconShield />
-            </span>
-            <div className="dd-guidance-body">
-              <div className="dd-guidance-title">
-                {activeGuidanceMeta
-                  ? tr(activeGuidanceMeta.label)
-                  : tr("受保护与云端只读明细")}
-              </div>
-              <div className="dd-guidance-text">
-                {activeGuidanceMeta
-                  ? tr(activeGuidanceMeta.guidance)
-                  : tr(
-                      "这些多副本属于跨端安全备份、苹果相册图库包、云端对象存储或受保护序列帧，默认保持严格只读，不会进入废纸篓清理清单。"
-                    )}
-              </div>
-            </div>
+            <IconShield />
+            <span>{activeInsightGuidance}</span>
           </div>
 
-          {overviewError ? (
-            <div className="empty-card dd-state-card">
-              <div className="empty-title">{tr("加载受保护明细失败")}</div>
-              <p className="empty-desc">{overviewError}</p>
-              <button
-                type="button"
-                className="apple-btn secondary compact-btn"
-                onClick={onRetryOverview}
-              >
+          {overviewError && (
+            <div className="dd-error-banner">
+              <span>{overviewError}</span>
+              <button type="button" className="mini-btn" onClick={onRetryOverview}>
                 {tr("重试")}
               </button>
             </div>
-          ) : overviewLoading && visibleInsights.length === 0 ? (
-            <div className="dd-loading-card" role="status">
-              {tr("正在读取受保护与云端多副本明细…")}
-            </div>
-          ) : visibleInsights.length === 0 ? (
-            <div className="empty-card dd-empty-card">
-              <div className="empty-icon">
-                <IconCopy />
-              </div>
-              <div className="empty-title">{tr("当前分类暂无受保护或云端重复")}</div>
-              <p className="empty-desc">
-                {tr("可切换其他分类或清除来源筛选，查看全库跨端备份与只读重复详情。")}
-              </p>
-              {(insightCategory || sourceId) && (
-                <div className="dd-empty-actions">
-                  {insightCategory && (
-                    <button
-                      type="button"
-                      className="apple-btn secondary compact-btn"
-                      onClick={() => onInsightCategoryChange("")}
-                    >
-                      {tr("查看全部受保护分类")}
-                    </button>
-                  )}
-                  {sourceId && (
-                    <button
-                      type="button"
-                      className="apple-btn secondary compact-btn"
-                      onClick={() => onSourceIdChange("")}
-                    >
-                      {tr("查看全部来源")}
-                    </button>
-                  )}
-                </div>
-              )}
+          )}
+
+          {overviewLoading && !overview ? (
+            <div className="dd-list-empty">{tr("正在加载只读重复明细…")}</div>
+          ) : (overview?.insights ?? []).length === 0 ? (
+            <div className="dd-list-empty">
+              {tr("当前筛选条件下暂无受保护或云端重复记录")}
             </div>
           ) : (
             <div className="dd-insight-list">
-              {visibleInsights.map((item) => {
+              {(overview?.insights ?? []).map((item) => {
                 const meta = dedupeCategoryMeta(item.category);
-                const shownReplicas = (item.replicas ?? []).slice(0, 4);
-                const hiddenCount = Math.max(0, (item.replicas?.length ?? 0) - shownReplicas.length);
+                const canonical =
+                  item.replicas.find((r) => r.id === item.canonical_replica_id) ??
+                  item.replicas[0];
                 return (
-                  <div className="dd-insight-row" key={`${item.asset_id}-${item.category}`}>
-                    <div className="dd-insight-head">
-                      <div className="dd-insight-title-wrap">
-                        <span
-                          className="dd-insight-dot"
-                          style={{ background: meta.color }}
-                          aria-hidden="true"
-                        />
+                  <div className="dd-insight-row" key={`${item.category}:${item.asset_id}`}>
+                    <div className="dd-insight-top">
+                      <div className="dd-insight-title-group">
+                        <span className={`pill ${meta.tone}`}>
+                          {tr(meta.shortLabel)}
+                        </span>
                         <span className="dd-insight-name" title={item.original_name}>
                           {item.original_name}
                         </span>
-                        <span className={`pill ${meta.tone}`}>{tr(meta.shortLabel)}</span>
                         <span className="dd-insight-meta">
                           {tr("{0} 份", item.replica_count)}
-                          {" · "}
-                          {item.extra_bytes > 0
-                            ? formatBytes(item.extra_bytes)
-                            : tr("不占额外空间")}
+                          {item.extra_bytes > 0 ? ` · ${formatBytes(item.extra_bytes)}` : ""}
                         </span>
                       </div>
                       <button
                         type="button"
                         className="mini-btn"
+                        disabled={busy || !canonical}
                         onClick={() => onInspectInsight(item)}
                       >
                         {tr("位置与归档")}
                       </button>
                     </div>
 
-                    {item.reason && (
-                      <div className="dd-insight-reason">{item.reason}</div>
-                    )}
-
                     <div className="dd-insight-replicas">
-                      {shownReplicas.map((rep) => {
-                        const src = sourceMap.get(rep.source_id);
-                        const srcName = src?.name || rep.source_id;
-                        const iconKind = sourceIconKind(src?.kind, undefined, srcName);
+                      {item.replicas.map((rep) => {
+                        const src = sourceById.get(rep.source_id);
+                        const iconKind = sourceIconKind(src?.kind, undefined, src?.name);
                         return (
-                          <div className="dd-insight-replica" key={rep.id}>
-                            <span className="dd-replica-source" title={srcName}>
-                              <SourceKindIcon kind={iconKind} size={11} />
-                              <span className="dd-replica-source-name">{srcName}</span>
+                          <div className="dd-insight-rep" key={rep.id}>
+                            <span className="dd-rep-icon" aria-hidden="true">
+                              <SourceKindIcon kind={iconKind} size={12} />
                             </span>
-                            {rep.storage_class && (
-                              <span className="pill subtle dd-storage-pill">
+                            <span className="dd-rep-source">
+                              {src?.name || rep.source_id}
+                            </span>
+                            {rep.storage_class && rep.storage_class !== "Standard" && (
+                              <span className="pill subtle dd-rep-tier">
                                 {rep.storage_class}
                               </span>
                             )}
-                            <span className="dd-insight-uri mono" title={rep.uri}>
+                            <span className="dd-rep-uri mono" title={rep.uri}>
                               {rep.uri}
                             </span>
                           </div>
                         );
                       })}
-                      {hiddenCount > 0 && (
-                        <div className="dd-insight-more">
-                          {tr("另有 {0} 份副本，点「位置与归档」查看全部", hiddenCount)}
-                        </div>
-                      )}
                     </div>
                   </div>
                 );
@@ -949,112 +777,56 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
         </section>
       )}
 
-      {/* ==================== 视图 3：视觉相似 ==================== */}
-      {subView === "similar" && (
-        <>
-          <div className="dd-similar-banner">
-            <div className="dd-similar-banner-left">
-              <strong>{tr("{0} 组视觉相似", similarClusters.length)}</strong>
-              <span className="pill info">{tr("只读对比 · 人工核对位置与归档")}</span>
-              <span className="muted">
-                {tr("与参考图的距离为 0–64，越小越像。即使为 0，也可能是不同照片。")}
-              </span>
-            </div>
-          </div>
-
-          <AdvisorActivity
-            jobs={advisorJobs}
-            online={coreOnline}
-            stopping={stoppingAdvice}
-            cancel={onCancelAdvisor}
-            dismiss={onDismissAdvisor}
-          />
-
-          {similarError ? (
-            <div className="empty-card dd-state-card">
-              <div className="empty-title">{tr("加载视觉相似列表失败")}</div>
-              <p className="empty-desc">{similarError}</p>
+      {/* ==================== 视图 4：回收站（一键放回原处） ==================== */}
+      {subView === "history" && (
+        <section className="dd-subpage-card">
+          <div className="dd-subpage-head">
+            <div className="dd-subpage-title-group">
               <button
                 type="button"
-                className="apple-btn secondary compact-btn"
-                onClick={onRetrySimilar}
+                className="mini-btn"
+                onClick={() => onSubViewChange("exact")}
               >
-                {tr("重试")}
+                ← {tr("返回")}
               </button>
+              <strong>
+                {tr("最近移入废纸篓 ({0})", cleanupLogs.length)}
+              </strong>
             </div>
-          ) : !similarReady && !similarClusters.length ? (
-            similarPending && (
-              <div className="dd-loading-card" role="status">
-                {tr("正在计算视觉相似照片组…")}
-              </div>
-            )
-          ) : (
-            renderSimilarGrid()
-          )}
-        </>
-      )}
+            <span className="dd-subpage-hint">
+              {tr("清空系统废纸篓前，随时可一键放回原处")}
+            </span>
+          </div>
 
-      {/* ==================== 视图 4：回收记录 ==================== */}
-      {subView === "history" && (
-        <section className="dd-history-section" aria-label={tr("回收记录与一键还原")}>
           {cleanupLogs.length === 0 ? (
-            <div className="empty-card dd-empty-card">
-              <div className="empty-icon">
-                <IconShield />
-              </div>
-              <div className="empty-title">{tr("废纸篓暂无可恢复记录")}</div>
-              <p className="empty-desc">
-                {tr(
-                  "通过「去重清理」或「归档同步」安全移入废纸篓的文件都会记录在这里，清空废纸篓前可随时一键还原到原位置。"
-                )}
-              </p>
+            <div className="dd-list-empty">
+              {tr("暂无清理记录。所有清理操作都会先移入废纸篓，随时可在此恢复。")}
             </div>
           ) : (
-            <div className="dd-history-card">
-              <div className="dd-history-head">
-                <span className="dd-history-title">
-                  {tr("最近移入废纸篓 ({0}) · 支持随时一键还原", cleanupLogs.length)}
-                </span>
-                <span className="dd-history-note">
-                  {tr("可逆废纸篓保护 · 绝不直接永久删除")}
-                </span>
-              </div>
-              <div className="dd-history-list">
-                {cleanupLogs.map((log) => (
-                  <div className="dd-history-row" key={log.id}>
-                    <div className="dd-history-main">
-                      <div className="dd-history-top">
-                        <span className="dd-history-name" title={log.original_name}>
-                          {log.original_name}
-                        </span>
-                        <span className="dd-history-size mono">
-                          {formatBytes(log.size_bytes)}
-                        </span>
-                        {log.reason && (
-                          <span className="pill subtle">{log.reason}</span>
-                        )}
-                        {log.created_at && (
-                          <span className="dd-history-time mono">
-                            {formatShortTime(log.created_at)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="dd-history-path mono" title={log.original_uri}>
-                        {tr("原路径：")}
-                        {log.original_uri}
-                      </div>
+            <div className="dd-history-list">
+              {cleanupLogs.map((log) => (
+                <div className="dd-history-row" key={log.id}>
+                  <div className="dd-history-main">
+                    <div className="dd-history-title-row">
+                      <span className="dd-history-name">{log.original_name}</span>
+                      <span className="dd-history-size mono">
+                        {formatBytes(log.size_bytes)}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      className="mini-btn primary-lite"
-                      onClick={() => onRestoreCleanup(log.id, log.original_name)}
-                      disabled={busy || !coreOnline}
-                    >
-                      {tr("恢复原处")}
-                    </button>
+                    <div className="dd-history-path mono" title={log.original_uri}>
+                      {log.original_uri}
+                    </div>
                   </div>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    disabled={busy || !coreOnline}
+                    onClick={() => onRestoreCleanup(log.id, log.original_name)}
+                  >
+                    {tr("放回原处")}
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </section>
