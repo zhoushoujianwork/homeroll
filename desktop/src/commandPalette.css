@@ -1,0 +1,90 @@
+.command-palette {
+  width: min(540px, 90vw);
+  margin: 12vh auto auto;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--sep);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sheet);
+}
+
+.command-palette::backdrop {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.command-palette header,
+.command-palette li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+}
+
+.command-palette header {
+  border-bottom: 1px solid var(--sep);
+  font-size: 1.5rem;
+  color: var(--accent);
+}
+
+.command-palette input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.0625rem;
+}
+
+.command-palette button,
+.command-palette kbd,
+.command-palette small {
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.command-palette button {
+  border: 1px solid var(--sep-strong);
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.command-palette kbd {
+  margin-left: auto;
+}
+
+.command-palette ul {
+  max-height: 56vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 7px;
+  list-style: none;
+}
+
+.command-palette li {
+  font-size: 0.875rem;
+  border-radius: 9px;
+  cursor: pointer;
+  scroll-margin: 7px;
+}
+
+.command-palette li:hover,
+.command-palette button:hover {
+  background: var(--hover);
+}
+
+.command-palette li[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.command-palette p {
+  text-align: center;
+  color: var(--text-secondary);
+  margin: 0 0 22px;
+}
