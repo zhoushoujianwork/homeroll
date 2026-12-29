@@ -1870,7 +1870,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     const info = appInfoRef.current;
     const nextTab = overrides?.active_tab ?? (settingsRef.current ? "settings" : tabRef.current);
     const nextPopover = overrides?.update_popover_open ?? updatePopoverOpenRef.current;
-    void api
+    return api
       .syncUIState({
         active_tab: nextTab,
         update_popover_open: nextPopover,
@@ -3247,6 +3247,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                   return captureView.current(nextTab === "plan_release" ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
+                // Capture events can retain the initial offline state. Publish the
+                // rendered tab before returning the image to the MCP client.
+                if (hidden) await syncAppUIState();
                 if (nextTab === "plan_release") {
                   document.querySelector<HTMLButtonElement>('[data-tier-preview="release"]')?.click();
                   await waitForCapture(() => ready() && !!document.querySelector(".tier-cloud-counts"),
