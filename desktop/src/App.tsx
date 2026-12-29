@@ -4382,6 +4382,10 @@ export function App() {
         !hasFrontModal &&
         e.key.toLowerCase() === "a"
       ) {
+        if (tab === "dedupe" && dedupeSubView === "similar") {
+          e.preventDefault();
+          return;
+        }
         if (activeSelectionScope === "timeline" && selectableTimelineIds.length > 0) {
           e.preventDefault();
           setSelectedTimelineIds(new Set(selectableTimelineIds));

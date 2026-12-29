@@ -103,6 +103,7 @@ def check(browser, dist, width, height):
     assert_safe()
     for modifier in ("Control", "Meta"):
         page.keyboard.press(f"{modifier}+a")
+        assert not page.evaluate("window.getSelection().toString()")
         assert_safe()
         for key in ("Delete", "Backspace", f"{modifier}+Backspace"):
             page.keyboard.press(key)
