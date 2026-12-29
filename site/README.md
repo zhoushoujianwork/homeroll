@@ -33,7 +33,7 @@ python3 site/build.py --site-url https://rollmori.app
 (cd site && npx firebase-tools deploy --only hosting --project homeroll-app)
 ```
 
-检查 `/testflight` 和 `/download` 返回 302，分别指向 HomeRoll Public Beta 与 GitHub Releases。苹果审核和名额状态以 TestFlight 为准。更新公测链接时同时修改 `build.py` 和 `firebase.json`。安装包发布后同步调整两种语言的下载说明。
+检查 `/testflight` 和 `/download` 返回 302，分别指向 RollMori Public Beta 与 GitHub Releases。苹果审核和名额状态以 TestFlight 为准。更新公测链接时同时修改 `build.py` 和 `firebase.json`。安装包发布后同步调整两种语言的下载说明。
 
 ## Cloudflare Pages 备用站
 
