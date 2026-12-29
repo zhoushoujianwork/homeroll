@@ -5,6 +5,7 @@ import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconRefresh } from "./icons";
 import "./archive.css";
+import { LibraryCard, type LibraryActions } from "./LibraryCard";
 import { ArchiveTiers } from "./ArchiveTiers";
 import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
@@ -358,7 +359,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   );
 }
 
-interface ArchivePanelProps extends LocalProps, CloudPickerProps {
+interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions {
   receiver: import("./api").MobileStatus | null;
   online: boolean;
   busy: boolean;
@@ -388,6 +389,9 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps {
 }
 
 export function ArchivePanel({
+  library,
+  onViewLibrary,
+  onManageLibrary,
   receiver,
   state,
   online,
@@ -469,6 +473,7 @@ export function ArchivePanel({
 
   return (
     <>
+      <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
       <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
