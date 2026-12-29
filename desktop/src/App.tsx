@@ -3161,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3170,7 +3170,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
-              const resultView = nextTab === "plan_results" ? "gallery" : nextTab === "plan_disks" ? "disks" :
+              const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
               const archiveCapture = nextTab === "plan_release" || !!resultView;
               if (archiveCapture) {
@@ -3267,6 +3267,16 @@ function Desktop({ native }: { native?: AppInfo }) {
                     return images.length > 0 && images.every(img => img.complete && img.naturalWidth > 0);
                   }, deadline, ev.payload?.width, ev.payload?.height);
                 }
+                if (nextTab === "plan_quicklook") {
+                  document.querySelector<HTMLButtonElement>(".results-gallery button")?.click();
+                  await waitForCapture(() => ready() && !!document.querySelector("[data-results-preview]"),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                  document.querySelector<HTMLButtonElement>("[data-results-preview]")?.click();
+                  await waitForCapture(() => {
+                    const image = document.querySelector<HTMLImageElement>(".archive-quicklook[open] img");
+                    return ready() && !!image && image.complete && image.naturalWidth > 0;
+                  }, deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (nextTab === "plan_release") {
                   document.querySelector<HTMLButtonElement>('[data-tier-preview="release"]')?.click();
                   await waitForCapture(() => ready() && !!document.querySelector(".tier-cloud-counts"),
@@ -3295,6 +3305,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 bytes: number;
                 base64: string;
               }>("capture_window");
+              if (hidden && nextTab === "plan_quicklook") {
+                document.querySelector<HTMLButtonElement>(".archive-quicklook [data-quick-close]")?.click();
+              }
               await api.submitCaptureResult({
                 request_id: reqId,
                 ...cap,
@@ -4471,7 +4484,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4480,7 +4493,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4499,7 +4512,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();

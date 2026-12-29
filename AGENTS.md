@@ -59,6 +59,8 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 ## 4. Verification & DeskLoop Hygiene
 
+- For desktop interaction changes, use `.agents/skills/rollmori-macos-interaction/SKILL.md` to review keyboard, pointer, focus and accessibility behavior. Cover the affected user path in tests before hidden-window verification.
+
 - **Single-source version truth (`version.json`)**: `version.json` defines `version`, `build`, `min_macos`, and `release_notes` for all 8 targets (`desktop/package.json`, `tauri.conf.json`, `Cargo.toml`, `Info.plist`, 3 plugin manifests, `core/internal/version/version.go`). Always verify alignment via `make check-version` (or sync via `make sync-version`); `make build-core` and `make install-dev-app` stamp version/build/channel metadata directly from `version.json`.
 - Strict two-slot macOS install hygiene: `/Applications/RollMori.app` (Release, `com.homeroll.app`) and `/Applications/RollMori Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
 - **Persistent macOS Dev Signing**: `make install-dev-app` stamps `CFBundleShortVersionString`, `CFBundleVersion`, and `HomeRollChannel=dev` from `version.json` before signing `/Applications/RollMori Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
