@@ -571,6 +571,13 @@ func TestMobileDiscoveryApprovalTelemetryAndPhotoEndpoints(t *testing.T) {
 	}
 	ingResp.Body.Close()
 
+	// Telemetry renames the device, but must not move its uploads into
+	// another folder or break the original source binding.
+	replicas, err := db.ListActiveMobileInboxReplicas(grant.SyncConfig.InboxDir, grant.DeviceID)
+	if err != nil || len(replicas) != 1 || filepath.Base(filepath.Dir(filepath.Dir(replicas[0].URI))) != "爸爸的 iPhone" {
+		t.Fatalf("rename changed the upload folder: replicas=%+v err=%v", replicas, err)
+	}
+
 	// Unauthorized /photos must return 401
 	unauthResp, err := http.Get(mobileBase + "/api/v1/mobile/photos")
 	if err != nil {
@@ -1398,8 +1405,17 @@ func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
 		return grant, mobileBase
 	}
 
-	grantA, mobileBase := pairDevice("Device A")
-	grantB, _ := pairDevice("Device B")
+	grantA, mobileBase := pairDevice("iPhone")
+	grantB, _ := pairDevice("iPhone")
+	for _, pair := range []struct {
+		grant  mobile.PairingGrant
+		folder string
+	}{{grantA, "iPhone"}, {grantB, "iPhone (2)"}} {
+		location, err := db.MobileDeviceSourceLocation(pair.grant.DeviceID)
+		if err != nil || filepath.Base(location) != pair.folder || pair.grant.SyncConfig == nil || pair.grant.SyncConfig.InboxDeviceSubdir != pair.folder {
+			t.Fatalf("same-name pairing lost its own inbox %q: location=%q err=%v", pair.folder, location, err)
+		}
+	}
 
 	// Open SSE streams for both Device A and Device B.
 	ctxA, cancelA := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1528,7 +1544,7 @@ func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
 	}
 	_ = json.NewDecoder(pingRespB.Body).Decode(&pingBody)
 	pingRespB.Body.Close()
-	if !pingBody.Authenticated || pingBody.DeviceName != "Device B" {
+	if !pingBody.Authenticated || pingBody.DeviceName != "iPhone" {
 		t.Fatalf("Device B expected authenticated ping, got %+v", pingBody)
 	}
 

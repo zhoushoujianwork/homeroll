@@ -438,6 +438,15 @@ type MobileManifestResponse struct {
 	SyncConfig          *mobile.MobileSyncConfig   `json:"sync_config,omitempty"`
 }
 
+// Use only a single folder component from the ledger, never an absolute
+// destination from a synced snapshot or an old inbox configuration.
+func mobileDeviceSubdir(dev ledger.MobileDevice, location string) string {
+	if base := filepath.Base(location); filepath.IsLocal(base) && base != "." {
+		return base
+	}
+	return sanitizePathComponent(dev.Name, "Mobile")
+}
+
 func (s *Server) buildMobileSyncConfig(dev *ledger.MobileDevice) *mobile.MobileSyncConfig {
 	cfg, err := s.db.GetArchiveConfig()
 	return s.mobileSyncConfigFor(dev, cfg, err)
@@ -450,7 +459,8 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 	deviceSubdir := ""
 	if dev != nil {
 		deviceID = dev.ID
-		deviceSubdir = sanitizePathComponent(dev.Name, "Mobile")
+		location, _ := s.db.MobileDeviceSourceLocation(dev.ID)
+		deviceSubdir = mobileDeviceSubdir(*dev, location)
 	}
 	inboxStats, _ := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
 
@@ -1786,9 +1796,13 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		folderTime = time.Now().UTC()
 	}
 	yearMonth := folderTime.UTC().Format("2006-01")
-	safeDeviceName := sanitizePathComponent(dev.Name, "Mobile")
-	deviceRoot := filepath.Join(inboxDir, safeDeviceName)
-	destDir := filepath.Join(deviceRoot, yearMonth)
+	deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+	src, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("upsert mobile source: %v", err)})
+		return
+	}
+	destDir := filepath.Join(inboxDir, mobileDeviceSubdir(dev, src.Location), yearMonth)
 
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("create inbox dir: %v", err)})
@@ -1820,11 +1834,6 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	category := media.DetectCategory(filepath.Base(destPath))
 	score := media.ComputeQualityScoreWithDims(domain.SourceLocal, mediaType, written, dateReliable, fp.Width, fp.Height)
 
-	src, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("upsert mobile source: %v", err)})
-		return
-	}
 	assetID, replicaID, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{
 		Metadata:       meta,
 		SourceID:       src.ID,

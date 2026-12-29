@@ -190,6 +190,17 @@ func (db *DB) GetMobileDeviceByID(id string) (MobileDevice, error) {
 	return dev, nil
 }
 
+// MobileDeviceSourceLocation returns the original folder even after a device rename.
+func (db *DB) MobileDeviceSourceLocation(deviceID string) (string, error) {
+	var location string
+	err := db.sql.QueryRow(`
+		SELECT location FROM sources
+		WHERE kind = ? AND json_extract(config_json, '$.mobile_device_id') = ?
+		ORDER BY created_at ASC LIMIT 1
+	`, string(domain.SourceLocal), deviceID).Scan(&location)
+	return location, err
+}
+
 // UpsertMobileDeviceSource finds or creates the local source row for a paired mobile device,
 // keying first by mobile_device_id in config_json so device renames keep existing replicas linked
 // and always update source display name + device provenance metadata.
@@ -198,6 +209,21 @@ func (db *DB) UpsertMobileDeviceSource(dev MobileDevice, fallbackLocation string
 	if err != nil {
 		return domain.Source{}, err
 	}
+	// Reserve the folder in the same transaction as the device lookup so
+	// simultaneous QR and discovery approvals cannot claim the same path.
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return domain.Source{}, err
+	}
+	defer tx.Rollback()
+	src, err := upsertMobileDeviceSource(tx, familyID, memberID, dev, fallbackLocation, priority)
+	if err != nil {
+		return domain.Source{}, err
+	}
+	return src, tx.Commit()
+}
+
+func upsertMobileDeviceSource(tx *sql.Tx, familyID, memberID string, dev MobileDevice, fallbackLocation string, priority int) (domain.Source, error) {
 	sourceName := FormatMobileSourceName(dev.Name, dev.DeviceModel)
 	cfgJSON := mobileSourceConfigJSON(dev)
 
@@ -224,25 +250,17 @@ func (db *DB) UpsertMobileDeviceSource(dev MobileDevice, fallbackLocation string
 		return nil
 	}
 
-	// 1. Prefer existing source already linked to this mobile_device_id.
-	err = scanSource(db.sql.QueryRow(`
+	// Prefer existing source already linked to this mobile_device_id.
+	err := scanSource(tx.QueryRow(`
 		SELECT id, family_id, member_id, name, kind, location, priority, read_only, config_json, last_scan_at, created_at
 		FROM sources
 		WHERE family_id = ? AND kind = ? AND json_extract(config_json, '$.mobile_device_id') = ?
 		ORDER BY created_at ASC
 		LIMIT 1
 	`, familyID, string(domain.SourceLocal), dev.ID))
-	if err == sql.ErrNoRows {
-		// 2. Fallback to existing source at the same folder location (upgrades legacy mobile sources).
-		err = scanSource(db.sql.QueryRow(`
-			SELECT id, family_id, member_id, name, kind, location, priority, read_only, config_json, last_scan_at, created_at
-			FROM sources
-			WHERE family_id = ? AND kind = ? AND location = ?
-		`, familyID, string(domain.SourceLocal), fallbackLocation))
-	}
 	if err == nil {
 		if existing.Name != sourceName || existing.ConfigJSON != cfgJSON {
-			if _, updErr := db.sql.Exec(`UPDATE sources SET name = ?, config_json = ? WHERE id = ?`, sourceName, cfgJSON, existing.ID); updErr != nil {
+			if _, updErr := tx.Exec(`UPDATE sources SET name = ?, config_json = ? WHERE id = ?`, sourceName, cfgJSON, existing.ID); updErr != nil {
 				return domain.Source{}, updErr
 			}
 			existing.Name = sourceName
@@ -254,6 +272,22 @@ func (db *DB) UpsertMobileDeviceSource(dev MobileDevice, fallbackLocation string
 		return domain.Source{}, err
 	}
 
+	// Device names are not identities. In particular, iOS often reports just
+	// "iPhone". Never adopt a folder belonging to another device or local source.
+	location := fallbackLocation
+	for n := 2; ; n++ {
+		var used bool
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sources WHERE kind = ? AND location = ? COLLATE NOCASE)`,
+			string(domain.SourceLocal), location).Scan(&used)
+		if err != nil {
+			return domain.Source{}, err
+		}
+		if !used {
+			break
+		}
+		location = fmt.Sprintf("%s (%d)", fallbackLocation, n)
+	}
+
 	now := time.Now().UTC()
 	src := domain.Source{
 		ID:         newID("src"),
@@ -261,13 +295,13 @@ func (db *DB) UpsertMobileDeviceSource(dev MobileDevice, fallbackLocation string
 		MemberID:   memberID,
 		Name:       sourceName,
 		Kind:       domain.SourceLocal,
-		Location:   fallbackLocation,
+		Location:   location,
 		Priority:   priority,
 		ReadOnly:   true,
 		ConfigJSON: cfgJSON,
 		CreatedAt:  now,
 	}
-	_, err = db.sql.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO sources(id, family_id, member_id, name, kind, location, priority, read_only, config_json, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 	`, src.ID, src.FamilyID, src.MemberID, src.Name, string(src.Kind), src.Location, src.Priority, src.ConfigJSON, now.Format(time.RFC3339))
