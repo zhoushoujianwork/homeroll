@@ -1500,18 +1500,26 @@ func (s *Server) routes() {
 		q := r.URL.Query()
 		sourceID := strings.TrimSpace(q.Get("source_id"))
 		category := strings.TrimSpace(q.Get("category"))
-		limit := 60
-		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-				limit = n
+		requestedLimit, err := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+		if err != nil {
+			requestedLimit = 0
+		}
+		limit := ledger.DedupeInsightLimit(requestedLimit)
+		offset := 0
+		if q.Has("offset") {
+			n, err := strconv.ParseUint(strings.TrimSpace(q.Get("offset")), 10, strconv.IntSize-1)
+			if err != nil || len(q["offset"]) != 1 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset must be a non-negative integer"})
+				return
 			}
+			offset = int(n)
 		}
 		bd, err := s.db.DedupeBreakdown(sourceID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		items, err := s.db.ListDedupeInsights(category, sourceID, limit)
+		items, err := s.db.ListDedupeInsightsPage(category, sourceID, limit, offset)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -1523,6 +1531,9 @@ func (s *Server) routes() {
 			"source_id": sourceID,
 			"breakdown": bd,
 			"insights":  items,
+			"category":  category,
+			"limit":     limit,
+			"offset":    offset,
 		})
 	})
 
