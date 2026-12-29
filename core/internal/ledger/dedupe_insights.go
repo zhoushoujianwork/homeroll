@@ -46,13 +46,13 @@ const eligibleLocalReplicaExpr = `(r.sha256 = a.primary_sha256
 func dedupeInsightReason(category string) string {
 	switch category {
 	case DedupeCatCloudBackedUp:
-		return "本地与云端各保留一份相同内容，属于正常的跨端容灾备份，不会自动清理。"
+		return "索引关联了本地和云端记录。本次未逐字节核验，无法确认备份完整性，仅供只读查看。"
 	case DedupeCatPhotosLibrary:
 		return "包含 Apple Photos 或系统图库包内部路径（.photoslibrary），为避免破坏系统图库数据库，默认只读保护。"
 	case DedupeCatSequenceFrames:
 		return "属于编号序列帧文件（如 frame_001），连续画面可能包含相同静止帧，默认受保护不自动清理。"
 	case DedupeCatCloudIntraDup:
-		return "云端对象存储中存在多条相同内容的不同对象路径，HomeRoll 对云端源保持只读，不会直接删除云端对象。"
+		return "索引关联了多个云端路径。本次未逐字节核验，无法确认内容完全一致，仅供只读查看。"
 	case DedupeCatSamePathOverlap:
 		return "同一物理路径被多个重叠扫描源重复登记，磁盘上仅占一份空间（0 字节额外占用），无需清理。"
 	default:
