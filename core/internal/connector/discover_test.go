@@ -74,19 +74,18 @@ func TestDiscoverLocalIncrementalRescanAndDelete(t *testing.T) {
 		t.Fatalf("unexpected incremental rescan report: %+v", report)
 	}
 
-	// 4. Re-discover should mark albumDir as AlreadyConnected
+	// 4. Re-discovery must omit connected sources, including their media in a parent probe.
 	candidates2, err := DiscoverLocalCandidates(db, []string{root})
 	if err != nil {
 		t.Fatalf("DiscoverLocalCandidates 2: %v", err)
 	}
-	albumConnected := false
 	for _, c := range candidates2 {
-		if c.Path == albumDir && c.AlreadyConnected {
-			albumConnected = true
+		if c.Path == albumDir || c.Path == yikeDir || c.AlreadyConnected || c.MediaCount != 1 || len(c.SampleNames) != 1 || c.SampleNames[0] != "IMG_20260303.jpg" {
+			t.Fatalf("connected media leaked into candidate %+v", c)
 		}
 	}
-	if !albumConnected {
-		t.Fatalf("expected albumDir to be marked already_connected")
+	if len(candidates2) == 0 {
+		t.Fatal("unconnected Takeout folder disappeared")
 	}
 
 	// 5. DeleteSource removes only index rows (never files) and cleans up orphan assets while keeping shared assets

@@ -11,6 +11,12 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
+  originalPending,
+  originalStatusLabel,
+  restoreChoice,
+  restorePreferences,
+  restoreSummary,
+  restoreWarnings,
   restoreResultMessage,
   mobilePreviewSyncRequest,
   mobilePreviewTarget,
@@ -237,6 +243,40 @@ assert.equal(hasLocalCompanionOrigin({ canonical_uri: "s3://b/a.jpg", origins: [
 assert.equal(hasLocalCompanionOrigin({ canonical_uri: "s3://b/a.jpg", origins: [{ source_id: "1", source_name: "OSS", source_kind: "s3-oss" }, { source_id: "2", source_name: "Mac", source_kind: "local" }] }), true);
 assert.equal(extractMediaExt("photo.heic", "", "photo"), "HEIC");
 assert.equal(cloudTierShortLabel("IA"), "低频存储");
+const offer = { count: 1, days: 3, estimated_hours: "48h", total_bytes: 1048576, preview_id: "p", library_path: "/originals" };
+const retrieve = { ...offer, count: 0, library_only: true };
+assert.deepEqual(restoreChoice(offer, "none", true), { save: true, libraryOnly: false, available: true, canConfirm: true });
+assert.equal(restoreChoice(offer, "none", false).save, false);
+assert.equal(restoreChoice({ ...offer, count: 2 }, "none", true).canConfirm, false);
+assert.match(restoreResultMessage({ requested_count: 1, library_queued: false, errors: ["queue"] }).message, /已提交解冻/);
+assert.equal(restoreChoice({ ...offer, library_path: "" }, "none", true).save, false);
+assert.equal(restoreChoice({ ...offer, preview_id: "" }, "none", true).canConfirm, false);
+for (const phase of ["restored", "in_progress"]) {
+  assert.equal(restoreChoice(offer, phase, true).canConfirm, false);
+  assert.equal(restoreChoice(retrieve, phase, false).canConfirm, true);
+  assert.equal(restoreChoice(retrieve, phase, false).save, true);
+  assert.equal(restoreChoice({ ...retrieve, library_path: " " }, phase, true).canConfirm, false);
+}
+assert.equal(restoreSummary(retrieve, 0, true), "仅取回原片 · 1.0 MB · 取回和流量可能收费");
+assert.match(restoreSummary(offer, 0, true), /解冻后保留 3 天.*48h.*取回和流量可能收费/);
+for (const state of ["waiting", "downloading", "saved", "cancelled", "failed"]) {
+  assert.ok(originalStatusLabel(state));
+  assert.equal(originalPending(state), ["waiting", "downloading"].includes(state));
+}
+assert.equal(originalStatusLabel("none"), "");
+assert.equal(restoreResultMessage({ requested_count: 0, already_restored_count: 0, library_queued: true }).failed, false);
+assert.equal(restoreResultMessage({ library_queued: true, errors: ["denied"] }).failed, true);
+assert.deepEqual(restorePreferences(), { restoreDays: 1, restoreTier: "Standard" });
+assert.deepEqual(restorePreferences(30, "invalid"), restorePreferences());
+assert.deepEqual(restorePreferences(3, "Bulk"), { restoreDays: 3, restoreTier: "Bulk" });
+assert.deepEqual(restorePreferences(7, "Expedited"), { restoreDays: 7, restoreTier: "Expedited" });
+assert.equal(restoreSummary({ count: 1, days: 3, estimated_hours: "48h", total_bytes: 1048576 }),
+  "解冻后保留 3 天 · 预计等待 48h · 1.0 MB · 可能收费");
+assert.equal(restoreSummary({ count: 2, days: 1 }, 1024), "2 项 · 解冻后保留 1 天 · 1.0 KB · 可能收费");
+assert.deepEqual(restoreWarnings(["解冻冷归档原图将产生取回费用及临时可读副本存储费用，请在确认后提交。", "特殊提示"]), ["特殊提示"]);
+assert.deepEqual(restoreWarnings(null), []);
+assert.equal(isWarmupPreviewJob({ kind: "s3_preview_warmup" }), true);
+assert.equal(isWarmupPreviewJob({ kind: "warmup_previews" }), true);
 assert.equal(isWarmupPreviewJob({ kind: "s3_warmup_previews" }), true);
 assert.equal(isWarmupPreviewJob({ kind: "archive_align" }), false);
 assert.match(restoreTierLabel("Standard"), /Standard/);

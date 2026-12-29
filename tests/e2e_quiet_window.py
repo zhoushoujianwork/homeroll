@@ -49,10 +49,13 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
-            if tab == "oss_wizard":
+            if tab == "plan_release":
+                expected = "plan"
+            if tab in ("sources_config", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
-            call("trigger_app_action", action="navigate_" + expected)
-            check_ui(expected)
+            if expected != "explore":  # capture_window navigates to Explore directly
+                call("trigger_app_action", action="navigate_" + expected)
+                check_ui(expected)
             started = time.time_ns()
             result = call("capture_window", tab=tab, width=width, height=height, include_image=False)
             check_ui(expected)
@@ -101,13 +104,40 @@ def run(tmp, out):
                             {"source_name": "Examples", "kind": "local", "path": str(photos)})
         if code != 200 or not http_json(base, "GET", "/api/similar?max_distance=8")[1]["clusters"]:
             raise RuntimeError("Synthetic comparison unavailable")
+        archive = tmp / "Archive"
+        archive.mkdir()
+        code, _ = http_json(base, "POST", "/api/archive/config",
+                            {"target_kind": "both", "target_location": str(archive), "volume_name": "Archive",
+                             "cloud": {"endpoint": "http://127.0.0.1:1", "path_style": True,
+                                       "bucket": "fixture", "region": "oss-cn-shanghai"}})
+        if code != 200:
+            raise RuntimeError("Isolated archive setup failed")
+        peer = tmp / "Peer"
+        peer.mkdir()
+        code, _ = http_json(base, "POST", "/api/scan/local",
+                            {"source_name": "Backup", "kind": "local", "path": str(peer)})
+        if code != 200:
+            raise RuntimeError("Could not add isolated peer")
+        _, state = http_json(base, "GET", "/api/archive/tiers")
+        levels = state["layout"]["levels"]
+        peer_id = next(n["id"] for n in state["nodes"] if n["location"] == str(peer))
+        levels[0].remove(peer_id)
+        levels[-1].append(peer_id)
+        state["layout"]["release"][levels[0][0]] = "after"
+        _, preview = http_json(base, "POST", "/api/archive/tiers/preview",
+                               {"revision": state["revision"], "layout": state["layout"]})
+        code, _ = http_json(base, "POST", "/api/archive/tiers/apply",
+                            {"preview_id": preview["preview_id"], "confirm": True})
+        if code != 200:
+            raise RuntimeError("Isolated peer setup failed")
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "oss_wizard"])
+                        ["overview", "sources_config", "discover_sources", "timeline", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_release", "oss_wizard",
+                         "restore_settings", "restore_preview"])
             finally:
                 stop(proc)
         print(json.dumps({"snapshots": str(out), "guard": guard.report}))

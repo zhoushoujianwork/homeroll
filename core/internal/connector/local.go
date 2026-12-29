@@ -146,6 +146,10 @@ func ScanLocalDirectoryWithProgress(
 		priority = 20
 	}
 
+	excluded, err := scanExclusions(db, absRoot)
+	if err != nil {
+		return ScanStats{}, err
+	}
 	src, err := db.UpsertSource(sourceName, kind, absRoot, priority)
 	if err != nil {
 		return ScanStats{}, err
@@ -190,7 +194,8 @@ func ScanLocalDirectoryWithProgress(
 		name := d.Name()
 		if d.IsDir() {
 			if path != absRoot {
-				if strings.HasPrefix(name, ".") {
+				// Managed tier originals are backup evidence, never new source replicas.
+				if strings.HasPrefix(name, ".") || excluded.skipChild(absRoot, path, d) {
 					return filepath.SkipDir
 				}
 				if skipPhotoLibraries && media.IsPhotoLibraryPath(path) {

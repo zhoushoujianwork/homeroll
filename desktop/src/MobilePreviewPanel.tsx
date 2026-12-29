@@ -86,7 +86,7 @@ export function MobilePreviewPanel({ cloud, saved, vaultReady, online, disabled,
       )}
       {active && <progress aria-label={translatableState} max={total || 1} value={total ? Math.min(total, count) : undefined} />}
       {(error || status?.error) && <div className="archive-warning" role="alert">{error || status?.error}</div>}
-      <div className="row-sub">{tr("缺少本地原片？在照片详情选择「预览解冻申请」，单独确认费用。")}</div>
+      <div className="row-sub">{tr("缺少本地原片？在照片详情选择「解冻」，确认后才会提交。")}</div>
       <div className="archive-actions">
         <div className="row-sub">{tr("上传可能产生云端请求和存储费用。拥有读取权限的设备可查看预览。")}</div>
         {saved && online && (error ?

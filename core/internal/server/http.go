@@ -65,6 +65,7 @@ type Server struct {
 	photoReviewTask      photoTaskSlot
 	photoIndexTask       photoTaskSlot
 	autoArchive          archiveScheduler
+	library              libraryWorker
 	archivePreview       atomic.Pointer[archivePreview]
 	archiveScope         sync.RWMutex
 	mobilePreviews       mobilePreviewJob
@@ -977,6 +978,12 @@ func (s *Server) routes() {
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+		if sum.Library.Path != "" {
+			if online, free, total := connector.VolumeSpaceForPath(sum.Library.Path); online {
+				sum.Library.AvailableBytes = free
+				sum.Library.TotalBytes = total
+			}
 		}
 		writeJSON(w, http.StatusOK, sum)
 	})
@@ -1956,6 +1963,8 @@ func (s *Server) routes() {
 	})
 
 	s.deletionRoutes()
+	s.tierRoutes()
+	s.tierRunRoutes()
 	s.mux.HandleFunc("GET /api/cleanup/logs", func(w http.ResponseWriter, r *http.Request) {
 		logs, err := s.db.ListCleanupLogs(60)
 		if err == nil {

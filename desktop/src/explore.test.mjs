@@ -72,6 +72,9 @@ assert.deepEqual(stepBack(allPhotos, "camera"), { dimension: "camera", facets: {
 
 const city = drillInto(regroup(byMonth.facets, "place"), "北区 & South + West");
 const camera = drillInto(regroup(city.facets, "camera"), "A + B");
+for (const source of ["@library", "@external", "@cloud-only", "source & 1"]) {
+  assert.equal(new URLSearchParams(exploreParams(camera, "", false, source)).get("source_id"), source);
+}
 const query = new URLSearchParams(exploreParams(camera, "  相机 & 镜头  ", true));
 assert.deepEqual(Object.fromEntries(query), {
   year: "2026", month: "2026-03", place: "北区 & South + West", camera: "A + B",

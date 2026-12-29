@@ -10,7 +10,7 @@ import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
-import { RestoredPreview } from "./MobilePreviewPanel";
+import { OriginalLibrarySetting, RestoreOriginalBar } from "./RestoreOriginalBar";
 import { CloudPreviewBar } from "./CloudPreviewBar";
 import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import "./cloudPreview.css";
@@ -57,7 +57,6 @@ import {
   LedgerSummary,
   Member,
   LocalCandidate,
-  S3RestorePreviewResult,
   SavedAIConfig,
   ScanJob,
   setCoreBase,
@@ -77,9 +76,7 @@ import {
   primaryOrigin,
   sourceIconKind,
 } from "./provenance";
-import {
-  formatSourceChipTooltip,
-} from "./sourceStats";
+import { SourceScope, scopeLabel } from "./SourceScope";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
 import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
 import { BatchSelectionBar, type BatchSelectionAction } from "./BatchSelectionBar";
@@ -95,7 +92,7 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
-  restoreResultMessage,
+  restorePreferences,
   restoreTierLabel,
 } from "./cloudPreview";
 import { isColdStorageClass } from "./s3Align";
@@ -168,7 +165,7 @@ interface PermissionReport {
   hostname: string;
 }
 
-interface GlobalSettings {
+interface GlobalSettings extends ReturnType<typeof restorePreferences> {
   onboardingCompleted: boolean;
   autoScanEnabled: boolean;
   autoScanMinutes: number;
@@ -189,6 +186,7 @@ const SETTINGS_STORAGE_KEY = "homeroll_global_settings_v1";
 
 function loadGlobalSettings(hidden: boolean): GlobalSettings {
   const defaults: GlobalSettings = {
+    ...restorePreferences(),
     onboardingCompleted: false,
     autoScanEnabled: true,
     autoScanMinutes: 10,
@@ -210,7 +208,7 @@ function loadGlobalSettings(hidden: boolean): GlobalSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GlobalSettings>;
-    return { ...defaults, ...parsed };
+    return { ...defaults, ...parsed, ...restorePreferences(parsed.restoreDays, parsed.restoreTier) };
   } catch {
     return defaults;
   }
@@ -1145,6 +1143,11 @@ function Desktop({ native }: { native?: AppInfo }) {
 
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
+  const externalSummary = useMemo(() => {
+    if (!summary) return null;
+    const sources = (summary.sources ?? []).filter(s => s.id !== summary.library?.source_id);
+    return { ...summary, sources, sources_count: sources.length };
+  }, [summary]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [groupRevision, setGroupRevision] = useState(0);
   // The ledger counts backup resources. The sidebar counts gallery entries.
@@ -1209,6 +1212,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [tagData, setTagData] = useState<TagListResponse | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [querySource, setQuerySource] = useState("");
   const [queryAssets, setQueryAssets] = useState<Asset[] | null>(null);
   const [queryLoading, setQueryLoading] = useState(false);
   const [queryRefreshTick, setQueryRefreshTick] = useState(0);
@@ -1262,6 +1266,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const { items: clusters } = groups.exact;
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
+  const [captureRestore, setCaptureRestore] = useState<"restore_settings" | "restore_preview" | null>(null);
   const [captureOSS, setCaptureOSS] = useState(false);
   const captureView = useRef<(target?: string) => boolean>(() => false);
   const compareReady = useRef<SimilarCluster | undefined>(undefined);
@@ -1270,6 +1275,19 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
+      if (target === "restore_settings" || target === "restore_preview") {
+        if (!hidden || tab !== "overview" || captureRestore !== target) return false;
+        const section = document.querySelector(target === "restore_settings" ? "#restore-days" : ".restore-summary");
+        section?.scrollIntoView({ block: "center", behavior: "instant" });
+        return !!section;
+      }
+      if (target === "sources_config" || target === "discover_sources") {
+        if (!hidden || tab !== "overview") return false;
+        const card = document.querySelector(".src-discover-card");
+        if (target === "discover_sources") return !!document.querySelector(".discover-modal-sheet .discover-check");
+        card?.scrollIntoView({ block: "center", behavior: "instant" });
+        return !!card && !discoverModalOpen;
+      }
       if (target === "oss_wizard") {
         const section = document.querySelector(".s3-wizard-sheet .s3-mode-cards");
         section?.scrollIntoView({ block: "center", behavior: "instant" });
@@ -1286,6 +1304,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           : target === "timeline_bursts" || target === "timeline_tags" ? "timeline" : target;
         if (tab !== expected) return false;
       }
+      if (target === "plan") return !!document.querySelector(".archive-tiers[data-ready=true] fieldset:not(:disabled)");
       if (tab !== "dedupe") return true;
       if (dedupeSubView === "similar") return groups.similar.ready &&
         (!similarClusters.length || !!document.querySelector(".dd-similar-item"));
@@ -1542,12 +1561,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
   const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
   const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
-  const [restorePreview, setRestorePreview] = useState<S3RestorePreviewResult | null>(null);
-  const [restoreTier, setRestoreTier] = useState<"Standard" | "Expedited" | "Bulk">("Standard");
-  const [restoreDays, setRestoreDays] = useState<number>(1);
-  const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
-  const [restoreError, setRestoreError] = useState("");
-  const restoreRequest = useRef(0);
+  const { restoreTier, restoreDays } = globalSettings;
   const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
 
   const refreshCloudPreviewStatus = async () => {
@@ -1576,13 +1590,6 @@ function Desktop({ native }: { native?: AppInfo }) {
     }, 4500);
     return () => window.clearInterval(timer);
   }, [coreOnline, cloudPreviewStatus?.enabled]);
-
-  useEffect(() => {
-    restoreRequest.current++;
-    setRestorePreview(null);
-    setRestoreError("");
-    setRestorePhase("idle");
-  }, [lightboxAssetId]);
 
   useEffect(() => {
     if (!coreOnline) return;
@@ -1863,7 +1870,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     const info = appInfoRef.current;
     const nextTab = overrides?.active_tab ?? (settingsRef.current ? "settings" : tabRef.current);
     const nextPopover = overrides?.update_popover_open ?? updatePopoverOpenRef.current;
-    void api
+    return api
       .syncUIState({
         active_tab: nextTab,
         update_popover_open: nextPopover,
@@ -2129,6 +2136,14 @@ function Desktop({ native }: { native?: AppInfo }) {
     syncAppUIState({ active_tab: tabRef.current });
   }
 
+  function viewLibrary() {
+    setSearchQuery("");
+    setActiveTag(null);
+    setTimelineFilter("all");
+    setSelectedSourceId("@library");
+    navigateTab("timeline");
+  }
+
   function navigateTab(next: Tab, recordHistory = true) {
     // SSE listeners are long-lived. Use the native build channel, never the updater preview.
     const betaTab = isAIBetaTab(next);
@@ -2186,7 +2201,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setDiscovering(true);
     try {
       const res = await api.discoverLocal();
-      const list = res.candidates ?? [];
+      const list = (res.candidates ?? []).filter(c => !c.already_connected);
       setCandidates(list);
       setSelectedCandidates((prev) => {
         const next: Record<string, boolean> = {};
@@ -2251,7 +2266,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     (permissions?.photos_status ?? appleAuthStatus) === "limited";
 
   const explorer = useExplorer({
-    active: tab === "explore", online: coreOnline, search: searchQuery,
+    active: tab === "explore", sourceId: selectedSourceId, online: coreOnline, search: searchQuery,
     hideArchived: globalSettings.hideArchived, refreshTick: queryRefreshTick,
     busy: hidden || busy || !!activeSheet || discoverModalOpen || !!pendingCleanup || !!settingsSection || showOnboarding,
     previewOpen: !!lightboxAssetId, job: jobs.find(j => j.kind === "photo_metadata"),
@@ -3146,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3155,9 +3170,28 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              if (nextTab === "plan_release") {
+                if (!hidden) throw new Error("Release preview capture requires a hidden fixture");
+                navigateTab("plan", true);
+              }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
-              if (hidden) setCaptureOSS(nextTab === "oss_wizard");
+              const sourceConfig = nextTab === "sources_config" || nextTab === "discover_sources";
+              if (sourceConfig && !hidden) throw new Error("Source capture requires a hidden fixture");
+              const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
+              if (restoreTarget && !hidden) throw new Error("Restore capture requires a hidden fixture");
+              if (hidden) {
+                setCaptureOSS(nextTab === "oss_wizard");
+                setCaptureRestore(restoreTarget);
+                setSourcesView(sourceConfig ? "config" : "board");
+                setDiscoverModalOpen(nextTab === "discover_sources");
+                setCandidates(sourceConfig ? ["Pictures", "Camera"].map((name, i) => ({
+                  name, path: i ? "/Volumes/Travel/DCIM/Camera" : "/Users/demo/Pictures",
+                  kind: "local", tag: i ? "外接硬盘" : "本机", media_count: 125 + i * 50,
+                  total_bytes: 840000000 * (i + 1), already_connected: false, has_more: false,
+                })) : []);
+                if (sourceConfig || restoreTarget) navigateTab("overview", false);
+              }
               activeCapture.current = reqId;
               if (hidden) {
                 setCompareCluster(null);
@@ -3210,9 +3244,17 @@ function Desktop({ native }: { native?: AppInfo }) {
                 const deadline = performance.now() + 8500;
                 const ready = () => {
                   if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
-                  return captureView.current(nextTab);
+                  return captureView.current(nextTab === "plan_release" ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
+                // Capture events can retain the initial offline state. Publish the
+                // rendered tab before returning the image to the MCP client.
+                if (hidden) await syncAppUIState();
+                if (nextTab === "plan_release") {
+                  document.querySelector<HTMLButtonElement>('[data-tier-preview="release"]')?.click();
+                  await waitForCapture(() => ready() && !!document.querySelector(".tier-cloud-counts"),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (nextTab === "dedupe_compare") {
                   if (!compareReady.current) throw new Error("Fixture has no similar groups");
                   setCompareCluster(compareReady.current);
@@ -3637,7 +3679,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   // Periodic background incremental rescan when enabled and local sources exist
   useEffect(() => {
     if (hidden || !coreOnline || !globalSettings.autoScanEnabled) return;
-    const hasLocal = (summary?.sources ?? []).some(
+    const hasLocal = (externalSummary?.sources ?? []).some(
       (s) => s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos"
     );
     if (!hasLocal) return;
@@ -3646,10 +3688,10 @@ function Desktop({ native }: { native?: AppInfo }) {
       void handleRescanSources("", true);
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, summary?.sources_count]);
+  }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, externalSummary?.sources_count]);
 
   useEffect(() => {
-    if (selectedSourceId && summary?.sources && !summary.sources.some((s) => s.id === selectedSourceId)) {
+    if (selectedSourceId && !selectedSourceId.startsWith("@") && summary?.sources && !summary.sources.some((s) => s.id === selectedSourceId)) {
       setSelectedSourceId("");
     }
   }, [selectedSourceId, summary?.sources]);
@@ -3673,6 +3715,10 @@ function Desktop({ native }: { native?: AppInfo }) {
 
     const tagChanged = prevActiveTagRef.current !== activeTag;
     const sourceChanged = prevSourceIdRef.current !== selectedSourceId;
+    if (sourceChanged) {
+      setQueryAssets(null);
+      setQueryLoading(true);
+    }
     prevActiveTagRef.current = activeTag;
     prevSourceIdRef.current = selectedSourceId;
     const delayMs = tagChanged || sourceChanged ? 0 : 220;
@@ -3711,6 +3757,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       void queryPromise
         .then((res) => {
           if (searchReqIdRef.current === reqId) {
+            setQuerySource(selectedSourceId);
             setQueryAssets(res.assets ?? []);
           }
         })
@@ -3758,7 +3805,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setDirectLightboxAsset(directVideoPlaceholder(group));
     setLightboxAssetId(group.cover_id);
     const nextView = drillInto(explorer.view, group.key);
-    const filters = exploreParams(nextView, searchQuery, globalSettings.hideArchived);
+    const filters = exploreParams(nextView, searchQuery, globalSettings.hideArchived, selectedSourceId);
     void api
       .exploreAssets(filters, 0, 1, controller.signal)
       .then((res) => {
@@ -3820,7 +3867,7 @@ function Desktop({ native }: { native?: AppInfo }) {
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (queryAssets !== null) {
+    if (queryAssets !== null && querySource === selectedSourceId) {
       return queryAssets.filter((a) => {
         if (globalSettings.hideArchived && a.archived) {
           return false;
@@ -3832,7 +3879,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           return false;
         }
         if (
-          selectedSourceId &&
+          selectedSourceId && !selectedSourceId.startsWith("@") &&
           (a.source_id || (a.origins && a.origins.length > 0)) &&
           !assetMatchesSource(a, selectedSourceId)
         ) {
@@ -3841,6 +3888,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         return true;
       });
     }
+    if (selectedSourceId.startsWith("@")) return [];
     return assets.filter((a) => {
       if (globalSettings.hideArchived && a.archived) {
         return false;
@@ -3861,14 +3909,14 @@ function Desktop({ native }: { native?: AppInfo }) {
       const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${a.source_name || ""} ${a.origin_dir || ""} ${originsText} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, queryAssets, timelineFilter, activeTag, selectedSourceId, searchQuery, globalSettings.hideArchived]);
+  }, [assets, queryAssets, querySource, timelineFilter, activeTag, selectedSourceId, searchQuery, globalSettings.hideArchived]);
 
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = summary?.sources ?? [];
+    const list = externalSummary?.sources ?? [];
     if (!q) return list;
     return list.filter((s) => `${s.name} ${s.location} ${s.kind}`.toLowerCase().includes(q));
-  }, [summary, searchQuery]);
+  }, [externalSummary, searchQuery]);
 
   const cleanBurstStacks = useMemo(() => {
     const clutterIds = new Set(
@@ -3905,6 +3953,12 @@ function Desktop({ native }: { native?: AppInfo }) {
     [cleanBurstStacks, activeBurstId]
   );
 
+  useEffect(() => {
+    if (tab === "timeline" && timelineFilter === "bursts" && selectedSourceId.startsWith("@")) {
+      setSelectedSourceId("");
+    }
+  }, [tab, timelineFilter, selectedSourceId]);
+
   const sourceFilteredBurstStacks = useMemo(() => {
     if (!selectedSourceId) return cleanBurstStacks;
     return cleanBurstStacks.filter((st) =>
@@ -3939,7 +3993,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         return { asset: cover, burst: st };
       });
     }
-    if (!collapseBursts || timelineFilter === "clutter" || timelineFilter === "tags" || Boolean(activeTag)) {
+    if (selectedSourceId.startsWith("@") || !collapseBursts || timelineFilter === "clutter" || timelineFilter === "tags" || Boolean(activeTag)) {
       return filteredAssets.map((a) => ({ asset: a, burst: undefined as BurstStack | undefined }));
     }
     const emittedStackIds = new Set<string>();
@@ -4207,7 +4261,12 @@ function Desktop({ native }: { native?: AppInfo }) {
     () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
     [previewAssets, lightboxAssetId]
   );
-  const lightboxAsset = lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
+  const captureVideo = hidden && captureRestore === "restore_preview";
+  const lightboxAsset: Asset | null = captureVideo ? {
+    id: "fixture-video", original_name: "family-trip.mp4", media_type: "video", category: "video",
+    canonical_uri: "s3://example-family/family-trip.mp4", storage_class: "DeepColdArchive",
+    date_source: "unknown", date_reliable: false, primary_sha256: "", size_bytes: 128 * 1024 * 1024,
+  } : lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
 
   function handleToggleSingleKeyShortcuts(next: boolean) {
     setSingleKeyShortcuts(next);
@@ -5342,62 +5401,6 @@ function Desktop({ native }: { native?: AppInfo }) {
     );
   }
 
-  async function handlePreviewRestore(
-    asset: Asset,
-    tier: "Standard" | "Expedited" | "Bulk" = restoreTier,
-    days: number = restoreDays
-  ) {
-    if (restorePhase !== "idle" || !coreOnline) return;
-    setRestorePreview(null);
-    const request = ++restoreRequest.current;
-    setRestorePhase("previewing");
-    setRestoreError("");
-    try {
-      const res = await api.previewS3Restore({
-        asset_ids: [asset.id],
-        tier,
-        days,
-      });
-      if (request === restoreRequest.current) setRestorePreview(res);
-    } catch (err) {
-      if (request === restoreRequest.current) setRestoreError(s3LifecycleErrorMessage(err));
-    } finally {
-      if (request === restoreRequest.current) setRestorePhase("idle");
-    }
-  }
-
-  async function handleApplyRestore() {
-    if (!restorePreview?.preview_id || restorePhase !== "idle" || !coreOnline) return;
-    if (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved) {
-      setRestoreError(tr("请在输入源配置凭据"));
-      return;
-    }
-    const request = ++restoreRequest.current;
-    setRestorePhase("applying");
-    setRestoreError("");
-    try {
-      const res = await api.applyS3Restore({
-        preview_id: restorePreview.preview_id,
-        confirm: true,
-        access_key_id: hasKeys(archive.familyKeys) ? archive.familyKeys.access_key_id.trim() : "",
-        secret_access_key: hasKeys(archive.familyKeys) ? archive.familyKeys.secret_access_key.trim() : "",
-      });
-      const result = restoreResultMessage(res);
-      if (request === restoreRequest.current) {
-        setRestorePreview(null);
-        if (result.failed) setRestoreError(result.message);
-      }
-      if (!result.failed || request !== restoreRequest.current) showToast(result.message);
-      scheduleRefresh();
-    } catch (err) {
-      if (request === restoreRequest.current) {
-        setRestorePreview(null);
-        setRestoreError(s3LifecycleErrorMessage(err));
-      } else showToast(s3LifecycleErrorMessage(err));
-    } finally {
-      if (request === restoreRequest.current) setRestorePhase("idle");
-    }
-  }
   const runningCleanupJobs = useMemo(
     () => runningJobs.filter((j) => j.kind === "cleanup_trash"),
     [runningJobs]
@@ -5497,7 +5500,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const runningLocations = useMemo(() => new Set(runningJobs.map((j) => j.location)), [runningJobs]);
 
   const needsAlignConfig = Boolean(
-    (summary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
+    (externalSummary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
   );
   const totalBurstFrames = useMemo(
     () => sourceFilteredBurstStacks.reduce((acc, s) => acc + s.count, 0),
@@ -6057,7 +6060,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           >
             <span className="nav-icon"><IconDrive /></span>
             <span className="nav-label">{tr("输入源")}</span>
-            <span className="nav-count">{summary?.sources_count ?? 0}</span>
+            <span className="nav-count">{externalSummary?.sources_count ?? 0}</span>
           </button>
           <button
             type="button"
@@ -6394,6 +6397,10 @@ function Desktop({ native }: { native?: AppInfo }) {
         )}
 
         <main className={`mac-scroll${hasBatchBar ? " has-batch-bar" : ""}`} ref={scrollMainRef}>
+          {tab === "explore" && (
+            <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
+              onChange={id => { setSelectedSourceId(id); explorer.reset(); }} />
+          )}
           {tab === "explore" && (
             <PhotoExplorer state={explorer} onOpen={setLightboxAssetId}
               onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
@@ -6739,7 +6746,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             )}
                             {selectedSourceId && (() => {
                               const activeSrc = summary?.sources?.find((s) => s.id === selectedSourceId);
-                              const srcName = activeSrc ? compactSourceLabel(activeSrc.name) || activeSrc.name : selectedSourceId;
+                              const srcName = activeSrc ? compactSourceLabel(activeSrc.name) || activeSrc.name : scopeLabel(selectedSourceId);
                               return (
                                 <button
                                   type="button"
@@ -6916,40 +6923,8 @@ function Desktop({ native }: { native?: AppInfo }) {
                   </>
                 ) : (
                   <>
-                    {summary?.sources && summary.sources.length > 0 && (
-                      <div className="source-filter-bar" role="group" aria-label={tr("按来源筛选")}>
-                        <span className="source-filter-label">{tr("来源")}</span>
-                        <div className="source-filter-chips">
-                          <button
-                            type="button"
-                            className={`source-filter-chip ${selectedSourceId === "" ? "active" : ""}`}
-                            aria-pressed={selectedSourceId === ""}
-                            onClick={() => setSelectedSourceId("")}
-                          >
-                            <span className="source-filter-chip-text">{tr("全部来源")}</span>
-                          </button>
-                          {summary.sources.map((src) => {
-                            const active = selectedSourceId === src.id;
-                            const label = compactSourceLabel(src.name) || src.name;
-                            const iconKind = sourceIconKind(src.kind, undefined, src.name);
-                            const tip = formatSourceChipTooltip(src, tr);
-                            return (
-                              <button
-                                key={src.id}
-                                type="button"
-                                className={`source-filter-chip ${active ? "active" : ""}`}
-                                aria-pressed={active}
-                                title={tip}
-                                onClick={() => setSelectedSourceId(active ? "" : src.id)}
-                              >
-                                <SourceKindIcon kind={iconKind} size={11} />
-                                <span className="source-filter-chip-text">{label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
+                      bursts={timelineFilter === "bursts"} onChange={setSelectedSourceId} />
 
                     {selectedSourceObj?.kind === "s3-oss" && (
                       <CloudPreviewBar
@@ -7076,7 +7051,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {allHiddenByArchive
                               ? tr("所有照片均已归档对齐")
                               : selectedSourceId && !searchQuery
-                              ? tr("该来源下暂无照片")
+                              ? selectedSourceId === "@library" ? tr("本机原片库暂无匹配项目") : tr("该来源下暂无照片")
                               : timelineFilter === "bursts"
                               ? tr("暂未检测到连拍组图")
                               : timelineFilter === "clutter"
@@ -7089,7 +7064,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {allHiddenByArchive
                               ? tr("当前已开启「隐藏已归档」，新拍摄或新接入的待归档照片会自动出现在此处。")
                               : selectedSourceId && !searchQuery
-                              ? tr("可切换其他来源或清除来源筛选查看全部照片。")
+                              ? selectedSourceId === "@library" ? tr("取回的原片会保存在这里。") : tr("可切换其他来源或清除来源筛选查看全部照片。")
                               : timelineFilter === "bursts"
                               ? tr("接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。")
                               : timelineFilter === "clutter"
@@ -7141,14 +7116,13 @@ function Desktop({ native }: { native?: AppInfo }) {
           {/* 输入源工作台：数据看板 + 接入配置 */}
           {tab === "overview" && (
             <SourcesWorkspace
-              summary={summary}
+              library={summary?.library}
+              onViewLibrary={viewLibrary}
+              onManageLibrary={() => openSettings("general")}
+              summary={externalSummary}
               filteredSources={filteredSources}
               searchQuery={searchQuery}
-              view={
-                summary && (summary.sources_count ?? 0) === 0
-                  ? "config"
-                  : sourcesView
-              }
+              view={sourcesView}
               onViewChange={setSourcesView}
               needsAlignConfig={needsAlignConfig}
               alignNudgeDismissed={alignNudgeDismissed}
@@ -7626,6 +7600,9 @@ function Desktop({ native }: { native?: AppInfo }) {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                library={summary?.library}
+                onViewLibrary={viewLibrary}
+                onManageLibrary={() => openSettings("general")}
                 receiver={mobileReceiver.status}
                 cloudSources={cloudSources}
                 onManageCloud={cloud=>openSourceConfig("s3",cloud)}
@@ -8462,7 +8439,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           }} />
       )}
 
-      {settingsSection && (
+      {(settingsSection || captureRestore === "restore_settings") && (
         <SettingsDialog
           gridControl={<div className="language-choice">
             <span>{locale === "en" ? "Photo grid" : "照片网格"} · {tileSize} px</span>
@@ -8472,7 +8449,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               {locale === "en" ? "Reset" : "重置"}
             </button>
           </div>}
-          section={settingsSection}
+          section={settingsSection ?? "general"}
           onSection={openSettings}
           onClose={closeSettings}
           singleKeyEnabled={singleKeyShortcuts}
@@ -8859,10 +8836,34 @@ function Desktop({ native }: { native?: AppInfo }) {
               </div>
             </div>
           )}
-          {settingsSection === "general" && (
+          {(settingsSection === "general" || captureRestore === "restore_settings") && (
             <div className="group-section">
               <div className="group-header">{tr("全局扫描与归档配置")}</div>
               <div className="inset-list">
+                <OriginalLibrarySetting library={summary?.library} onViewLibrary={viewLibrary} online={coreOnline} capture={hidden} />
+                <div className="list-row">
+                  <div className="row-main">
+                    <label className="row-title" htmlFor="restore-days">{tr("解冻后保留天数")}</label>
+                    <div className="row-sub">{tr("临时副本到期后自动失效，归档原件不变。")}</div>
+                  </div>
+                  <select id="restore-days" className="apple-input compact-select" value={restoreDays}
+                    onChange={e => updateGlobalSettings(restorePreferences(Number(e.target.value), restoreTier))}>
+                    <option value={1}>{tr("1 天")}</option>
+                    <option value={3}>{tr("3 天")}</option>
+                    <option value={7}>{tr("7 天")}</option>
+                  </select>
+                </div>
+                <div className="list-row">
+                  <div className="row-main">
+                    <label className="row-title" htmlFor="restore-tier">{tr("解冻优先级")}</label>
+                    <div className="row-sub">{tr("加急解冻可能产生更高费用。")}</div>
+                  </div>
+                  <select id="restore-tier" className="apple-input compact-select" value={restoreTier}
+                    onChange={e => updateGlobalSettings(restorePreferences(restoreDays, e.target.value))}>
+                    {(["Standard", "Bulk", "Expedited"] as const).map(tier =>
+                      <option key={tier} value={tier}>{restoreTierLabel(tier)}</option>)}
+                  </select>
+                </div>
                 <div className="list-row">
                   <div className="row-main">
                     <div className="row-title">{tr("已记住的选项")}</div>
@@ -9064,7 +9065,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 <div>
                   <h2>{tr("自动发现本机照片源")}</h2>
                   <div className="discover-modal-sub">
-                    {tr("仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 RollMori 台账。")}
+                    {tr("仅显示未接入的目录，跳过原片库和归档目录。")}
                   </div>
                 </div>
                 <div className="header-actions">
@@ -9107,7 +9108,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {!isApple && !c.already_connected && !isRunningThis ? (
                               <input
                                 type="checkbox"
-                                className="discover-check"
+                                className="discover-check" aria-label={c.path}
                                 checked={checked}
                                 onChange={(e) =>
                                   setSelectedCandidates((prev) => ({
@@ -9120,13 +9121,15 @@ function Desktop({ native }: { native?: AppInfo }) {
                               <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
                             )}
                             <div className="row-main">
-                              <div className="row-title">{candidateLabel(c.name)}</div>
+                              <div className="row-title"><SourceKindIcon kind={isApple ? "apple" : "folder"} size={16} />
+                                {candidateLabel(c.name)}</div>
+                              {!isApple && <div className="row-sub mono" title={c.path}>{c.path}</div>}
                               <div className="row-sub mono">
                                 {isApple && isAppleAuthorized
                                   ? tr("已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库")
                                   : c.note
                                   ? tr(c.note)
-                                  : tr("{0} · 约 {1}{2} 项 ({3})", c.path, c.media_count, c.has_more ? "+" : "", formatBytes(
+                                  : tr("约 {0}{1} 项 · {2}", c.media_count, c.has_more ? "+" : "", formatBytes(
                                       c.total_bytes
                                     ))}
                               </div>
@@ -9524,6 +9527,10 @@ function Desktop({ native }: { native?: AppInfo }) {
 
       {/* 照片/视频放大灯箱（支持 ← / → 切图、Space 播放/暂停视频、标签编辑、OCR 文字预览，Esc / ⌘W 关闭） */}
       {lightboxAsset && (() => {
+        const coldCloud = isS3URI(lightboxAsset.canonical_uri) &&
+          isColdStorageClass(lightboxAsset.storage_class || "") && !hasLocalCompanionOrigin(lightboxAsset);
+        const status = parseRestoreStatus(lightboxAsset.restore_status);
+        const canPlayOriginal = !coldCloud || status === "restored";
         const currentTags = lightboxAsset.tags ?? [];
         const suggestedTags = PRESET_QUICK_TAGS.filter((t) => !currentTags.includes(t));
         const isLightboxVideo = isVideoAsset(
@@ -9532,10 +9539,10 @@ function Desktop({ native }: { native?: AppInfo }) {
           lightboxAsset.canonical_uri
         );
         return (
-          <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
+          <div className="lightbox-backdrop" inert={captureVideo} onClick={() => setLightboxAssetId(null)}>
             <div className="lightbox-card capture-card" onClick={(e) => e.stopPropagation()}>
               <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : lightboxAsset.live_video_id ? "live-photo-stage" : ""}`}>
-                {isLightboxVideo ? (
+                {isLightboxVideo && canPlayOriginal ? (
                   <LightboxVideoPlayer
                     asset={lightboxAsset}
                     appleAuthorized={isAppleAuthorized}
@@ -9566,148 +9573,16 @@ function Desktop({ native }: { native?: AppInfo }) {
                 )}
               </div>
 
-              {isS3URI(lightboxAsset.canonical_uri) &&
-                isColdStorageClass(lightboxAsset.storage_class || "") &&
-                !hasLocalCompanionOrigin(lightboxAsset) && (() => {
-                  const lbRestorePhase = parseRestoreStatus(lightboxAsset.restore_status);
-                  const tierBadge = cloudTierShortLabel(lightboxAsset.storage_class);
-                  return (
-                    <div className="lightbox-cold-bar">
-                      <div className="lightbox-cold-top">
-                        <div className="lightbox-cold-note">
-                          <span className="pill warn">{tierBadge}</span>
-                          <span>
-                            {lbRestorePhase === "restored" ? tr("原片已解冻，可临时取回。") : lbRestorePhase === "in_progress"
-                              ? tr("该冷归档原片正在云端解冻中，完成后即可按需查看，绝不重复触发解冻费用。")
-                              : tr("冷归档原片默认零解冻费、零自动取回。如需查看原片，可先预览解冻申请评估时间与范围。")}
-                          </span>
-                        </div>
-                        {lbRestorePhase === "restored" ? null : lbRestorePhase === "in_progress" ? (
-                          <span className="pill info">{tr("解冻中…")}</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="mini-btn"
-                            disabled={!coreOnline || !lightboxAsset.id || restorePhase !== "idle"}
-                            onClick={() => void handlePreviewRestore(lightboxAsset)}
-                          >
-                            {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("预览解冻申请")}
-                          </button>
-                        )}
-                      </div>
-
-                      {!isLightboxVideo && !restorePreview && (
-                        <RestoredPreview key={lightboxAsset.id} assetID={lightboxAsset.id}
-                          bytes={lightboxAsset.size_bytes} disabled={!coreOnline || restorePhase !== "idle"}
-                          openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }} />
-                      )}
-                      {restoreError && (
-                        <div role="alert" className="archive-warning">
-                          {restoreError}
-                        </div>
-                      )}
-
-                      {restorePreview && (
-                        <div className="lightbox-restore-card">
-                          <div className="group-header-row">
-                            <strong>{tr("解冻申请预览 (Dry-Run)")}</strong>
-                            <span className="row-sub">
-                              {tr(
-                                "预计解冻 {0} 项 · {1}",
-                                restorePreview.count,
-                                formatBytes(restorePreview.total_bytes || lightboxAsset.size_bytes || 0)
-                              )}
-                              {restorePreview.estimated_hours
-                                ? ` · ${tr("预计等待 {0}", restorePreview.estimated_hours)}`
-                                : ""}
-                            </span>
-                          </div>
-                          <div className="lightbox-restore-controls">
-                            <label>
-                              <span>{tr("解冻优先级")}</span>
-                              <select
-                                className="apple-input"
-                                value={restoreTier}
-                                disabled={restorePhase !== "idle"}
-                                onChange={(e) => {
-                                  const nextTier = e.target.value as "Standard" | "Expedited" | "Bulk";
-                                  setRestoreTier(nextTier);
-                                  void handlePreviewRestore(lightboxAsset, nextTier, restoreDays);
-                                }}
-                              >
-                                <option value="Standard">{restoreTierLabel("Standard")}</option>
-                                <option value="Bulk">{restoreTierLabel("Bulk")}</option>
-                                <option value="Expedited">{restoreTierLabel("Expedited")}</option>
-                              </select>
-                            </label>
-                            <label>
-                              <span>{tr("临时保留天数")}</span>
-                              <select
-                                className="apple-input"
-                                value={restoreDays}
-                                disabled={restorePhase !== "idle"}
-                                onChange={(e) => {
-                                  const nextDays = Number(e.target.value);
-                                  setRestoreDays(nextDays);
-                                  void handlePreviewRestore(lightboxAsset, restoreTier, nextDays);
-                                }}
-                              >
-                                <option value={1}>{tr("1 天")}</option>
-                                <option value={3}>{tr("3 天")}</option>
-                                <option value={7}>{tr("7 天")}</option>
-                              </select>
-                            </label>
-                          </div>
-                          {restorePreview.warnings && restorePreview.warnings.length > 0 && (
-                            <div className="s3-lifecycle-note warn">
-                              {restorePreview.warnings.join(" ")}
-                            </div>
-                          )}
-                          <div className="s3-align-actions">
-                            {!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved && (
-                              <button
-                                type="button"
-                                className="mini-btn"
-                                onClick={() => {
-                                  setLightboxAssetId(null);
-                                  openSourceConfig("s3",archiveConfig?.cloud);
-                                }}
-                              >
-                                {tr("配置凭据")}
-                              </button>
-                            )}
-                            <div className="s3-align-buttons">
-                              <button
-                                type="button"
-                                className="mini-btn"
-                                disabled={restorePhase !== "idle"}
-                                onClick={() => {
-                                  setRestorePreview(null);
-                                  setRestoreError("");
-                                }}
-                              >
-                                {tr("取消")}
-                              </button>
-                              <button
-                                type="button"
-                                className="apple-btn primary compact-btn"
-                                disabled={
-                                  !coreOnline ||
-                                  restorePhase !== "idle" ||
-                                  !restorePreview.preview_id || !restorePreview.count ||
-                                  (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved)
-                                }
-                                onClick={() => void handleApplyRestore()}
-                              >
-                                {restorePhase === "applying" ? tr("正在提交解冻…") : tr("确认提交解冻申请")}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+              {coldCloud && (
+                <RestoreOriginalBar
+                  key={JSON.stringify([lightboxAsset.id, lightboxAsset.canonical_uri, lightboxAsset.storage_class,
+                    lightboxAsset.restore_status, restoreDays, restoreTier, captureVideo, coreOnline])}
+                  asset={lightboxAsset} isVideo={isLightboxVideo} online={coreOnline} capture={captureVideo}
+                  tier={restoreTier} days={restoreDays} keys={archive.familyKeys} vaultReady={archive.vaultMatchesSaved}
+                  openSource={() => { setLightboxAssetId(null); openSourceConfig("s3", archiveConfig?.cloud); }}
+                  openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }}
+                  notify={showToast} refresh={scheduleRefresh} />
+              )}
 
               {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}
               <div className="lightbox-tags-bar">
@@ -9848,7 +9723,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                     assetId: lightboxAsset.id, name: lightboxAsset.original_name || lightboxAsset.id,
                     replicaId: lightboxAsset.canonical_replica_id, uri: lightboxAsset.canonical_uri,
                   })}>{tr("位置与归档")}</button>
-                  {isLightboxVideo && (
+                  {isLightboxVideo && canPlayOriginal && (
                     <button
                       className="apple-btn secondary"
                       type="button"

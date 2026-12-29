@@ -1,4 +1,11 @@
 export const library: Record<string, string> = {
+  "外部来源": "External sources",
+  "仅云端": "Cloud only",
+  "指定来源": "Choose source",
+  "本机原片库暂无匹配项目": "No matching local originals",
+  "取回的原片会保存在这里。": "Retrieved originals are stored here.",
+  "仅显示未接入的目录，跳过原片库和归档目录。": "Only new folders are shown. Originals and archives are skipped.",
+  "约 {0}{1} 项 · {2}": "About {0}{1} items · {2}",
   "并排比较": "Compare side by side",
   "同步缩放": "Zoom both photos",
   "适应窗口": "Fit",

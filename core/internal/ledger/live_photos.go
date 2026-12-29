@@ -5,7 +5,7 @@ import "strings"
 // Require explicit mobile identities or verified Apple metadata. Determine uniqueness across
 // active assets in the family before applying gallery filters or pagination.
 // Origins matter when a second phone's upload was deduplicated on ingest.
-const livePhotoPairs = `
+const liveCandidates = `
  live_candidates AS (
    SELECT family_id, pair_group,
      MAX(CASE WHEN pair_role='primary' THEN id END) AS photo_id,
@@ -24,7 +24,9 @@ const livePhotoPairs = `
      AND EXISTS (SELECT 1 FROM replicas x JOIN replicas y ON x.source_id=y.source_id
        WHERE x.asset_id=a.id AND y.asset_id=b.id AND x.status='active' AND y.status='active'
        AND x.uri LIKE '/%' AND y.uri LIKE '/%')
- ),
+ )`
+
+const livePhotoPairs = liveCandidates + `,
  live_pairs AS MATERIALIZED (
    SELECT photo_id,video_id FROM live_candidates c
    WHERE EXISTS (
@@ -40,6 +42,23 @@ const livePhotoPairs = `
  )`
 
 func (opts AssetQuery) galleryCTE(args []any, grouping bool) (string, []any) {
+	sid := strings.TrimSpace(opts.SourceID)
+	if scope := catalogScope(sid); scope != "" {
+		q := `WITH scope_replicas AS MATERIALIZED (
+			SELECT r.asset_id,r.source_id FROM replicas r JOIN sources s ON s.id=r.source_id
+			WHERE r.status='active' AND ` + scope + `)`
+		if opts.CollapseLive {
+			// Never hide a companion if its still is outside this collection.
+			q += ", " + liveCandidates + `, live_pairs AS MATERIALIZED (
+				SELECT photo_id,video_id FROM live_candidates c WHERE EXISTS (
+					SELECT 1 FROM scope_replicas p JOIN scope_replicas v ON v.source_id=p.source_id
+					WHERE p.asset_id=c.photo_id AND v.asset_id=c.video_id))`
+		}
+		if grouping {
+			q += ", "
+		}
+		return q + " ", args
+	}
 	if !opts.CollapseLive {
 		if grouping {
 			return "WITH ", args
@@ -50,6 +69,5 @@ func (opts AssetQuery) galleryCTE(args []any, grouping bool) (string, []any) {
 	if grouping {
 		q += ", "
 	}
-	sid := strings.TrimSpace(opts.SourceID)
 	return q, append([]any{sid, sid}, args...)
 }

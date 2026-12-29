@@ -495,6 +495,12 @@ func main() {
 		go connector.IndexLiveExports(indexCtx, db, "")
 		srv := server.NewWithUpdater(db, hub, upd)
 		defer srv.Close()
+		if root, err := db.LibraryRoot(); err == nil && root != "" {
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				fmt.Fprintln(os.Stderr, "RollMori original library unavailable:", err)
+			}
+		}
+		srv.StartLibraryWorker(indexCtx)
 		if *mcpSocket != "" {
 			ln, err := router.ServeUnixSocket(*mcpSocket)
 			if err != nil {

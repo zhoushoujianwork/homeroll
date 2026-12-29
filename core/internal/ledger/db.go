@@ -494,6 +494,13 @@ func (db *DB) GetSourceByID(sourceID string) (domain.Source, error) {
 // DeleteSource removes a source and its indexed replicas from the SQLite ledger ONLY (never touches user files),
 // cleans up orphaned assets, and recalculates canonical replicas for any remaining shared assets.
 func (db *DB) DeleteSource(sourceID string) (removedReplicas int, removedOrphanAssets int, err error) {
+	var protected bool
+	if err := db.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM sources s WHERE s.id=? AND `+librarySourceSQL+`)`, sourceID).Scan(&protected); err != nil {
+		return 0, 0, err
+	}
+	if protected {
+		return 0, 0, fmt.Errorf("不能移除 RollMori 原片库")
+	}
 	rows, err := db.sql.Query(`SELECT DISTINCT asset_id FROM replicas WHERE source_id = ?`, sourceID)
 	if err != nil {
 		return 0, 0, err
@@ -772,6 +779,21 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 			return "", "", false, err
 		}
 	}
+	// A restored cloud listing still carries the scanner's ETag fingerprint
+	// after its asset was promoted to a verified content SHA. Reuse that
+	// binding only for the unchanged remote replica, never for a new version.
+	if replicaID != "" && strings.HasPrefix(item.URI, "s3://") {
+		var boundID, fingerprint string
+		err = db.sql.QueryRow(`SELECT a.id,r.sha256 FROM replicas r JOIN assets a ON a.id=r.asset_id
+			WHERE r.id=? AND a.family_id=? AND r.size_bytes=? AND r.sha256<>a.primary_sha256
+			AND (r.sha256=? OR (a.primary_sha256=? AND r.md5<>'' AND lower(r.md5)=lower(?)))`,
+			replicaID, familyID, item.SizeBytes, item.SHA256, item.SHA256, item.MD5).Scan(&boundID, &fingerprint)
+		if err == nil {
+			assetID, item.SHA256 = boundID, fingerprint
+		} else if err != sql.ErrNoRows {
+			return "", "", false, err
+		}
+	}
 	newReplica := replicaID == ""
 	if newReplica {
 		replicaID = stmts.nextID("rep")
@@ -878,7 +900,8 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		FROM replicas r
 		JOIN sources s ON s.id = r.source_id
 		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+		ORDER BY `+librarySourceSQL+` DESC,
+		         r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
 		LIMIT 1
 	`, assetID).Scan(&bestReplicaID)
 		if err == nil && bestReplicaID != "" {
@@ -1151,7 +1174,12 @@ func (db *DB) GetReplicaByIDContext(ctx context.Context, replicaID string) (doma
 }
 
 func (db *DB) Summary() (domain.LedgerSummary, error) {
+	library, err := db.librarySummary()
+	if err != nil {
+		return domain.LedgerSummary{}, err
+	}
 	summary := domain.LedgerSummary{
+		Library:      library,
 		ByMediaType:  map[string]int{},
 		BySourceKind: map[string]int{},
 	}

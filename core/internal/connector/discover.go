@@ -114,7 +114,7 @@ func isBundleDir(name string) bool {
 	return false
 }
 
-func probeDirForMedia(dir string, maxDepth int, maxInspect int, deadline time.Time) (count int, totalBytes int64, hasMore bool, hasTakeoutJSON bool, samples []string) {
+func probeDirForMedia(dir string, maxDepth int, maxInspect int, deadline time.Time, excluded folderSet) (count int, totalBytes int64, hasMore bool, hasTakeoutJSON bool, samples []string) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return 0, 0, false, false, nil
@@ -130,6 +130,9 @@ func probeDirForMedia(dir string, maxDepth int, maxInspect int, deadline time.Ti
 			hasMore = true
 			return fs.SkipAll
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if path != absDir {
 			name := d.Name()
 			if strings.HasPrefix(name, ".") {
@@ -139,7 +142,7 @@ func probeDirForMedia(dir string, maxDepth int, maxInspect int, deadline time.Ti
 				return nil
 			}
 			if d.IsDir() {
-				if isBundleDir(name) || skipDiscoverDirNames[strings.ToLower(name)] {
+				if isBundleDir(name) || skipDiscoverDirNames[strings.ToLower(name)] || archiveFolder(name) || excluded.matches(path, d.Info) {
 					return filepath.SkipDir
 				}
 				depth := strings.Count(filepath.Clean(path), string(os.PathSeparator)) - baseDepth
@@ -195,22 +198,36 @@ func inferCandidateKindAndTag(absPath string, hasTakeoutJSON bool, isExternal bo
 
 // DiscoverLocalCandidates safely probes standard local photo directories and mounted external volumes (read-only, bounded time).
 func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandidate, error) {
-	connectedByLoc := map[string]domain.Source{}
+	excluded := libraryFolders(db)
 	appleConnectedID := ""
 	if db != nil {
-		if sources, err := db.ListSources(); err == nil {
-			for _, s := range sources {
-				if s.Kind == domain.SourceApplePhotos {
-					appleConnectedID = s.ID
-				}
-				if abs, err := filepath.Abs(s.Location); err == nil {
-					connectedByLoc[abs] = s
-				}
-				connectedByLoc[s.Location] = s
+		if err := excluded.addArchive(db); err != nil {
+			return nil, err
+		}
+		sources, err := db.ListSources()
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range sources {
+			switch src.Kind {
+			case domain.SourceApplePhotos:
+				appleConnectedID = src.ID
+			case domain.SourceLocal, domain.SourceYiKeImport, domain.SourceGooglePhotos:
+				excluded.add(src.Location)
 			}
 		}
 	}
+	blocked := func(path string) bool {
+		abs, err := filepath.Abs(path)
+		return err != nil || excluded.contains(abs, true)
+	}
 
+	readAllowed := func(dir string) ([]os.DirEntry, error) {
+		if blocked(dir) {
+			return nil, fs.ErrPermission
+		}
+		return readDirBounded(dir, 300*time.Millisecond)
+	}
 	seen := map[string]bool{}
 	type probeTask struct {
 		abs         string
@@ -223,7 +240,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 
 	enqueueDir := func(dir string, displayName string, isExternal bool, maxDepth int) {
 		abs, err := filepath.Abs(dir)
-		if err != nil || seen[abs] {
+		if err != nil || seen[abs] || blocked(abs) {
 			return
 		}
 		info, err := os.Stat(abs)
@@ -241,8 +258,8 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 
 	if len(extraRoots) > 0 {
 		for _, root := range extraRoots {
-			enqueueDir(root, filepath.Base(root), false, 3)
-			if entries, err := os.ReadDir(root); err == nil {
+			if entries, err := readAllowed(root); err == nil {
+				enqueueDir(root, filepath.Base(root), false, 3)
 				for _, e := range entries {
 					if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 						continue
@@ -272,7 +289,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 
 			// 2. ~/Pictures subfolders & direct files
 			picturesDir := filepath.Join(home, "Pictures")
-			if entries, err := readDirBounded(picturesDir, 300*time.Millisecond); err == nil {
+			if entries, err := readAllowed(picturesDir); err == nil {
 				for _, e := range entries {
 					if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 						continue
@@ -291,7 +308,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 				{"Downloads", "下载 (Downloads)"},
 			} {
 				p := filepath.Join(home, sub.rel)
-				if entries, err := readDirBounded(p, 300*time.Millisecond); err == nil {
+				if entries, err := readAllowed(p); err == nil {
 					for _, e := range entries {
 						if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 							continue
@@ -325,7 +342,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 					if target, linkErr := os.Readlink(volPath); linkErr == nil && target == "/" {
 						continue
 					}
-					if entries, err := readDirBounded(volPath, 300*time.Millisecond); err == nil {
+					if entries, err := readAllowed(volPath); err == nil {
 						for _, e := range entries {
 							if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || isBundleDir(e.Name()) || skipDiscoverDirNames[strings.ToLower(e.Name())] {
 								continue
@@ -357,7 +374,7 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 			if perDeadline.After(overallDeadline) {
 				perDeadline = overallDeadline
 			}
-			cnt, totalBytes, hasMore, hasTakeoutJSON, samples := probeDirForMedia(t.abs, t.maxDepth, 260, perDeadline)
+			cnt, totalBytes, hasMore, hasTakeoutJSON, samples := probeDirForMedia(t.abs, t.maxDepth, 260, perDeadline, excluded)
 			if cnt == 0 && !hasTakeoutJSON {
 				return
 			}
@@ -376,10 +393,6 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 				HasMore:     hasMore,
 				SampleNames: samples,
 			}
-			if existing, ok := connectedByLoc[t.abs]; ok {
-				c.AlreadyConnected = true
-				c.SourceID = existing.ID
-			}
 			mu.Lock()
 			out = append(out, c)
 			mu.Unlock()
@@ -395,24 +408,23 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 	case <-time.After(2 * time.Second):
 	}
 	mu.Lock()
-	result := append([]LocalCandidate(nil), out...)
+	result := append([]LocalCandidate{}, out...)
 	mu.Unlock()
-	out = result
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].AlreadyConnected != out[j].AlreadyConnected {
-			return !out[i].AlreadyConnected
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].AlreadyConnected != result[j].AlreadyConnected {
+			return !result[i].AlreadyConnected
 		}
-		if (out[i].Kind == domain.SourceApplePhotos) != (out[j].Kind == domain.SourceApplePhotos) {
-			return out[i].Kind == domain.SourceApplePhotos
+		if (result[i].Kind == domain.SourceApplePhotos) != (result[j].Kind == domain.SourceApplePhotos) {
+			return result[i].Kind == domain.SourceApplePhotos
 		}
-		if out[i].MediaCount != out[j].MediaCount {
-			return out[i].MediaCount > out[j].MediaCount
+		if result[i].MediaCount != result[j].MediaCount {
+			return result[i].MediaCount > result[j].MediaCount
 		}
-		return out[i].Path < out[j].Path
+		return result[i].Path < result[j].Path
 	})
 
-	return out, nil
+	return result, nil
 }
 
 // RescanLocalSources performs incremental read-only rescans on one local source (if sourceID != "") or all filesystem sources.
@@ -442,7 +454,11 @@ func RescanLocalSources(db *ledger.DB, sourceID string) (RescanReport, error) {
 	report := RescanReport{
 		PerSource: make([]ScanStats, 0, len(targets)),
 	}
+	library := libraryFolders(db)
 	for _, src := range targets {
+		if library.contains(src.Location, false) {
+			continue
+		}
 		var stats ScanStats
 		var err error
 		switch src.Kind {

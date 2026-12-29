@@ -1,3 +1,4 @@
+import type { TierState, TierLayout, TierBatch, TierAction, TierConfirmation } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
 import {
@@ -38,7 +39,18 @@ export interface Member {
   created_at: string;
 }
 
+export interface LibraryInfo {
+  path: string;
+  source_id: string;
+  photos: number;
+  videos: number;
+  bytes: number;
+  available_bytes: number;
+  total_bytes: number;
+}
+
 export interface LedgerSummary {
+  library?: LibraryInfo;
   family_name: string;
   members_count: number;
   sources_count: number;
@@ -1073,7 +1085,17 @@ export interface S3LifecycleApplyResult {
   preserved_rule_count?: number;
 }
 
+export interface LibraryOriginal {
+  status: "none" | "waiting" | "downloading" | "saved" | "failed" | "cancelled";
+  message?: string;
+  path?: string;
+  library_path: string;
+}
+
 export interface S3RestorePreviewResult {
+  library_path?: string;
+  library_only?: boolean;
+  library_reason?: string;
   preview_id: string;
   tier: string;
   days: number;
@@ -1085,6 +1107,7 @@ export interface S3RestorePreviewResult {
 }
 
 export interface S3RestoreApplyResult {
+  library_queued?: boolean;
   requested_count: number;
   already_restored_count: number;
   errors: string[] | null;
@@ -1205,7 +1228,19 @@ export interface PhotoTaskSnapshot<Event> {
   applied?: number;
 }
 
+function tierRequest<T>(path: string, body: object) {
+  return request<T>("/api/archive/tiers/" + path, { method: "POST", body: JSON.stringify(body) });
+}
+
 export const api = {
+  archiveTiers: (signal?: AbortSignal) => request<TierState>("/api/archive/tiers", { signal, cache: "no-store" }),
+  previewTiers: (revision: string, layout: TierLayout) =>
+    tierRequest<TierState & { preview_id: string }>("preview", { revision, layout }),
+  applyTiers: (preview_id: string) => tierRequest<TierState>("apply", { preview_id, confirm: true }),
+  previewTierBatch: (revision: string, action: TierAction, offset?: number) =>
+    tierRequest<TierBatch>("run/preview", { revision, action, offset }),
+  applyTierBatch: (confirmation: TierConfirmation) =>
+    tierRequest<{ completed: number; warnings: string[] }>("run/apply", confirmation),
   getPhotoTask: <Event>(kind: PhotoTaskKind, signal: AbortSignal) =>
     request<PhotoTaskSnapshot<Event> | null>(`/api/ai/photo-tasks/${kind}`, { signal, cache: "no-store" }),
   cancelPhotoTask: <Event>(kind: PhotoTaskKind, id: string, signal: AbortSignal) =>
@@ -1635,7 +1670,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getLibraryOriginal: (assetID?: string, signal?: AbortSignal) =>
+    request<LibraryOriginal>("/api/library/original" + (assetID ? "?asset_id=" + encodeURIComponent(assetID) : ""),
+      { cache: "no-store", signal }),
+  cancelLibraryOriginal: (payload: { asset_id: string; confirm: true }) =>
+    request<LibraryOriginal>("/api/library/original/cancel", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   previewS3Restore: (payload: {
+    save_to_library: true;
     asset_ids: string[];
     tier?: "Standard" | "Expedited" | "Bulk";
     days?: number;
@@ -1645,6 +1689,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   applyS3Restore: (payload: {
+    save_to_library: boolean;
     preview_id: string;
     confirm: true;
     access_key_id?: string;
