@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static site generator for HomeRoll official bilingual website (Cloudflare Pages ready).
+"""Static site generator for RollMori official bilingual website (Cloudflare Pages ready).
 
 Keeps video binaries strictly OUTSIDE the Git repository: pass --video-dir to copy
 local web-compressed MP4/VTT/poster files into the gitignored site/dist/ at build time.
@@ -30,19 +30,19 @@ RELEASE_NOTES = VERSION_DATA.get("release_notes", [])
 CONTENT = {
     "en": {
         "html_lang": "en",
-        "title": "HomeRoll — Open-Source Local-First Family Photo Hub",
+        "title": "RollMori — A family photo library you control",
         "desc": "Build one unique, deduplicated family photo library across old drives, Apple Photos, and cloud exports before AI curation. Free & MIT open source, no 24/7 server.",
-        "nav_why": "Why HomeRoll",
+        "nav_why": "Why RollMori",
         "nav_tour": "Inside the App",
         "nav_compare": "Compare",
         "nav_guides": "Guides",
-        "nav_download": "Get HomeRoll",
+        "nav_download": "Get RollMori",
         "nav_changelog": "Changelog",
         "lang_switch_label": "中文",
         "lang_switch_href": "/zh/",
-        "eyebrow": f"MIT Open Source · v{APP_VERSION} · macOS · Windows · iOS Beta",
-        "h1": 'Stop paying three times for <span class="accent">the same family photos.</span>',
-        "hero_sub": "Aggregate old drives, Apple Photos, Google Takeout, and cloud exports into one read-only unique library—recover earliest dates, label family devices, let AI filter clutter, and archive to your own drive or S3/R2 bucket without a 24/7 server.",
+        "eyebrow": 'RollMori · Formerly HomeRoll · Open-source desktop app',
+        "h1": 'Give every family photo <span class="accent">a place to call home.</span>',
+        "hero_sub": 'Bring family photos from old drives, Apple Photos and cloud exports into one library. Find duplicates without changing your originals, then back up to a drive or storage account you control.',
         "cta_download": "Build from source",
         "cta_github": "View Source on GitHub",
         "hero_meta": [
@@ -71,7 +71,7 @@ CONTENT = {
             (
                 "01",
                 "Build one unique catalog first",
-                "Scan every drive, Apple Photos library, and cloud export strictly read-only. HomeRoll hashes every byte, recovers earliest capture dates, and records which family member's device each copy came from.",
+                "Scan every drive, Apple Photos library, and cloud export strictly read-only. RollMori hashes every byte, recovers earliest capture dates, and records which family member's device each copy came from.",
             ),
             (
                 "02",
@@ -91,7 +91,7 @@ CONTENT = {
             (
                 "Dual-Backup Flow",
                 "Built-in Dual-Backup Flow & 10-Photo Dry-Run Trial",
-                "Choose Local Drive, your own S3/R2/OSS bucket, or Both. HomeRoll visualizes the live sync path and lets you preview a 10-photo dry-run trial before writing a single byte.",
+                "Choose Local Drive, your own S3/R2/OSS bucket, or Both. RollMori visualizes the live sync path and lets you preview a 10-photo dry-run trial before writing a single byte.",
                 "/assets/screens/archive-flow-en.webp",
             ),
             (
@@ -115,7 +115,7 @@ CONTENT = {
             (
                 "AI Curation",
                 "Local Vision, Ollama & Built-in MCP Server",
-                "Run on-device Vision/Ollama photo review or connect Claude Code, Codex, and Antigravity via HomeRoll's built-in local MCP server without uploading originals.",
+                "Run on-device Vision/Ollama photo review or connect Claude Code, Codex, and Antigravity via RollMori's built-in local MCP server without uploading originals.",
                 "/assets/screens/ai-en.webp",
             ),
             (
@@ -145,9 +145,9 @@ CONTENT = {
             ),
         ],
         "cmp_tag": "Honest Comparison",
-        "cmp_h2": "How HomeRoll fits alongside Immich, PhotoPrism & Cloud Plans",
-        "cmp_p": "HomeRoll isn't trying to replace a 24/7 web gallery server—it's built for families who want a clean, local-first master library without running home infrastructure.",
-        "cmp_cols": ["Capability", "HomeRoll (MIT)", "Immich / PhotoPrism", "iCloud / Cloud Plans"],
+        "cmp_h2": "How RollMori fits alongside Immich, PhotoPrism & Cloud Plans",
+        "cmp_p": "RollMori isn't trying to replace a 24/7 web gallery server—it's built for families who want a clean, local-first master library without running home infrastructure.",
+        "cmp_cols": ["Capability", "RollMori (MIT)", "Immich / PhotoPrism", "iCloud / Cloud Plans"],
         "cmp_rows": [
             ("Requires 24/7 server / Docker", ("No — desktop local-first", "yes"), ("Yes — always-on host", "no"), ("Vendor cloud", "no")),
             ("Bring Your Own Storage (S3/R2/OSS)", ("Native SigV4 + Dual Backup", "yes"), ("Local / mounted disk", "no"), ("Locked to vendor", "no")),
@@ -157,7 +157,7 @@ CONTENT = {
             ("Recurring subscription fee", ("$0 forever (MIT)", "yes"), ("$0 self-hosted (+ hardware)", "yes"), ("Monthly / annual tier", "no")),
         ],
         "dl_tag": "Get Started Free",
-        "dl_h2": "Get HomeRoll",
+        "dl_h2": "Get RollMori",
         "dl_p": "Pure-Go core + Tauri 2 native desktop app. Free forever under the MIT License.",
         "dl_mac_title": "macOS (Apple Silicon & Intel)",
         "dl_mac_desc": "Build the desktop app from source on macOS 13 or later. A prebuilt installer is not yet available.",
@@ -165,27 +165,27 @@ CONTENT = {
         "dl_win_title": "Windows & Linux / Build from Source",
         "dl_win_desc": "Build the Go core from source. Check GitHub Releases for future desktop installers.",
         "dl_win_btn": "Check release status",
-        "dl_ios_title": "iOS Companion App (TestFlight)",
+        "dl_ios_title": 'iOS beta · HomeRoll in TestFlight',
         "dl_ios_badge": "Public Beta · Review in progress",
         "dl_ios_desc": "Transfer new iPhone photos over local Wi-Fi straight into your Mac inbox—preserving EXIF and device labels with no cloud middleman.",
         "dl_ios_btn": "View iOS beta status",
         "dl_ios_note": "Up to 100 testers can join after Apple approves the build. Scan the code or open TestFlight to check availability.",
         "dl_privacy_title": "Zero Telemetry. Strictly Local-First.",
-        "dl_privacy_desc": "HomeRoll stores your ledger in a local SQLite database and never phones home with analytics or photo metadata. Outbound connections go only to endpoints you configure (your S3/R2/OSS bucket, optional AI provider, or GitHub Releases update check).",
+        "dl_privacy_desc": "RollMori stores your ledger in a local SQLite database and never phones home with analytics or photo metadata. Outbound connections go only to endpoints you configure (your S3/R2/OSS bucket, optional AI provider, or GitHub Releases update check).",
         "dl_privacy_link": "Read full Privacy Policy →",
         "faq_tag": "FAQ",
         "faq_h2": "Common questions before you scan",
         "faqs": [
             (
-                "Will HomeRoll modify or delete files inside my Apple Photos library or old hard drives?",
-                "No. Every source connector is strictly read-only. On macOS, HomeRoll reads Apple Photos through a native Swift PhotoKit helper and never touches .photoslibrary internals. Cleanup only moves explicitly confirmed redundant local copies to reversible system Trash.",
+                "Will RollMori modify or delete files inside my Apple Photos library or old hard drives?",
+                "No. Every source connector is strictly read-only. On macOS, RollMori reads Apple Photos through a native Swift PhotoKit helper and never touches .photoslibrary internals. Cleanup only moves explicitly confirmed redundant local copies to reversible system Trash.",
             ),
             (
                 "Why not just run Immich?",
-                "Immich is fantastic if you want a 24/7 self-hosted web gallery and enjoy maintaining Docker/Postgres. HomeRoll is for people who want to unify scattered drives, Apple Photos, Takeout, and cloud exports into one clean local archive + optional cheap S3/R2 backup without keeping a server online.",
+                "Immich is fantastic if you want a 24/7 self-hosted web gallery and enjoy maintaining Docker/Postgres. RollMori is for people who want to unify scattered drives, Apple Photos, Takeout, and cloud exports into one clean local archive + optional cheap S3/R2 backup without keeping a server online.",
             ),
             (
-                "Does HomeRoll require a paid AI API key?",
+                "Does RollMori require a paid AI API key?",
                 "No. All scanning, earliest-date recovery, SHA-256 exact dedupe, visual similarity grouping, local/S3 dual archiving, and family catalog sync run 100% offline with zero AI cost. Optional local Vision/Ollama or cloud AI curation is strictly opt-in.",
             ),
             (
@@ -193,14 +193,14 @@ CONTENT = {
                 "Developer ID signing & Apple Notarization are wired into the release pipeline. If you install an unsigned preview build, verify its SHA-256 from GitHub Releases and open it via Right-Click → Open on first launch.",
             ),
         ],
-        "foot_copy": f"HomeRoll v{APP_VERSION} · MIT Open Source · Local-First Family Photo Hub",
+        "foot_copy": f"RollMori v{APP_VERSION} · MIT Open Source · Local-First Family Photo Hub",
         "privacy_href": "/privacy.html",
         "privacy_label": "Privacy",
         "changelog_href": "/changelog.html",
     },
     "zh": {
         "html_lang": "zh-CN",
-        "title": "HomeRoll — 开源本地优先家庭唯一照片库",
+        "title": "RollMori 影森 — 全家的照片，自己保管",
         "desc": "先用只读扫描把旧硬盘、苹果相册和各家网盘聚拢归一，建出真正的唯一照片库，再接入 AI 筛质量、告别网盘会员并全家共享。MIT 开源免费，无需 24 小时服务器。",
         "nav_why": "为什么做",
         "nav_tour": "实机框架",
@@ -210,9 +210,9 @@ CONTENT = {
         "nav_changelog": "更新日志",
         "lang_switch_label": "English",
         "lang_switch_href": "/",
-        "eyebrow": f"MIT 纯开源免费 · v{APP_VERSION} · macOS · Windows · iOS 公测",
-        "h1": '同一张家庭照片，<br><span class="accent">别再付三份存储费。</span>',
-        "hero_sub": "把散落在旧硬盘、iCloud / 苹果相册、一刻和网盘里的几百 G 照片只读聚拢归一——找回最早拍摄时间、标注家人设备来源、精确去重守住原片，再接入 AI 留住美好，直接归档到本地大硬盘或自有对象存储。",
+        "eyebrow": '影森 RollMori · 原 HomeRoll · 桌面端免费开源',
+        "h1": '让每一张照片，<br><span class="accent">都有归处。</span>',
+        "hero_sub": '把旧硬盘、苹果相册和网盘里的家庭照片放在一起看。只读扫描找出重复照片，保留原片，再备份到你自己的硬盘或云存储。',
         "cta_download": "从源码构建",
         "cta_github": "查看 GitHub 开源源码",
         "hero_meta": [
@@ -236,7 +236,7 @@ CONTENT = {
         ],
         "why_tag": "真实痛点与解法",
         "why_h2": "为什么让 AI 直接整理会失败？顺序对了才稳",
-        "why_p": "面对几百 G 重复照片，直接放手让 AI 删不敢，逐张人工确认又根本点不完。HomeRoll 先用工程手段建出唯一底账，再把 AI 放在对的位置。",
+        "why_p": "面对几百 G 重复照片，直接放手让 AI 删不敢，逐张人工确认又根本点不完。RollMori 先用工程手段建出唯一底账，再把 AI 放在对的位置。",
         "why_cards": [
             (
                 "01",
@@ -255,7 +255,7 @@ CONTENT = {
             ),
         ],
         "tour_tag": "真实 App 运行时界面",
-        "tour_h2": "每一帧都来自 HomeRoll 实机运行框架",
+        "tour_h2": "每一帧都来自 RollMori 实机运行框架",
         "tour_p": f"以下界面全部截取自 HomeRoll v{APP_VERSION} 在隔离演示库中的真实运行状态，点击任意画面可放大细看。",
         "tour_tabs": [
             (
@@ -315,9 +315,9 @@ CONTENT = {
             ),
         ],
         "cmp_tag": "客观定位对比",
-        "cmp_h2": "HomeRoll 与 Immich / PhotoPrism / 网盘会员怎么选？",
-        "cmp_p": "如果你喜欢折腾 24 小时在线的 Docker 相册服务，Immich 很棒；如果你只想省心把家里几百 G 照片理成唯一主库，HomeRoll 更轻更稳。",
-        "cmp_cols": ["核心维度", "HomeRoll（MIT 开源）", "Immich / PhotoPrism", "iCloud / 网盘会员"],
+        "cmp_h2": "RollMori 与 Immich / PhotoPrism / 网盘会员怎么选？",
+        "cmp_p": "如果你喜欢折腾 24 小时在线的 Docker 相册服务，Immich 很棒；如果你只想省心把家里几百 G 照片理成唯一主库，RollMori 更轻更稳。",
+        "cmp_cols": ["核心维度", "RollMori（MIT 开源）", "Immich / PhotoPrism", "iCloud / 网盘会员"],
         "cmp_rows": [
             ("是否需要 24 小时服务器", ("不需要 · 本地桌面优先", "yes"), ("需要常开主机 / Docker", "no"), ("依赖厂商云端", "no")),
             ("自带对象存储（OSS/R2/S3）", ("原生 SigV4 + 本地云端双备份", "yes"), ("偏本地挂载存储", "no"), ("绑定单一云厂商", "no")),
@@ -327,7 +327,7 @@ CONTENT = {
             ("长期订阅成本", ("永久免费（MIT 协议）", "yes"), ("开源免费（含自建运维）", "yes"), ("按月/年持续付费", "no")),
         ],
         "dl_tag": "免费开源获取",
-        "dl_h2": "获取 HomeRoll",
+        "dl_h2": "获取 RollMori",
         "dl_p": "纯 Go 无 CGO 核心 + Tauri 2 原生跨端桌面应用，MIT 协议永久免费。",
         "dl_mac_title": "macOS（Apple Silicon / Intel）",
         "dl_mac_desc": "目前需在 macOS 13 或更高版本上从源码构建，暂未提供安装包。",
@@ -335,13 +335,13 @@ CONTENT = {
         "dl_win_title": "Windows / Linux 与源码构建",
         "dl_win_desc": "目前可从源码构建 Go 核心。桌面安装包发布后可在 GitHub Releases 获取。",
         "dl_win_btn": "查看发布进度",
-        "dl_ios_title": "iOS 手机伴侣 App（TestFlight）",
+        "dl_ios_title": 'iOS 公测 · TestFlight 中仍显示 HomeRoll',
         "dl_ios_badge": "公测限额 100 人 · Build 2 外测审核中",
         "dl_ios_desc": "在家通过局域网把 iPhone 新拍照片直传到 Mac 收件箱，保留原图 EXIF 与设备来源标注，不经第三方云中转。",
         "dl_ios_btn": "查看 iOS 公测状态",
         "dl_ios_note": "苹果审核通过后开放 100 个名额。扫码或点击按钮，在 TestFlight 查看是否可以加入。",
         "dl_privacy_title": "零埋点遥测 · 原图不出家门",
-        "dl_privacy_desc": "照片台账完全存在你本机的 SQLite 数据库中，HomeRoll 不收集任何使用统计、账号信息或照片元数据。程序仅在你明确配置后访问你自己的对象存储、AI 接口或 GitHub Releases 检查更新。",
+        "dl_privacy_desc": "照片台账完全存在你本机的 SQLite 数据库中，RollMori 不收集任何使用统计、账号信息或照片元数据。程序仅在你明确配置后访问你自己的对象存储、AI 接口或 GitHub Releases 检查更新。",
         "dl_privacy_link": "查看完整隐私说明 →",
         "faq_tag": "常见问题",
         "faq_h2": "开始整理前，大家最关心的 4 个问题",
@@ -351,8 +351,8 @@ CONTENT = {
                 "绝不会。所有输入源均严格只读。macOS 上通过苹果官方 Swift PhotoKit 接口只读索引系统图库，绝不触碰 .photoslibrary 内部文件；去重清理也必须经你逐项预览确认，且仅移入系统可恢复废纸篓。",
             ),
             (
-                "我已经有了 NAS / Immich，还需要 HomeRoll 吗？",
-                "如果你不想维护 24 小时开机的 Docker 服务，或希望先在本地把散落多年的移动硬盘、一刻相册、Google Takeout、苹果相册做一次彻底的只读盘点与去重归一，HomeRoll 可以作为最稳的前置归档中枢。",
+                "我已经有了 NAS / Immich，还需要 RollMori 吗？",
+                "如果你不想维护 24 小时开机的 Docker 服务，或希望先在本地把散落多年的移动硬盘、一刻相册、Google Takeout、苹果相册做一次彻底的只读盘点与去重归一，RollMori 可以作为最稳的前置归档中枢。",
             ),
             (
                 "一定要买 AI API Key 才能用吗？",
@@ -363,7 +363,7 @@ CONTENT = {
                 "正式版签名公证已规划接入发布流水线。体验早期未公证版本时，可在 GitHub Releases 核对 SHA-256 校验值，首次通过「右键点击应用 → 打开」放行即可。",
             ),
         ],
-        "foot_copy": f"HomeRoll v{APP_VERSION} · MIT 开源协议 · 本地优先家庭照片中枢",
+        "foot_copy": f"RollMori v{APP_VERSION} · MIT 开源协议 · 本地优先家庭照片中枢",
         "privacy_href": "/zh/privacy.html",
         "privacy_label": "隐私说明",
         "changelog_href": "/zh/changelog.html",
@@ -379,8 +379,8 @@ def nav_header(lang: str, is_subpage: bool = False) -> str:
     return f"""  <header class="nav">
     <div class="wrap nav-in">
       <a class="brand" href="{base}">
-        <img src="/assets/icon.svg" alt="HomeRoll" />
-        <span>HomeRoll</span>
+        <img src="/assets/rollmori.svg" alt="RollMori" />
+        <span>RollMori</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="{prefix}#why">{html.escape(c["nav_why"])}</a>
@@ -426,7 +426,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
     ld_json = json.dumps({
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
-        "name": "HomeRoll",
+        "name": "RollMori",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "macOS, Windows, Linux",
         "softwareVersion": APP_VERSION,
@@ -485,7 +485,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
             <button type="button" data-hero-mode="video">{html.escape(c["mode_video"])}</button>
           </div>
           <div id="hero-shot-panel" class="frame-box">
-            <img class="zoomable" src="{c["hero_shot"]}" alt="HomeRoll v{APP_VERSION} unified family photo timeline" width="1600" height="875" fetchpriority="high" />
+            <img class="zoomable" src="{c["hero_shot"]}" alt="RollMori v{APP_VERSION} unified family photo timeline" width="1600" height="875" fetchpriority="high" />
           </div>
           <div id="hero-video-panel" class="frame-box hidden">
             <video controls preload="metadata" playsinline poster="{c["poster_file"]}">
@@ -497,7 +497,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
     else:
         hero_media_html = f"""        <div class="hero-media">
           <div id="hero-shot-panel" class="frame-box">
-            <img class="zoomable" src="{c["hero_shot"]}" alt="HomeRoll v{APP_VERSION} unified family photo timeline" width="1600" height="875" fetchpriority="high" />
+            <img class="zoomable" src="{c["hero_shot"]}" alt="RollMori v{APP_VERSION} unified family photo timeline" width="1600" height="875" fetchpriority="high" />
           </div>
         </div>"""
 
@@ -512,7 +512,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
   <link rel="alternate" hreflang="en" href="{site_url}/" />
   <link rel="alternate" hreflang="zh-Hans" href="{site_url}/zh/" />
   <link rel="alternate" hreflang="x-default" href="{site_url}/" />
-  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/assets/rollmori.svg" />
   <link rel="icon" type="image/png" href="/assets/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
   <meta property="og:type" content="website" />
@@ -633,7 +633,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
             <p>{html.escape(c["dl_ios_desc"])}</p>
             <div class="ios-row">
               <div class="qr-card">
-                <img src="/assets/testflight-qr.svg" alt="QR code for HomeRoll iOS TestFlight (/testflight)" width="84" height="84" />
+                <img src="/assets/testflight-qr.svg" alt="QR code for RollMori iOS TestFlight (/testflight)" width="84" height="84" />
               </div>
               <div class="ios-meta">
                 <a class="btn btn-primary btn-sm" href="/testflight" target="_blank" rel="noopener">{html.escape(c["dl_ios_btn"])}</a>
@@ -686,10 +686,10 @@ def render_subpage(lang: str, title: str, desc: str, canonical: str, body_html: 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{html.escape(title)} — HomeRoll</title>
+  <title>{html.escape(title)} — RollMori</title>
   <meta name="description" content="{html.escape(desc)}" />
   <link rel="canonical" href="{canonical}" />
-  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/assets/rollmori.svg" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -706,12 +706,12 @@ def render_privacy_body(lang: str) -> str:
     if lang == "zh":
         return """
         <span class="sec-tag">隐私与本地优先</span>
-        <h1>HomeRoll 隐私说明</h1>
+        <h1>RollMori 隐私说明</h1>
         <p>最后更新：2026-12-29</p>
         <h2>1. 本地优先，零埋点遥测</h2>
-        <p>HomeRoll 是一款 MIT 协议开源桌面应用。你的照片台账、文件哈希、标签与家庭成员记录全部保存在本机 SQLite 数据库中。HomeRoll <strong>不内置任何统计分析 SDK、不收集设备指纹、不上传照片原图或元数据到作者服务器</strong>。</p>
+        <p>RollMori 是一款 MIT 协议开源桌面应用。你的照片台账、文件哈希、标签与家庭成员记录全部保存在本机 SQLite 数据库中。RollMori <strong>不内置任何统计分析 SDK、不收集设备指纹、不上传照片原图或元数据到作者服务器</strong>。</p>
         <h2>2. 严格只读的输入源访问</h2>
-        <p>你接入的本地目录、外接硬盘、Google Takeout / 一刻导出目录及 macOS 苹果相册（通过原生 Swift PhotoKit 接口）均按只读方式索引。HomeRoll 不会修改任何原始照片文件，也不会直接读取或写入 <code>.photoslibrary</code> 内部数据库。</p>
+        <p>你接入的本地目录、外接硬盘、Google Takeout / 一刻导出目录及 macOS 苹果相册（通过原生 Swift PhotoKit 接口）均按只读方式索引。RollMori 不会修改任何原始照片文件，也不会直接读取或写入 <code>.photoslibrary</code> 内部数据库。</p>
         <h2>3. 仅在你明确配置时发起的外部网络请求</h2>
         <ul>
           <li><strong>自带对象存储（BYOS）</strong>：当你主动填写并保存自己的阿里云 OSS、腾讯云 COS、Cloudflare R2、AWS S3 或 MinIO 桶信息后，客户端仅与你指定的存储端点直连。</li>
@@ -724,12 +724,12 @@ def render_privacy_body(lang: str) -> str:
         """
     return """
         <span class="sec-tag">Privacy & Local-First</span>
-        <h1>HomeRoll Privacy Policy</h1>
+        <h1>RollMori Privacy Policy</h1>
         <p>Last updated: December 29, 2026</p>
         <h2>1. Local-First, Zero Telemetry</h2>
-        <p>HomeRoll is an MIT-licensed desktop application. Your photo catalog, cryptographic hashes, tags, and family metadata are stored locally in SQLite on your device. HomeRoll includes <strong>no analytics SDKs, no tracking pixels, and never uploads photos or catalog data to developer-run servers</strong>.</p>
+        <p>RollMori is an MIT-licensed desktop application. Your photo catalog, cryptographic hashes, tags, and family metadata are stored locally in SQLite on your device. RollMori includes <strong>no analytics SDKs, no tracking pixels, and never uploads photos or catalog data to developer-run servers</strong>.</p>
         <h2>2. Strictly Read-Only Source Access</h2>
-        <p>Connected local folders, external drives, Google Takeout / YiKe exports, and macOS Apple Photos (accessed via a native Swift PhotoKit helper) are indexed read-only. HomeRoll never modifies source originals or touches <code>.photoslibrary</code> database internals.</p>
+        <p>Connected local folders, external drives, Google Takeout / YiKe exports, and macOS Apple Photos (accessed via a native Swift PhotoKit helper) are indexed read-only. RollMori never modifies source originals or touches <code>.photoslibrary</code> database internals.</p>
         <h2>3. Outbound Network Connections (Opt-In Only)</h2>
         <ul>
           <li><strong>Bring Your Own Storage (BYOS)</strong>: Connects directly to S3-compatible buckets (Aliyun OSS, Cloudflare R2, Tencent COS, AWS S3, MinIO) only when you configure and confirm them.</li>
@@ -752,11 +752,11 @@ def render_guide_byos(lang: str) -> str:
         <ul>
           <li><strong>本地大硬盘</strong>负责日常极速浏览和零月费主归档；</li>
           <li><strong>自有对象存储（如阿里云 OSS、Cloudflare R2、腾讯云 COS 或 AWS S3）</strong>只按实际存储容量计费，不需要 24 小时开着一台家庭主机；</li>
-          <li>通过 HomeRoll 的<strong>双备份引擎</strong>，本地与云端双向核对索引、按需补齐缺失文件，不绑定任何消费级网盘会员。</li>
+          <li>通过 RollMori 的<strong>双备份引擎</strong>，本地与云端双向核对索引、按需补齐缺失文件，不绑定任何消费级网盘会员。</li>
         </ul>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/archive-flow-zh.webp" alt="HomeRoll 双备份流转演示" />
-          <figcaption>HomeRoll 实机「归档同步」内置双备份流转图：手机局域网直传 Mac → 本地归档盘 ↔ 云端对象存储双向核对。</figcaption>
+          <img class="zoomable" src="/assets/screens/archive-flow-zh.webp" alt="RollMori 双备份流转演示" />
+          <figcaption>RollMori 实机「归档同步」内置双备份流转图：手机局域网直传 Mac → 本地归档盘 ↔ 云端对象存储双向核对。</figcaption>
         </figure>
         <h2>2. 四步落地双备份（零风险）</h2>
         <ol>
@@ -766,24 +766,24 @@ def render_guide_byos(lang: str) -> str:
           <li><strong>跨设备同步台账</strong>：在「家庭空间」绑定同一个对象存储桶，家里另一台 Mac / Windows 即可双向合并家庭台账，保留每位家人的设备来源。</li>
         </ol>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/family-zh.webp" alt="HomeRoll 家庭空间跨设备同步" />
+          <img class="zoomable" src="/assets/screens/family-zh.webp" alt="RollMori 家庭空间跨设备同步" />
           <figcaption>家庭空间仅同步轻量台账（成员、照片元数据与来源位置），无需 24 小时开机。</figcaption>
         </figure>
-        <p><a class="btn btn-primary" href="/zh/#download">免费下载 HomeRoll 开始试归档</a></p>
+        <p><a class="btn btn-primary" href="/zh/#download">免费下载 RollMori 开始试归档</a></p>
         """
     return """
         <span class="sec-tag">Guide · Dual-Backup Architecture</span>
         <h1>Back Up 500 GB of Family Photos Without Cloud Plans or a 24/7 NAS</h1>
-        <p>Paying recurring iCloud and cloud photo fees adds up fast—yet running an always-on Docker server at home is more maintenance than most families want. HomeRoll gives you a calm middle ground.</p>
+        <p>Paying recurring iCloud and cloud photo fees adds up fast—yet running an always-on Docker server at home is more maintenance than most families want. RollMori gives you a calm middle ground.</p>
         <h2>1. Local Master Drive + Optional Object Storage (BYOS)</h2>
         <ul>
           <li><strong>Local external drive</strong>: fast, zero-subscription master archive organized cleanly by date.</li>
           <li><strong>Own S3 / R2 / OSS bucket</strong>: pay pennies per gigabyte for off-site resilience without maintaining a 24/7 server.</li>
-          <li><strong>Dual-backup reconciliation</strong>: HomeRoll verifies both destinations and backfills missing files idempotently—never mutating your original source disks.</li>
+          <li><strong>Dual-backup reconciliation</strong>: RollMori verifies both destinations and backfills missing files idempotently—never mutating your original source disks.</li>
         </ul>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/archive-flow-en.webp" alt="HomeRoll dual backup flow diagram" />
-          <figcaption>HomeRoll's live Archive &amp; Sync flow: Phone over LAN → Mac inbox → Local archive ⇄ Cloud object storage reconciliation.</figcaption>
+          <img class="zoomable" src="/assets/screens/archive-flow-en.webp" alt="RollMori dual backup flow diagram" />
+          <figcaption>RollMori's live Archive &amp; Sync flow: Phone over LAN → Mac inbox → Local archive ⇄ Cloud object storage reconciliation.</figcaption>
         </figure>
         <h2>2. Four Safe Steps to Consolidate</h2>
         <ol>
@@ -793,10 +793,10 @@ def render_guide_byos(lang: str) -> str:
           <li><strong>Sync the family catalog</strong> under Family so every Mac, Windows, or Linux machine shares the unified catalog without an always-on NAS.</li>
         </ol>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/family-en.webp" alt="HomeRoll family catalog sync" />
+          <img class="zoomable" src="/assets/screens/family-en.webp" alt="RollMori family catalog sync" />
           <figcaption>Family catalog sync shares lightweight metadata &amp; device provenance over your own bucket.</figcaption>
         </figure>
-        <p><a class="btn btn-primary" href="/#download">Download HomeRoll Free</a></p>
+        <p><a class="btn btn-primary" href="/#download">Download RollMori Free</a></p>
         """
 
 
@@ -807,48 +807,48 @@ def render_guide_dedupe(lang: str) -> str:
         <h1>为什么让 AI 直接整理几百 G 照片总会翻车？先唯一去重，再 AI 审图</h1>
         <p>面对散落在多块硬盘、微信导出、一刻和苹果相册里的几百 G 照片，很多人第一反应是交给 AI 直接整理——结果往往陷入两难：<strong>放手让 AI 自动删，怕删坏珍贵原片；让 AI 每步都弹确认，几百 G 根本点不完。</strong></p>
         <h2>第一步：先靠确定性工程建出「唯一照片库」</h2>
-        <p>HomeRoll 先做确定性扫描：用 <strong>SHA-256</strong> 找出字节完全一致的重复副本，自动找回最早真实拍摄时间，并保留每一份副本来自哪位家人、哪台设备的完整溯源。</p>
+        <p>RollMori 先做确定性扫描：用 <strong>SHA-256</strong> 找出字节完全一致的重复副本，自动找回最早真实拍摄时间，并保留每一份副本来自哪位家人、哪台设备的完整溯源。</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/provenance-zh.webp" alt="HomeRoll 文件位置与 SHA-256 校验" />
+          <img class="zoomable" src="/assets/screens/provenance-zh.webp" alt="RollMori 文件位置与 SHA-256 校验" />
           <figcaption>文件位置与归档弹窗：一眼核对来自不同家人设备与目录的 SHA-256 一致副本。</figcaption>
         </figure>
         <h2>第二步：把高清原图和 48 KB 压糊副本分开摆平</h2>
-        <p>聊天下发或网盘转存常把 900 KB 原图压到几十 KB。HomeRoll 的「去重清理 → 画面相似」会把原图与缩水副本并排摆出，默认守住画质最高的主本，且绝不自动删原片。</p>
+        <p>聊天下发或网盘转存常把 900 KB 原图压到几十 KB。RollMori 的「去重清理 → 画面相似」会把原图与缩水副本并排摆出，默认守住画质最高的主本，且绝不自动删原片。</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/dedupe-zh.webp" alt="HomeRoll 画面相似去重对比" />
+          <img class="zoomable" src="/assets/screens/dedupe-zh.webp" alt="RollMori 画面相似去重对比" />
           <figcaption>画面相似对比：894.5 KB 原图与 48.0 KB 压缩副本清晰对照，按需勾选移入可恢复废纸篓。</figcaption>
         </figure>
         <h2>第三步：在唯一底账上再接入 AI 优中选优</h2>
         <p>当底层照片库已经去重归一后，再在「AI 助手」按需接入本机 Apple Vision / Ollama 或云端视觉模型做标签与画质复核——筛掉模糊、误拍与杂图，把真正美好的瞬间留下来。</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/ai-zh.webp" alt="HomeRoll AI 助手" />
+          <img class="zoomable" src="/assets/screens/ai-zh.webp" alt="RollMori AI 助手" />
           <figcaption>AI 助手支持本机视觉审图与原生 MCP 工具接入，原图始终只读留在本地。</figcaption>
         </figure>
-        <p><a class="btn btn-primary" href="/zh/#download">免费下载 HomeRoll</a></p>
+        <p><a class="btn btn-primary" href="/zh/#download">免费下载 RollMori</a></p>
         """
     return """
         <span class="sec-tag">Guide · Safe Dedupe & AI Curation</span>
         <h1>Why Letting AI Auto-Delete Photos Fails—and the Right Two-Step Order</h1>
         <p>Handing hundreds of gigabytes of overlapping photo backups directly to an AI agent fails for a simple reason: <strong>letting AI delete freely risks irreplaceable originals, while approving thousands of prompts by hand never finishes.</strong></p>
         <h2>Step 1: Deterministic Deduplication &amp; Device Provenance First</h2>
-        <p>HomeRoll builds one clean source of truth before AI ever sees a photo: streaming <strong>SHA-256</strong> finds byte-identical copies across drives and exports, recovers the earliest capture timestamp, and labels exactly which family device each copy came from.</p>
+        <p>RollMori builds one clean source of truth before AI ever sees a photo: streaming <strong>SHA-256</strong> finds byte-identical copies across drives and exports, recovers the earliest capture timestamp, and labels exactly which family device each copy came from.</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/provenance-en.webp" alt="HomeRoll file locations and SHA-256 verification" />
+          <img class="zoomable" src="/assets/screens/provenance-en.webp" alt="RollMori file locations and SHA-256 verification" />
           <figcaption>Locations &amp; Archives dialog: trace verified SHA-256 copies across every family drive and cloud export.</figcaption>
         </figure>
         <h2>Step 2: Protect Sharp Originals from Compressed Chat Copies</h2>
-        <p>Re-saved chat or cloud exports often shrink an 894 KB original down to 48 KB. HomeRoll's Similar view places them side-by-side so you protect the sharpest original and only move explicitly reviewed local copies to reversible Trash.</p>
+        <p>Re-saved chat or cloud exports often shrink an 894 KB original down to 48 KB. RollMori's Similar view places them side-by-side so you protect the sharpest original and only move explicitly reviewed local copies to reversible Trash.</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/dedupe-en.webp" alt="HomeRoll visual similarity review" />
+          <img class="zoomable" src="/assets/screens/dedupe-en.webp" alt="RollMori visual similarity review" />
           <figcaption>Side-by-side visual review: 894.5 KB original vs. 48.0 KB compressed re-save.</figcaption>
         </figure>
         <h2>Step 3: Bring AI Curation onto Clean, Unique Data</h2>
         <p>Once your catalog is deduplicated and verified, opt into on-device Apple Vision / Ollama or your own model under AI Assistant (or via built-in MCP) to filter blurry clutter and highlight the moments worth keeping.</p>
         <figure class="guide-fig">
-          <img class="zoomable" src="/assets/screens/ai-en.webp" alt="HomeRoll AI Assistant" />
+          <img class="zoomable" src="/assets/screens/ai-en.webp" alt="RollMori AI Assistant" />
           <figcaption>AI Assistant runs on top of your read-only unique catalog with built-in local MCP support.</figcaption>
         </figure>
-        <p><a class="btn btn-primary" href="/#download">Download HomeRoll Free</a></p>
+        <p><a class="btn btn-primary" href="/#download">Download RollMori Free</a></p>
         """
 
 
@@ -858,7 +858,7 @@ def render_changelog(lang: str) -> str:
     if is_zh:
         return f"""
         <span class="sec-tag">版本更新日志</span>
-        <h1>HomeRoll 更新日志</h1>
+        <h1>RollMori 更新日志</h1>
         <p>所有桌面端正式版均由 GitHub Actions 自动构建并附带 <code>SHA256SUMS.txt</code> 校验文件。</p>
         <div class="rel-entry">
           <div class="rel-meta"><span class="rel-ver">v{APP_VERSION}</span><span class="rel-badge">Build {APP_BUILD} · 当前版本</span></div>
@@ -872,7 +872,7 @@ def render_changelog(lang: str) -> str:
         """
     return f"""
         <span class="sec-tag">Release Notes</span>
-        <h1>HomeRoll Changelog</h1>
+        <h1>RollMori Changelog</h1>
         <p>Every public release is built transparently via GitHub Actions with verifiable <code>SHA256SUMS.txt</code> checksums.</p>
         <div class="rel-entry">
           <div class="rel-meta"><span class="rel-ver">v{APP_VERSION}</span><span class="rel-badge">Build {APP_BUILD} · Latest</span></div>
@@ -927,19 +927,19 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
     (out_dir / "index.html").write_text(render_home("en", site_url, has_video), encoding="utf-8")
     (out_dir / "zh" / "index.html").write_text(render_home("zh", site_url, has_video), encoding="utf-8")
     (out_dir / "privacy.html").write_text(
-        render_subpage("en", "Privacy Policy", "HomeRoll zero-telemetry local-first privacy policy.", f"{site_url}/privacy.html", render_privacy_body("en")),
+        render_subpage("en", "Privacy Policy", "RollMori zero-telemetry local-first privacy policy.", f"{site_url}/privacy.html", render_privacy_body("en")),
         encoding="utf-8",
     )
     (out_dir / "zh" / "privacy.html").write_text(
-        render_subpage("zh", "隐私说明", "HomeRoll 零埋点本地优先隐私说明。", f"{site_url}/zh/privacy.html", render_privacy_body("zh")),
+        render_subpage("zh", "隐私说明", "RollMori 零埋点本地优先隐私说明。", f"{site_url}/zh/privacy.html", render_privacy_body("zh")),
         encoding="utf-8",
     )
     (out_dir / "changelog.html").write_text(
-        render_subpage("en", "Changelog", f"HomeRoll v{APP_VERSION} release notes.", f"{site_url}/changelog.html", render_changelog("en")),
+        render_subpage("en", "Changelog", f"RollMori v{APP_VERSION} release notes.", f"{site_url}/changelog.html", render_changelog("en")),
         encoding="utf-8",
     )
     (out_dir / "zh" / "changelog.html").write_text(
-        render_subpage("zh", "更新日志", f"HomeRoll v{APP_VERSION} 更新日志。", f"{site_url}/zh/changelog.html", render_changelog("zh")),
+        render_subpage("zh", "更新日志", f"RollMori v{APP_VERSION} 更新日志。", f"{site_url}/zh/changelog.html", render_changelog("zh")),
         encoding="utf-8",
     )
 
@@ -998,7 +998,7 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
         "</urlset>\n",
         encoding="utf-8",
     )
-    print(f"Built HomeRoll site -> {out_dir} (pages={len(pages)}, video_bundled={has_video}, site_url={site_url})")
+    print(f"Built RollMori site -> {out_dir} (pages={len(pages)}, video_bundled={has_video}, site_url={site_url})")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="RollMori">
+  <defs>
+    <linearGradient id="sunset" x2=".84" y2="1">
+      <stop stop-color="#ff9955"/>
+      <stop offset=".5" stop-color="#fa5157"/>
+      <stop offset="1" stop-color="#b31250"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sunset)"/>
+  <path fill="none" stroke="white" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"
+        d="M11 45V19h8a7 7 0 0 1 0 14h-8m8 0 8 12m6 0V19l10 17 10-17v26"/>
+</svg>
