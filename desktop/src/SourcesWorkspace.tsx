@@ -412,7 +412,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
               </strong>
               <div className="align-nudge-sub">
                 {review.kind === "clear" && review.groups > 0
-                  ? tr("共 {0} 组多副本。云端备份和受保护文件会保留。", review.groups.toLocaleString())
+                  ? tr("有 {0} 组包含多条记录。云端关联项和受保护文件会保留。", review.groups.toLocaleString())
                   : review.kind === "review"
                     ? tr("先核对保留和移除的位置。确认后移入废纸篓，清空前可在「回收站」恢复。")
                     : tr("扫描不会删除文件。只检查内容完全相同的本地副本，相似照片全部保留。")}
