@@ -398,7 +398,18 @@ type ArchivedRecord struct {
 	ArchivedAt     time.Time  `json:"archived_at"`
 }
 
+type LibrarySummary struct {
+	Path           string `json:"path"`
+	SourceID       string `json:"source_id"`
+	Photos         int    `json:"photos"`
+	Videos         int    `json:"videos"`
+	Bytes          int64  `json:"bytes"`
+	AvailableBytes int64  `json:"available_bytes"`
+	TotalBytes     int64  `json:"total_bytes"`
+}
+
 type LedgerSummary struct {
+	Library              LibrarySummary   `json:"library"`
 	FamilyName           string           `json:"family_name"`
 	MembersCount         int              `json:"members_count"`
 	SourcesCount         int              `json:"sources_count"`

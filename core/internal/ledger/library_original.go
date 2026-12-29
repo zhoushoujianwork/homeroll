@@ -15,6 +15,8 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
+var errNoLibraryRoot = errors.New("原片库需要持久化的本机资料库")
+
 // LibraryRoot returns the private collection for this on-disk profile, never
 // an archive destination. Looking up the path does not create a directory.
 func (db *DB) LibraryRoot() (string, error) {
@@ -23,7 +25,7 @@ func (db *DB) LibraryRoot() (string, error) {
 		return "", err
 	}
 	if !filepath.IsAbs(path) {
-		return "", errors.New("原片库需要持久化的本机资料库")
+		return "", errNoLibraryRoot
 	}
 	if filepath.Base(path) == "ledger.db" {
 		return filepath.Join(filepath.Dir(path), "Originals"), nil

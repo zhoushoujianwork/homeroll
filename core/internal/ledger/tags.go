@@ -472,7 +472,9 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)
 		args = append(args, tag)
 	}
-	if sid := strings.TrimSpace(opts.SourceID); sid != "" {
+	if sid := strings.TrimSpace(opts.SourceID); catalogScope(sid) != "" {
+		conds = append(conds, `a.id IN (SELECT asset_id FROM scope_replicas)`)
+	} else if sid != "" {
 		conds = append(conds, `(EXISTS (SELECT 1 FROM replicas rs WHERE rs.asset_id = a.id AND rs.status = 'active' AND rs.source_id = ?) OR EXISTS (SELECT 1 FROM asset_origins ao WHERE ao.asset_id = a.id AND ao.source_id = ?))`)
 		args = append(args, sid, sid)
 	}

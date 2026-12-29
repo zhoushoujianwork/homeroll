@@ -494,6 +494,13 @@ func (db *DB) GetSourceByID(sourceID string) (domain.Source, error) {
 // DeleteSource removes a source and its indexed replicas from the SQLite ledger ONLY (never touches user files),
 // cleans up orphaned assets, and recalculates canonical replicas for any remaining shared assets.
 func (db *DB) DeleteSource(sourceID string) (removedReplicas int, removedOrphanAssets int, err error) {
+	var protected bool
+	if err := db.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM sources s WHERE s.id=? AND `+librarySourceSQL+`)`, sourceID).Scan(&protected); err != nil {
+		return 0, 0, err
+	}
+	if protected {
+		return 0, 0, fmt.Errorf("不能移除 RollMori 原片库")
+	}
 	rows, err := db.sql.Query(`SELECT DISTINCT asset_id FROM replicas WHERE source_id = ?`, sourceID)
 	if err != nil {
 		return 0, 0, err
@@ -893,7 +900,7 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		FROM replicas r
 		JOIN sources s ON s.id = r.source_id
 		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY (s.kind='local' AND s.config_json='{"library_originals":true}') DESC,
+		ORDER BY `+librarySourceSQL+` DESC,
 		         r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
 		LIMIT 1
 	`, assetID).Scan(&bestReplicaID)
@@ -1167,7 +1174,12 @@ func (db *DB) GetReplicaByIDContext(ctx context.Context, replicaID string) (doma
 }
 
 func (db *DB) Summary() (domain.LedgerSummary, error) {
+	library, err := db.librarySummary()
+	if err != nil {
+		return domain.LedgerSummary{}, err
+	}
 	summary := domain.LedgerSummary{
+		Library:      library,
 		ByMediaType:  map[string]int{},
 		BySourceKind: map[string]int{},
 	}
