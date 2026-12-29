@@ -302,7 +302,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
           </> : draft ?
             <button type="button" className="apple-btn primary" onClick={() => void preview("save")}>{tr("预览分层设置")}</button> :
             <>
-              <button type="button" className="apple-btn secondary" onClick={() => void preview("release")}>{tr("预览释放")}</button>
+              <button type="button" className="apple-btn secondary" data-tier-preview="release" onClick={() => void preview("release")}>{tr("预览释放")}</button>
               <button type="button" className="apple-btn primary" onClick={() => void preview("copy")}>{tr("预览分层归档")}</button>
             </>}
         </div>

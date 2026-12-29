@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	"sort"
 )
 
 // A run is bounded and single use. Only the opaque preview ID crosses back
@@ -280,34 +280,6 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		if !release && !missing {
 			continue
 		}
-		if route != nil {
-			fi, e := os.Lstat(op.Source)
-			if e != nil || !fi.Mode().IsRegular() || fi.Size() != op.Size {
-				skipped++
-				continue
-			}
-			if !tierDue(policy, fi.ModTime(), time.Now()) {
-				continue
-			}
-			eligible++
-			if eligible <= offset {
-				continue
-			}
-			if eligible > offset+20 {
-				b.NextOffset = offset + 20
-				break
-			}
-			if missing {
-				b.Cloud.LocalMissing++
-				continue
-			}
-			// A preview cannot authorize a read, even if passed to the executor.
-			op.CloudCheck = func(context.Context) error { return errors.New("请确认下载核验") }
-		}
-		if release && missing {
-			skipped++
-			continue
-		}
 		info, e := os.Lstat(op.Source)
 		if e != nil || !info.Mode().IsRegular() || info.Size() != op.Size {
 			skipped++
@@ -315,6 +287,25 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		}
 		if release {
 			if !tierDue(policy, info.ModTime(), time.Now()) {
+				continue
+			}
+			if route != nil {
+				eligible++
+				if eligible <= offset {
+					continue
+				}
+				if eligible-offset > 20 {
+					b.NextOffset = offset + 20
+					break
+				}
+				if missing {
+					b.Cloud.LocalMissing++
+					continue
+				}
+				// Planning cannot authorize a read, even if passed to the executor.
+				op.CloudCheck = func(context.Context) error { return errors.New("请确认下载核验") }
+			} else if missing {
+				skipped++
 				continue
 			}
 			if e = planner.CheckTierTargets(op); e != nil {
@@ -336,6 +327,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
 			break
 		}
+	}
+	if route != nil && eligible == 0 {
+		b.Warnings = append(b.Warnings, "尚无符合释放条件的上层文件，请检查保留策略、文件修改时间和来源连接。")
 	}
 	if skipped > 0 {
 		b.Warnings = append(b.Warnings, fmt.Sprintf("%d 项因路径重叠、文件变化或独立归档副本不足已跳过。", skipped))

@@ -41,6 +41,18 @@ def check(browser, width, height):
                 assert body == {"preview_id": "layout", "confirm": True}
                 state.update(layout=pending, revision="two")
                 data = state
+            elif action == "run/preview" and body["action"] == "release":
+                page_two = body.get("offset") == 20
+                data = dict(preview_id="paid" if page_two else "", next_offset=0 if page_two else 20,
+                            items=[dict(source="/fixture/photo.jpg", targets=["/b/photo.jpg"], bytes=234,
+                                        cloud_uri="s3://fixture/photo.jpg", storage_class="DeepColdArchive",
+                                        restore_expires_at="2030-01-01T12:00:00Z")] if page_two else [],
+                            warnings=[], cloud=dict(local_missing=0, unmapped=0, checked=1 if page_two else 20,
+                                                    blocked=0 if page_two else 20, ready=int(page_two),
+                                                    download_bytes=234 if page_two else 0))
+            elif action == "run/apply":
+                assert body == dict(preview_id="paid", confirm=True, confirm_downloads=True)
+                data = dict(completed=1, warnings=[])
             elif action == "run/preview":
                 assert body == {"action": "copy", "revision": "two"}
                 data = {"preview_id": "run", "warnings": [], "items": [
@@ -69,6 +81,24 @@ def check(browser, width, height):
     assert state["layout"]["release"]["a"] == "90"
     assert state["layout"]["levels"] == [["a"], ["c", "b"]]
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    for attempt in range(2):
+        panel.get_by_text("预览释放", exact=True).click()
+        expect(panel.locator(".tier-cloud-counts")).to_contain_text("20")
+        panel.get_by_text("查看下一批", exact=True).click()
+        consent = panel.locator(".tier-download input")
+        confirm = panel.get_by_text("确认移入废纸篓", exact=True)
+        expect(confirm).to_be_disabled()
+        expect(consent).not_to_be_checked()
+        expect(panel.locator(".tier-paths")).to_contain_text("s3://fixture/photo.jpg")
+        consent.check()
+        expect(confirm).to_be_enabled()
+        assert "run/apply" not in calls
+        if attempt == 0:
+            panel.get_by_text("返回", exact=True).click()
+        else:
+            confirm.click()
+            expect(panel.locator('[role="status"]')).to_contain_text("1")
+    assert calls.count("run/apply") == 1
     page.close()
 
 

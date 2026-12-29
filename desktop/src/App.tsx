@@ -3150,7 +3150,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "plan_release" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3159,6 +3159,10 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              if (nextTab === "plan_release") {
+                if (!hidden) throw new Error("Release preview capture requires a hidden fixture");
+                navigateTab("plan", true);
+              }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
               const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
@@ -3220,9 +3224,14 @@ function Desktop({ native }: { native?: AppInfo }) {
                 const deadline = performance.now() + 8500;
                 const ready = () => {
                   if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
-                  return captureView.current(nextTab);
+                  return captureView.current(nextTab === "plan_release" ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
+                if (nextTab === "plan_release") {
+                  document.querySelector<HTMLButtonElement>('[data-tier-preview="release"]')?.click();
+                  await waitForCapture(() => ready() && !!document.querySelector(".tier-cloud-counts"),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (nextTab === "dedupe_compare") {
                   if (!compareReady.current) throw new Error("Fixture has no similar groups");
                   setCompareCluster(compareReady.current);

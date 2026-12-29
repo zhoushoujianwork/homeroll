@@ -49,6 +49,8 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
+            if tab == "plan_release":
+                expected = "plan"
             if tab in ("oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             call("trigger_app_action", action="navigate_" + expected)
@@ -104,7 +106,9 @@ def run(tmp, out):
         archive = tmp / "Archive"
         archive.mkdir()
         code, _ = http_json(base, "POST", "/api/archive/config",
-                            {"target_kind": "local", "target_location": str(archive), "volume_name": "Archive"})
+                            {"target_kind": "both", "target_location": str(archive), "volume_name": "Archive",
+                             "cloud": {"endpoint": "http://127.0.0.1:1", "path_style": True,
+                                       "bucket": "fixture", "region": "oss-cn-shanghai"}})
         if code != 200:
             raise RuntimeError("Isolated archive setup failed")
         peer = tmp / "Peer"
@@ -118,6 +122,7 @@ def run(tmp, out):
         peer_id = next(n["id"] for n in state["nodes"] if n["location"] == str(peer))
         levels[0].remove(peer_id)
         levels[-1].append(peer_id)
+        state["layout"]["release"][levels[0][0]] = "after"
         _, preview = http_json(base, "POST", "/api/archive/tiers/preview",
                                {"revision": state["revision"], "layout": state["layout"]})
         code, _ = http_json(base, "POST", "/api/archive/tiers/apply",
@@ -130,7 +135,7 @@ def run(tmp, out):
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "oss_wizard",
+                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
             finally:
                 stop(proc)
