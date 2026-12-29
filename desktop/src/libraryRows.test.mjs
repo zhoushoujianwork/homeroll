@@ -27,3 +27,28 @@ for (const group of groups) {
 }
 assert.deepEqual(groupRows([], () => 0), []);
 console.log("Photo layout and virtual duplicate group boundaries passed");
+
+import { captureDay, drillInto, groupDates } from "./timelineDates.ts";
+const previousTZ = process.env.TZ;
+try {
+  process.env.TZ = "Asia/Singapore";
+  const asset = { capture_time: "2025-12-31T16:00:00Z" };
+  assert.equal(captureDay(asset), "2026-01-01");
+  assert.equal(captureDay({ ...asset, metadata: { local_time: "2025-12-31 17:00:00" } }), "2025-12-31");
+  assert.equal(captureDay({ ...asset, date_source: "filename" }), "2025-12-31");
+  for (const capture_time of [undefined, "0001-01-01T00:00:00Z", "2026-02-29", "invalid"]) {
+    assert.equal(captureDay({ capture_time }), "unknown");
+  }
+  const entries = Object.freeze([{ asset: {} }, { asset: { capture_time: "2024-03-01" } },
+    { asset }, { asset: { ...asset, preview_cached: true } }]);
+  const group = frame => groupDates(entries, frame, a => a.preview_cached);
+  const years = group({ view: "year" });
+  assert.deepEqual(years.map(g => [g.key, g.count]), [["2026", 2], ["2024", 1], ["unknown", 1]]);
+  assert.equal(years[0].cover, entries[3].asset);
+  assert.deepEqual(group(drillInto("2026")).map(g => g.key), ["2026-01"]);
+  assert.deepEqual(group(drillInto("2026-01")).map(g => g.key), ["2026-01-01"]);
+  for (const prefix of ["2026-01-01", "unknown"]) assert.deepEqual(drillInto(prefix), { view: "all", prefix });
+} finally {
+  if (previousTZ === undefined) delete process.env.TZ;
+  else process.env.TZ = previousTZ;
+}
