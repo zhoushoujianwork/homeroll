@@ -415,7 +415,8 @@ export function ArchivePanel({
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
   const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
-  const waiting = busy || !online || !saved || phase !== "idle" || state.autoBusy || running.length > 0;
+  const taskBusy = busy || !online || phase !== "idle" || state.autoBusy || running.length > 0;
+  const waiting = taskBusy || !saved;
   const needsKeys = mode !== "local" && !hasKeys(keys) && !state.vaultMatchesDraft;
   const { writable, canSubmit, pull, hasDownloads, hasWrites, includeDownloads } = archiveSelection(preview, mode);
   const localPlan = preview?.plans.find(plan => plan.target_kind === "local");
@@ -468,7 +469,7 @@ export function ArchivePanel({
 
   return (
     <>
-      <ArchiveTiers online={online} busy={waiting || !!preview} onRefresh={onAligned} />
+      <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (
