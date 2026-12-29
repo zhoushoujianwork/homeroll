@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -123,6 +124,97 @@ func (db *DB) CreateMemberMobileDevice(memberID, name, deviceModel, deviceModelI
 		return MobileDevice{}, errors.New("pairing member unavailable")
 	}
 	return dev, nil
+}
+
+// RenewMobileDevice rotates an existing grant only when the phone proves it
+// still holds the active token. A miss is a normal new-device enrollment.
+// Check and rotate inside one transaction, including the original source,
+// so a failed source update cannot strand the phone without a working token.
+func (db *DB) RenewMobileDevice(profile MobileDevice, sessionID, mobilePubKey, proof, rawToken, fallbackLocation string) (MobileDevice, bool, error) {
+	if len(proof) != sha256.Size*2 || proof != strings.ToLower(proof) {
+		return MobileDevice{}, false, nil
+	}
+	signature, err := hex.DecodeString(proof)
+	if err != nil {
+		return MobileDevice{}, false, nil
+	}
+	if strings.TrimSpace(rawToken) == "" {
+		return MobileDevice{}, false, errors.New("bearer token is required")
+	}
+	familyID, defaultMember, err := db.EnsureDefaultFamily()
+	if err != nil {
+		return MobileDevice{}, false, err
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return MobileDevice{}, false, err
+	}
+	defer tx.Rollback()
+
+	// Iterate family credentials locally instead of requiring a stable phone
+	// identifier on the wire. Generic invitations preserve explicit roles.
+	rows, err := tx.Query(`
+		SELECT token_hash FROM mobile_devices d
+		WHERE d.family_id=?1 AND d.revoked_at=''
+		AND (d.member_id='' OR EXISTS (SELECT 1 FROM members WHERE id=d.member_id AND family_id=d.family_id))
+		AND (?2='' OR d.member_id=?2 OR (d.member_id='' AND ?2=?3 AND EXISTS (
+			SELECT 1 FROM members WHERE id=?3 AND family_id=d.family_id AND role='owner'
+		)))`, familyID, profile.MemberID, defaultMember)
+	if err != nil {
+		return MobileDevice{}, false, err
+	}
+	defer rows.Close()
+	message := []byte("homeroll-reinvite-v1\n" + sessionID + "\n" + mobilePubKey)
+	var matched string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return MobileDevice{}, false, err
+		}
+		key, err := hex.DecodeString(hash)
+		if err != nil || len(key) != sha256.Size {
+			continue
+		}
+		mac := hmac.New(sha256.New, key)
+		mac.Write(message)
+		if hmac.Equal(signature, mac.Sum(nil)) {
+			matched = hash
+		}
+	}
+	if err := rows.Err(); err != nil || matched == "" {
+		return MobileDevice{}, false, err
+	}
+
+	var dev MobileDevice
+	err = tx.QueryRow(`
+		UPDATE mobile_devices SET token_hash=?, last_seen_at=?,
+			member_id=COALESCE(NULLIF(?, ''), member_id),
+			name=COALESCE(NULLIF(?, ''), name),
+			device_model=COALESCE(NULLIF(?, ''), device_model),
+			device_model_id=COALESCE(NULLIF(?, ''), device_model_id),
+			os_version=COALESCE(NULLIF(?, ''), os_version),
+			app_version=COALESCE(NULLIF(?, ''), app_version)
+		WHERE family_id=? AND token_hash=? AND revoked_at=''
+		RETURNING id, family_id, member_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at
+	`, hashMobileToken(rawToken), time.Now().UTC().Format(time.RFC3339), profile.MemberID,
+		strings.TrimSpace(profile.Name), strings.TrimSpace(profile.DeviceModel), strings.TrimSpace(profile.DeviceModelID),
+		strings.TrimSpace(profile.OSVersion), strings.TrimSpace(profile.AppVersion), familyID, matched,
+	).Scan(&dev.ID, &dev.FamilyID, &dev.MemberID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
+		&dev.Platform, &dev.AppVersion, &dev.UploadedCount, &dev.CreatedAt, &dev.LastSeenAt)
+	if err != nil {
+		return MobileDevice{}, false, err
+	}
+	memberID := dev.MemberID
+	if memberID == "" {
+		memberID = defaultMember
+	}
+	if _, err := upsertMobileDeviceSource(tx, familyID, memberID, dev, fallbackLocation, 65); err != nil {
+		return MobileDevice{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return MobileDevice{}, false, err
+	}
+	return dev, true, nil
 }
 
 // FormatMobileSourceName formats the display name for a mobile ingest source with clear

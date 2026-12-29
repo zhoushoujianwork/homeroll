@@ -845,6 +845,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 	var req struct {
 		SessionID     string `json:"session_id"`
 		MobilePubKey  string `json:"mobile_pubkey"`
+		PreviousProof string `json:"previous_proof"`
 		DeviceName    string `json:"device_name"`
 		DeviceModel   string `json:"device_model"`
 		DeviceModelID string `json:"device_model_id"`
@@ -868,22 +869,25 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
-		dev, err := s.db.CreateMemberMobileDevice(
-			memberID, req.DeviceName,
-			req.DeviceModel,
-			req.DeviceModelID,
-			req.OSVersion,
-			req.Platform,
-			req.AppVersion,
-			rawToken,
-		)
+		_, _, _, _, inboxDir := s.mobileStatusSnapshot()
+		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(req.DeviceName, "Mobile"))
+		dev, renewed, err := s.db.RenewMobileDevice(ledger.MobileDevice{
+			MemberID: memberID, Name: req.DeviceName, DeviceModel: req.DeviceModel,
+			DeviceModelID: req.DeviceModelID, OSVersion: req.OSVersion, AppVersion: req.AppVersion,
+		}, sessionID, req.MobilePubKey, req.PreviousProof, rawToken, deviceRoot)
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
-		_, _, _, _, inboxDir := s.mobileStatusSnapshot()
-		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
-		if _, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); srcErr != nil {
-			return mobile.PairingGrant{}, srcErr
+		if !renewed {
+			dev, err = s.db.CreateMemberMobileDevice(memberID, req.DeviceName, req.DeviceModel,
+				req.DeviceModelID, req.OSVersion, req.Platform, req.AppVersion, rawToken)
+			if err != nil {
+				return mobile.PairingGrant{}, err
+			}
+			deviceRoot = filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+			if _, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); err != nil {
+				return mobile.PairingGrant{}, err
+			}
 		}
 		pairedDev = dev
 		famID, famName, err := s.db.DefaultFamilyInfo()
