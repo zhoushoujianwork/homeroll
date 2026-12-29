@@ -148,18 +148,28 @@ jobs:
 
       - name: Build Tauri 2 desktop installer
         working-directory: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: pnpm tauri build ${{ matrix.bundle_args }}
 
-      - name: Stamp bundle Info.plist and package macOS updater archive (.app.tar.gz)
+      - name: Package macOS updater archive (.app.tar.gz)
         if: runner.os == 'macOS'
         run: |
           VERSION="${{ needs.verify-and-version.outputs.version }}"
           BUILD="${{ needs.verify-and-version.outputs.build }}"
           APP_DIR="desktop/src-tauri/target/release/bundle/macos"
           PLIST="${APP_DIR}/HomeRoll.app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VERSION}" "${PLIST}"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD}" "${PLIST}"
-          /usr/libexec/PlistBuddy -c "Set :HomeRollChannel release" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string release" "${PLIST}"
+          # Only stamp post-build if unsigned; signed/notarized bundles already carry the pre-build Info.plist.
+          if ! codesign -v --strict "${APP_DIR}/HomeRoll.app" 2>/dev/null; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VERSION}" "${PLIST}"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD}" "${PLIST}"
+            /usr/libexec/PlistBuddy -c "Set :HomeRollChannel release" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string release" "${PLIST}"
+          fi
           tar -czf "${APP_DIR}/HomeRoll-${VERSION}-darwin-aarch64.app.tar.gz" -C "${APP_DIR}" HomeRoll.app
 
       - name: Upload desktop installers and updater archive
