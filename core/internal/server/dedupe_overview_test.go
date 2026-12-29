@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,5 +95,109 @@ func TestDuplicatesOverviewEndpoint(t *testing.T) {
 	}
 	if len(resp.Insights) != 1 || resp.Insights[0].OriginalName != "cloud.jpg" {
 		t.Fatalf("unexpected filtered insights: %+v", resp.Insights)
+	}
+}
+
+func TestDuplicatesOverviewPagination(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "off")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := New(db, nil)
+	defer srv.Close()
+	get := func(query string, status int) []byte {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/duplicates/overview?"+query, nil))
+		if w.Code != status {
+			t.Fatalf("%s: status %d, want %d", query, w.Code, status)
+		}
+		return w.Body.Bytes()
+	}
+	for _, raw := range []string{"", "-1", "1.5", "text", "9223372036854775808", "1&offset=2"} {
+		get("offset="+raw, http.StatusBadRequest)
+	}
+	for query, limit := range map[string]int{"": 60, "limit=0": 60, "limit=invalid": 60, "limit=201": 200} {
+		var metadata struct {
+			Limit  int
+			Offset *int
+		}
+		if err := json.Unmarshal(get(query, http.StatusOK), &metadata); err != nil || metadata.Limit != limit || metadata.Offset == nil || *metadata.Offset != 0 {
+			t.Fatalf("%s: invalid metadata %+v, err=%v", query, metadata, err)
+		}
+	}
+
+	// Equal sizes and replica counts force the asset ID tie-breaker on all six pages.
+	src, err := db.UpsertSource("Cloud", domain.SourceS3OSS, "s3://one", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.UpsertSource("Other", domain.SourceS3OSS, "s3://two", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := db.UpsertSource("Local", domain.SourceLocal, "/local", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const groups, step = 414, 80
+	var want []string
+	err = db.WithIngestBatch(func(ingest ledger.IngestFunc) error {
+		for i := 0; i < groups+2; i++ {
+			source, bucket := src.ID, "one"
+			if i == groups {
+				source, bucket = other.ID, "two"
+			}
+			name := fmt.Sprintf("test-%d.jpg", i)
+			for j := 0; j < 2; j++ {
+				uri := fmt.Sprintf("s3://%s/%d/%s", bucket, j, name)
+				if i == groups+1 && j == 1 {
+					// This group matches the source filter but belongs to another category.
+					source, uri = local.ID, "/local/"+name
+				}
+				id, _, _, err := ingest(ledger.IngestItem{
+					SourceID: source, URI: uri, OriginalName: name, SizeBytes: 1000,
+					SHA256: fmt.Sprintf("sha-%d", i), MediaType: domain.MediaPhoto,
+					DateSource: domain.DateSourceEXIF, Category: domain.CategoryFamily,
+				})
+				if err != nil {
+					return err
+				}
+				if j == 0 && i < groups {
+					want = append(want, id)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(want)
+	for offset := 0; offset <= groups+step; offset += step {
+		query := fmt.Sprintf("source_id=%s&category=%%20cloud_intra_dup%%20&limit=%d&offset=%d", src.ID, step, offset)
+		var page struct {
+			Category      string
+			Offset, Limit int
+			Breakdown     domain.DedupeBreakdown
+			Insights      []domain.DedupeInsightItem
+		}
+		if err := json.Unmarshal(get(query, http.StatusOK), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Offset != offset || page.Limit != step || page.Category != ledger.DedupeCatCloudIntraDup || page.Breakdown.TotalMultiAssets != groups+1 {
+			t.Fatalf("offset %d: returned %d, limit %d, category %q, groups %d", offset, page.Offset, page.Limit, page.Category, page.Breakdown.TotalMultiAssets)
+		}
+		expected := want[min(offset, groups):min(offset+step, groups)]
+		if page.Insights == nil || len(page.Insights) != len(expected) {
+			t.Fatalf("offset %d: got %d items, want %d", offset, len(page.Insights), len(expected))
+		}
+		for j, item := range page.Insights {
+			if item.AssetID != expected[j] || len(item.Replicas) != 2 {
+				t.Fatalf("offset %d item %d: got %s with %d replicas, want %s with 2", offset, j, item.AssetID, len(item.Replicas), expected[j])
+			}
+		}
 	}
 }

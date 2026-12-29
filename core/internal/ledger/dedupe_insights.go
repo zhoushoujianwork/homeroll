@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -221,12 +222,24 @@ func (db *DB) DedupeBreakdown(sourceID string) (domain.DedupeBreakdown, error) {
 // assets (cloud-backed, photos library, sequence frames, cloud intra-duplicates,
 // or same-path overlaps) ordered by extra_bytes DESC, replica_count DESC.
 func (db *DB) ListDedupeInsights(category, sourceID string, limit int) ([]domain.DedupeInsightItem, error) {
+	return db.ListDedupeInsightsPage(category, sourceID, limit, 0)
+}
+
+// DedupeInsightLimit returns the effective page size for both SQL and HTTP metadata.
+func DedupeInsightLimit(limit int) int {
 	if limit <= 0 {
-		limit = 60
+		return 60
 	}
-	if limit > 200 {
-		limit = 200
+	return min(limit, 200)
+}
+
+// ListDedupeInsightsPage paginates assets, never individual replicas.
+// The asset ID breaks size and count ties for a stable order on a fixed ledger.
+func (db *DB) ListDedupeInsightsPage(category, sourceID string, limit, offset int) ([]domain.DedupeInsightItem, error) {
+	if offset < 0 {
+		return nil, errors.New("offset must be non-negative")
 	}
+	limit = DedupeInsightLimit(limit)
 
 	cat := strings.TrimSpace(category)
 	if cat == "all" {
@@ -242,7 +255,7 @@ func (db *DB) ListDedupeInsights(category, sourceID string, limit int) ([]domain
 		whereClause += " AND category = ?"
 		args = append(args, cat)
 	}
-	args = append(args, limit)
+	args = append(args, limit, offset)
 
 	query := cte + `
 	SELECT
@@ -260,7 +273,7 @@ func (db *DB) ListDedupeInsights(category, sourceID string, limit int) ([]domain
 	FROM classified
 	WHERE ` + whereClause + `
 	ORDER BY extra_bytes DESC, total_reps DESC, asset_id ASC
-	LIMIT ?`
+	LIMIT ? OFFSET ?`
 
 	rows, err := db.sql.Query(query, args...)
 	if err != nil {
