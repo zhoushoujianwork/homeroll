@@ -14,7 +14,8 @@ import "./cloudPreview.css";
 import { ArchivePill } from "./ArchiveActivity";
 import { AdvisorActivity } from "./AdvisorActivity";
 import { PhonePrompt } from "./PhonePrompt";
-import { MobileCompanionPanel, SmartphoneIcon } from "./MobileCompanionPanel";
+import { MemberPairingDialog } from "./MemberPairingDialog";
+import { MobileCompanionPanel, QrCodeIcon, SmartphoneIcon } from "./MobileCompanionPanel";
 import { mobileReceiverLabel, mobileReceiverTone, useMobileReceiver } from "./useMobileReceiver";
 import { useArchive } from "./useArchive";
 import {SourceConnection, providers} from "./SourceConnection";
@@ -51,6 +52,7 @@ import {
   HarnessReport,
   HarnessStatus,
   LedgerSummary,
+  Member,
   LocalCandidate,
   S3RestorePreviewResult,
   SavedAIConfig,
@@ -1551,6 +1553,7 @@ export function App() {
   const postAlignReqIdRef = useRef(0);
   const postAlignAutoLoadedKeyRef = useRef("");
   const [alignNudgeDismissed, setAlignNudgeDismissed] = useState(false);
+  const [inviteMember, setInviteMember] = useState<Member | null>(null);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
@@ -4337,6 +4340,7 @@ export function App() {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
+      if (document.querySelector(".phone-prompt[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -5101,12 +5105,12 @@ export function App() {
 
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!newMemberName.trim()) return;
+    if (busy || !coreOnline || !newMemberName.trim()) return;
     setBusy(true);
     try {
       const m = await api.addMember({ name: newMemberName.trim(), role: newMemberRole });
       setNewMemberName("");
-      showToast(tr("已添加成员「{0}」", m.name));
+      setInviteMember(m);
       await refreshAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -7840,7 +7844,10 @@ export function App() {
                           </div>
                         </div>
                       </div>
-                      <span className="pill subtle">{m.role}</span>
+                      <button className="apple-btn secondary" type="button" disabled={busy || !coreOnline}
+                        onClick={() => setInviteMember(m)}>
+                        <QrCodeIcon />{tr("配对手机")}
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -10104,6 +10111,10 @@ export function App() {
       )}
 
       {/* Google / Chrome 风格分组快捷键速查表 (⌘/ 或 ?) */}
+      {inviteMember && (
+        <MemberPairingDialog key={inviteMember.id} member={inviteMember}
+          refresh={mobileReceiver.refresh} onClose={() => setInviteMember(null)} />
+      )}
       <PhonePrompt receiver={mobileReceiver} online={coreOnline} busy={busy} notify={showToast} />
       <ShortcutsDialog
         open={showShortcuts}

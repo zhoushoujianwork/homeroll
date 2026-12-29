@@ -780,6 +780,7 @@ export interface UIState {
 }
 
 export interface MobileDeviceInfo {
+  member_id?: string;
   id: string;
   name: string;
   device_model?: string;
@@ -835,6 +836,7 @@ export interface MobileStatus {
 }
 
 export interface MobilePairingSession {
+  member_id?: string;
   session_id: string;
   uri: string;
   qr_svg: string;
@@ -1179,7 +1181,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   }
   return data as T;
 }
@@ -1906,10 +1908,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ enabled }),
     }),
-  startMobilePairing: () =>
+  startMobilePairing: (memberId?: string) =>
     request<MobilePairingSession>("/api/mobile/pairing/start", {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify({ member_id: memberId }),
     }),
   revokeMobileDevice: (deviceId: string) =>
     request<{ ok: boolean; device_id?: string }>("/api/mobile/devices/revoke", {

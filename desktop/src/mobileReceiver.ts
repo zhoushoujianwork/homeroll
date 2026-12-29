@@ -1,5 +1,12 @@
-import type { MobileStatus, PendingMobileRequest } from "./api";
+import type { MobilePairingSession, MobileStatus, PendingMobileRequest } from "./api";
 import { tr } from "./i18n.ts";
+
+// Older Core versions accept a body but issue a generic code. Never show
+// one as a member invitation, even when it has a valid URI and QR image.
+export function matchesMemberInvitation(id: string, session: MobilePairingSession): boolean {
+  return Boolean(id && session.member_id === id && session.session_id &&
+    session.uri?.startsWith("homeroll-pair://v1/lan?d=") && Number.isFinite(session.expires_at));
+}
 
 export type MobileReceiverStatus = Pick<
   MobileStatus,

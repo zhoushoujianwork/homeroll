@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   credentialApproval,
+  matchesMemberInvitation,
   nextPhonePrompt,
   isMobileListenerStalled,
   mobileArchiveStagePill,
@@ -10,6 +11,14 @@ import {
   mobileReceiverTone,
   partitionMobileDevices,
 } from "./mobileReceiver.ts";
+
+const invitation = {
+  session_id: "ps_test", uri: "homeroll-pair://v1/lan?d=fixture", expires_at: 1234,
+};
+assert.equal(matchesMemberInvitation("mom", invitation), false);
+assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "dad" }), false);
+assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "mom" }), true);
+assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "mom", uri: "" }), false);
 
 const running = {
   running: true,
