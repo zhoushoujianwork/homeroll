@@ -29,8 +29,8 @@ const (
 	// PairingURIScheme is the private scheme required for HomeRoll pairing QR codes.
 	PairingURIScheme = "homeroll-pair"
 
-	// DefaultPairingTTL is the single-use ephemeral session lifetime (3 minutes).
-	DefaultPairingTTL = 180 * time.Second
+	// DefaultPairingTTL is the single-use ephemeral session lifetime.
+	DefaultPairingTTL = 10 * time.Minute
 
 	// DefaultDiscoveryTTL is the pending LAN discovery approval lifetime (2 minutes).
 	DefaultDiscoveryTTL = 120 * time.Second
@@ -238,8 +238,8 @@ type PairingManager struct {
 	nowFn        func() time.Time
 }
 
-// NewPairingManager constructs a pairing session manager with DefaultPairingTTL (180s)
-// and DefaultDiscoveryTTL (120s).
+// NewPairingManager constructs a pairing session manager with DefaultPairingTTL
+// and DefaultDiscoveryTTL.
 func NewPairingManager() *PairingManager {
 	return &PairingManager{
 		sessions:     make(map[string]*pairingSession),

@@ -135,7 +135,7 @@ function resolveDeadlineMs(session: MobilePairingSession): number {
   if (session.expires_at > 0) {
     return resolveEpochMs(session.expires_at);
   }
-  const ttl = session.ttl_seconds > 0 ? session.ttl_seconds : 180;
+  const ttl = session.ttl_seconds > 0 ? session.ttl_seconds : 600;
   return Date.now() + ttl * 1000;
 }
 

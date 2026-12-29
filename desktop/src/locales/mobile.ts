@@ -1,7 +1,7 @@
 export const mobile: Record<string, string> = {
   "邀请「{0}」配对手机": "Invite {0} to pair a phone",
   "单次有效 · 剩余 {0}": "Single use · {0} left",
-  "连接同一 Wi-Fi，用 HomeRoll Mobile 扫码或粘贴链接。请只分享给这位家人。": "On the same Wi-Fi, scan this code or paste the link in HomeRoll Mobile. Share only with this person.",
+  "请只分享给这位家人。连接同一 Wi-Fi，复制链接后打开 HomeRoll Mobile，或直接扫码。": "Share only with this person. On the same Wi-Fi, copy the link and open HomeRoll Mobile, or scan the code.",
   "当前核心服务未返回成员专属配对码，请更新 HomeRoll。": "Core did not return a member-specific code. Please update HomeRoll.",
   "局域网接收已关闭。开启后即可为这位家人生成配对码。": "The LAN receiver is off. Turn it on to create a code for this family member.",
   "暂时无法生成配对码，请检查电脑的局域网连接并重试。": "Couldn’t generate a code. Check your local network connection and retry.",
