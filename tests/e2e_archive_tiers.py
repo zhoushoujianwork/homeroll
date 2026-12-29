@@ -4,6 +4,70 @@ from playwright.sync_api import expect, sync_playwright
 from e2e_similar_review import DIST, ORIGIN, mock_api
 
 
+def check_segments(results, active):
+    for name in ("recent", "gallery", "disks", "history"):
+        expect(results.locator(f"button[data-results-{name}]")).to_have_attribute(
+            "aria-pressed", "true" if name == active else "false")
+
+
+def check_preview(page, results, copies):
+    gallery = results.locator(".results-gallery")
+    photos = gallery.locator("button")
+    expect(photos).to_have_count(24)
+    columns = photos.evaluate_all("""buttons =>
+        buttons.filter(b => b.offsetTop === buttons[0].offsetTop).length""")
+    assert 1 < columns < 24
+    photos.first.click()
+    expect(results.locator(".results-detail")).to_contain_text(copies[0]["path"])
+    for key, index in [("ArrowRight", 1), ("ArrowDown", columns + 1),
+                       ("ArrowUp", 1), ("ArrowLeft", 0)]:
+        page.keyboard.press(key)
+        expect(photos.nth(index)).to_be_focused()
+        expect(results.locator(".results-detail")).to_contain_text(copies[index]["path"])
+        assert photos.evaluate_all("buttons => buttons.filter(b => b.tabIndex === 0).length") == 1
+
+    dialog = page.locator("dialog.archive-quicklook[open]")
+
+    def current(index):
+        expect(dialog).to_be_visible()
+        expect(dialog).to_contain_text(copies[index]["name"])
+        expect(dialog).to_contain_text(copies[index]["path"])
+
+    def restored(index):
+        expect(dialog).to_have_count(0)
+        expect(photos.nth(index)).to_be_focused()
+        expect(results.locator(".results-detail")).to_contain_text(copies[index]["path"])
+
+    page.keyboard.press("Space")
+    current(0)
+    assert dialog.evaluate("""d => d.matches(':modal') && d.contains(document.activeElement)
+        && d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().height <= innerHeight""")
+    expect(dialog.locator("[data-quick-prev]")).to_be_disabled()
+    page.keyboard.press("ArrowRight")
+    current(1)
+    page.keyboard.press("ArrowLeft")
+    current(0)
+    dialog.locator("[data-quick-next]").click()
+    current(1)
+    page.keyboard.press("Escape")
+    restored(1)
+    page.keyboard.press("Enter")
+    current(1)
+    page.keyboard.press("Space")
+    restored(1)
+    photos.last.dblclick()
+    current(23)
+    expect(dialog.locator("[data-quick-next]")).to_be_disabled()
+    dialog.locator("[data-quick-prev]").click()
+    current(22)
+    dialog.locator("[data-quick-close]").click()
+    restored(22)
+    results.locator("[data-results-preview]").click()
+    current(22)
+    page.keyboard.press("Escape")
+    restored(22)
+
+
 def check(browser, width, height):
     page = browser.new_page(locale="zh-CN", viewport={"width": width, "height": height}, service_workers="block")
     page.set_default_timeout(4000)
@@ -15,6 +79,7 @@ def check(browser, width, height):
     pending = None
     calls = []
     offsets = []
+    requests = []
     copies = [dict(asset_id=f"a{i}", record_id=f"r{i}", name=f"IMG_{i}.jpg",
                    path=f"/fixture/c/HomeRoll-Originals/00/{i:064x}.jpg", bytes=1024,
                    archived_at="2026-12-15T02:00:00Z", media_type="photo") for i in range(25)]
@@ -28,7 +93,10 @@ def check(browser, width, height):
             if DIST in file.parents and file.is_file():
                 return route.fulfill(path=str(file))
             return route.abort()
+        requests.append((url.hostname, req.method, url.path))
         if url.path == "/api/archive/results/thumb":
+            assert req.method == "GET"
+            assert parse_qs(url.query)["record_id"][0] in {c["record_id"] for c in copies}
             return route.fulfill(content_type="image/svg+xml", body=(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
                 '<rect width="100" height="80" fill="#245075"/></svg>'))
@@ -125,12 +193,17 @@ def check(browser, width, height):
             expect(panel.locator('[role="status"]')).to_contain_text("1")
     assert calls.count("run/apply") == 1
     tier_calls = calls.copy()
+    requests.clear()
+    check_segments(results, "recent")
     results.locator("[data-results-gallery]").click()
     gallery = results.locator(".results-gallery")
     expect(gallery).to_be_visible()
+    check_segments(results, "gallery")
+    check_preview(page, results, copies)
     results.locator("[data-results-next]").click()
     expect(gallery.locator("button")).to_have_count(1)
     assert offsets[-1] == 24
+    expect(results.locator(".results-detail")).to_have_count(0)
     gallery.locator("button").first.click()
     expect(results.locator(".results-detail")).to_contain_text(copies[-1]["path"])
     results.locator("[data-results-prev]").click()
@@ -139,11 +212,22 @@ def check(browser, width, height):
     assert results.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     expect(results.locator(".results-detail")).to_have_count(0)
     results.locator("[data-results-disks]").click()
+    check_segments(results, "disks")
     expect(results.locator(".results-disks")).to_contain_text("/fixture/c")
     expect(results.locator(".results-disks progress")).to_have_attribute("value", "750000")
     results.locator("[data-results-history]").click()
+    check_segments(results, "history")
     expect(results.locator(".results-history")).to_contain_text("2026-12-15")
+    results.locator("[data-results-recent]").click()
+    check_segments(results, "recent")
+    expect(gallery).to_have_count(0)
     assert calls == tier_calls
+    # Background UI state heartbeats are expected. Gallery browsing remains read-only.
+    assert any(path == "/api/archive/results/thumb" for _, _, path in requests)
+    for host, method, path in requests:
+        assert host in ("127.0.0.1", "localhost"), host
+        assert method in ("GET", "OPTIONS") or (method == "POST" and path == "/api/ui/state"), path
+        assert not path.startswith(("/api/media/", "/api/cloud/", "/api/s3/", "/api/cleanup/")), path
     page.close()
 
 
