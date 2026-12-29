@@ -1537,6 +1537,8 @@ func (s *Server) routes() {
 		})
 	})
 
+	s.mux.HandleFunc("POST /api/similar/preference", s.similarPreference)
+
 	s.mux.HandleFunc("GET /api/similar", func(w http.ResponseWriter, r *http.Request) {
 		maxDist := 8
 		if q := r.URL.Query().Get("max_distance"); q != "" {
@@ -1544,7 +1546,7 @@ func (s *Server) routes() {
 				maxDist = n
 			}
 		}
-		clusters, err := s.db.ListSimilarClusters(maxDist)
+		clusters, err := s.db.SimilarReview(r.Context(), maxDist)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

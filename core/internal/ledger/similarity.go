@@ -27,6 +27,18 @@ func (db *DB) ListSimilarClusters(maxDistance int) ([]domain.SimilarCluster, err
 }
 
 func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) ([]domain.SimilarCluster, error) {
+	photos, groups, err := visualGroups(ctx, db.sql, maxDistance)
+	if err != nil {
+		return nil, err
+	}
+	return db.visualDetails(ctx, photos, groups)
+}
+
+type visualQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func visualGroups(ctx context.Context, q visualQuery, maxDistance int) ([]visualPhoto, [][]int, error) {
 	if maxDistance <= 0 {
 		maxDistance = 8
 	}
@@ -35,7 +47,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 	// its former asset pointing at a replica that now belongs to a new asset.
 	// Exclude macOS Photos library internal bundles and numbered video frame
 	// sequences so thumbnail caches and render frames never pollute visual groups.
-	rows, err := db.sql.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
 		SELECT r.id, r.asset_id, r.perceptual_hash, r.width, r.height, a.category = 'screenshot'
 		FROM assets a
 		JOIN replicas r ON r.id = a.canonical_replica_id AND r.asset_id = a.id AND r.sha256 = a.primary_sha256
@@ -48,7 +60,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 		ORDER BY r.width * r.height DESC, r.quality_score DESC, r.size_bytes DESC, a.id
 	`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -57,7 +69,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 	for rows.Next() {
 		var photo visualPhoto
 		if err := rows.Scan(&photo.id, &photo.assetID, &photo.hash, &photo.width, &photo.height, &photo.screenshot); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		hash, valid := parseDHash(photo.hash)
 		// Near-flat images can match merely by sharing a background. At the
@@ -71,7 +83,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 		photos = append(photos, photo)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var groups [][]int
@@ -79,7 +91,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 	var group []int
 	for i, refHash := range hashes {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if used[i] {
 			continue
@@ -87,7 +99,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 		group = append(group[:0], i)
 		for j := i + 1; j < len(hashes); j++ {
 			if j%1024 == 0 && ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
 			d := bits.OnesCount64(refHash ^ hashes[j])
 			if d > maxDistance || used[j] {
@@ -105,7 +117,7 @@ func (db *DB) ListSimilarClustersContext(ctx context.Context, maxDistance int) (
 			group = nil
 		}
 	}
-	return db.visualDetails(ctx, photos, groups)
+	return photos, groups, nil
 }
 
 // Only load paths, timestamps and copy counts for actual matches. One batched

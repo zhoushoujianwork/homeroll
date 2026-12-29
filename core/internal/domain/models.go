@@ -230,6 +230,7 @@ type SimilarMember struct {
 }
 
 type SimilarCluster struct {
+	PreferredAssetID   string          `json:"preferred_asset_id,omitempty"` // desktop review only, never a cleanup rule
 	ClusterID          string          `json:"cluster_id"`
 	CanonicalAssetID   string          `json:"canonical_asset_id"`
 	CanonicalReplicaID string          `json:"canonical_replica_id"`
