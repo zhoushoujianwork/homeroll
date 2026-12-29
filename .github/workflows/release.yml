@@ -237,7 +237,6 @@ jobs:
           echo "Verified ${ASSET_URL} (${EXPECTED_SIZE} bytes, sha256=${EXPECTED_SHA256})"
 
       - name: Sign updater archive and publish latest.json feed AFTER artifact verification
-        if: ${{ secrets.HOMEROLL_UPDATE_SIGNING_KEY != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEROLL_UPDATE_SIGNING_KEY: ${{ secrets.HOMEROLL_UPDATE_SIGNING_KEY }}
@@ -246,6 +245,10 @@ jobs:
           RELEASE_MIN_MACOS: ${{ needs.verify-and-version.outputs.min_macos }}
           RELEASE_TAG: ${{ needs.verify-and-version.outputs.tag }}
         run: |
+          if [ -z "$HOMEROLL_UPDATE_SIGNING_KEY" ]; then
+            echo "No updater signing key configured. Skipping latest.json publication."
+            exit 0
+          fi
           chmod +x dist/homeroll-core-linux-amd64
           ASSET_NAME="RollMori-${RELEASE_VERSION}-darwin-aarch64.app.tar.gz"
           ASSET_PATH="dist/${ASSET_NAME}"
