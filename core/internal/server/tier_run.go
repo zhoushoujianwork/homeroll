@@ -1,0 +1,332 @@
+package server
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+)
+
+// A run is bounded and single use. Only the opaque preview ID crosses back
+// from the UI. Source paths, destination paths and hashes stay server-owned.
+type tierRunItem struct {
+	Source        string   `json:"source"`
+	Targets       []string `json:"targets"`
+	Bytes         int64    `json:"bytes"`
+	op            planner.TierFile
+	asset, policy string
+}
+type tierBatch struct {
+	ID       string        `json:"preview_id"`
+	Items    []tierRunItem `json:"items"`
+	Warnings []string      `json:"warnings"`
+	revision string
+	expires  time.Time
+	roots    map[string]os.FileInfo
+}
+
+func tierDue(policy string, modified, timeNow time.Time) bool {
+	switch policy {
+	case "after":
+		return true
+	case "30", "90", "365":
+		days, _ := strconv.Atoi(policy)
+		return !modified.After(timeNow.AddDate(0, 0, -days))
+	}
+	return false
+}
+
+func tierUnder(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
+	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
+	levels := state.Layout.Levels
+	if len(levels) < 2 || (action != "copy" && action != "release") {
+		return b, errors.New("请先设置接入层和最终归档层")
+	}
+	release := action == "release"
+	nodes := map[string]tierNode{}
+	for _, n := range state.Nodes {
+		nodes[n.ID] = n
+	}
+	positions := map[string]int{}
+	var roots []string
+	var bottom int
+	cloud := false
+	for i, level := range levels {
+		if len(level) == 0 {
+			return b, errors.New("请先填充或移除空层")
+		}
+		if i == len(levels)-1 {
+			bottom = len(roots)
+		}
+		for _, id := range level {
+			n, ok := nodes[id]
+			if !ok {
+				return b, errors.New("存储已变化，请重新布局")
+			}
+			positions[id] = i
+			if i == 0 {
+				continue
+			}
+			if n.Kind == "s3-oss" && i == len(levels)-1 {
+				cloud = true
+				continue
+			}
+			if n.Kind != "local" || !n.CanTarget || !n.Online {
+				return b, fmt.Errorf("请先连接可写的本地目标 %s", n.Name)
+			}
+			fi, err := os.Stat(n.Location)
+			if err != nil || !fi.IsDir() {
+				return b, errors.New("目标目录不可用")
+			}
+			b.roots[n.Location] = fi
+			roots = append(roots, n.Location)
+		}
+	}
+	if cloud {
+		if release {
+			b.Warnings = append(b.Warnings, "底层含云端目标。尚不能自动证明云端原件可恢复，暂停释放。")
+			return b, nil
+		}
+		b.Warnings = append(b.Warnings, "本批仅补齐本地层。云端写入请使用下方云归档功能。")
+	}
+	if len(roots) == bottom || release && len(roots)-bottom < 2 {
+		b.Warnings = append(b.Warnings, "分层写入需要本地归档目标，释放需要至少两个独立的本地归档目标。")
+		return b, nil
+	}
+	records := map[string]map[string]domain.ArchivedRecord{}
+	for _, root := range roots {
+		m, _, err := s.db.ListArchivedAssetIDsForTarget(root)
+		if err != nil {
+			return b, err
+		}
+		records[root] = m
+	}
+	blocked, err := s.db.ArchiveDeletionBlocks()
+	if err != nil {
+		return b, err
+	}
+	reps, err := s.db.ListActiveLocalReplicasForAlignment()
+	if err != nil {
+		return b, err
+	}
+	seen := map[string]bool{}
+	skipped := 0
+	for _, rep := range reps {
+		if err := ctx.Err(); err != nil {
+			return b, err
+		}
+		pos, known := positions[rep.SourceID]
+		node := nodes[rep.SourceID]
+		if !known || node.Kind != "local" || pos == len(levels)-1 || !node.Online {
+			continue
+		}
+		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) {
+			continue
+		}
+		if _, err := hex.DecodeString(rep.SHA256); err != nil {
+			continue
+		}
+		if !release && seen[rep.AssetID] {
+			continue
+		}
+		policy := state.Layout.Release[node.ID]
+		if release && (!node.CanRelease || policy == "" || policy == "keep") {
+			continue
+		}
+		start := 0
+		if release {
+			start = bottom
+		} else if pos > 0 {
+			for j := 1; j <= pos; j++ {
+				start += len(levels[j])
+			}
+		}
+		overlaps := false
+		for _, root := range roots[start:] {
+			if tierUnder(root, node.Location) || tierUnder(node.Location, root) {
+				overlaps = true
+				break
+			}
+		}
+		if overlaps {
+			skipped++
+			continue
+		}
+		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: roots[start:]}
+		missing := false
+		for _, root := range op.Roots {
+			record, ok := records[root][rep.AssetID]
+			dst := filepath.Join(root, "HomeRoll-Originals", rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
+			if ok && !record.Compressed && record.PrimarySHA256 == rep.SHA256 && tierUnder(root, record.DestAbsPath) {
+				dst = record.DestAbsPath
+				if st, e := os.Lstat(dst); e != nil || !st.Mode().IsRegular() || st.Size() != rep.SizeBytes {
+					missing = true
+				}
+			} else {
+				missing = true
+			}
+			op.Targets = append(op.Targets, dst)
+		}
+		if !release && !missing {
+			continue
+		}
+		if release && missing {
+			skipped++
+			continue
+		}
+		info, e := os.Lstat(op.Source)
+		if e != nil || !info.Mode().IsRegular() || info.Size() != op.Size {
+			skipped++
+			continue
+		}
+		if release {
+			if !tierDue(policy, info.ModTime(), time.Now()) {
+				continue
+			}
+			if e = planner.CheckTierTargets(op); e != nil {
+				skipped++
+				continue
+			}
+		}
+		seen[rep.AssetID] = true
+		b.Items = append(b.Items, tierRunItem{op.Source, op.Targets, op.Size, op, rep.AssetID, policy})
+		if len(b.Items) == 20 {
+			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
+			break
+		}
+	}
+	if skipped > 0 {
+		b.Warnings = append(b.Warnings, fmt.Sprintf("%d 项因路径重叠、文件变化或独立归档副本不足已跳过。", skipped))
+	}
+	if len(b.Items) > 0 {
+		b.ID = newPrefixedPreviewID("tier_run")
+		b.expires = time.Now().Add(5 * time.Minute)
+	}
+	return b, nil
+}
+
+func (s *Server) executeTierItem(ctx context.Context, item tierRunItem) error {
+	op := item.op
+	if op.Action == "release" {
+		info, err := os.Lstat(op.Source)
+		if err != nil || !tierDue(item.policy, info.ModTime(), time.Now()) {
+			return errors.New("保留期限已变化")
+		}
+	}
+	if err := planner.ApplyTierFile(ctx, s.db, op, true); err != nil {
+		return err
+	}
+	if op.Action == "release" {
+		return nil
+	}
+	for i, root := range op.Roots {
+		rel, err := filepath.Rel(root, op.Targets[i])
+		if err != nil {
+			return err
+		}
+		if err = s.db.UpsertArchivedRecord(domain.ArchivedRecord{AssetID: item.asset, ReplicaID: op.ReplicaID, PrimarySHA256: op.SHA256, TargetKind: domain.SourceLocal, TargetLocation: root, DestRelPath: rel, DestAbsPath: op.Targets[i], SourceBytes: op.Size, WrittenBytes: op.Size}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) tierRunRoutes() {
+	var pending tierBatch // guarded by archiveScope
+	for _, stage := range []string{"preview", "apply"} {
+		s.mux.HandleFunc("POST /api/archive/tiers/run/"+stage, func(w http.ResponseWriter, r *http.Request) {
+			fail := func(code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
+			if !localAutoRequest(r) {
+				fail(403, "仅限本机操作")
+				return
+			}
+			var req struct {
+				Revision string `json:"revision"`
+				Action   string `json:"action"`
+				ID       string `json:"preview_id"`
+				Confirm  bool   `json:"confirm"`
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				fail(400, "请求格式错误")
+				return
+			}
+			if !s.archiveScope.TryLock() {
+				fail(409, "归档任务正在运行")
+				return
+			}
+			defer s.archiveScope.Unlock()
+			state, err := s.loadTierState()
+			if err != nil {
+				fail(409, err.Error())
+				return
+			}
+			if stage == "preview" {
+				if req.Revision != state.Revision {
+					fail(409, "存储层级已变化，请刷新")
+					return
+				}
+				p, e := s.planTierRun(r.Context(), state, req.Action)
+				if e != nil {
+					fail(409, e.Error())
+					return
+				}
+				pending = p
+				writeJSON(w, 200, p)
+				return
+			}
+			if !req.Confirm || req.ID == "" || req.ID != pending.ID || state.Revision != pending.revision || time.Now().After(pending.expires) {
+				fail(409, "需要重新预览并确认")
+				return
+			}
+			p := pending
+			pending = tierBatch{}
+			blocked, err := s.db.ArchiveDeletionBlocks()
+			if err != nil {
+				fail(409, err.Error())
+				return
+			}
+			count := 0
+			warnings := []string{}
+			for _, item := range p.Items {
+				for path, prev := range p.roots {
+					if info, err := os.Stat(path); err != nil || !os.SameFile(info, prev) {
+						warnings = append(warnings, "目标目录已变化，已停止执行。")
+						break
+					}
+				}
+				if len(warnings) > 0 {
+					break
+				}
+				if blocked.Local[item.asset] || blocked.Local[item.op.SHA256] {
+					warnings = append(warnings, "归档保护标记已变化，请重新预览。")
+					break
+				}
+				if err = s.executeTierItem(r.Context(), item); err != nil {
+					warnings = append(warnings, filepath.Base(item.Source)+" · "+err.Error())
+					break
+				}
+				count++
+			}
+			if count > 0 {
+				s.hub.RecordLedgerMutation("archive_tier_completed", "ui", map[string]any{"completed": count})
+			}
+			writeJSON(w, 200, map[string]any{"completed": count, "warnings": warnings})
+		})
+	}
+}

@@ -1956,6 +1956,8 @@ func (s *Server) routes() {
 	})
 
 	s.deletionRoutes()
+	s.tierRoutes()
+	s.tierRunRoutes()
 	s.mux.HandleFunc("GET /api/cleanup/logs", func(w http.ResponseWriter, r *http.Request) {
 		logs, err := s.db.ListCleanupLogs(60)
 		if err == nil {

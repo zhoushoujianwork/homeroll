@@ -99,13 +99,19 @@ def run(tmp, out):
                             {"source_name": "Examples", "kind": "local", "path": str(photos)})
         if code != 200 or not http_json(base, "GET", "/api/similar?max_distance=8")[1]["clusters"]:
             raise RuntimeError("Synthetic comparison unavailable")
+        archive = tmp / "Archive"
+        archive.mkdir()
+        code, _ = http_json(base, "POST", "/api/archive/config",
+                            {"target_kind": "local", "target_location": str(archive), "volume_name": "Archive"})
+        if code != 200:
+            raise RuntimeError("Isolated archive setup failed")
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare"])
+                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan"])
             finally:
                 stop(proc)
         print(json.dumps({"snapshots": str(out), "guard": guard.report}))
