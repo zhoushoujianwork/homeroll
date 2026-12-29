@@ -1,4 +1,4 @@
-# HomeRoll 官网维护与部署（Cloudflare Pages）
+# HomeRoll 官网维护与部署（Firebase Hosting 与 Cloudflare Pages）
 
 双语静态官网源码位于 `site/`，执行构建后输出到已被 `.gitignore` 忽略的 `site/dist/`。
 
@@ -14,18 +14,29 @@
 
 ```bash
 # 默认自动读取 ~/Movies/HomeRoll-Media/tour-01 注入视频到 site/dist/
-python3 site/build.py --site-url https://homeroll-e9s.pages.dev
+python3 -m pip install qrcode
+python3 site/build.py --site-url https://homeroll-app.web.app
 
 # 本地预览
 python3 -m http.server 8787 -d site/dist
 ```
 
-## 一键部署到 Cloudflare Pages（免费）
+## 发布到 Firebase Hosting
+
+主站为 https://homeroll-app.web.app/zh/ 。在仓库根目录执行以下命令。构建地址控制规范网址、站点地图及二维码。
 
 ```bash
-# 首次或令牌过期时先登录
-npx wrangler login
+python3 site/build.py --site-url https://homeroll-app.web.app
+(cd site && npx firebase-tools deploy --only hosting --project homeroll-app)
+```
 
-# 一键部署（自动获得免费 https://homeroll.pages.dev，也可在控制台免费绑定自定义子域）
-npx wrangler pages deploy site/dist --project-name homeroll
+检查 `/testflight` 和 `/download` 返回 302，分别指向 HomeRoll Public Beta 与 GitHub Releases。苹果审核和名额状态以 TestFlight 为准。更新公测链接时同时修改 `build.py` 和 `firebase.json`。安装包发布后同步调整两种语言的下载说明。
+
+## Cloudflare Pages 备用站
+
+保留原站 https://homeroll-e9s.pages.dev/zh/ 和已发出的二维码。更新备用站时使用以下命令，不要覆盖手机端独立的 `ios-support` 分支。
+
+```bash
+python3 site/build.py --site-url https://homeroll-e9s.pages.dev
+npx wrangler pages deploy site/dist --project-name homeroll --branch main
 ```

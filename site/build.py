@@ -5,7 +5,7 @@ Keeps video binaries strictly OUTSIDE the Git repository: pass --video-dir to co
 local web-compressed MP4/VTT/poster files into the gitignored site/dist/ at build time.
 
 Usage:
-  python3 site/build.py [out_dir] [--site-url https://homeroll.pages.dev] [--video-dir ~/Movies/HomeRoll-Media/tour-01]
+  python3 site/build.py [out_dir] [--site-url https://homeroll-app.web.app] [--video-dir ~/Movies/HomeRoll-Media/tour-01]
 """
 from __future__ import annotations
 import argparse
@@ -36,14 +36,14 @@ CONTENT = {
         "nav_tour": "Inside the App",
         "nav_compare": "Compare",
         "nav_guides": "Guides",
-        "nav_download": "Download",
+        "nav_download": "Get HomeRoll",
         "nav_changelog": "Changelog",
         "lang_switch_label": "中文",
         "lang_switch_href": "/zh/",
         "eyebrow": f"MIT Open Source · v{APP_VERSION} · macOS · Windows · iOS Beta",
         "h1": 'Stop paying three times for <span class="accent">the same family photos.</span>',
         "hero_sub": "Aggregate old drives, Apple Photos, Google Takeout, and cloud exports into one read-only unique library—recover earliest dates, label family devices, let AI filter clutter, and archive to your own drive or S3/R2 bucket without a 24/7 server.",
-        "cta_download": "Download Free (GitHub Releases)",
+        "cta_download": "Build from source",
         "cta_github": "View Source on GitHub",
         "hero_meta": [
             "100% Read-Only Sources",
@@ -157,19 +157,19 @@ CONTENT = {
             ("Recurring subscription fee", ("$0 forever (MIT)", "yes"), ("$0 self-hosted (+ hardware)", "yes"), ("Monthly / annual tier", "no")),
         ],
         "dl_tag": "Get Started Free",
-        "dl_h2": f"Download HomeRoll v{APP_VERSION}",
+        "dl_h2": "Get HomeRoll",
         "dl_p": "Pure-Go core + Tauri 2 native desktop app. Free forever under the MIT License.",
         "dl_mac_title": "macOS (Apple Silicon & Intel)",
-        "dl_mac_desc": "macOS 13+ native DMG with read-only PhotoKit helper for Apple Photos and Apple Vision support.",
-        "dl_mac_btn": "Download macOS Release",
+        "dl_mac_desc": "Build the desktop app from source on macOS 13 or later. A prebuilt installer is not yet available.",
+        "dl_mac_btn": "macOS build guide",
         "dl_win_title": "Windows & Linux / Build from Source",
-        "dl_win_desc": "Windows installer & cross-platform Go core binaries on GitHub Releases, or compile in 2 minutes.",
-        "dl_win_btn": "All Platform Releases",
+        "dl_win_desc": "Build the Go core from source. Check GitHub Releases for future desktop installers.",
+        "dl_win_btn": "Check release status",
         "dl_ios_title": "iOS Companion App (TestFlight)",
         "dl_ios_badge": "Public Beta · Review in progress",
         "dl_ios_desc": "Transfer new iPhone photos over local Wi-Fi straight into your Mac inbox—preserving EXIF and device labels with no cloud middleman.",
-        "dl_ios_btn": "Join iOS Public Beta",
-        "dl_ios_note": "100-tester TestFlight cap · Build 2 is pending Apple external beta review and opens for install once approved. Scan or visit /testflight.",
+        "dl_ios_btn": "View iOS beta status",
+        "dl_ios_note": "Up to 100 testers can join after Apple approves the build. Scan the code or open TestFlight to check availability.",
         "dl_privacy_title": "Zero Telemetry. Strictly Local-First.",
         "dl_privacy_desc": "HomeRoll stores your ledger in a local SQLite database and never phones home with analytics or photo metadata. Outbound connections go only to endpoints you configure (your S3/R2/OSS bucket, optional AI provider, or GitHub Releases update check).",
         "dl_privacy_link": "Read full Privacy Policy →",
@@ -206,14 +206,14 @@ CONTENT = {
         "nav_tour": "实机框架",
         "nav_compare": "方案对比",
         "nav_guides": "实战指南",
-        "nav_download": "免费下载",
+        "nav_download": "获取方式",
         "nav_changelog": "更新日志",
         "lang_switch_label": "English",
         "lang_switch_href": "/",
         "eyebrow": f"MIT 纯开源免费 · v{APP_VERSION} · macOS · Windows · iOS 公测",
         "h1": '同一张家庭照片，<br><span class="accent">别再付三份存储费。</span>',
         "hero_sub": "把散落在旧硬盘、iCloud / 苹果相册、一刻和网盘里的几百 G 照片只读聚拢归一——找回最早拍摄时间、标注家人设备来源、精确去重守住原片，再接入 AI 留住美好，直接归档到本地大硬盘或自有对象存储。",
-        "cta_download": "免费下载（GitHub Releases）",
+        "cta_download": "从源码构建",
         "cta_github": "查看 GitHub 开源源码",
         "hero_meta": [
             "源盘与图库 100% 只读",
@@ -327,19 +327,19 @@ CONTENT = {
             ("长期订阅成本", ("永久免费（MIT 协议）", "yes"), ("开源免费（含自建运维）", "yes"), ("按月/年持续付费", "no")),
         ],
         "dl_tag": "免费开源获取",
-        "dl_h2": f"下载 HomeRoll v{APP_VERSION}",
+        "dl_h2": "获取 HomeRoll",
         "dl_p": "纯 Go 无 CGO 核心 + Tauri 2 原生跨端桌面应用，MIT 协议永久免费。",
         "dl_mac_title": "macOS（Apple Silicon / Intel）",
-        "dl_mac_desc": "支持 macOS 13+，自带原生只读 Swift PhotoKit 苹果相册助手与 Apple Vision 支持。",
-        "dl_mac_btn": "下载 macOS 安装包",
+        "dl_mac_desc": "目前需在 macOS 13 或更高版本上从源码构建，暂未提供安装包。",
+        "dl_mac_btn": "查看 macOS 构建步骤",
         "dl_win_title": "Windows / Linux 与源码构建",
-        "dl_win_desc": "前往 GitHub Releases 获取 Windows 安装包与多平台二进制，或 2 分钟本地编译。",
-        "dl_win_btn": "查看全平台 Release",
+        "dl_win_desc": "目前可从源码构建 Go 核心。桌面安装包发布后可在 GitHub Releases 获取。",
+        "dl_win_btn": "查看发布进度",
         "dl_ios_title": "iOS 手机伴侣 App（TestFlight）",
         "dl_ios_badge": "公测限额 100 人 · Build 2 外测审核中",
         "dl_ios_desc": "在家通过局域网把 iPhone 新拍照片直传到 Mac 收件箱，保留原图 EXIF 与设备来源标注，不经第三方云中转。",
-        "dl_ios_btn": "加入 iOS 公测",
-        "dl_ios_note": "限额 100 名测试者；Build 2 当前处于苹果外测审核阶段，审核通过后即开放安装。扫码或点击统一入口 /testflight。",
+        "dl_ios_btn": "查看 iOS 公测状态",
+        "dl_ios_note": "苹果审核通过后开放 100 个名额。扫码或点击按钮，在 TestFlight 查看是否可以加入。",
         "dl_privacy_title": "零埋点遥测 · 原图不出家门",
         "dl_privacy_desc": "照片台账完全存在你本机的 SQLite 数据库中，HomeRoll 不收集任何使用统计、账号信息或照片元数据。程序仅在你明确配置后访问你自己的对象存储、AI 接口或 GitHub Releases 检查更新。",
         "dl_privacy_link": "查看完整隐私说明 →",
@@ -391,7 +391,7 @@ def nav_header(lang: str, is_subpage: bool = False) -> str:
       </nav>
       <div class="nav-actions">
         <a class="lang-pill" href="{alt_href}" data-keep-ref>{html.escape(c["lang_switch_label"])}</a>
-        <a class="btn btn-primary btn-sm" href="{RELEASES_URL}" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["nav_download"])}</a>
+        <a class="btn btn-primary btn-sm" href="{prefix}#download">{html.escape(c["nav_download"])}</a>
       </div>
     </div>
   </header>"""
@@ -433,7 +433,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
         "license": "https://opensource.org/licenses/MIT",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
         "url": canonical,
-        "downloadUrl": RELEASES_URL,
+        "codeRepository": GITHUB_URL,
         "codeRepository": GITHUB_URL,
         "description": c["desc"],
     }, ensure_ascii=False)
@@ -539,7 +539,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
         <h1>{c["h1"]}</h1>
         <p class="hero-sub">{html.escape(c["hero_sub"])}</p>
         <div class="hero-cta">
-          <a class="btn btn-primary" href="{RELEASES_URL}" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["cta_download"])}</a>
+          <a class="btn btn-primary" href="{GITHUB_URL}#quickstart" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["cta_download"])}</a>
           <a class="btn btn-secondary" href="#ios-beta">{html.escape(c["dl_ios_btn"])}</a>
           <a class="btn btn-secondary" href="{GITHUB_URL}" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["cta_github"])}</a>
         </div>
@@ -619,7 +619,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
             <h3>{html.escape(c["dl_mac_title"])}</h3>
             <p>{html.escape(c["dl_mac_desc"])}</p>
             <div style="margin-top:18px;">
-              <a class="btn btn-primary btn-sm" href="{RELEASES_URL}" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["dl_mac_btn"])}</a>
+              <a class="btn btn-primary btn-sm" href="{GITHUB_URL}#quickstart" target="_blank" rel="noopener" data-keep-ref>{html.escape(c["dl_mac_btn"])}</a>
             </div>
             <div class="pill-list">
               <span class="pill">macOS 13+</span>
@@ -867,7 +867,7 @@ def render_changelog(lang: str) -> str:
             <li>新增「归档同步」双备份流转演示框架与双向核对补齐，支持本地盘 + 自有 OSS/R2/S3 双重保障。</li>
             <li>升级「输入源」数据看板与「去重清理」完全相同 / 画面相似双视图，清晰展示各家人设备贡献与重复率。</li>
           </ul>
-          <p style="margin-top:16px;"><a class="btn btn-primary btn-sm" href="{RELEASES_URL}" target="_blank" rel="noopener">前往 GitHub Releases 查看全部安装包</a></p>
+          <p style="margin-top:16px;"><a class="btn btn-primary btn-sm" href="{RELEASES_URL}" target="_blank" rel="noopener">前往 GitHub Releases 查看发布进度</a></p>
         </div>
         """
     return f"""
@@ -915,17 +915,13 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
     try:
         import qrcode
         import qrcode.image.svg
-        qr = qrcode.QRCode(border=1, box_size=10, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr = qrcode.QRCode(border=4, box_size=10, error_correction=qrcode.constants.ERROR_CORRECT_M)
         qr.add_data(f"{site_url}/testflight")
         qr.make(fit=True)
         img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
         img.save(str(qr_dest))
-    except Exception:
-        qr_dest.write_text(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 84"><rect width="84" height="84" fill="#fff"/>'
-            '<text x="42" y="45" text-anchor="middle" font-size="11" fill="#16141a">/testflight</text></svg>',
-            encoding="utf-8",
-        )
+    except ImportError as exc:
+        raise SystemExit("Install qrcode with python3 -m pip install qrcode before building the site") from exc
 
     # Core pages
     (out_dir / "index.html").write_text(render_home("en", site_url, has_video), encoding="utf-8")
@@ -1008,7 +1004,7 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out_dir", nargs="?", type=Path, default=SITE_DIR / "dist")
-    p.add_argument("--site-url", default="https://homeroll-e9s.pages.dev")
+    p.add_argument("--site-url", default="https://homeroll-app.web.app")
     p.add_argument("--video-dir", type=Path, default=Path.home() / "Movies/HomeRoll-Media/tour-01")
     args = p.parse_args()
     build(args.out_dir.resolve(), args.site_url, args.video_dir.expanduser() if args.video_dir else None)
