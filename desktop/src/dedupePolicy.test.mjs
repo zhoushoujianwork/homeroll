@@ -5,6 +5,8 @@ import {
   dedupeCategoryMeta,
   filterExactClustersBySource,
   pickKeepReplicaForCluster,
+  insightPage,
+  insightPageSize,
 } from "./dedupePolicy.ts";
 import { translate } from "./i18n.ts";
 
@@ -231,7 +233,28 @@ for (const [key, label] of [["cloud_backed_up", "本地与云端"], ["cloud_intr
   assert.doesNotMatch(meta.guidance, /同一云端存储桶|健康的双份异地备份|相同哈希对象/);
   assert.match(translate("en", meta.guidance), /read-only/i);
 }
-assert.equal(translate("en", "显示 {0} / {1} 组", 80, 414), "Showing 80 of 414 groups");
+assert.equal(translate("en", "第 {0}–{1} 组，共 {2} 组", 401, 414, 414), "Groups 401–414 of 414");
+const category = "cloud_intra_dup";
+const breakdown = { categories: [
+  { key: category, groups: 414 },
+  { key: "cloud_backed_up", groups: 1917 },
+  { key: "sequence_frames", groups: 78 },
+  { key: "reclaimable_local", groups: 12 },
+] };
+const first = { category, breakdown, insights: Array(80), offset: 0, limit: insightPageSize };
+assert.deepEqual(insightPage(first, category),
+  { total: 414, offset: 0, count: 80, limit: 80, last: 400, supported: true });
+assert.deepEqual(insightPage({ ...first, offset: 400, insights: Array(14) }, category),
+  { total: 414, offset: 400, count: 14, limit: 80, last: 400, supported: true });
+assert.equal(insightPage({ ...first, category: "" }, "").total, 2409);
+assert.equal(insightPage(first, "unknown").last, 0);
+assert.equal(insightPage({ ...first, offset: 400,
+  breakdown: { categories: [{ key: category, groups: 160 }] } }, category).last, 80);
+for (const key of ["offset", "limit", "category"]) {
+  const oldCore = insightPage({ ...first, [key]: undefined }, category);
+  assert.equal(oldCore.supported, false);
+  assert.equal(oldCore.last, 0);
+}
 assert.equal(
   translate("zh-CN", "额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间", 441, "739 MB"),
   "额外索引记录 441 条 · 估算大小 739 MB，不代表可释放空间"

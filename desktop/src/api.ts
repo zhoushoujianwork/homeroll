@@ -202,6 +202,10 @@ export interface DedupeInsightItem {
 }
 
 export interface DedupeOverviewResponse {
+  // Older daemons return only the first page and omit pagination metadata.
+  category?: string;
+  offset?: number;
+  limit?: number;
   source_id: string;
   breakdown: DedupeBreakdown;
   insights: DedupeInsightItem[];
@@ -1777,11 +1781,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  dedupeOverview: (params?: { source_id?: string; category?: string; limit?: number }) => {
+  dedupeOverview: (params?: { source_id?: string; category?: string; limit?: number; offset?: number }) => {
     const qs = new URLSearchParams();
     if (params?.source_id) qs.set("source_id", params.source_id);
     if (params?.category) qs.set("category", params.category);
     if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset != null) qs.set("offset", String(params.offset));
     const q = qs.toString();
     return request<DedupeOverviewResponse>(`/api/duplicates/overview${q ? "?" + q : ""}`);
   },

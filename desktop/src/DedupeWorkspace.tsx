@@ -23,6 +23,7 @@ import {
   computeControlledSelectionStats,
   dedupeCategoryMeta,
   filterExactClustersBySource,
+  insightPage,
   type KeepPolicyId,
 } from "./dedupePolicy";
 import { tr } from "./i18n";
@@ -36,6 +37,7 @@ export interface DedupeWorkspaceProps {
   onSourceIdChange: (next: string) => void;
   insightCategory: string;
   onInsightCategoryChange: (next: string) => void;
+  onInsightPageChange: (offset: number) => void;
   sources: Source[];
   summary: LedgerSummary | null;
   overview: DedupeOverviewResponse | null;
@@ -116,6 +118,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     onSourceIdChange,
     insightCategory,
     onInsightCategoryChange,
+    onInsightPageChange,
     sources,
     summary,
     overview,
@@ -247,7 +250,31 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
   }
 
   const activeCounts = categoryCountMap.get(insightCategory);
-  const insightTotal = insightCategory ? activeCounts?.groups : nonActionableTotal;
+  const page = scopedOverview && !overviewLoading && !overviewError && subView === "insights"
+    ? insightPage(scopedOverview, insightCategory) : null;
+  const pagination = page && page.total > 0 && (
+    <nav className="dd-insight-pages" aria-label={tr("索引明细分页")}>
+      <span aria-live="polite">
+        {tr("第 {0}–{1} 组，共 {2} 组", (page.offset + 1).toLocaleString(),
+          (page.offset + page.count).toLocaleString(), page.total.toLocaleString())}
+      </span>
+      {!page.supported ? (
+        <span>{tr("请更新并重启 HomeRoll Core 以启用分页。")}</span>
+      ) : page.last > 0 && (
+        <div>
+          <button className="mini-btn" type="button" disabled={!page.offset}
+            onClick={() => onInsightPageChange(0)}>{tr("首页")}</button>
+          <button className="mini-btn" type="button" disabled={!page.offset}
+            onClick={() => onInsightPageChange(Math.max(0, page.offset - page.limit))}>{tr("上一页")}</button>
+          <strong>{Math.floor(page.offset / page.limit) + 1} / {page.last / page.limit + 1}</strong>
+          <button className="mini-btn" type="button" disabled={page.offset >= page.last}
+            onClick={() => onInsightPageChange(Math.min(page.last, page.offset + page.limit))}>{tr("下一页")}</button>
+          <button className="mini-btn" type="button" disabled={page.offset >= page.last}
+            onClick={() => onInsightPageChange(page.last)}>{tr("末页")}</button>
+        </div>
+      )}
+    </nav>
+  );
   const cloudDetails = insightCategory === "cloud_backed_up" || insightCategory === "cloud_intra_dup";
   const activeInsightGuidance = insightCategory
     ? tr(dedupeCategoryMeta(insightCategory).guidance)
@@ -734,15 +761,9 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           <div className="dd-guidance-banner">
             <IconShield />
             <div>
-              {!overviewLoading && !overviewError && scopedOverview && !!insightTotal && (
-                <div>
-                  <strong>{tr("显示 {0} / {1} 组",
-                    (scopedOverview.insights ?? []).length.toLocaleString(), insightTotal.toLocaleString())}</strong>
-                  {cloudDetails && activeCounts && (
-                    <> · {tr("额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间",
-                      activeCounts.extra.toLocaleString(), formatBytes(activeCounts.bytes))}</>
-                  )}
-                </div>
+              {page && page.total > 0 && cloudDetails && activeCounts && (
+                <div>{tr("额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间",
+                  activeCounts.extra.toLocaleString(), formatBytes(activeCounts.bytes))}</div>
               )}
               {activeInsightGuidance}
             </div>
@@ -757,6 +778,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </div>
           )}
 
+          {pagination}
           {overviewError ? null : overviewLoading || !scopedOverview ? (
             <div className="dd-list-empty">{tr("正在加载只读索引明细…")}</div>
           ) : (scopedOverview.insights ?? []).length === 0 ? (
@@ -824,6 +846,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               })}
             </div>
           )}
+          {page && page.last > 0 && page.count > 3 && pagination}
         </section>
       )}
 
