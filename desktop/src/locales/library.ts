@@ -1,4 +1,9 @@
 export const library: Record<string, string> = {
+  "实况照片": "Live Photo",
+  "播放实况": "Play Live Photo",
+  "切回照片": "Show Still",
+  "未找到可播放的本地实况视频。": "No playable local Live Photo video found.",
+  "实况视频暂时无法播放。": "Live Photo playback is unavailable.",
   "仅此副本": "This copy only",
   "本地和云端归档": "Local and cloud archives",
   "待处理": "Pending",

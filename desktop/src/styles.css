@@ -3933,3 +3933,59 @@ body,
     scroll-behavior: auto !important;
   }
 }
+
+.live-photo-badge,
+.live-photo-toggle,
+.live-photo-message {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0.5px solid rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: white;
+  background: rgba(16, 16, 20, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.live-photo-badge {
+  top: 7px;
+  right: 7px;
+  padding: 3px;
+  pointer-events: none;
+}
+
+.photo-frame:hover .tile-action ~ .live-photo-badge {
+  visibility: hidden;
+}
+
+.live-photo-stage {
+  position: relative;
+}
+
+.live-photo-stage .live-photo-video {
+  background: #111;
+  object-fit: contain;
+  z-index: 1;
+}
+
+.live-photo-toggle {
+  top: 12px;
+  left: 12px;
+  padding: 7px 11px;
+  z-index: 2;
+  cursor: pointer;
+}
+
+.live-photo-toggle:hover {
+  background: rgba(16, 16, 20, 0.85);
+}
+
+.live-photo-message {
+  bottom: 12px;
+  padding: 6px 12px;
+  max-width: calc(100% - 24px);
+}
