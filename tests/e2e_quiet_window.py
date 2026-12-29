@@ -49,6 +49,8 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
+            if tab in ("timeline_year", "timeline_month", "timeline_day"):
+                expected = "timeline"
             if tab in ("plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release"):
                 expected = "plan"
             if tab in ("sources_config", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
@@ -100,6 +102,9 @@ def run(tmp, out):
         photos.mkdir()
         make_scene_png(photos / "Landscape.png", 160)
         make_scene_png(photos / "Small.png", 72, tint=1)
+        # Keep the archive fixture small while covering multiple years and months.
+        for photo, stamp in (("Landscape.png", 1736942400), ("Small.png", 1754049600)):
+            os.utime(photos / photo, (stamp, stamp))
         code, _ = http_json(base, "POST", "/api/scan/local",
                             {"source_name": "Examples", "kind": "local", "path": str(photos)})
         if code != 200 or not http_json(base, "GET", "/api/similar?max_distance=8")[1]["clusters"]:
@@ -167,7 +172,7 @@ def run(tmp, out):
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "sources_config", "discover_sources", "timeline", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
+                        ["overview", "sources_config", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
             finally:
                 stop(proc)

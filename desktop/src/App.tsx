@@ -3161,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3170,6 +3170,9 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              const timeView = nextTab === "timeline_year" ? "year" : nextTab === "timeline_month" ? "month" :
+                nextTab === "timeline_day" ? "day" : null;
+              if (timeView && !hidden) throw new Error("Time view capture requires a hidden fixture");
               const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
               const archiveCapture = nextTab === "plan_release" || !!resultView;
@@ -3212,6 +3215,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
                 handleDedupeSubViewChange(nextTab === "dedupe_cloud" ? "insights" : "similar");
                 navigateTab("dedupe", true);
+              } else if (timeView) {
+                navigateTab("timeline", true);
+                setTimelineFilter("all");
               } else if (nextTab === "timeline_bursts") {
                 navigateTab("timeline", true);
                 setTimelineFilter("bursts");
@@ -3247,12 +3253,24 @@ function Desktop({ native }: { native?: AppInfo }) {
                 const deadline = performance.now() + 8500;
                 const ready = () => {
                   if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
-                  return captureView.current(archiveCapture ? "plan" : nextTab);
+                  return captureView.current(timeView ? "timeline" : archiveCapture ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
                 // Capture events can retain the initial offline state. Publish the
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
+                if (timeView) {
+                  const selector = '[data-time-view="' + timeView + '"]';
+                  await waitForCapture(() => ready() && !!document.querySelector(selector),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                  document.querySelector<HTMLButtonElement>(selector)?.click();
+                  await waitForCapture(() => {
+                    const bucket = document.querySelector("[data-time-bucket]");
+                    if (!ready() || !bucket) return false;
+                    const image = bucket.querySelector("img");
+                    return !image || image.complete;
+                  }, deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (hidden && (nextTab === "plan" || resultView)) {
                   await waitForCapture(() => ready() && !!document.querySelector(".archive-results[data-ready=true] [data-results-gallery]"),
                     deadline, ev.payload?.width, ev.payload?.height);
