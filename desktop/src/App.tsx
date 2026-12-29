@@ -3268,6 +3268,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               ) {
                 navigateTab(nextTab, true);
                 if (nextTab === "timeline") {
+                  if (hidden) setTimePath([]);
                   setTimelineFilter(ev.payload?.filter ?? "all");
                 }
               }
@@ -3295,7 +3296,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                   document.querySelector<HTMLButtonElement>(selector)?.click();
                   await waitForCapture(() => {
                     const bucket = document.querySelector("[data-time-bucket]");
-                    if (!ready() || !bucket) return false;
+                    if (!ready() || !bucket || document.querySelector(selector)?.getAttribute("aria-pressed") !== "true") return false;
                     const image = bucket.querySelector("img");
                     return !image || image.complete;
                   }, deadline, ev.payload?.width, ev.payload?.height);
