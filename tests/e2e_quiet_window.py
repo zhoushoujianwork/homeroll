@@ -1,0 +1,116 @@
+"""Verify an isolated macOS WebView without activating or resizing installed apps."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+import time
+import uuid
+
+from PIL import Image, ImageStat
+from e2e_functional import make_scene_png
+from quiet_fixture import QuietGuard, isolated_env, supports_hidden
+from test_updater_upgrade import (find_macos_signing_identity, http_json, mcp_unix_call,
+                                  pick_free_port, prepare_signed_bundle, wait_core_healthy,
+                                  wait_ui_version)
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "core/bin/homeroll-core"
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(6)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def capture(sock, profile, bundle_id, out, tabs):
+    def call(tool, **args):
+        reply = mcp_unix_call(str(sock), dict(jsonrpc="2.0", id=1, method="tools/call",
+                              params=dict(name="homeroll_" + tool, arguments=args)), timeout=16)
+        if "error" in reply or reply["result"].get("isError"):
+            raise RuntimeError(str(reply)[:400])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def check_ui(expected=None):
+        state = call("get_ui_state")
+        if state.get("bundle_id") != bundle_id or state["connected_ui"] != 1:
+            raise RuntimeError("MCP is not bound to the isolated fixture")
+        if expected and state["active_tab"] != expected:
+            raise RuntimeError("Unsettled view: " + state["active_tab"])
+
+    seen = set()
+    for width, height in [(880, 620), (1040, 680)]:
+        for tab in tabs:
+            check_ui()
+            started = time.time_ns()
+            result = call("capture_window", tab=tab, width=width, height=height, include_image=False)
+            check_ui("dedupe" if tab.startswith("dedupe_") else tab)
+            path = Path(result["path"]).resolve(strict=True)
+            if path.parent != profile or path.stat().st_mtime_ns < started or path in seen:
+                raise RuntimeError("Stale or out-of-profile screenshot")
+            seen.add(path)
+            with Image.open(path) as image:
+                if image.size != (result["width"], result["height"]) or image.size not in (
+                        (width, height), (width * 2, height * 2)):
+                    raise RuntimeError(f"Unexpected {tab} viewport {image.size}")
+                body = image.crop((image.width // 3, image.height // 6, image.width, image.height))
+                if ImageStat.Stat(body.convert("L")).stddev[0] < 3:
+                    raise RuntimeError(f"Blank {tab} capture")
+            path.replace(out / f"{tab}-{width}.png")
+
+
+def run(tmp, out):
+    source = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app"))
+    if not supports_hidden(source):
+        raise RuntimeError("No hidden-capable Dev build. Refusing a visible fallback.")
+    bundle = tmp / "HomeRoll Fixture.app"
+    bid = "com.homeroll.app.dev.verify." + uuid.uuid4().hex
+    meta = json.loads((ROOT / "version.json").read_text())
+    prepare_signed_bundle(source, bundle, bundle_id=bid, version=meta["version"],
+                          build=int(meta["build"]), channel="dev",
+                          sign_identity=find_macos_signing_identity() or "-")
+    name = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
+    base = "http://127.0.0.1:" + str(pick_free_port())
+    db, sock = tmp / "test.db", tmp / "mcp.sock"
+    env = isolated_env(dict(os.environ, HOMEROLL_CORE_URL=base, HOMEROLL_CORE_BIN=str(CORE),
+                            HOMEROLL_DB=str(db), HOMEROLL_MCP_SOCKET=str(sock),
+                            HOMEROLL_CHANNEL="dev", HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused"),
+                       bundle)
+    core = subprocess.Popen([str(CORE), "serve", "--addr", base[7:], "--db", str(db),
+                             "--mcp-socket", str(sock)], env=env, stdout=subprocess.DEVNULL)
+    try:
+        wait_core_healthy(base)
+        if core.poll() is not None or not sock.is_socket():
+            raise RuntimeError("Isolated Core did not bind its endpoints")
+        photos = tmp / "Examples"
+        photos.mkdir()
+        make_scene_png(photos / "Landscape.png", 160)
+        make_scene_png(photos / "Small.png", 72, tint=1)
+        code, _ = http_json(base, "POST", "/api/scan/local",
+                            {"source_name": "Examples", "kind": "local", "path": str(photos)})
+        if code != 200 or not http_json(base, "GET", "/api/similar?max_distance=8")[1]["clusters"]:
+            raise RuntimeError("Synthetic comparison unavailable")
+        with QuietGuard(bid) as guard:
+            proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            try:
+                wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
+                capture(sock, Path(env["HOME"]), bid, out,
+                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare"])
+            finally:
+                stop(proc)
+        print(json.dumps({"snapshots": str(out), "guard": guard.report}))
+    finally:
+        stop(core)
+
+
+if __name__ == "__main__":
+    evidence = Path(tempfile.mkdtemp(dir="/tmp", prefix="hr-evidence-"))
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="hr-hidden-") as folder:
+        run(Path(folder), evidence)

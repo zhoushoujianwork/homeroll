@@ -2,7 +2,7 @@
 name: homeroll-verify
 description: Project-local verification checklist and commands for HomeRoll (Go Core, React/Tauri 2 desktop shell, macOS Apple Photos helper, single-source version alignment, signed in-app updater, and DeskLoop Track 3 closed-loop checks).
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # homeroll-verify
@@ -46,7 +46,7 @@ make validate-plugin
 
 ```bash
 make e2e-functional
-make e2e-updater
+make e2e-updater UPDATER_E2E_ARGS=--feed-only
 ```
 
 - `make e2e-functional` executes the 8-stage isolated functional test suite (scans, thumbnails, exact+dHash dedupe, Plan/Apply, family snapshot, and 34-tool live MCP).
@@ -56,11 +56,15 @@ make e2e-updater
 
 ## 6. Mandatory Dual-Size Visual Window Capture Verification
 
-For ANY UI change, rebuild & launch `/Applications/HomeRoll Dev.app` (`make install-dev-app`), invoke the `homeroll_capture_window` MCP tool across standard (`1040×680` / `1120×740`) and minimum narrow (`880×620`) window sizes, and visually inspect the captured PNG files with multimodal `read_file` before reporting completion:
+Follow DeskLoop 0.5.1. Run headless checks first. For macOS visual checks use a clean disposable clone of integrated dev in /tmp. Install desktop dependencies there with `pnpm install --frozen-lockfile`, then run `make verify-hidden` from the clone root. Python needs Pillow. The harness signs a temporary Dev copy, starts an isolated loopback Core with synthetic data, verifies MCP identity, and captures overview, cloud details, similar groups and comparison at 880×620 and 1040×680. Inspect each PNG. Extend the capture list and fixtures for other affected tabs. Delete only the disposable checkout and its artifacts after review.
 
+Run `HOMEROLL_VERIFY_APP="$PWD/desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" make e2e-updater UPDATER_E2E_ARGS=--signed-upgrade` and `make e2e-restart-jobs` with the same environment when verifying restart paths. A missing compatible build or monitor must never cause a visible launch.
+
+- Hide before the first frame, including relaunches. Require a private profile, DB, socket, bundle ID and disabled LAN. Verify focus and visibility through teardown. Never manipulate the pointer, switch Spaces, restore windows or inject keyboard input.
+- Do not install, resize, close, activate or replace a user's app for validation. Showing the UI requires an explicit request. If silent checks fail, preserve running services and report the gap.
 - For toolbar version badge and in-app updater changes, explicitly inspect the badge and open update popover at **both** window sizes across:
   1. Long version string (checking adjacent toolbar controls and blank drag region)
   2. Download progress indicator
   3. Ready actions (**Restart and Install** and **Install on Quit**)
   4. Error state with retry action
-- Keep `/Applications/HomeRoll Dev.app` running after verification for human review.
+- Keep only run-specific evidence and report feed checks separately from actual signed upgrades.

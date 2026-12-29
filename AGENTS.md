@@ -27,7 +27,7 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 | Role | Owned Paths | Responsibilities |
 | --- | --- | --- |
-| **Coordinator / Integrator** (Main Agent) | Contract design, `dev` integration, final build & handoff | Freeze API/JSON/MCP contracts before parallel coding; dispatch parallel workers; integrate verified branches into `dev`; build/sign `/Applications/HomeRoll Dev.app`; run final visual inspection and report to the user. |
+| **Coordinator / Integrator** (Main Agent) | Contract design, `dev` integration, final build & handoff | Freeze API/JSON/MCP contracts before parallel coding; dispatch parallel workers; integrate verified branches into `dev`; build/sign isolated Dev fixtures; run final visual inspection and report to the user. |
 | **Core Engine Agent** | `core/**` | Go domain models, SQLite migrations, connectors, dedupe/burst/cleanup/BYOK logic, HTTP/SSE handlers, MCP tools, and headless unit + Windows cross-compile tests. |
 | **Desktop & Native Agent** | `desktop/**`, `helpers/**` | React/TypeScript UI, Apple HIG CSS, Chrome shortcuts, Tauri 2 Rust commands (`src-tauri/src/lib.rs`), and macOS Objective-C/Swift bridges. |
 | **Verification & QA Agent** | `tests/**`, `plugins/**`, `deskloop.reward.json` | Run `deskloop_reward.py`, `e2e_functional.py`, `agy plugin validate --strict`, and dual-size `homeroll_capture_window` visual checks (`880×620` & `1040×680`), reporting concrete evidence before merge. |
@@ -45,7 +45,7 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
    - Pure codebase exploration -> `research` subagent so the coordinator's context stays clean.
 4. **Shared builds & installs come ONLY from clean `dev`**:
    - Never package or install `/Applications/HomeRoll Dev.app` or `~/.local/bin/homeroll-core` from a worker worktree.
-   - Merge verified worker branches into `dev` first, verify all gates on the integrated tip, then run `make install-dev-app` from the clean `dev` checkout.
+   - Merge verified worker branches into `dev` first, verify all gates on the integrated tip, then build a hidden fixture from clean `dev`. Reserve `make install-dev-app` for a requested installation. It stops the installed desktop and must never be a verification step.
 5. **Immediate worktree cleanup**:
    - Once a worker's branch is merged into `dev` and pushed, immediately remove its worktree (`git worktree remove`) and delete the merged task branch (`git branch -d`) in the same turn.
 
@@ -68,5 +68,5 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
   3. `make test-desktop` (Chrome shortcut & updater tests + `pnpm typecheck` + `pnpm build`)
   4. `make e2e-functional` and `make e2e-updater` (reports controlled `feed_checks` and isolated signed `completed_upgrades` separately; `--feed-only` in headless CI)
   5. `make build-swift && make check-tauri && make validate-plugin`
-  6. **Mandatory dual-size visual screenshot verification for ANY UI change**: rebuild & launch `/Applications/HomeRoll Dev.app`, invoke `homeroll_capture_window` via MCP at both standard width (`1040×680`) and minimum narrow width (`880×620`) across modified tabs, and visually inspect the resulting PNGs before claiming UI work is done. For version badge & in-app updater changes, also inspect the toolbar badge and open update popover at both sizes across long version, download progress, ready actions (Restart and Install / Install on Quit), and error states. Keep `/Applications/HomeRoll Dev.app` running for human review.
+  6. **Mandatory dual-size visual screenshot verification for ANY UI change**: use `make verify-hidden` in a disposable clean dev checkout under /tmp. Invoke `homeroll_capture_window` via MCP at both standard width (`1040×680`) and minimum narrow width (`880×620`) across modified tabs, and visually inspect the resulting PNGs before claiming UI work is done. For version badge & in-app updater changes, also inspect the toolbar badge and open update popover at both sizes across long version, download progress, ready actions (Restart and Install / Install on Quit), and error states. Follow DeskLoop 0.5.1. Hide fixtures before their first frame, including retries and updater restarts. Use a private profile, Core, database and verified MCP socket. Monitor visibility and focus through teardown. Do not show, resize, close or replace user windows or restart existing services during verification. Never inject system input. If isolation fails, report the missing check and continue headless tests. Showing a window requires an explicit user request.
 - See `.agents/skills/homeroll-verify/SKILL.md` for the project-local verification procedure.

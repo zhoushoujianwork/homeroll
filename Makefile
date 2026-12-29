@@ -108,3 +108,10 @@ install-dev-app: build-dev-app
 	@echo "installed /Applications/HomeRoll Dev.app"
 
 verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri
+
+.PHONY: verify-hidden
+verify-hidden:
+	@test "$$(uname -s)" = Darwin && case "$$(pwd -P)" in /private/tmp/*|/tmp/*) true;; *) echo "Use a disposable clean dev clone in /tmp"; exit 1;; esac
+	@test "$$(git branch --show-current)" = dev && test -z "$$(git status --porcelain)"
+	$(MAKE) build-dev-app
+	HOMEROLL_VERIFY_APP="$(CURDIR)/desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" python3 -B tests/e2e_quiet_window.py

@@ -105,7 +105,7 @@ func TestPhotoBetaToolsFollowLaunchChannel(t *testing.T) {
 			t.Fatalf("channel %q has wrong search capabilities", channel)
 		}
 		if !slices.Contains(tabs, "dedupe") || !slices.Contains(tabs, "dedupe_similar") ||
-			!slices.Contains(tabs, "dedupe_cloud") || !slices.Contains(actions, "navigate_dedupe") {
+			!slices.Contains(tabs, "dedupe_compare") || !slices.Contains(tabs, "dedupe_cloud") || !slices.Contains(actions, "navigate_dedupe") {
 			t.Fatalf("channel %q must always expose dedupe capabilities", channel)
 		}
 		_, actionErr := action.Handler(map[string]any{"action": "navigate_dedupe"})
