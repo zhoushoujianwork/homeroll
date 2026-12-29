@@ -3,7 +3,6 @@ package connector_test
 import (
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
@@ -18,8 +17,8 @@ func TestDetectStorageVolumesAndVolumeSpaceForPath(t *testing.T) {
 		if v.Name == "" || v.MountPath == "" {
 			t.Fatalf("invalid volume entry: %+v", v)
 		}
-		if !strings.HasSuffix(v.SuggestedPath, "HomeRoll-Archive") {
-			t.Fatalf("expected SuggestedPath ending in HomeRoll-Archive, got %s", v.SuggestedPath)
+		if v.SuggestedPath != filepath.Join(v.MountPath, "RollMori-Archive") && v.SuggestedPath != filepath.Join(v.MountPath, "HomeRoll-Archive") {
+			t.Fatalf("expected archive directory under volume root, got %s", v.SuggestedPath)
 		}
 		if i > 0 && vols[i-1].FreeBytes < v.FreeBytes {
 			t.Fatalf("expected volumes sorted by FreeBytes descending: %+v", vols)
@@ -28,7 +27,7 @@ func TestDetectStorageVolumesAndVolumeSpaceForPath(t *testing.T) {
 
 	// Existing local directory with non-existent child subdir should resolve online with real space
 	tmp := t.TempDir()
-	futureArchive := filepath.Join(tmp, "HomeRoll-Archive", "Sub")
+	futureArchive := filepath.Join(tmp, "RollMori-Archive", "Sub")
 	online, freeBytes, totalBytes := connector.VolumeSpaceForPath(futureArchive)
 	if !online {
 		t.Fatalf("expected local temp path %s to be online", futureArchive)

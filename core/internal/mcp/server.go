@@ -902,7 +902,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 
 	r.register(Tool{
 		Name:        "homeroll_list_storage_volumes",
-		Description: "Detect mounted external hard drives and removable storage volumes with free/total capacity, writability, and suggested HomeRoll-Archive path.",
+		Description: "Detect mounted external hard drives and removable storage volumes with free/total capacity, writability, and suggested RollMori-Archive path (existing HomeRoll-Archive directories are reused).",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			cfg, _ := r.db.GetArchiveConfig()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/storagepath"
 )
 
 const (
@@ -70,11 +71,7 @@ type GooglePhotosStatus struct {
 
 // DefaultGooglePhotosDownloadDir returns the default local folder for Google Photos Picker imports.
 func DefaultGooglePhotosDownloadDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return filepath.Join(".", "HomeRoll Google Photos")
-	}
-	return filepath.Join(home, "Pictures", "HomeRoll Google Photos")
+	return storagepath.PicturesDir(" Google Photos")
 }
 
 // ClientIDHint returns a redacted display hint for a Google OAuth Client ID.
