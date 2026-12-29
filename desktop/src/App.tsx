@@ -95,6 +95,9 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
+  restorePreferences,
+  restoreSummary,
+  restoreWarnings,
   restoreResultMessage,
   restoreTierLabel,
 } from "./cloudPreview";
@@ -168,7 +171,7 @@ interface PermissionReport {
   hostname: string;
 }
 
-interface GlobalSettings {
+interface GlobalSettings extends ReturnType<typeof restorePreferences> {
   onboardingCompleted: boolean;
   autoScanEnabled: boolean;
   autoScanMinutes: number;
@@ -189,6 +192,7 @@ const SETTINGS_STORAGE_KEY = "homeroll_global_settings_v1";
 
 function loadGlobalSettings(hidden: boolean): GlobalSettings {
   const defaults: GlobalSettings = {
+    ...restorePreferences(),
     onboardingCompleted: false,
     autoScanEnabled: true,
     autoScanMinutes: 10,
@@ -210,7 +214,7 @@ function loadGlobalSettings(hidden: boolean): GlobalSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GlobalSettings>;
-    return { ...defaults, ...parsed };
+    return { ...defaults, ...parsed, ...restorePreferences(parsed.restoreDays, parsed.restoreTier) };
   } catch {
     return defaults;
   }
@@ -1262,6 +1266,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const { items: clusters } = groups.exact;
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
+  const [captureRestore, setCaptureRestore] = useState<"restore_settings" | "restore_preview" | null>(null);
   const [captureOSS, setCaptureOSS] = useState(false);
   const captureView = useRef<(target?: string) => boolean>(() => false);
   const compareReady = useRef<SimilarCluster | undefined>(undefined);
@@ -1270,6 +1275,12 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
+      if (target === "restore_settings" || target === "restore_preview") {
+        if (!hidden || tab !== "overview" || captureRestore !== target) return false;
+        const section = document.querySelector(target === "restore_settings" ? "#restore-days" : ".restore-summary");
+        section?.scrollIntoView({ block: "center", behavior: "instant" });
+        return !!section;
+      }
       if (target === "oss_wizard") {
         const section = document.querySelector(".s3-wizard-sheet .s3-mode-cards");
         section?.scrollIntoView({ block: "center", behavior: "instant" });
@@ -1544,8 +1555,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
   const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
   const [restorePreview, setRestorePreview] = useState<S3RestorePreviewResult | null>(null);
-  const [restoreTier, setRestoreTier] = useState<"Standard" | "Expedited" | "Bulk">("Standard");
-  const [restoreDays, setRestoreDays] = useState<number>(1);
+  const { restoreTier, restoreDays } = globalSettings;
   const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
   const [restoreError, setRestoreError] = useState("");
   const restoreRequest = useRef(0);
@@ -1577,13 +1587,6 @@ function Desktop({ native }: { native?: AppInfo }) {
     }, 4500);
     return () => window.clearInterval(timer);
   }, [coreOnline, cloudPreviewStatus?.enabled]);
-
-  useEffect(() => {
-    restoreRequest.current++;
-    setRestorePreview(null);
-    setRestoreError("");
-    setRestorePhase("idle");
-  }, [lightboxAssetId]);
 
   useEffect(() => {
     if (!coreOnline) return;
@@ -3147,7 +3150,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3158,7 +3161,13 @@ function Desktop({ native }: { native?: AppInfo }) {
               const nextTab = ev.payload?.tab;
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
-              if (hidden) setCaptureOSS(nextTab === "oss_wizard");
+              const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
+              if (restoreTarget && !hidden) throw new Error("Restore capture requires a hidden fixture");
+              if (hidden) {
+                setCaptureOSS(nextTab === "oss_wizard");
+                setCaptureRestore(restoreTarget);
+                if (restoreTarget) navigateTab("overview", false);
+              }
               activeCapture.current = reqId;
               if (hidden) {
                 setCompareCluster(null);
@@ -4208,7 +4217,21 @@ function Desktop({ native }: { native?: AppInfo }) {
     () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
     [previewAssets, lightboxAssetId]
   );
-  const lightboxAsset = lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
+  const captureVideo = hidden && captureRestore === "restore_preview";
+  const lightboxAsset: Asset | null = captureVideo ? {
+    id: "fixture-video", original_name: "family-trip.mp4", media_type: "video", category: "video",
+    canonical_uri: "s3://example-family/family-trip.mp4", storage_class: "DeepColdArchive",
+    date_source: "unknown", date_reliable: false, primary_sha256: "", size_bytes: 128 * 1024 * 1024,
+  } : lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
+
+  // Invalidate the previous confirmation before the new asset or settings can be clicked.
+  React.useLayoutEffect(() => {
+    restoreRequest.current++;
+    setRestorePreview(null);
+    setRestoreError("");
+    setRestorePhase("idle");
+  }, [lightboxAssetId, lightboxAsset?.canonical_uri, lightboxAsset?.restore_status,
+    lightboxAsset?.storage_class, restoreDays, restoreTier, captureVideo, coreOnline]);
 
   function handleToggleSingleKeyShortcuts(next: boolean) {
     setSingleKeyShortcuts(next);
@@ -5343,12 +5366,8 @@ function Desktop({ native }: { native?: AppInfo }) {
     );
   }
 
-  async function handlePreviewRestore(
-    asset: Asset,
-    tier: "Standard" | "Expedited" | "Bulk" = restoreTier,
-    days: number = restoreDays
-  ) {
-    if (restorePhase !== "idle" || !coreOnline) return;
+  async function handlePreviewRestore(asset: Asset) {
+    if (captureVideo || restorePhase !== "idle" || !coreOnline || asset.id !== lightboxAssetId) return;
     setRestorePreview(null);
     const request = ++restoreRequest.current;
     setRestorePhase("previewing");
@@ -5356,8 +5375,8 @@ function Desktop({ native }: { native?: AppInfo }) {
     try {
       const res = await api.previewS3Restore({
         asset_ids: [asset.id],
-        tier,
-        days,
+        tier: restoreTier,
+        days: restoreDays,
       });
       if (request === restoreRequest.current) setRestorePreview(res);
     } catch (err) {
@@ -5368,7 +5387,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   }
 
   async function handleApplyRestore() {
-    if (!restorePreview?.preview_id || restorePhase !== "idle" || !coreOnline) return;
+    if (captureVideo || !restorePreview?.preview_id || !restorePreview.count || restorePhase !== "idle" || !coreOnline) return;
     if (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved) {
       setRestoreError(tr("请在输入源配置凭据"));
       return;
@@ -8463,7 +8482,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           }} />
       )}
 
-      {settingsSection && (
+      {(settingsSection || captureRestore === "restore_settings") && (
         <SettingsDialog
           gridControl={<div className="language-choice">
             <span>{locale === "en" ? "Photo grid" : "照片网格"} · {tileSize} px</span>
@@ -8473,7 +8492,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               {locale === "en" ? "Reset" : "重置"}
             </button>
           </div>}
-          section={settingsSection}
+          section={settingsSection ?? "general"}
           onSection={openSettings}
           onClose={closeSettings}
           singleKeyEnabled={singleKeyShortcuts}
@@ -8860,10 +8879,33 @@ function Desktop({ native }: { native?: AppInfo }) {
               </div>
             </div>
           )}
-          {settingsSection === "general" && (
+          {(settingsSection === "general" || captureRestore === "restore_settings") && (
             <div className="group-section">
               <div className="group-header">{tr("全局扫描与归档配置")}</div>
               <div className="inset-list">
+                <div className="list-row">
+                  <div className="row-main">
+                    <label className="row-title" htmlFor="restore-days">{tr("解冻后保留天数")}</label>
+                    <div className="row-sub">{tr("临时副本到期后自动失效，归档原件不变。")}</div>
+                  </div>
+                  <select id="restore-days" className="apple-input compact-select" value={restoreDays}
+                    onChange={e => updateGlobalSettings(restorePreferences(Number(e.target.value), restoreTier))}>
+                    <option value={1}>{tr("1 天")}</option>
+                    <option value={3}>{tr("3 天")}</option>
+                    <option value={7}>{tr("7 天")}</option>
+                  </select>
+                </div>
+                <div className="list-row">
+                  <div className="row-main">
+                    <label className="row-title" htmlFor="restore-tier">{tr("解冻优先级")}</label>
+                    <div className="row-sub">{tr("加急解冻可能产生更高费用。")}</div>
+                  </div>
+                  <select id="restore-tier" className="apple-input compact-select" value={restoreTier}
+                    onChange={e => updateGlobalSettings(restorePreferences(restoreDays, e.target.value))}>
+                    {(["Standard", "Bulk", "Expedited"] as const).map(tier =>
+                      <option key={tier} value={tier}>{restoreTierLabel(tier)}</option>)}
+                  </select>
+                </div>
                 <div className="list-row">
                   <div className="row-main">
                     <div className="row-title">{tr("已记住的选项")}</div>
@@ -9525,6 +9567,16 @@ function Desktop({ native }: { native?: AppInfo }) {
 
       {/* 照片/视频放大灯箱（支持 ← / → 切图、Space 播放/暂停视频、标签编辑、OCR 文字预览，Esc / ⌘W 关闭） */}
       {lightboxAsset && (() => {
+        const coldCloud = isS3URI(lightboxAsset.canonical_uri) &&
+          isColdStorageClass(lightboxAsset.storage_class || "") && !hasLocalCompanionOrigin(lightboxAsset);
+        const status = parseRestoreStatus(lightboxAsset.restore_status);
+        const canPlayOriginal = !coldCloud || status === "restored";
+        const preview: S3RestorePreviewResult | null = captureVideo ? {
+          preview_id: "", days: restoreDays, tier: restoreTier, estimated_hours: "48h",
+          count: 1, total_bytes: lightboxAsset.size_bytes!, storage_classes: { DeepColdArchive: 1 },
+        } : restorePreview;
+        const warnings = restoreWarnings(preview?.warnings);
+        const needsKeys = !captureVideo && !hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved;
         const currentTags = lightboxAsset.tags ?? [];
         const suggestedTags = PRESET_QUICK_TAGS.filter((t) => !currentTags.includes(t));
         const isLightboxVideo = isVideoAsset(
@@ -9533,10 +9585,10 @@ function Desktop({ native }: { native?: AppInfo }) {
           lightboxAsset.canonical_uri
         );
         return (
-          <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
+          <div className="lightbox-backdrop" inert={captureVideo} onClick={() => setLightboxAssetId(null)}>
             <div className="lightbox-card capture-card" onClick={(e) => e.stopPropagation()}>
               <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : lightboxAsset.live_video_id ? "live-photo-stage" : ""}`}>
-                {isLightboxVideo ? (
+                {isLightboxVideo && canPlayOriginal ? (
                   <LightboxVideoPlayer
                     asset={lightboxAsset}
                     appleAuthorized={isAppleAuthorized}
@@ -9567,148 +9619,56 @@ function Desktop({ native }: { native?: AppInfo }) {
                 )}
               </div>
 
-              {isS3URI(lightboxAsset.canonical_uri) &&
-                isColdStorageClass(lightboxAsset.storage_class || "") &&
-                !hasLocalCompanionOrigin(lightboxAsset) && (() => {
-                  const lbRestorePhase = parseRestoreStatus(lightboxAsset.restore_status);
-                  const tierBadge = cloudTierShortLabel(lightboxAsset.storage_class);
-                  return (
-                    <div className="lightbox-cold-bar">
-                      <div className="lightbox-cold-top">
-                        <div className="lightbox-cold-note">
-                          <span className="pill warn">{tierBadge}</span>
-                          <span>
-                            {lbRestorePhase === "restored" ? tr("原片已解冻，可临时取回。") : lbRestorePhase === "in_progress"
-                              ? tr("该冷归档原片正在云端解冻中，完成后即可按需查看，绝不重复触发解冻费用。")
-                              : tr("冷归档原片默认零解冻费、零自动取回。如需查看原片，可先预览解冻申请评估时间与范围。")}
-                          </span>
-                        </div>
-                        {lbRestorePhase === "restored" ? null : lbRestorePhase === "in_progress" ? (
-                          <span className="pill info">{tr("解冻中…")}</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="mini-btn"
-                            disabled={!coreOnline || !lightboxAsset.id || restorePhase !== "idle"}
-                            onClick={() => void handlePreviewRestore(lightboxAsset)}
-                          >
-                            {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("预览解冻申请")}
-                          </button>
-                        )}
-                      </div>
-
-                      {!isLightboxVideo && !restorePreview && (
-                        <RestoredPreview key={lightboxAsset.id} assetID={lightboxAsset.id}
-                          bytes={lightboxAsset.size_bytes} disabled={!coreOnline || restorePhase !== "idle"}
-                          openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }} />
-                      )}
-                      {restoreError && (
-                        <div role="alert" className="archive-warning">
-                          {restoreError}
-                        </div>
-                      )}
-
-                      {restorePreview && (
-                        <div className="lightbox-restore-card">
-                          <div className="group-header-row">
-                            <strong>{tr("解冻申请预览 (Dry-Run)")}</strong>
-                            <span className="row-sub">
-                              {tr(
-                                "预计解冻 {0} 项 · {1}",
-                                restorePreview.count,
-                                formatBytes(restorePreview.total_bytes || lightboxAsset.size_bytes || 0)
-                              )}
-                              {restorePreview.estimated_hours
-                                ? ` · ${tr("预计等待 {0}", restorePreview.estimated_hours)}`
-                                : ""}
-                            </span>
-                          </div>
-                          <div className="lightbox-restore-controls">
-                            <label>
-                              <span>{tr("解冻优先级")}</span>
-                              <select
-                                className="apple-input"
-                                value={restoreTier}
-                                disabled={restorePhase !== "idle"}
-                                onChange={(e) => {
-                                  const nextTier = e.target.value as "Standard" | "Expedited" | "Bulk";
-                                  setRestoreTier(nextTier);
-                                  void handlePreviewRestore(lightboxAsset, nextTier, restoreDays);
-                                }}
-                              >
-                                <option value="Standard">{restoreTierLabel("Standard")}</option>
-                                <option value="Bulk">{restoreTierLabel("Bulk")}</option>
-                                <option value="Expedited">{restoreTierLabel("Expedited")}</option>
-                              </select>
-                            </label>
-                            <label>
-                              <span>{tr("临时保留天数")}</span>
-                              <select
-                                className="apple-input"
-                                value={restoreDays}
-                                disabled={restorePhase !== "idle"}
-                                onChange={(e) => {
-                                  const nextDays = Number(e.target.value);
-                                  setRestoreDays(nextDays);
-                                  void handlePreviewRestore(lightboxAsset, restoreTier, nextDays);
-                                }}
-                              >
-                                <option value={1}>{tr("1 天")}</option>
-                                <option value={3}>{tr("3 天")}</option>
-                                <option value={7}>{tr("7 天")}</option>
-                              </select>
-                            </label>
-                          </div>
-                          {restorePreview.warnings && restorePreview.warnings.length > 0 && (
-                            <div className="s3-lifecycle-note warn">
-                              {restorePreview.warnings.join(" ")}
-                            </div>
+              {coldCloud && (
+                <div className="lightbox-cold-bar">
+                  <div className="lightbox-cold-top">
+                    {status === "restored" ? (
+                      <span className="row-sub">{tr("原片已解冻，可临时取回。")}</span>
+                    ) : status === "in_progress" ? (
+                      <span className="pill info">{tr("解冻中…")}</span>
+                    ) : preview ? (
+                      <>
+                        <span className="restore-summary">
+                          {preview.count ? restoreSummary(preview, lightboxAsset.size_bytes) : tr("当前没有需要解冻的文件。")}
+                        </span>
+                        <div className="s3-align-buttons">
+                          {needsKeys && (
+                            <button type="button" className="mini-btn" onClick={() => {
+                              setLightboxAssetId(null);
+                              openSourceConfig("s3", archiveConfig?.cloud);
+                            }}>{tr("配置凭据")}</button>
                           )}
-                          <div className="s3-align-actions">
-                            {!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved && (
-                              <button
-                                type="button"
-                                className="mini-btn"
-                                onClick={() => {
-                                  setLightboxAssetId(null);
-                                  openSourceConfig("s3",archiveConfig?.cloud);
-                                }}
-                              >
-                                {tr("配置凭据")}
-                              </button>
-                            )}
-                            <div className="s3-align-buttons">
-                              <button
-                                type="button"
-                                className="mini-btn"
-                                disabled={restorePhase !== "idle"}
-                                onClick={() => {
-                                  setRestorePreview(null);
-                                  setRestoreError("");
-                                }}
-                              >
-                                {tr("取消")}
-                              </button>
-                              <button
-                                type="button"
-                                className="apple-btn primary compact-btn"
-                                disabled={
-                                  !coreOnline ||
-                                  restorePhase !== "idle" ||
-                                  !restorePreview.preview_id || !restorePreview.count ||
-                                  (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved)
-                                }
-                                onClick={() => void handleApplyRestore()}
-                              >
-                                {restorePhase === "applying" ? tr("正在提交解冻…") : tr("确认提交解冻申请")}
-                              </button>
-                            </div>
-                          </div>
+                          <button type="button" className="mini-btn" disabled={restorePhase !== "idle"}
+                            onClick={() => {
+                              restoreRequest.current++;
+                              setRestorePreview(null);
+                              setRestoreError("");
+                            }}>{tr("取消")}</button>
+                          <button type="button" className="apple-btn primary compact-btn"
+                            disabled={captureVideo || !coreOnline || restorePhase !== "idle" ||
+                              !preview.preview_id || !preview.count || needsKeys}
+                            onClick={() => void handleApplyRestore()}>
+                            {restorePhase === "applying" ? tr("正在提交解冻…") : tr("确认解冻")}
+                          </button>
                         </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                      </>
+                    ) : (
+                      <button type="button" className="mini-btn"
+                        disabled={!coreOnline || !lightboxAsset.id || restorePhase !== "idle"}
+                        onClick={() => void handlePreviewRestore(lightboxAsset)}>
+                        {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("解冻")}
+                      </button>
+                    )}
+                    {!isLightboxVideo && !preview && (
+                      <RestoredPreview key={lightboxAsset.id} assetID={lightboxAsset.id}
+                        bytes={lightboxAsset.size_bytes} disabled={!coreOnline || restorePhase !== "idle"}
+                        openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }} />
+                    )}
+                  </div>
+                  {warnings.length > 0 && <div className="s3-lifecycle-note warn">{warnings.join(" ")}</div>}
+                  {restoreError && <div role="alert" className="archive-warning">{restoreError}</div>}
+                </div>
+              )}
 
               {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}
               <div className="lightbox-tags-bar">
@@ -9849,7 +9809,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                     assetId: lightboxAsset.id, name: lightboxAsset.original_name || lightboxAsset.id,
                     replicaId: lightboxAsset.canonical_replica_id, uri: lightboxAsset.canonical_uri,
                   })}>{tr("位置与归档")}</button>
-                  {isLightboxVideo && (
+                  {isLightboxVideo && canPlayOriginal && (
                     <button
                       className="apple-btn secondary"
                       type="button"

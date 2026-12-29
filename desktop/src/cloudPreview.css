@@ -168,14 +168,9 @@
   flex-wrap: wrap;
 }
 
-.lightbox-cold-note {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  min-width: 0;
-  flex: 1;
+.restore-summary {
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .lightbox-restore-card {
@@ -187,21 +182,6 @@
   background: var(--surface);
   border: 0.5px solid var(--sep-strong);
   font-size: 0.75rem;
-}
-
-.lightbox-restore-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.lightbox-restore-controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
 }
 
 /* S3 Lifecycle Policy Panel inside ArchivePanel */

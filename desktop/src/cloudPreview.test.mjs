@@ -11,6 +11,9 @@ import {
   isS3URI,
   isWarmupPreviewJob,
   parseRestoreStatus,
+  restorePreferences,
+  restoreSummary,
+  restoreWarnings,
   restoreResultMessage,
   mobilePreviewSyncRequest,
   mobilePreviewTarget,
@@ -237,6 +240,17 @@ assert.equal(hasLocalCompanionOrigin({ canonical_uri: "s3://b/a.jpg", origins: [
 assert.equal(hasLocalCompanionOrigin({ canonical_uri: "s3://b/a.jpg", origins: [{ source_id: "1", source_name: "OSS", source_kind: "s3-oss" }, { source_id: "2", source_name: "Mac", source_kind: "local" }] }), true);
 assert.equal(extractMediaExt("photo.heic", "", "photo"), "HEIC");
 assert.equal(cloudTierShortLabel("IA"), "低频存储");
+assert.deepEqual(restorePreferences(), { restoreDays: 1, restoreTier: "Standard" });
+assert.deepEqual(restorePreferences(30, "invalid"), restorePreferences());
+assert.deepEqual(restorePreferences(3, "Bulk"), { restoreDays: 3, restoreTier: "Bulk" });
+assert.deepEqual(restorePreferences(7, "Expedited"), { restoreDays: 7, restoreTier: "Expedited" });
+assert.equal(restoreSummary({ count: 1, days: 3, estimated_hours: "48h", total_bytes: 1048576 }),
+  "解冻后保留 3 天 · 预计等待 48h · 1.0 MB · 可能收费");
+assert.equal(restoreSummary({ count: 2, days: 1 }, 1024), "2 项 · 解冻后保留 1 天 · 1.0 KB · 可能收费");
+assert.deepEqual(restoreWarnings(["解冻冷归档原图将产生取回费用及临时可读副本存储费用，请在确认后提交。", "特殊提示"]), ["特殊提示"]);
+assert.deepEqual(restoreWarnings(null), []);
+assert.equal(isWarmupPreviewJob({ kind: "s3_preview_warmup" }), true);
+assert.equal(isWarmupPreviewJob({ kind: "warmup_previews" }), true);
 assert.equal(isWarmupPreviewJob({ kind: "s3_warmup_previews" }), true);
 assert.equal(isWarmupPreviewJob({ kind: "archive_align" }), false);
 assert.match(restoreTierLabel("Standard"), /Standard/);

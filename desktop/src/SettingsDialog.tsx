@@ -178,6 +178,15 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["记住", "清除选项", "remember", "reset", "forget"],
   },
   {
+    id: "general-restore",
+    section: "general",
+    titleZh: "解冻后保留天数与解冻优先级",
+    titleEn: "Restore retention and tier",
+    subZh: "设置云端归档临时副本的保留时间和解冻速度",
+    subEn: "Choose how long to keep restored copies and how quickly to retrieve them",
+    keywords: ["OSS", "S3", "冷归档", "加急", "标准", "批量", "archive", "days", "expedited", "bulk"],
+  },
+  {
     id: "general-autoscan",
     section: "general",
     titleZh: "自动增量扫描已接入的本地目录",
@@ -755,6 +764,9 @@ export function SettingsDialog({
   const jumpToHit = (hit: SettingsSearchEntry) => {
     onSection(hit.section);
     setSearchQuery("");
+    if (hit.id === "general-restore") {
+      requestAnimationFrame(() => dialog.current?.querySelector("#restore-days")?.scrollIntoView({ block: "center" }));
+    }
   };
 
   useEffect(() => {

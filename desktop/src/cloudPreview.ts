@@ -1,5 +1,5 @@
 import { isVideoAsset } from "./mediaKind.ts";
-import type { ArchiveCloud, Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, ScanJob } from "./api";
+import type { ArchiveCloud, Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, S3RestorePreviewResult, ScanJob } from "./api";
 import { formatBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
 import { isColdStorageClass } from "./s3Align.ts";
@@ -291,7 +291,31 @@ export function formatCloudPreviewSummary(status: CloudPreviewStatus | null): st
 }
 
 export function isWarmupPreviewJob(job: Pick<ScanJob, "kind">): boolean {
-  return job.kind === "s3_warmup_previews" || job.kind === "warmup_previews";
+  return job.kind === "s3_preview_warmup" || job.kind === "s3_warmup_previews" || job.kind === "warmup_previews";
+}
+
+export function restorePreferences(days?: unknown, tier?: unknown) {
+  return {
+    restoreDays: days === 3 || days === 7 ? days : 1,
+    restoreTier: tier === "Expedited" || tier === "Bulk" ? tier : "Standard",
+  } as const;
+}
+
+export function restoreSummary(preview: S3RestorePreviewResult, fallbackBytes = 0) {
+  const parts = [
+    preview.count > 1 ? tr("{0} 项", preview.count) : "",
+    tr("解冻后保留 {0}", preview.days === 1 ? tr("1 天") : tr("{0} 天", preview.days)),
+    preview.estimated_hours ? tr("预计等待 {0}", preview.estimated_hours) : "",
+    formatBytes(preview.total_bytes || fallbackBytes),
+    tr("可能收费"),
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+export function restoreWarnings(warnings: string[] = []) {
+  // The compact summary already discloses the generic fee. Keep all provider-specific warnings.
+  return (warnings ?? []).filter(w => w !== "解冻冷归档原图将产生取回费用及临时可读副本存储费用，请在确认后提交。")
+    .map(w => tr(w));
 }
 
 export function restoreTierLabel(tier: string): string {
