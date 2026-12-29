@@ -429,3 +429,7 @@ a cloud-only original's preview require separate approvals.
 Phone lists available warm previews and uses them in read-only mode.
 
 对象键、存储等级及历史照片预览发布流程见 [对象存储目录规范](OBJECT_STORAGE.md)。
+
+### Live Photo gallery projection
+
+Desktop GET /api/assets and /api/assets/groups opt in with `collapse_live=1`. LAN mobile photo lists group by default. A unique same-family `primary` photo and `live_video` companion with the same explicit Live Photo group appear once before pagination. Desktop photo rows include `live_video_id` (companion asset ID). Mobile photo rows keep their still ID, `pair_role=primary`, and receive `video_url=/api/v1/mobile/video/{companionID}` for authenticated playback. An absent URL means no playable companion. Never pair by filename alone. Preserve independent hashes, resources, archive and backup accounting.
