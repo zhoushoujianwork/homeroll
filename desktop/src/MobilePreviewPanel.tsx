@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ArchiveCloud, type MobilePreviewStatus } from "./api";
 import { formatBytes } from "./archive";
-import { publishablePlan } from "./cloudPreview";
+import { mobilePreviewSyncRequest, mobilePreviewTarget, publishablePlan } from "./cloudPreview";
 import { tr } from "./i18n";
 import { IconCloud } from "./icons";
 
@@ -19,7 +19,8 @@ export function MobilePreviewPanel({ cloud, saved, vaultReady, online, disabled,
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const revision = useRef(0);
-  const target = [cloud.bucket.trim(), cloud.prefix?.trim().replace(/^\/+|\/+$/g, "")].filter(Boolean).join("/");
+  const target = mobilePreviewTarget(cloud);
+  const batch = mobilePreviewSyncRequest(target, saved, vaultReady);
   const plan = publishablePlan(status, target);
   const active = status?.state === "preparing" || status?.state === "publishing";
 
@@ -72,7 +73,7 @@ export function MobilePreviewPanel({ cloud, saved, vaultReady, online, disabled,
         <strong><IconCloud size={16} />{tr("手机云端预览")}</strong>
         <span role="status" className="pill subtle">{translatableState}</span>
       </div>
-      <div className="row-sub">{tr("用已校验的本地副本生成 JPEG，确认后同步到云端标准存储。不会解冻或更改原片。")}</div>
+      <div className="row-sub">{tr("用已校验的本地副本生成 JPEG，生成后自动同步到云端标准存储。不会解冻或更改原片。")}</div>
       <div className="archive-path">{cloud.endpoint} · {target}/homeroll-thumbs/by-key-v1/</div>
       {saved && status && status.state !== "idle" && !outdated && (
         <div className="mobile-preview-stats">
@@ -85,25 +86,24 @@ export function MobilePreviewPanel({ cloud, saved, vaultReady, online, disabled,
       )}
       {active && <progress aria-label={translatableState} max={total || 1} value={total ? Math.min(total, count) : undefined} />}
       {(error || status?.error) && <div className="archive-warning" role="alert">{error || status?.error}</div>}
-      {status?.state === "ready" && plan && !error && (
-        <div className="row-sub">{tr("上传可能产生云端请求和存储费用。拥有读取权限的设备可查看预览。")}</div>
-      )}
+      <div className="row-sub">{tr("缺少本地原片？在照片详情选择「预览解冻申请」，单独确认费用。")}</div>
       <div className="archive-actions">
-        <div className="row-sub">{tr("缺少本地原片？在照片详情选择「预览解冻申请」，单独确认费用。")}</div>
+        <div className="row-sub">{tr("上传可能产生云端请求和存储费用。拥有读取权限的设备可查看预览。")}</div>
         {saved && online && (error ?
           <button type="button" className="mini-btn" disabled={pending || disabled}
             onClick={() => void run(api.getMobilePreviewStatus)}>{tr("重新查询状态")}</button>
         : status && !active && (
           <div className="mobile-preview-buttons">
-            <button type="button" className="mini-btn" disabled={pending || disabled}
-              onClick={() => void run(api.prepareMobilePreviews)}>
-              {status.state === "idle" ? tr("生成本地预览") : tr("重新生成")}
-            </button>
-            {plan && (vaultReady ?
+            {!batch ? (
+              <button type="button" className="apple-btn secondary" disabled={pending || disabled}
+                onClick={configure}>{tr("配置凭据")}</button>
+            ) : plan ? (
               <button type="button" className="apple-btn primary" disabled={pending || disabled}
                 onClick={() => void run(() => api.publishMobilePreviews(plan))}>{tr("确认同步 {0} 项", status.generated)}</button>
-            : <button type="button" className="apple-btn secondary" disabled={pending || disabled}
-                onClick={configure}>{tr("配置凭据")}</button>)}
+            ) : (
+              <button type="button" className="apple-btn primary" disabled={pending || disabled}
+                onClick={() => void run(() => api.syncMobilePreviews(batch))}>{tr("生成并同步预览")}</button>
+            )}
           </div>
         ))}
       </div>

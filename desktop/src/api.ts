@@ -1529,8 +1529,11 @@ export const api = {
     request<S3AlignReport>("/api/s3/align/apply", { method: "POST", body: JSON.stringify(payload) }),
   getMobilePreviewStatus: () =>
     request<MobilePreviewStatus>("/api/s3/mobile-previews/status", { cache: "no-store" }),
-  prepareMobilePreviews: () =>
-    request<MobilePreviewStatus>("/api/s3/mobile-previews/preview", { method: "POST", body: "{}" }),
+  syncMobilePreviews: (payload: { publish_when_ready: true; target: string }) =>
+    request<MobilePreviewStatus>("/api/s3/mobile-previews/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   prepareRestoredPreview: (assetID: string) =>
     request<MobilePreviewStatus>("/api/s3/mobile-previews/preview", {
       method: "POST",
