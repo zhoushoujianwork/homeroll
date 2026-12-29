@@ -490,6 +490,9 @@ func main() {
 		})
 
 		router := mcp.NewRouterWithUpdater(db, hub, upd)
+		indexCtx, cancelIndex := context.WithCancel(context.Background())
+		defer cancelIndex()
+		go connector.IndexLiveExports(indexCtx, db, "")
 		srv := server.NewWithUpdater(db, hub, upd)
 		defer srv.Close()
 		if *mcpSocket != "" {

@@ -538,7 +538,7 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 	cte, args := opts.galleryCTE(args, false)
 	liveID := "''"
 	if opts.CollapseLive {
-		liveID = `CASE WHEN a.pair_role='primary' THEN COALESCE((SELECT video_id FROM live_pairs WHERE photo_id=a.id),'') ELSE '' END`
+		liveID = `CASE WHEN a.pair_role IN ('primary','still_image') THEN COALESCE((SELECT video_id FROM live_pairs WHERE photo_id=a.id),'') ELSE '' END`
 	}
 	sqlQuery := cte + `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
@@ -568,6 +568,9 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 			&a.OCRSnippet, &createdStr, &rawMetadata, &a.LiveVideoID,
 		); err != nil {
 			return nil, err
+		}
+		if a.LiveVideoID != "" && a.PairRole == "still_image" {
+			a.PairGroup, a.PairRole = "lp_"+a.ID, "primary"
 		}
 		if rawMetadata.Valid && rawMetadata.String != "{}" {
 			if err := json.Unmarshal([]byte(rawMetadata.String), &a.Metadata); err != nil {

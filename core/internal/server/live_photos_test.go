@@ -130,4 +130,34 @@ func TestLivePhotoGallery(t *testing.T) {
 	if len(list.Photos) != 1 || list.Photos[0].VideoURL != "" {
 		t.Fatal("advertised missing local video")
 	}
+
+	// Same-name local exports are independent until the native reader verifies
+	// both embedded content identifiers. A stale path cannot establish a pair.
+	exports, err := db.LiveExports(t.Context(), src.ID)
+	check(err)
+	if len(exports) != 1 {
+		t.Fatalf("expected one name-only candidate, got %d", len(exports))
+	}
+	candidate := exports[0]
+	stale := candidate
+	stale.MoviePath += ".missing"
+	check(db.RecordLiveExport(t.Context(), stale))
+	verifyCount := func(want int) {
+		t.Helper()
+		got, err := db.CountAssets(ledger.AssetQuery{CollapseLive: true})
+		check(err)
+		if got != want {
+			t.Fatalf("got %d photos, want %d", got, want)
+		}
+	}
+	verifyCount(count - 1)
+	check(db.RecordLiveExport(t.Context(), candidate))
+	verifyCount(count - 2)
+	get(mobile, "/api/v1/mobile/photos", &list)
+	for _, item := range list.Photos {
+		if item.ID == candidate.Photo && item.VideoURL == "/api/v1/mobile/video/"+candidate.Movie && item.PairRole == "primary" {
+			return
+		}
+	}
+	t.Fatal("verified export missing from mobile gallery")
 }

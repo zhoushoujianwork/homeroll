@@ -289,5 +289,6 @@ func ScanLocalDirectoryWithProgress(
 
 	_, _, _ = db.PruneExcludedSourceReplicas(src.ID, excludedChildRoots, skipPhotoLibraries)
 	_ = db.MarkSourceScanned(src.ID)
+	IndexLiveExports(ctx,db,src.ID)
 	return stats, nil
 }

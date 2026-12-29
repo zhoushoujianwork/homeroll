@@ -2,7 +2,7 @@ package ledger
 
 import "strings"
 
-// Only explicit mobile pair identities qualify. Determine uniqueness across
+// Require explicit mobile identities or verified Apple metadata. Determine uniqueness across
 // active assets in the family before applying gallery filters or pagination.
 // Origins matter when a second phone's upload was deduplicated on ingest.
 const livePhotoPairs = `
@@ -16,6 +16,14 @@ const livePhotoPairs = `
      AND EXISTS (SELECT 1 FROM replicas pr WHERE pr.asset_id=p.id AND pr.status='active')
    GROUP BY family_id,pair_group
    HAVING COUNT(*)=2 AND COUNT(DISTINCT pair_role)=2
+   UNION ALL
+   SELECT a.family_id,a.pair_group,a.id,b.id FROM verified_live_exports e
+   JOIN assets a ON a.id=e.photo_id JOIN assets b ON b.id=e.video_id
+   WHERE a.family_id=b.family_id AND a.pair_group=b.pair_group
+     AND a.pair_role='still_image' AND b.pair_role='motion_companion'
+     AND EXISTS (SELECT 1 FROM replicas x JOIN replicas y ON x.source_id=y.source_id
+       WHERE x.asset_id=a.id AND y.asset_id=b.id AND x.status='active' AND y.status='active'
+       AND x.uri LIKE '/%' AND y.uri LIKE '/%')
  ),
  live_pairs AS MATERIALIZED (
    SELECT photo_id,video_id FROM live_candidates c

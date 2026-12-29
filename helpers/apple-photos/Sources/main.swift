@@ -1,6 +1,8 @@
 import Foundation
 import Photos
 import CoreLocation
+import AVFoundation
+import ImageIO
 
 struct HelperStatus: Codable {
     let platform: String
@@ -52,6 +54,25 @@ func emitJSON<T: Encodable>(_ value: T) {
 
 let args = CommandLine.arguments
 let command = args.count > 1 ? args[1] : "status"
+// Read metadata from exported local resources without fetching PhotoKit assets.
+if command == "verify-live" {
+    let pairs = try JSONDecoder().decode([[String]].self, from: FileHandle.standardInput.readDataToEndOfFile())
+    var verified: [Int] = []
+    for (i, paths) in pairs.enumerated() where paths.count == 2 {
+        guard let image = CGImageSourceCreateWithURL(URL(fileURLWithPath: paths[0]) as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any],
+              let maker = props[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any],
+              let id = maker["17"] as? String, let stillID = UUID(uuidString: id) else { continue }
+        let movie = AVURLAsset(url: URL(fileURLWithPath: paths[1]))
+        guard let metadata = try? await movie.loadMetadata(for: .quickTimeMetadata),
+              let identifier = metadata.first(where: { $0.identifier == .quickTimeMetadataContentIdentifier }),
+              let value = try? await identifier.load(.stringValue),
+              UUID(uuidString: value) == stillID else { continue }
+        verified.append(i)
+    }
+    emitJSON(verified)
+    exit(0)
+}
 let currentStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
 
 switch command {
