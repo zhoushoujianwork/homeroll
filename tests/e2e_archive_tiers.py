@@ -17,6 +17,11 @@ def check_preview(page, results, copies):
     columns = photos.evaluate_all("""buttons =>
         buttons.filter(b => b.offsetTop === buttons[0].offsetTop).length""")
     assert 1 < columns < 24
+    gallery.locator("button").first.focus()
+    page.keyboard.press("Shift+Tab")
+    assert not gallery.evaluate("grid => grid.contains(document.activeElement)")
+    page.keyboard.press("Tab")
+    expect(photos.first).to_be_focused()
     photos.first.click()
     expect(results.locator(".results-detail")).to_contain_text(copies[0]["path"])
     for key, index in [("ArrowRight", 1), ("ArrowDown", columns + 1),
@@ -43,6 +48,9 @@ def check_preview(page, results, copies):
     assert dialog.evaluate("""d => d.matches(':modal') && d.contains(document.activeElement)
         && d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().height <= innerHeight""")
     expect(dialog.locator("[data-quick-prev]")).to_be_disabled()
+    page.keyboard.press("Control+k")
+    expect(dialog).to_be_visible()
+    assert dialog.evaluate("d => d.contains(document.activeElement)")
     page.keyboard.press("ArrowRight")
     current(1)
     page.keyboard.press("ArrowLeft")
@@ -84,6 +92,9 @@ def check(browser, width, height):
                    path=f"/fixture/c/HomeRoll-Originals/00/{i:064x}.jpg", bytes=1024,
                    archived_at="2026-12-15T02:00:00Z", media_type="photo") for i in range(25)]
 
+    copies[24]["name"] = "旅行" * 36 + ".mov"
+    copies[24]["media_type"] = "video"
+
     def intercept(route):
         nonlocal pending
         req = route.request
@@ -97,6 +108,8 @@ def check(browser, width, height):
         if url.path == "/api/archive/results/thumb":
             assert req.method == "GET"
             assert parse_qs(url.query)["record_id"][0] in {c["record_id"] for c in copies}
+            if parse_qs(url.query)["record_id"] == ["r24"]:
+                return route.fulfill(status=404)
             return route.fulfill(content_type="image/svg+xml", body=(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
                 '<rect width="100" height="80" fill="#245075"/></svg>'))
@@ -206,6 +219,13 @@ def check(browser, width, height):
     expect(results.locator(".results-detail")).to_have_count(0)
     gallery.locator("button").first.click()
     expect(results.locator(".results-detail")).to_contain_text(copies[-1]["path"])
+    page.keyboard.press("Space")
+    offline = page.locator(".archive-quicklook[open]")
+    expect(offline).to_contain_text("本地预览不可用")
+    expect(offline).to_contain_text("视频封面预览")
+    assert offline.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
+    page.keyboard.press("Escape")
+    expect(gallery.locator("button").first).to_be_focused()
     results.locator("[data-results-prev]").click()
     expect(gallery.locator("button")).to_have_count(24)
     assert offsets[-1] == 0
@@ -221,6 +241,21 @@ def check(browser, width, height):
     results.locator("[data-results-recent]").click()
     check_segments(results, "recent")
     expect(gallery).to_have_count(0)
+    page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.evaluate("""() => window.dispatchEvent(new StorageEvent("storage",
+        {key: "homeroll_font_percent_v1", newValue: "140"}))""")
+    expect(page.locator("html")).to_have_css("font-size", "22.4px")
+    results.locator("[data-results-gallery]").click()
+    results.locator("[data-results-gallery]").click()
+    check_segments(results, "gallery")
+    assert results.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    gallery.locator("button").first.dblclick()
+    large = page.locator("dialog.archive-quicklook[open]")
+    expect(large).to_be_visible()
+    assert large.evaluate("d => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().height <= innerHeight")
+    page.keyboard.press("Escape")
+    expect(gallery.locator("button").first).to_be_focused()
     assert calls == tier_calls
     # Background UI state heartbeats are expected. Gallery browsing remains read-only.
     assert any(path == "/api/archive/results/thumb" for _, _, path in requests)
