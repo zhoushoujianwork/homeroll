@@ -11,6 +11,7 @@ import { hasCloud, hasKeys, normalizedCloud } from "./archive";
 import { tr } from "./i18n";
 import { IconShield } from "./icons";
 import {
+  aliyunWizardPermissions,
   bundleFilename,
   inferAliyunEndpointForRegion,
   inferAliyunRegionFromEndpoint,
@@ -21,6 +22,8 @@ import {
   vaultBackendLabel,
 } from "./s3Credentials";
 import "./cloudPreview.css";
+
+const defaultPermissions = aliyunWizardPermissions();
 
 export interface S3CredentialsBarProps {
   cloud: ArchiveCloud;
@@ -75,8 +78,8 @@ export function S3CredentialsBar({
   const [wizRegion, setWizRegion] = useState("");
   const [wizEndpoint, setWizEndpoint] = useState("");
   const [wizPrefix, setWizPrefix] = useState("");
-  const [wizMode, setWizMode] = useState<"readonly" | "backup_full">("readonly");
-  const [wizAllowRestore, setWizAllowRestore] = useState(false);
+  const [wizMode, setWizMode] = useState(defaultPermissions.mode);
+  const [wizAllowRestore, setWizAllowRestore] = useState(defaultPermissions.allow_restore);
   const [wizDeviceLabel, setWizDeviceLabel] = useState("");
   const [wizAdminSource, setWizAdminSource] = useState<string>("manual");
   const [wizAdminAK, setWizAdminAK] = useState("");
@@ -268,8 +271,8 @@ export function S3CredentialsBar({
     setWizRegion(inferredRegion);
     setWizEndpoint(norm.endpoint || inferAliyunEndpointForRegion(inferredRegion));
     setWizPrefix(norm.prefix);
-    setWizMode("readonly");
-    setWizAllowRestore(false);
+    setWizMode(defaultPermissions.mode);
+    setWizAllowRestore(defaultPermissions.allow_restore);
     setWizDeviceLabel(defaultDeviceLabel.trim());
     const preferred = profiles.find((p) => p.is_current) ?? profiles[0];
     setWizAdminSource(preferred ? `profile:${preferred.name}` : "manual");
@@ -309,8 +312,7 @@ export function S3CredentialsBar({
         region,
         prefix: wizPrefix.trim().replace(/^\/+|\/+$/g, ""),
         path_style: Boolean(cloud.path_style),
-        mode: wizMode,
-        allow_restore: wizMode === "backup_full" ? wizAllowRestore : false,
+        ...aliyunWizardPermissions(wizMode, wizAllowRestore),
         device_label: wizDeviceLabel.trim() || undefined,
         ...(isProfile
           ? { aliyun_profile: profileName }
@@ -831,12 +833,11 @@ export function S3CredentialsBar({
                       disabled={wizBusy !== "idle"}
                       onClick={() => {
                         setWizMode("readonly");
-                        setWizAllowRestore(false);
                         resetWizardPreview();
                       }}
                     >
                       <div className="s3-mode-card-head">
-                        <strong>{tr("只读输入源（默认）")}</strong>
+                        <strong>{tr("只读输入源")}</strong>
                         <span className="pill info">{tr("只读")}</span>
                       </div>
                       <p>{tr("仅列表、元数据与读生命周期，无写无删")}</p>
@@ -854,11 +855,11 @@ export function S3CredentialsBar({
                       }}
                     >
                       <div className="s3-mode-card-head">
-                        <strong>{tr("全量备份点（禁止删除）")}</strong>
+                        <strong>{tr("全量备份（默认）")}</strong>
                         <span className="pill ok">{tr("防删")}</span>
                       </div>
                       <p>
-                        {tr("允许上传、标准层缩略图与生命周期，并显式拒绝 DeleteObject / DeleteBucket")}
+                        {tr("允许读取、上传和管理生命周期，禁止直接删除对象或存储桶")}
                       </p>
                     </button>
                   </div>
@@ -874,7 +875,7 @@ export function S3CredentialsBar({
                           resetWizardPreview();
                         }}
                       />
-                      <span>{tr("允许手动冷归档解冻权限 (oss:RestoreObject)")}</span>
+                      <span>{tr("允许手动解冻归档文件（oss:RestoreObject）。提交解冻可能产生费用。")}</span>
                     </label>
                   )}
                 </div>
