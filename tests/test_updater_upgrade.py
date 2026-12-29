@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end updater feed and isolated macOS signed-upgrade verification harness.
 
-Strictly follows DeskLoop v0.4.0+ verification rules:
+DeskLoop v0.5.1+ verification rules:
   - Reports `feed_checks` and `completed_upgrades` separately in JSON output.
   - Suite 1 (`feed_checks`, runs by default and under `--feed-only`):
       Spins up an isolated `homeroll-core serve` + controlled local HTTP feed +
@@ -11,7 +11,7 @@ Strictly follows DeskLoop v0.4.0+ verification rules:
       auto-check + separate auto-download, coalesced concurrent checks, deferred
       install / install-on-quit toggles, and typed UI + MCP state exposure.
   - Suite 2 (`completed_upgrades`, runs under `--signed-upgrade` or automatically
-      on macOS when `/Applications/HomeRoll Dev.app` and a local signing identity
+      on macOS when a hidden-fixture-capable Dev app and a local signing identity
       are available):
       Clones `/Applications/HomeRoll Dev.app` into `/tmp/homeroll-upgrade-e2e.XXXXXX`
       under an isolated bundle ID (`com.homeroll.app.dev.upgradetest`), signs older
@@ -50,10 +50,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any
 
 
-ISOLATED_BUNDLE_ID = f"com.homeroll.app.dev.upgradetest.{os.getpid()}"
+ISOLATED_BUNDLE_ID = f"com.homeroll.app.dev.upgradetest.{uuid.uuid4().hex}"
 OLD_VERSION = "0.8.9"
 OLD_BUILD = 8
 NEW_VERSION = "0.9.0"
@@ -766,6 +767,10 @@ def prepare_signed_bundle(
     channel: str,
     sign_identity: str,
 ) -> None:
+    from quiet_fixture import prepare_bundle
+
+    if pathlib.Path("/tmp").resolve() not in dst_app.resolve().parent.parents or dst_app.is_symlink():
+        raise RuntimeError("Only disposable bundles inside a private /tmp directory are allowed")
     if dst_app.exists():
         shutil.rmtree(dst_app)
     shutil.copytree(src_app, dst_app, symlinks=True)
@@ -774,6 +779,7 @@ def prepare_signed_bundle(
     set_plist_string(plist_path, "CFBundleShortVersionString", version)
     set_plist_string(plist_path, "CFBundleVersion", str(build))
     set_plist_string(plist_path, "HomeRollChannel", channel)
+    prepare_bundle(dst_app)
     subprocess.run(["xattr", "-cr", str(dst_app)], capture_output=True)
 
     helper = dst_app / "Contents" / "MacOS" / "homeroll-vision-tagger"
@@ -799,7 +805,8 @@ def prepare_signed_bundle(
 
 
 def find_running_pids_for_bundle(app_path: pathlib.Path) -> list[int]:
-    marker = str(app_path / "Contents" / "MacOS")
+    # Never match a shell or some other process that mentions our path in an argument.
+    marker = r"^(/private)?" + re.escape(str(app_path / "Contents" / "MacOS") + "/")
     proc = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True)
     if proc.returncode != 0:
         return []
@@ -829,7 +836,8 @@ def terminate_bundle_processes(app_path: pathlib.Path) -> None:
 
 
 def wait_ui_version(
-    base: str, expected_version: str, expected_build: int, timeout_sec: float = 25.0
+    base: str, expected_version: str, expected_build: int, *, sock_path: str,
+    bundle_id: str, timeout_sec: float = 25.0
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_sec
     last: dict[str, Any] = {}
@@ -843,36 +851,51 @@ def wait_ui_version(
                 if (
                     ui.get("app_version") == expected_version
                     and int(ui.get("app_build") or 0) == expected_build
-                    and int(ui.get("connected_ui") or 0) >= 1
+                    and ui.get("bundle_id") == bundle_id
+                    and ui.get("connected_ui") == 1
                 ):
-                    return ui
+                    reply = mcp_unix_call(sock_path, {
+                        "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+                        "params": {"name": "homeroll_get_ui_state", "arguments": {}},
+                    }, timeout=3)
+                    state = json.loads(reply["result"]["content"][0]["text"])
+                    if all(state.get(k) == ui[k] for k in
+                           ("bundle_id", "app_version", "app_build", "connected_ui")):
+                        return ui
+                    last_err = "MCP endpoint does not match isolated HTTP UI"
             else:
                 last_err = f"http {code}: {ui}"
         except Exception as exc:
             last_err = f"{type(exc).__name__}: {exc}"
         time.sleep(0.25)
     raise RuntimeError(
-        f"timed out waiting for live UIState version={expected_version} build={expected_build} connected_ui>=1; last={last}; last_err={last_err}"
+        f"timed out waiting for live UIState version={expected_version} build={expected_build} connected_ui=1 bundle={bundle_id}; last={last}; last_err={last_err}"
     )
 
 
-def launch_isolated_app(
+def upgrade_environment(
     app_path: pathlib.Path,
     *,
     core_url: str,
     db_path: pathlib.Path,
     sock_path: str,
     core_bin: pathlib.Path,
-) -> subprocess.Popen[bytes]:
-    plist = plistlib.loads((app_path / "Contents" / "Info.plist").read_bytes())
-    exe_name = str(plist.get("CFBundleExecutable", "homeroll-desktop"))
-    exe_path = app_path / "Contents" / "MacOS" / exe_name
+) -> dict[str, str]:
+    from quiet_fixture import isolated_env
+
     env = os.environ.copy()
     env["HOMEROLL_CORE_URL"] = core_url
     env["HOMEROLL_DB"] = str(db_path)
     env["HOMEROLL_MCP_SOCKET"] = sock_path
     env["HOMEROLL_CORE_BIN"] = str(core_bin)
     env["HOMEROLL_TEST_RELAUNCH"] = "1"
+    env["HOMEROLL_VERIFY_QUIT_FILE"] = str(db_path.parent / "quit-request")
+    return isolated_env(env, app_path)
+
+
+def launch_isolated_app(app_path: pathlib.Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
+    plist = plistlib.loads((app_path / "Contents" / "Info.plist").read_bytes())
+    exe_path = app_path / "Contents" / "MacOS" / plist["CFBundleExecutable"]
     return subprocess.Popen(
         [str(exe_path)],
         env=env,
@@ -899,14 +922,14 @@ def trigger_app_action(sock_path: str, action: str, req_id: int) -> dict[str, An
     return resp
 
 
-def verify_user_data_and_prefs_survived(base: str) -> None:
+def verify_user_data_and_prefs_survived(base: str, env: dict[str, str]) -> None:
     code, members = http_json(base, "GET", "/api/members")
     assert code == 200, f"GET /api/members failed: {code} {members}"
     names = [m.get("name") for m in members.get("members", [])]
     assert SENTINEL_MEMBER in names, f"SQLite user data lost across upgrade: {members}"
 
     pref = subprocess.run(
-        ["defaults", "read", ISOLATED_BUNDLE_ID, SENTINEL_PREF_KEY],
+        ["defaults", "read", ISOLATED_BUNDLE_ID, SENTINEL_PREF_KEY], env=env,
         capture_output=True,
         text=True,
     )
@@ -919,14 +942,26 @@ def run_signed_upgrade_tests(
     core_bin: pathlib.Path, dev_app: pathlib.Path, sign_identity: str
 ) -> dict[str, Any]:
     """Suite 2: Isolated macOS signed-upgrade verification (Restart-and-Install + Install-on-Quit)."""
+    from quiet_fixture import QuietGuard
+
+    with QuietGuard(ISOLATED_BUNDLE_ID) as guard:
+        result = _run_hidden_upgrades(core_bin, dev_app, sign_identity)
+    result["quiet_verification"] = guard.report
+    return result
+
+
+def _run_hidden_upgrades(
+    core_bin: pathlib.Path, dev_app: pathlib.Path, sign_identity: str
+) -> dict[str, Any]:
     feed = ControlledFeedServer()
     feed.start()
     plat = detect_platform()
     cases: dict[str, dict[str, Any]] = {}
 
-    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="homeroll-upgrade-e2e."))
+    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="homeroll-upgrade-e2e.", dir="/tmp"))
     install_app = tmp_dir / "install" / "HomeRoll UpgradeTest.app"
     core_proc: subprocess.Popen[bytes] | None = None
+    app_env = None
 
     try:
         pub_key, priv_key = run_update_keygen(core_bin)
@@ -971,12 +1006,26 @@ def run_signed_upgrade_tests(
         core_port = pick_free_port()
         core_base = f"http://127.0.0.1:{core_port}"
 
-        core_env = os.environ.copy()
+        prepare_signed_bundle(
+            dev_app,
+            install_app,
+            bundle_id=ISOLATED_BUNDLE_ID,
+            version=OLD_VERSION,
+            build=OLD_BUILD,
+            channel="dev",
+            sign_identity=sign_identity,
+        )
+        app_env = upgrade_environment(
+            install_app,
+            core_url=core_base,
+            db_path=db_path,
+            sock_path=sock_path,
+            core_bin=core_bin,
+        )
+        core_env = app_env.copy()
         core_env["HOMEROLL_CHANNEL"] = "dev"
         core_env["HOMEROLL_UPDATE_PUBLIC_KEY"] = pub_key
         core_env["HOMEROLL_UPDATE_FEED_URL"] = feed.feed_url
-        core_env["HOMEROLL_MOBILE_DISABLE_LAN"] = "1"
-        core_env["HOMEROLL_MOBILE_ADDR"] = "off"
 
         core_proc = subprocess.Popen(
             [
@@ -994,6 +1043,8 @@ def run_signed_upgrade_tests(
             stderr=subprocess.PIPE,
         )
         wait_core_healthy(core_base)
+        if core_proc.poll() is not None or not pathlib.Path(sock_path).is_socket():
+            raise RuntimeError("Isolated updater Core failed to bind its own endpoints")
 
         # Seed isolated SQLite ledger entry & macOS defaults preference BEFORE upgrade
         code, mem = http_json(
@@ -1001,31 +1052,16 @@ def run_signed_upgrade_tests(
         )
         assert code == 200 and mem.get("name") == SENTINEL_MEMBER, f"seed member failed: {code} {mem}"
         subprocess.run(
-            ["defaults", "write", ISOLATED_BUNDLE_ID, SENTINEL_PREF_KEY, "-string", SENTINEL_PREF_VAL],
+            ["defaults", "write", ISOLATED_BUNDLE_ID, SENTINEL_PREF_KEY, "-string", SENTINEL_PREF_VAL], env=app_env,
             check=True,
             capture_output=True,
             text=True,
         )
 
         # --- Case A: Restart and Install ---
-        prepare_signed_bundle(
-            dev_app,
-            install_app,
-            bundle_id=ISOLATED_BUNDLE_ID,
-            version=OLD_VERSION,
-            build=OLD_BUILD,
-            channel="dev",
-            sign_identity=sign_identity,
-        )
-        app_proc_a = launch_isolated_app(
-            install_app,
-            core_url=core_base,
-            db_path=db_path,
-            sock_path=sock_path,
-            core_bin=core_bin,
-        )
+        app_proc_a = launch_isolated_app(install_app, app_env)
         old_pid = app_proc_a.pid
-        wait_ui_version(core_base, OLD_VERSION, OLD_BUILD)
+        wait_ui_version(core_base, OLD_VERSION, OLD_BUILD, sock_path=sock_path, bundle_id=ISOLATED_BUNDLE_ID)
 
         code, cfg = http_json(
             core_base,
@@ -1052,7 +1088,7 @@ def run_signed_upgrade_tests(
             time.sleep(0.2)
         assert app_proc_a.poll() is not None, f"Case A old PID {old_pid} did not exit for restart-and-install"
 
-        ui_after_a = wait_ui_version(core_base, NEW_VERSION, NEW_BUILD, timeout_sec=30.0)
+        ui_after_a = wait_ui_version(core_base, NEW_VERSION, NEW_BUILD, sock_path=sock_path, bundle_id=ISOLATED_BUNDLE_ID, timeout_sec=30.0)
         ver_a, build_a, bid_a, _ = read_bundle_version_info(install_app)
         assert (ver_a, build_a, bid_a) == (NEW_VERSION, NEW_BUILD, ISOLATED_BUNDLE_ID), (
             f"Case A on-disk plist mismatch: {(ver_a, build_a, bid_a)}"
@@ -1063,7 +1099,7 @@ def run_signed_upgrade_tests(
             capture_output=True,
             text=True,
         )
-        verify_user_data_and_prefs_survived(core_base)
+        verify_user_data_and_prefs_survived(core_base, app_env)
 
         code, recheck_a = http_json(core_base, "POST", "/api/updater/check", {"manual": True, "force": True})
         assert code == 200 and recheck_a.get("phase") == "up_to_date", (
@@ -1091,14 +1127,8 @@ def run_signed_upgrade_tests(
             channel="dev",
             sign_identity=sign_identity,
         )
-        app_proc_b = launch_isolated_app(
-            install_app,
-            core_url=core_base,
-            db_path=db_path,
-            sock_path=sock_path,
-            core_bin=core_bin,
-        )
-        wait_ui_version(core_base, OLD_VERSION, OLD_BUILD)
+        app_proc_b = launch_isolated_app(install_app, app_env)
+        wait_ui_version(core_base, OLD_VERSION, OLD_BUILD, sock_path=sock_path, bundle_id=ISOLATED_BUNDLE_ID)
 
         code, chk_b = http_json(core_base, "POST", "/api/updater/check", {"manual": True, "force": True})
         assert code == 200 and chk_b.get("phase") == "available", f"Case B check failed: {code} {chk_b}"
@@ -1125,11 +1155,7 @@ def run_signed_upgrade_tests(
         )
 
         # Quit cleanly so Tauri fires RunEvent::Exit and spawns non-relaunching swapper
-        subprocess.run(
-            ["osascript", "-e", f'tell application id "{ISOLATED_BUNDLE_ID}" to quit'],
-            capture_output=True,
-            text=True,
-        )
+        pathlib.Path(app_env["HOMEROLL_VERIFY_QUIT_FILE"]).touch(exist_ok=False)
         quit_deadline = time.monotonic() + 15.0
         while time.monotonic() < quit_deadline and app_proc_b.poll() is None:
             time.sleep(0.2)
@@ -1160,16 +1186,10 @@ def run_signed_upgrade_tests(
         )
 
         # Relaunch once manually to verify live readback + data survival + up_to_date
-        relaunch_proc = launch_isolated_app(
-            install_app,
-            core_url=core_base,
-            db_path=db_path,
-            sock_path=sock_path,
-            core_bin=core_bin,
-        )
+        relaunch_proc = launch_isolated_app(install_app, app_env)
         try:
-            ui_after_b = wait_ui_version(core_base, NEW_VERSION, NEW_BUILD, timeout_sec=25.0)
-            verify_user_data_and_prefs_survived(core_base)
+            ui_after_b = wait_ui_version(core_base, NEW_VERSION, NEW_BUILD, sock_path=sock_path, bundle_id=ISOLATED_BUNDLE_ID, timeout_sec=25.0)
+            verify_user_data_and_prefs_survived(core_base, app_env)
             code, recheck_b = http_json(core_base, "POST", "/api/updater/check", {"manual": True, "force": True})
             assert code == 200 and recheck_b.get("phase") == "up_to_date", (
                 f"Case B same feed should now be up_to_date: {code} {recheck_b}"
@@ -1207,12 +1227,13 @@ def run_signed_upgrade_tests(
                 core_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 core_proc.kill()
+                core_proc.wait(timeout=5)
         feed.stop()
-        subprocess.run(
-            ["defaults", "delete", ISOLATED_BUNDLE_ID],
-            capture_output=True,
-            text=True,
-        )
+        if app_env is not None:
+            subprocess.run(
+                ["defaults", "delete", ISOLATED_BUNDLE_ID],
+                env=app_env, capture_output=True, text=True,
+            )
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
@@ -1246,7 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dev-app",
         type=pathlib.Path,
-        default=pathlib.Path("/Applications/HomeRoll Dev.app"),
+        default=pathlib.Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app")),
         help="Path to installed HomeRoll Dev.app bundle (macOS)",
     )
     args = parser.parse_args(argv)
@@ -1278,15 +1299,19 @@ def main(argv: list[str] | None = None) -> int:
         report["completed_upgrades"] = {"status": "skipped", "reason": "--feed-only"}
     else:
         sign_id = find_macos_signing_identity()
-        can_run_signed = (
-            sys.platform == "darwin" and args.dev_app.is_dir() and bool(sign_id)
-        )
+        hidden_ready = False
+        if sys.platform == "darwin" and args.dev_app.is_dir():
+            from quiet_fixture import supports_hidden
+            hidden_ready = supports_hidden(args.dev_app)
+        can_run_signed = hidden_ready and bool(sign_id)
         if not can_run_signed:
             reason = (
                 "macOS required for signed .app upgrade test"
                 if sys.platform != "darwin"
                 else f"missing {args.dev_app}"
                 if not args.dev_app.is_dir()
+                else "Dev bundle lacks hidden fixture support. Build a current Dev fixture."
+                if not hidden_ready
                 else "no local Apple codesigning identity found"
             )
             if args.signed_upgrade or args.signed_upgrade_only:
