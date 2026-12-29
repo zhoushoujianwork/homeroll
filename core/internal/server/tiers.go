@@ -206,7 +206,7 @@ func validateTierLayout(nodes []tierNode, l tierLayout) error {
 		}
 	}
 	for i, level := range l.Levels {
-		if len(level) == 0 {
+		if i > 0 && len(level) == 0 {
 			return errors.New("请填充或移除空层")
 		}
 		for _, id := range level {

@@ -69,7 +69,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 	var bottom int
 	cloud := false
 	for i, level := range levels {
-		if len(level) == 0 {
+		if i > 0 && len(level) == 0 {
 			return b, errors.New("请先填充或移除空层")
 		}
 		if i == len(levels)-1 {
@@ -137,6 +137,21 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 	if err != nil {
 		return b, err
 	}
+	// Existing indexed originals on a peer already cover that device.
+	// Treat them as possible keep paths, subject to the same full checks at release.
+	for _, r := range reps {
+		if positions[r.SourceID] != len(levels)-1 || media.IsPhotoLibraryPath(r.URI) || media.IsSequenceFrame(r.URI) {
+			continue
+		}
+		root := nodes[r.SourceID].Location
+		if m := records[root]; m != nil && tierUnder(root, r.URI) {
+			if _, found := m[r.AssetID]; !found {
+				if fi, err := os.Lstat(r.URI); err == nil && fi.Mode().IsRegular() && fi.Size() == r.SizeBytes {
+					m[r.AssetID] = domain.ArchivedRecord{PrimarySHA256: r.SHA256, DestAbsPath: r.URI}
+				}
+			}
+		}
+	}
 	seen := map[string]bool{}
 	skipped := 0
 	for _, rep := range reps {
@@ -145,7 +160,8 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 		}
 		pos, known := positions[rep.SourceID]
 		node := nodes[rep.SourceID]
-		if !known || node.Kind != "local" || pos == len(levels)-1 || !node.Online {
+		peer := pos == len(levels)-1
+		if !known || node.Kind != "local" || (peer && release) || !node.Online {
 			continue
 		}
 		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || strings.Contains(filepath.ToSlash(rep.URI), "/HomeRoll-Originals/") {
@@ -162,15 +178,21 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			continue
 		}
 		start := 0
-		if release {
+		if release || peer {
 			start = bottom
 		} else if pos > 0 {
 			for j := 1; j <= pos; j++ {
 				start += len(levels[j])
 			}
 		}
+		// A bottom-layer source may fill gaps on other peers only.
+		var destinations []string
 		overlaps := false
 		for _, root := range roots[start:] {
+			if peer && node.Location == root {
+				continue
+			}
+			destinations = append(destinations, root)
 			if tierUnder(root, node.Location) || tierUnder(node.Location, root) {
 				overlaps = true
 				break
@@ -180,7 +202,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			skipped++
 			continue
 		}
-		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: roots[start:]}
+		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: destinations}
 		missing := false
 		for idx, root := range op.Roots {
 			// Transit copies are ordinary indexed source replicas, never backup

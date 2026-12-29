@@ -140,3 +140,60 @@ func TestTierAgeBoundary(t *testing.T) {
 		t.Fatal("retention")
 	}
 }
+
+func TestOnlyBottomPeers(t *testing.T) {
+	tmp := t.TempDir()
+	db, err := ledger.Open(filepath.Join(tmp, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Server{db: db}
+	for _, name := range []string{"mac", "disk"} {
+		dir := filepath.Join(tmp, name)
+		if err = os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		src, err := db.UpsertSource(name, domain.SourceLocal, dir, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name+".jpg")
+		if err = os.WriteFile(path, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		hash, e := media.HashFileSHA256(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, _, _, e = db.UpsertAssetReplica(ledger.IngestItem{SourceID: src.ID, URI: path, OriginalName: filepath.Base(path), SizeBytes: int64(len(name)), SHA256: hash, MediaType: domain.MediaPhoto}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	state, err := s.loadTierState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Layout.Levels = [][]string{{}, state.Layout.Levels[0]}
+	if err = validateTierLayout(state.Nodes, state.Layout); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.planTierRun(t.Context(), state, "copy")
+	if err != nil || len(plan.Items) != 2 {
+		t.Fatal(err, plan)
+	}
+	for _, it := range plan.Items {
+		if len(it.Targets) != 1 || tierUnder(filepath.Dir(it.Source), it.Targets[0]) {
+			t.Fatal("invalid peer routing")
+		}
+		if err = s.executeTierItem(t.Context(), it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, action := range []string{"copy", "release"} {
+		plan, err = s.planTierRun(t.Context(), state, action)
+		if err != nil || len(plan.Items) > 0 {
+			t.Fatal("peer copies must remain in place", err, plan)
+		}
+	}
+}

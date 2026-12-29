@@ -107,6 +107,23 @@ def run(tmp, out):
                             {"target_kind": "local", "target_location": str(archive), "volume_name": "Archive"})
         if code != 200:
             raise RuntimeError("Isolated archive setup failed")
+        peer = tmp / "Peer"
+        peer.mkdir()
+        code, _ = http_json(base, "POST", "/api/scan/local",
+                            {"source_name": "Backup", "kind": "local", "path": str(peer)})
+        if code != 200:
+            raise RuntimeError("Could not add isolated peer")
+        _, state = http_json(base, "GET", "/api/archive/tiers")
+        levels = state["layout"]["levels"]
+        peer_id = next(n["id"] for n in state["nodes"] if n["location"] == str(peer))
+        levels[0].remove(peer_id)
+        levels[-1].append(peer_id)
+        _, preview = http_json(base, "POST", "/api/archive/tiers/preview",
+                               {"revision": state["revision"], "layout": state["layout"]})
+        code, _ = http_json(base, "POST", "/api/archive/tiers/apply",
+                            {"preview_id": preview["preview_id"], "confirm": True})
+        if code != 200:
+            raise RuntimeError("Isolated peer setup failed")
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
