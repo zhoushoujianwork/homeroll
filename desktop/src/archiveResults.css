@@ -22,7 +22,6 @@
 }
 
 .results-row > :last-child,
-.results-controls > small,
 .results-paging {
   margin-left: auto;
 }
@@ -77,7 +76,21 @@
 }
 
 .results-controls {
-  gap: 4px;
+  gap: 6px;
+}
+
+.results-segments {
+  background: var(--sep);
+  padding: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 9px;
+  gap: 2px;
+}
+
+.results-segments button {
+  flex: 1 0 auto;
+  white-space: nowrap;
 }
 
 .results-controls button {
@@ -91,8 +104,18 @@
   cursor: pointer;
 }
 
-.results-controls button:is([aria-expanded=true], :hover):enabled {
+.results-controls button:hover:enabled {
   background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.results-segments button {
+  color: var(--text);
+}
+
+.results-segments button[aria-pressed=true]:enabled {
+  background: var(--bg);
+  box-shadow: var(--shadow-sm), 0 0 0 .5px var(--sep);
+  font-weight: 650;
 }
 
 .results-controls button:disabled {
@@ -127,12 +150,16 @@
   overflow: hidden;
 }
 
-:is(.results-strip, .results-gallery) button:is(:hover, :focus-visible, [aria-pressed=true]) {
+:is(.results-strip, .results-gallery) button:hover {
+  box-shadow: 0 0 0 1px var(--text-secondary);
+}
+
+:is(.results-strip, .results-gallery) button:is(:focus-visible, [aria-pressed=true]) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.archive-results img {
+:is(.results-strip, .results-gallery) img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -188,4 +215,99 @@
 .results-disks small {
   display: block;
   margin-top: 4px;
+}
+
+.results-detail .results-row strong {
+  flex: 1 1 10rem;
+}
+
+.results-detail .results-row > :last-child {
+  margin-left: 0;
+}
+
+.archive-quicklook {
+  width: min(720px, 90vw);
+  height: min(660px, 88vh);
+  box-sizing: border-box;
+  margin: auto;
+  border: 1px solid var(--sep-strong);
+  border-radius: 16px;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sheet);
+  font: inherit;
+}
+
+.archive-quicklook[open] {
+  display: grid;
+  grid-template-rows: auto minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.archive-quicklook::backdrop {
+  background: rgb(0 0 0 / 34%);
+  backdrop-filter: blur(5px);
+}
+
+.quick-toolbar,
+.quick-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quick-toolbar,
+.quick-caption {
+  padding: 12px 16px;
+}
+
+.quick-toolbar strong {
+  flex: 1 1 10rem;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: center;
+}
+
+.quick-navigation small {
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-stage {
+  display: grid;
+  place-items: center;
+  background: #101012;
+  color: #ddd;
+  outline: none;
+  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.quick-stage img {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+}
+
+.quick-caption {
+  max-height: 22vh;
+  overflow: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.quick-caption div {
+  color: var(--text-secondary);
+  font-size: .75rem;
+}
+
+.archive-quicklook button,
+.results-detail button {
+  height: auto;
+  min-height: 28px;
 }
