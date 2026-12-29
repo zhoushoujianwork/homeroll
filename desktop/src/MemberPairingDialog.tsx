@@ -138,7 +138,7 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         <section className="member-pairing-body">
           {qr && <img ref={image} width="244" height="244" src={qr} alt={tr("手机局域网配对二维码")} />}
           <span className="pill info">{tr("单次有效 · 剩余 {0}", formatCountdown(seconds))}</span>
-          <p>{tr("连接同一 Wi-Fi，用 HomeRoll Mobile 扫码或粘贴链接。请只分享给这位家人。")}</p>
+          <p>{tr("请只分享给这位家人。连接同一 Wi-Fi，复制链接后打开 HomeRoll Mobile，或直接扫码。")}</p>
           <footer>
             {qr && <button className="apple-btn primary" onClick={() => void copyImage()}>
               {imageCopy?.id === session.session_id && imageCopy.ok ? tr("已复制二维码") : tr("复制二维码")}
