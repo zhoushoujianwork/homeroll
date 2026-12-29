@@ -39,7 +39,7 @@ export function SmartphoneIcon() {
   );
 }
 
-function QrCodeIcon() {
+export function QrCodeIcon() {
   return (
     <svg
       width="14"
@@ -117,7 +117,7 @@ function ChevronRightIcon() {
   );
 }
 
-function qrSvgToDataUrl(svg: string): string {
+export function qrSvgToDataUrl(svg: string): string {
   const trimmed = svg.trim();
   if (!trimmed || !trimmed.startsWith("<svg")) return "";
   const normalized = /\bxmlns=/.test(trimmed)
@@ -139,7 +139,7 @@ function resolveDeadlineMs(session: MobilePairingSession): number {
   return Date.now() + ttl * 1000;
 }
 
-function formatCountdown(seconds: number): string {
+export function formatCountdown(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
@@ -199,7 +199,7 @@ function formatLastSeen(iso?: string): string {
   return parsed.toLocaleString();
 }
 
-async function copyText(value: string): Promise<boolean> {
+export async function copyText(value: string, container: HTMLElement = document.body): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(value);
@@ -214,11 +214,13 @@ async function copyText(value: string): Promise<boolean> {
     textarea.setAttribute("readonly", "");
     textarea.style.position = "fixed";
     textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
+    container.appendChild(textarea);
+    try {
+      textarea.select();
+      return document.execCommand("copy");
+    } finally {
+      textarea.remove();
+    }
   } catch {
     return false;
   }

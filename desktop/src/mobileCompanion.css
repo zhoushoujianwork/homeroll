@@ -1176,3 +1176,50 @@
 .phone-prompt .mobile-discovery-footer input.mobile-sas-code { width: 100%; padding: 9px; box-sizing: border-box; }
 .phone-prompt .mobile-discovery-actions { width: 100%; flex-wrap: wrap; }
 .phone-prompt .mobile-discovery-actions button:first-child { margin-inline-end: auto; }
+
+.member-pairing {
+  padding: 20px;
+  overflow: auto;
+  font-size: .875rem;
+}
+
+.member-pairing header,
+.member-pairing footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+
+.member-pairing header span,
+.member-pairing-body p {
+  font-size: .8125rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.member-pairing h2 {
+  font-size: 1.0625rem;
+  margin: 0 0 3px;
+}
+
+.member-pairing-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-top: 14px;
+  gap: 12px;
+}
+
+.member-pairing-body img {
+  background: white;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--sep);
+}
+
+.member-pairing-body p { margin: 0; max-width: 25em; }
+.member-pairing-body footer { flex-wrap: wrap; justify-content: center; }
+.member-pairing-body input { width: 100%; }
