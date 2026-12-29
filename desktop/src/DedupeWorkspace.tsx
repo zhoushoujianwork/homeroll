@@ -246,9 +246,12 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     onSubViewChange("insights");
   }
 
+  const activeCounts = categoryCountMap.get(insightCategory);
+  const insightTotal = insightCategory ? activeCounts?.groups : nonActionableTotal;
+  const cloudDetails = insightCategory === "cloud_backed_up" || insightCategory === "cloud_intra_dup";
   const activeInsightGuidance = insightCategory
     ? tr(dedupeCategoryMeta(insightCategory).guidance)
-    : tr("以下文件属于云端备份或受系统保护的只读副本，不会自动删除；可点开任意一行核对保存位置。");
+    : tr("这些记录仅供核对位置。云端关联不代表备份已验证，估算大小不代表可释放空间。");
 
   return (
     <div className="page-stack dd-workspace">
@@ -541,7 +544,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                   </button>
                 </div>
               ) : overviewLoading && !breakdown ? (
-                <div className="dd-list-empty">{tr("正在加载只读重复明细…")}</div>
+                <div className="dd-list-empty">{tr("正在加载只读索引明细…")}</div>
               ) : nonActionableTotal > 0 && (
                 <section className="dd-why-card">
                   <div className="dd-why-header">
@@ -697,8 +700,8 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               </button>
               <strong>
                 {activeSourceName
-                  ? tr("{0} · 只读重复明细", activeSourceName)
-                  : tr("已保护与云端重复明细")}
+                  ? tr("{0} · 只读索引明细", activeSourceName)
+                  : tr("受保护和云端关联记录")}
               </strong>
             </div>
 
@@ -730,7 +733,19 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
 
           <div className="dd-guidance-banner">
             <IconShield />
-            <span>{activeInsightGuidance}</span>
+            <div>
+              {!overviewLoading && !overviewError && scopedOverview && !!insightTotal && (
+                <div>
+                  <strong>{tr("显示 {0} / {1} 组",
+                    (scopedOverview.insights ?? []).length.toLocaleString(), insightTotal.toLocaleString())}</strong>
+                  {cloudDetails && activeCounts && (
+                    <> · {tr("额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间",
+                      activeCounts.extra.toLocaleString(), formatBytes(activeCounts.bytes))}</>
+                  )}
+                </div>
+              )}
+              {activeInsightGuidance}
+            </div>
           </div>
 
           {overviewError && (
@@ -743,10 +758,10 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           )}
 
           {overviewError ? null : overviewLoading || !scopedOverview ? (
-            <div className="dd-list-empty">{tr("正在加载只读重复明细…")}</div>
+            <div className="dd-list-empty">{tr("正在加载只读索引明细…")}</div>
           ) : (scopedOverview.insights ?? []).length === 0 ? (
             <div className="dd-list-empty">
-              {tr("当前筛选条件下暂无受保护或云端重复记录")}
+              {tr("当前筛选条件下暂无受保护或云端关联记录")}
             </div>
           ) : (
             <div className="dd-insight-list">
@@ -766,8 +781,8 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                           {item.original_name}
                         </span>
                         <span className="dd-insight-meta">
-                          {tr("{0} 份", item.replica_count)}
-                          {item.extra_bytes > 0 ? ` · ${formatBytes(item.extra_bytes)}` : ""}
+                          {tr("{0} 条记录", item.replica_count)}
+                          {item.extra_bytes > 0 && <> · {tr("估算 {0}", formatBytes(item.extra_bytes))}</>}
                         </span>
                       </div>
                       <button

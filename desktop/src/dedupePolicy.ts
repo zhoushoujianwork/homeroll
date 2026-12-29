@@ -192,12 +192,12 @@ export function dedupeCategoryMeta(key: string): DedupeCategoryMeta {
       };
     case "cloud_backed_up":
       return {
-        label: "跨端安全备份",
-        shortLabel: "跨端备份",
+        label: "本地与云端索引",
+        shortLabel: "本地与云端",
         color: "#30d158",
         tone: "ok",
         guidance:
-          "本地与云端对象存储各存一份相同照片，属于健康的双份异地备份，默认受保护不纳入重复清理。如需释放本地已归档副本，请前往「归档同步」校验后释放。",
+          "本地与云端记录已关联。这里只读展示位置，无法据此确认内容完全一致或备份完整。",
       };
     case "photos_library":
       return {
@@ -210,12 +210,12 @@ export function dedupeCategoryMeta(key: string): DedupeCategoryMeta {
       };
     case "cloud_intra_dup":
       return {
-        label: "云端桶内重复",
-        shortLabel: "云端桶内",
+        label: "云端多路径索引",
+        shortLabel: "云端多路径",
         color: "#0a84ff",
         tone: "info",
         guidance:
-          "同一云端存储桶内多个路径存在相同哈希对象。HomeRoll 对云端存储桶保持严格只读，不会自动删除云端对象；可点「位置与归档」核对路径后在云服务商控制台整理。",
+          "同一项关联了多个云端路径，可能跨来源。索引匹配不能确认内容完全一致，这里只读展示。",
       };
     case "sequence_frames":
       return {

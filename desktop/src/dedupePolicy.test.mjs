@@ -224,6 +224,19 @@ for (const [key, expectedColor] of Object.entries(expectedColors)) {
   assert.notEqual(translate("en", meta.shortLabel), meta.shortLabel, `Missing EN shortLabel for ${key}`);
   assert.notEqual(translate("en", meta.guidance), meta.guidance, `Missing EN guidance for ${key}`);
 }
+for (const [key, label] of [["cloud_backed_up", "本地与云端"], ["cloud_intra_dup", "云端多路径"]]) {
+  const meta = dedupeCategoryMeta(key);
+  assert.equal(meta.shortLabel, label);
+  assert.match(meta.guidance, /只读/);
+  assert.doesNotMatch(meta.guidance, /同一云端存储桶|健康的双份异地备份|相同哈希对象/);
+  assert.match(translate("en", meta.guidance), /read-only/i);
+}
+assert.equal(translate("en", "显示 {0} / {1} 组", 80, 414), "Showing 80 of 414 groups");
+assert.equal(
+  translate("zh-CN", "额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间", 441, "739 MB"),
+  "额外索引记录 441 条 · 估算大小 739 MB，不代表可释放空间"
+);
+
 const fallbackMeta = dedupeCategoryMeta("unknown_future_category");
 assert.equal(fallbackMeta.color, "#8e8e93");
 assert.equal(fallbackMeta.tone, "subtle");
