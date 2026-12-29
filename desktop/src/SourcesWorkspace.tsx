@@ -398,7 +398,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
         </div>
       </div>
 
-      {coreOnline && review.kind !== "unknown" && (
+      {coreOnline && summary && review.kind !== "unknown" && (
         <section className="align-nudge-card source-review" aria-live="polite">
           <div className="align-nudge-body">
             <div className="align-nudge-icon"><IconShield /></div>
@@ -502,7 +502,11 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
       {/* ==================== 视图 1：数据看板 ==================== */}
       {view === "board" && (
         <>
-          {board.sourcesCount === 0 ? (
+          {!summary ? (
+            <div className="empty-card src-board-empty" role="status">
+              {coreOnline ? tr("正在读取输入源…") : tr("等待连接 HomeRoll 核心服务…")}
+            </div>
+          ) : board.sourcesCount === 0 ? (
             <div className="empty-card src-board-empty">
               <div className="empty-icon">
                 <IconDrive />
