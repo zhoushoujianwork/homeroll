@@ -297,6 +297,7 @@ func (s *Server) tierRoutes() {
 			fn(w, r, state)
 		})
 	}
+	handle("GET /api/archive/results", s.archiveResults)
 	handle("GET /api/archive/tiers", func(w http.ResponseWriter, r *http.Request, state tierState) { writeJSON(w, 200, state) })
 	handle("POST /api/archive/tiers/preview", func(w http.ResponseWriter, r *http.Request, state tierState) {
 		var req struct {
