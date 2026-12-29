@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -317,6 +318,19 @@ func TestListDedupeInsights(t *testing.T) {
 		}
 		if len(items) != 1 || items[0].Category != cat {
 			t.Fatalf("ListDedupeInsights(%s) got %d items: %+v", cat, len(items), items)
+		}
+		if cat == DedupeCatCloudBackedUp || cat == DedupeCatCloudIntraDup {
+			reason := items[0].Reason
+			for _, required := range []string{"索引关联", "未逐字节核验", "只读"} {
+				if !strings.Contains(reason, required) {
+					t.Errorf("%s reason %q lacks %q", cat, reason, required)
+				}
+			}
+			for _, claim := range []string{"相同内容", "已备份", "容灾备份", "同一存储桶"} {
+				if strings.Contains(reason, claim) {
+					t.Errorf("%s reason %q makes unsupported claim %q", cat, reason, claim)
+				}
+			}
 		}
 	}
 
