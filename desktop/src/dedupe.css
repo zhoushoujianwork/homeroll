@@ -146,7 +146,7 @@
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep-strong);
   border-radius: 16px;
-  padding: 44px 28px 38px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -194,7 +194,7 @@
   margin-top: 8px;
 }
 
-/* Progressive-Disclosure "Why?" Card */
+/* Read-only category links */
 .dd-why-card {
   background: var(--bg-subtle);
   border: 0.5px solid var(--sep);
@@ -202,69 +202,28 @@
   overflow: hidden;
 }
 
-.dd-why-toggle {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  padding: 13px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  color: var(--text);
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.dd-why-toggle:hover {
-  background: color-mix(in srgb, var(--hover) 55%, transparent);
-}
-
-.dd-why-toggle-left {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.dd-why-title {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.dd-why-sub {
-  font-size: 0.75rem;
-  color: var(--text-tertiary);
-}
-
-.dd-why-chevron {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--accent);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.dd-why-body {
-  padding: 4px 16px 14px;
-  border-top: 0.5px solid var(--sep);
-  display: flex;
-  flex-direction: column;
-}
-
+.dd-why-header,
 .dd-why-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 10px 0;
-  border-bottom: 0.5px solid var(--sep);
+  padding: 10px 16px;
+  font-size: 0.8125rem;
+  color: var(--text);
 }
 
-.dd-why-row:last-of-type {
-  border-bottom: 0;
+.dd-why-row {
+  width: 100%;
+  border: 0;
+  border-top: 0.5px solid var(--sep);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dd-why-row:hover {
+  background: var(--hover);
 }
 
 .dd-why-dot {
@@ -299,12 +258,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   white-space: nowrap;
-}
-
-.dd-why-foot {
-  padding-top: 8px;
-  font-size: 0.75rem;
-  text-align: right;
 }
 
 /* Sub-pages (Read-only path insights & Trash Undo) */
@@ -604,7 +557,7 @@
   }
 
   .dd-clean-card {
-    padding: 34px 20px 30px;
+    padding: 14px 16px;
   }
 
   .dd-policy-select,

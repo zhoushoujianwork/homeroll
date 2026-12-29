@@ -100,6 +100,14 @@ const INSIGHT_CATEGORIES = [
   "same_path_overlap",
 ] as const;
 
+const protectionReason: Record<(typeof INSIGHT_CATEGORIES)[number], string> = {
+  cloud_backed_up: "本地与云端都有记录，保留本地副本",
+  photos_library: "由「照片」管理，保护图库完整性",
+  cloud_intra_dup: "多个云端位置有记录，不删除云端文件",
+  sequence_frames: "保留每一帧，避免中断素材序列",
+  same_path_overlap: "多个来源指向同一文件，不额外占用空间",
+};
+
 export function DedupeWorkspace(props: DedupeWorkspaceProps) {
   const {
     subView,
@@ -159,7 +167,6 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
 
   const [policy, setPolicy] = useState<KeepPolicyId>("auto");
   const [policySourceId, setPolicySourceId] = useState<string>("");
-  const [whyExpanded, setWhyExpanded] = useState(false);
 
   const sourceById = useMemo(() => {
     const map = new Map<string, Source>();
@@ -167,7 +174,9 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     return map;
   }, [sources]);
 
-  const breakdown = overview?.breakdown ?? summary?.dedupe_breakdown ?? null;
+  // A previous source's response may still be on screen during a refresh.
+  const scopedOverview = (overview?.source_id ?? "") === sourceId ? overview : null;
+  const breakdown = scopedOverview?.breakdown ?? (sourceId ? null : summary?.dedupe_breakdown);
 
   const filteredExact = useMemo(
     () => filterExactClustersBySource(exactClusters, sourceId),
@@ -196,15 +205,12 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     return map;
   }, [breakdown]);
 
-  const cloudBackedGroups = breakdown?.cloud_backed_groups ?? 0;
-  const protectedLibraryAndSeqGroups =
-    (categoryCountMap.get("photos_library")?.groups ?? 0) +
-    (categoryCountMap.get("sequence_frames")?.groups ?? 0);
-  const cloudDupAndOverlapGroups =
-    (categoryCountMap.get("cloud_intra_dup")?.groups ?? 0) +
-    (categoryCountMap.get("same_path_overlap")?.groups ?? 0);
-  const nonActionableTotal =
-    cloudBackedGroups + protectedLibraryAndSeqGroups + cloudDupAndOverlapGroups;
+  const protectedCategories = INSIGHT_CATEGORIES.filter(
+    (key) => (categoryCountMap.get(key)?.groups ?? 0) > 0
+  );
+  const nonActionableTotal = protectedCategories.reduce(
+    (sum, key) => sum + (categoryCountMap.get(key)?.groups ?? 0), 0
+  );
 
   const activeSourceName = sourceId ? sourceById.get(sourceId)?.name || "" : "";
 
@@ -362,7 +368,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 </div>
                 <div className="row-sub mono">
                   {tr(
-                    "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                    "已处理 {0} / {1} · 已移入废纸篓 {2} 份（共 {3}）",
                     done,
                     total,
                     job.trashed_count ?? 0,
@@ -402,8 +408,8 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </div>
           )}
 
-          {!exactReady && exactClusters.length === 0 ? (
-            exactPending && (
+          {!exactReady && filteredExact.length === 0 ? (
+            !exactError && exactPending && (
               <div className="empty-card dd-loading-card">
                 <div className="empty-title">{tr("正在检查重复照片…")}</div>
               </div>
@@ -418,7 +424,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                   </strong>
                   <span className="dd-action-sub">
                     {tr(
-                      "将移入废纸篓 {0} 份 · 可省 {1}",
+                      "预计清理 {0} 份 · 共 {1}",
                       selectionStats.trashableCopies.toLocaleString(),
                       formatBytes(selectionStats.reclaimableBytes)
                     )}
@@ -482,129 +488,84 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                       selectionStats.activeGroups === 0
                     }
                   >
-                    {previewBusy ? tr("正在准备预览…") : tr("预览并清理")}
+                    {previewBusy ? tr("正在准备预览…") : tr("预览清理")}
                   </button>
                 </div>
               </div>
 
+              <div className="dd-action-sub">
+                {tr("每组保留一份。预览时核对路径，确认后才移入废纸篓，清空前可还原。")}
+              </div>
               {renderExactGrid(filteredExact, skippedAssetIds, onToggleSkipAsset)}
             </>
           ) : (
-            /* 无可清理完全重复时：清爽、一句话说清的 Apple 风格状态卡 */
             <div className="dd-clean-stack">
               <div className="dd-clean-card">
                 <div className="dd-clean-icon">
                   <IconShield />
                 </div>
                 <div className="dd-clean-title">
-                  {activeSourceName
-                    ? tr("「{0}」暂无可清理的完全重复", activeSourceName)
-                    : tr("本地照片很干净，暂无可清理的完全重复")}
+                  {sourceId
+                    ? tr("「{0}」暂无可清理的完全重复", activeSourceName || tr("当前来源"))
+                    : tr("暂无可清理的本地重复文件")}
                 </div>
                 <p className="dd-clean-desc">
-                  {nonActionableTotal > 0
-                    ? cloudBackedGroups > 0
-                      ? tr(
-                          "另有 {0} 张已同步到云端作为安全备份，苹果相册与只读文件已自动保护，不会误删。",
-                          cloudBackedGroups.toLocaleString()
-                        )
-                      : tr("其余多份记录均位于系统相册或只读来源中，已自动保护，不会误删。")
-                    : tr("所有本地照片均为独立文件，没有占用额外空间的完全重复副本。")}
+                  {tr("仅检查内容完全相同的本地副本（SHA-256 一致）。相似照片不参与清理。")}
                 </p>
-
                 <div className="dd-clean-actions">
-                  {similarClusters.length > 0 && (
+                  {sourceId ? (
                     <button
                       type="button"
-                      className="apple-btn primary compact-btn"
-                      onClick={() => onSubViewChange("similar")}
+                      className="apple-btn secondary compact-btn"
+                      onClick={() => onSourceIdChange("")}
                     >
-                      {tr("查看 {0} 组相似照片", similarClusters.length.toLocaleString())}
+                      {tr("查看全部来源")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="apple-btn secondary compact-btn"
+                      onClick={onNavigatePlan}
+                    >
+                      {tr("前往归档同步")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="apple-btn secondary compact-btn"
-                    onClick={onNavigatePlan}
-                  >
-                    {tr("前往归档同步")}
-                  </button>
                 </div>
               </div>
 
-              {/* 渐进式披露：仅当存在安全备份/受保护重复时，提供一行安静的可折叠说明 */}
-              {nonActionableTotal > 0 && (
-                <div className="dd-why-card">
-                  <button
-                    type="button"
-                    className="dd-why-toggle"
-                    aria-expanded={whyExpanded}
-                    onClick={() => setWhyExpanded((v) => !v)}
-                  >
-                    <div className="dd-why-toggle-left">
-                      <span className="dd-why-title">{tr("为什么「输入源」显示有重复？")}</span>
-                      <span className="dd-why-sub">
-                        {tr("共 {0} 组已自动归类为安全备份或系统保护", nonActionableTotal.toLocaleString())}
-                      </span>
-                    </div>
-                    <span className="dd-why-chevron">
-                      {whyExpanded ? tr("收起") : tr("展开说明")} ›
-                    </span>
+              {overviewError ? (
+                <div className="dd-error-banner">
+                  <span>{overviewError}</span>
+                  <button type="button" className="mini-btn" onClick={onRetryOverview}>
+                    {tr("重试")}
                   </button>
-
-                  {whyExpanded && (
-                    <div className="dd-why-body">
-                      {cloudBackedGroups > 0 && (
-                        <div className="dd-why-row">
-                          <span className="dd-why-dot" style={{ background: "#30d158" }} />
-                          <div className="dd-why-row-text">
-                            <strong>{tr("云端安全备份")}</strong>
-                            <span>{tr("本地与云端各存一份，属于正常双份备份，无需清理")}</span>
-                          </div>
-                          <span className="dd-why-count">
-                            {tr("{0} 组", cloudBackedGroups.toLocaleString())}
-                          </span>
-                        </div>
-                      )}
-
-                      {protectedLibraryAndSeqGroups > 0 && (
-                        <div className="dd-why-row">
-                          <span className="dd-why-dot" style={{ background: "#ff375f" }} />
-                          <div className="dd-why-row-text">
-                            <strong>{tr("系统相册与工程文件（已保护）")}</strong>
-                            <span>{tr("位于苹果相册图库包或视频剪辑帧内，单删会损坏原库")}</span>
-                          </div>
-                          <span className="dd-why-count">
-                            {tr("{0} 组", protectedLibraryAndSeqGroups.toLocaleString())}
-                          </span>
-                        </div>
-                      )}
-
-                      {cloudDupAndOverlapGroups > 0 && (
-                        <div className="dd-why-row">
-                          <span className="dd-why-dot" style={{ background: "#0a84ff" }} />
-                          <div className="dd-why-row-text">
-                            <strong>{tr("云端桶内重复 / 目录重叠")}</strong>
-                            <span>{tr("只读云端重复副本或父子目录重复扫描，不额外占本地空间")}</span>
-                          </div>
-                          <span className="dd-why-count">
-                            {tr("{0} 组", cloudDupAndOverlapGroups.toLocaleString())}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="dd-why-foot">
-                        <button
-                          type="button"
-                          className="dd-inline-link"
-                          onClick={() => openInsightsFor("")}
-                        >
-                          {tr("查看具体文件路径明细 →")}
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
+              ) : overviewLoading && !breakdown ? (
+                <div className="dd-list-empty">{tr("正在加载只读重复明细…")}</div>
+              ) : nonActionableTotal > 0 && (
+                <section className="dd-why-card">
+                  <div className="dd-why-header">
+                    <strong>{tr("{0} 组多份记录已保留", nonActionableTotal.toLocaleString())}</strong>
+                    <button type="button" className="dd-inline-link" onClick={() => openInsightsFor("")}>
+                      {tr("查看全部明细")}
+                    </button>
+                  </div>
+                  {protectedCategories.map((key) => {
+                    const meta = dedupeCategoryMeta(key);
+                    return (
+                      <button key={key} type="button" className="dd-why-row" onClick={() => openInsightsFor(key)}>
+                        <span className="dd-why-dot" style={{ background: meta.color }} />
+                        <span className="dd-why-row-text">
+                          <strong>{tr(meta.shortLabel)}</strong>
+                          <span>{tr(protectionReason[key])}</span>
+                        </span>
+                        <span className="dd-why-count">
+                          {tr("{0} 组", categoryCountMap.get(key)?.groups.toLocaleString())} ›
+                        </span>
+                      </button>
+                    );
+                  })}
+                </section>
               )}
             </div>
           )}
@@ -620,7 +581,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 {tr("{0} 组画面相似的照片", similarClusters.length.toLocaleString())}
               </strong>
               <span className="dd-action-sub">
-                {tr("画面接近但文件不同，可拖选批量移入废纸篓，或点开对比清晰度与保存位置")}
+                {tr("画面相似不代表文件相同，可点开对比清晰度与保存位置。")}
               </span>
             </div>
             {similarClusters.length > 0 && (
@@ -781,15 +742,15 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </div>
           )}
 
-          {overviewLoading && !overview ? (
+          {overviewError ? null : overviewLoading || !scopedOverview ? (
             <div className="dd-list-empty">{tr("正在加载只读重复明细…")}</div>
-          ) : (overview?.insights ?? []).length === 0 ? (
+          ) : (scopedOverview.insights ?? []).length === 0 ? (
             <div className="dd-list-empty">
               {tr("当前筛选条件下暂无受保护或云端重复记录")}
             </div>
           ) : (
             <div className="dd-insight-list">
-              {(overview?.insights ?? []).map((item) => {
+              {(scopedOverview.insights ?? []).map((item) => {
                 const meta = dedupeCategoryMeta(item.category);
                 const canonical =
                   item.replicas.find((r) => r.id === item.canonical_replica_id) ??
