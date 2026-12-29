@@ -65,6 +65,7 @@ type Server struct {
 	photoReviewTask      photoTaskSlot
 	photoIndexTask       photoTaskSlot
 	autoArchive          archiveScheduler
+	library              libraryWorker
 	archivePreview       atomic.Pointer[archivePreview]
 	archiveScope         sync.RWMutex
 	mobilePreviews       mobilePreviewJob
