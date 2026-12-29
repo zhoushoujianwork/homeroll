@@ -12,29 +12,39 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
 	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"sort"
 )
 
 // A run is bounded and single use. Only the opaque preview ID crosses back
 // from the UI. Source paths, destination paths and hashes stay server-owned.
 type tierRunItem struct {
-	Source        string   `json:"source"`
-	Targets       []string `json:"targets"`
-	Bytes         int64    `json:"bytes"`
-	op            planner.TierFile
-	asset, policy string
-	stages        []string
+	Source            string   `json:"source"`
+	Targets           []string `json:"targets"`
+	Bytes             int64    `json:"bytes"`
+	op                planner.TierFile
+	asset, policy     string
+	stages            []string
+	CloudURI          string `json:"cloud_uri,omitempty"`
+	StorageClass      string `json:"storage_class,omitempty"`
+	RestoreExpires    string `json:"restore_expires_at,omitempty"`
+	proof             *connector.TierCloudProof
+	cloudLocation     string
+	confirmedDownload bool
 }
 type tierBatch struct {
-	ID       string        `json:"preview_id"`
-	Items    []tierRunItem `json:"items"`
-	Warnings []string      `json:"warnings"`
-	revision string
-	expires  time.Time
-	roots    map[string]os.FileInfo
+	ID         string        `json:"preview_id"`
+	Items      []tierRunItem `json:"items"`
+	Warnings   []string      `json:"warnings"`
+	revision   string
+	expires    time.Time
+	roots      map[string]os.FileInfo
+	Cloud      *tierCloudSummary `json:"cloud,omitempty"`
+	NextOffset int               `json:"next_offset,omitempty"`
 }
 
 func tierDue(policy string, modified, timeNow time.Time) bool {
@@ -54,6 +64,9 @@ func tierUnder(root, path string) bool {
 }
 
 func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
+	return s.planTierPage(ctx, state, action, 0)
+}
+func (s *Server) planTierPage(ctx context.Context, state tierState, action string, offset int) (tierBatch, error) {
 	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
 	levels := state.Layout.Levels
 	if len(levels) < 2 || (action != "copy" && action != "release") {
@@ -67,7 +80,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 	positions := map[string]int{}
 	var roots, stages []string
 	var bottom int
-	cloud := false
+	cloud := ""
 	for i, level := range levels {
 		if i > 0 && len(level) == 0 {
 			return b, errors.New("请先填充或移除空层")
@@ -85,7 +98,10 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 				continue
 			}
 			if n.Kind == "s3-oss" && i == len(levels)-1 {
-				cloud = true
+				if cloud != "" {
+					return b, errors.New("暂不支持多个云端目标")
+				}
+				cloud = n.Location
 				continue
 			}
 			if n.Kind != "local" || !n.CanTarget || !n.Online {
@@ -110,15 +126,28 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			roots = append(roots, n.Location)
 		}
 	}
-	if cloud {
-		if release {
-			b.Warnings = append(b.Warnings, "底层含云端目标。尚不能自动证明云端原件可恢复，暂停释放。")
-			return b, nil
-		}
-		b.Warnings = append(b.Warnings, "本批仅补齐本地层。云端写入请使用下方云归档功能。")
+	var route *tierCloudRoute
+	if offset < 0 || offset > 0 && (!release || cloud == "") {
+		return b, errors.New("无效的预览页")
 	}
-	if len(roots) == bottom || release && len(roots)-bottom < 2 {
-		b.Warnings = append(b.Warnings, "分层写入需要本地归档目标，释放需要至少两个独立的本地归档目标。")
+	if cloud != "" {
+		if release {
+			cfg, err := s.tierCloudDestination(cloud)
+			if err != nil {
+				return b, err
+			}
+			m, _, err := s.db.ListArchivedAssetIDsForTarget(cloud)
+			if err != nil {
+				return b, err
+			}
+			route = &tierCloudRoute{location: cloud, cfg: cfg, records: m}
+			b.Cloud = &tierCloudSummary{}
+		} else {
+			b.Warnings = append(b.Warnings, "本批仅补齐本地层。云端写入请使用下方云归档功能。")
+		}
+	}
+	if len(roots) == bottom || release && route == nil && len(roots)-bottom < 2 {
+		b.Warnings = append(b.Warnings, "至少需要一个在线本地归档目标。释放还需另一份独立本地备份或经读回核验的云端原件。")
 		return b, nil
 	}
 	records := map[string]map[string]domain.ArchivedRecord{}
@@ -152,6 +181,31 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			}
 		}
 	}
+	// Keep cloud-aligned originals together so the same files can be
+	// completed locally before making any requests against cold storage.
+	if cloud != "" {
+		aligned := map[string]domain.ArchivedRecord{}
+		if route != nil {
+			aligned = route.records
+		} else {
+			aligned, _, err = s.db.ListArchivedAssetIDsForTarget(cloud)
+			if err != nil {
+				return b, err
+			}
+		}
+		sort.SliceStable(reps, func(i, j int) bool {
+			_, a := aligned[reps[i].AssetID]
+			_, d := aligned[reps[j].AssetID]
+			if a != d {
+				return a
+			}
+			if reps[i].SizeBytes != reps[j].SizeBytes {
+				return reps[i].SizeBytes < reps[j].SizeBytes
+			}
+			return reps[i].ID < reps[j].ID
+		})
+	}
+	eligible := 0
 	seen := map[string]bool{}
 	skipped := 0
 	for _, rep := range reps {
@@ -226,6 +280,30 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 		if !release && !missing {
 			continue
 		}
+		if route != nil {
+			fi, e := os.Lstat(op.Source)
+			if e != nil || !fi.Mode().IsRegular() || fi.Size() != op.Size {
+				skipped++
+				continue
+			}
+			if !tierDue(policy, fi.ModTime(), time.Now()) {
+				continue
+			}
+			eligible++
+			if eligible <= offset {
+				continue
+			}
+			if eligible > offset+20 {
+				b.NextOffset = offset + 20
+				break
+			}
+			if missing {
+				b.Cloud.LocalMissing++
+				continue
+			}
+			// A preview cannot authorize a read, even if passed to the executor.
+			op.CloudCheck = func(context.Context) error { return errors.New("请确认下载核验") }
+		}
 		if release && missing {
 			skipped++
 			continue
@@ -240,13 +318,21 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 				continue
 			}
 			if e = planner.CheckTierTargets(op); e != nil {
+				if route != nil {
+					b.Cloud.LocalMissing++
+					continue
+				}
 				skipped++
 				continue
 			}
 		}
 		seen[rep.AssetID] = true
-		b.Items = append(b.Items, tierRunItem{Source: op.Source, Targets: op.Targets, Bytes: op.Size, op: op, asset: rep.AssetID, policy: policy, stages: stages[start:]})
-		if len(b.Items) == 20 {
+		item := tierRunItem{Source: op.Source, Targets: op.Targets, Bytes: op.Size, op: op, asset: rep.AssetID, policy: policy, stages: stages[start:]}
+		if route != nil && !s.inspectTierItem(ctx, &b, route, &item, blocked.Cloud[item.asset] || blocked.Cloud[op.SHA256]) {
+			continue
+		}
+		b.Items = append(b.Items, item)
+		if route == nil && len(b.Items) == 20 {
 			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
 			break
 		}
@@ -263,6 +349,17 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 
 func (s *Server) executeTierItem(ctx context.Context, item tierRunItem) error {
 	op := item.op
+	if item.proof != nil {
+		if !item.confirmedDownload {
+			return errors.New("请先确认云端读回费用")
+		}
+		if !item.proof.Expires.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, item.proof.Expires)
+			defer cancel()
+		}
+		op.CloudCheck = func(ctx context.Context) error { return s.verifyTierItem(ctx, item, item.confirmedDownload) }
+	}
 	if op.Action == "release" {
 		info, err := os.Lstat(op.Source)
 		if err != nil || !tierDue(item.policy, info.ModTime(), time.Now()) {
@@ -304,10 +401,12 @@ func (s *Server) tierRunRoutes() {
 				return
 			}
 			var req struct {
-				Revision string `json:"revision"`
-				Action   string `json:"action"`
-				ID       string `json:"preview_id"`
-				Confirm  bool   `json:"confirm"`
+				Revision  string `json:"revision"`
+				Action    string `json:"action"`
+				ID        string `json:"preview_id"`
+				Confirm   bool   `json:"confirm"`
+				Downloads bool   `json:"confirm_downloads"`
+				Offset    int    `json:"offset"`
 			}
 			if !decodeTierBody(w, r, &req) {
 				return
@@ -327,7 +426,7 @@ func (s *Server) tierRunRoutes() {
 					fail(409, "存储层级已变化，请刷新")
 					return
 				}
-				p, e := s.planTierRun(r.Context(), state, req.Action)
+				p, e := s.planTierPage(r.Context(), state, req.Action, req.Offset)
 				if e != nil {
 					fail(409, e.Error())
 					return
@@ -338,6 +437,10 @@ func (s *Server) tierRunRoutes() {
 			}
 			if !req.Confirm || req.ID == "" || req.ID != pending.ID || state.Revision != pending.revision || time.Now().After(pending.expires) {
 				fail(409, "需要重新预览并确认")
+				return
+			}
+			if pending.Cloud != nil && !req.Downloads {
+				fail(409, "请确认云端原件下载核验及可能产生的费用")
 				return
 			}
 			p := pending
@@ -358,6 +461,13 @@ func (s *Server) tierRunRoutes() {
 				}
 				if len(warnings) > 0 {
 					break
+				}
+				if item.proof != nil {
+					if blocked.Cloud[item.asset] || blocked.Cloud[item.op.SHA256] {
+						warnings = append(warnings, "云端保护标记已变化")
+						break
+					}
+					item.confirmedDownload = req.Downloads
 				}
 				if blocked.Local[item.asset] || blocked.Local[item.op.SHA256] {
 					warnings = append(warnings, "归档保护标记已变化，请重新预览。")
