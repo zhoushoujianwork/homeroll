@@ -1,3 +1,4 @@
+import type { TierState, TierLayout, TierBatch, TierAction } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
 import {
@@ -1205,7 +1206,19 @@ export interface PhotoTaskSnapshot<Event> {
   applied?: number;
 }
 
+function tierRequest<T>(path: string, body: object) {
+  return request<T>("/api/archive/tiers/" + path, { method: "POST", body: JSON.stringify(body) });
+}
+
 export const api = {
+  archiveTiers: (signal?: AbortSignal) => request<TierState>("/api/archive/tiers", { signal, cache: "no-store" }),
+  previewTiers: (revision: string, layout: TierLayout) =>
+    tierRequest<TierState & { preview_id: string }>("preview", { revision, layout }),
+  applyTiers: (preview_id: string) => tierRequest<TierState>("apply", { preview_id, confirm: true }),
+  previewTierBatch: (revision: string, action: TierAction) =>
+    tierRequest<TierBatch>("run/preview", { revision, action }),
+  applyTierBatch: (preview_id: string) =>
+    tierRequest<{ completed: number; warnings: string[] }>("run/apply", { preview_id, confirm: true }),
   getPhotoTask: <Event>(kind: PhotoTaskKind, signal: AbortSignal) =>
     request<PhotoTaskSnapshot<Event> | null>(`/api/ai/photo-tasks/${kind}`, { signal, cache: "no-store" }),
   cancelPhotoTask: <Event>(kind: PhotoTaskKind, id: string, signal: AbortSignal) =>
