@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -51,8 +52,8 @@ type AliyunProvisionRequest struct {
 	Region               string `json:"region,omitempty"`
 	Prefix               string `json:"prefix,omitempty"`
 	PathStyle            bool   `json:"path_style,omitempty"`
-	Mode                 string `json:"mode,omitempty"` // "readonly" (default) | "backup_full"
-	AllowRestore         bool   `json:"allow_restore,omitempty"`
+	Mode                 string `json:"mode,omitempty"`          // "readonly" (default) | "backup_full"
+	AllowRestore         *bool  `json:"allow_restore,omitempty"` // defaults to true only in backup_full
 	DeviceLabel          string `json:"device_label,omitempty"`
 	AliyunProfile        string `json:"aliyun_profile,omitempty"`
 	AdminAccessKeyID     string `json:"admin_access_key_id,omitempty"`
@@ -350,7 +351,7 @@ func sanitizeAliyunIdentifier(s string, lower bool) string {
 }
 
 // BuildAliyunRAMNames constructs deterministic, valid Aliyun RAM user and policy names (<= 64 chars each).
-func BuildAliyunRAMNames(bucket, mode, deviceLabel string) (userName, policyName string) {
+func BuildAliyunRAMNames(bucket, mode, deviceLabel string, allowRestore bool) (userName, policyName string) {
 	bSlug := sanitizeAliyunIdentifier(bucket, true)
 	if bSlug == "" {
 		bSlug = "bucket"
@@ -381,16 +382,22 @@ func BuildAliyunRAMNames(bucket, mode, deviceLabel string) (userName, policyName
 		userName = strings.TrimRight(userName[:64], "-")
 	}
 
-	// PolicyName: HomeRollOSS-<bucket>-ReadOnly | HomeRollOSS-<bucket>-BackupNoDelete, <= 64 chars.
+	// Policies are shared by devices. Never overwrite the mixed legacy BackupNoDelete
+	// policy or a policy granting a different restore permission.
 	const policyPrefix = "HomeRollOSS-"
 	policySuffix := "-ReadOnly"
 	if strings.EqualFold(strings.TrimSpace(mode), AliyunModeBackupFull) {
-		policySuffix = "-BackupNoDelete"
+		policySuffix = "-BackupNoRestore"
+		if allowRestore {
+			policySuffix = "-BackupRestore"
+		}
 	}
 	maxPolicyBucket := 64 - len(policyPrefix) - len(policySuffix)
 	pBucket := bSlug
 	if len(pBucket) > maxPolicyBucket {
-		pBucket = strings.TrimRight(pBucket[:maxPolicyBucket], "-")
+		digest := sha256.Sum256([]byte(bucket))
+		suffix := "-" + hex.EncodeToString(digest[:6])
+		pBucket = strings.TrimRight(pBucket[:maxPolicyBucket-len(suffix)], "-") + suffix
 	}
 	policyName = policyPrefix + pBucket + policySuffix
 	if len(policyName) > 64 {
@@ -703,6 +710,25 @@ func newAliyunClientForRequest(req AliyunProvisionRequest, ak, sk string) *aliyu
 	}
 }
 
+func (req AliyunProvisionRequest) restoreEnabled(mode string) bool {
+	return mode == AliyunModeBackupFull && (req.AllowRestore == nil || *req.AllowRestore)
+}
+
+// A new key inherits existing user grants. Never silently stack policies or
+// detach a previous device's permissions when a label is reused.
+func (client *aliyunRPCClient) checkUserPolicies(ctx context.Context, userName, policyName string) error {
+	var attached ramListPoliciesForUserResp
+	if err := client.call(ctx, client.ramBaseURL, aliyunRAMAPIVersion, "ListPoliciesForUser", map[string]string{"UserName": userName}, &attached); err != nil {
+		return fmt.Errorf("check existing RAM user permissions: %w", err)
+	}
+	for _, p := range attached.Policies.Policy {
+		if p.PolicyType != "Custom" || p.PolicyName != policyName {
+			return fmt.Errorf("RAM 用户 %s 已绑定其他策略 %s，请更换设备标识以创建独立账号", userName, p.PolicyName)
+		}
+	}
+	return nil
+}
+
 // PreviewAliyunOSSProvision inspects caller permissions and existing RAM resources strictly read-only,
 // returning the exact least-privilege policy JSON and manual CLI fallback commands when auto-provisioning is unavailable.
 func PreviewAliyunOSSProvision(ctx context.Context, req AliyunProvisionRequest) (AliyunProvisionResult, error) {
@@ -716,11 +742,12 @@ func PreviewAliyunOSSProvision(ctx context.Context, req AliyunProvisionRequest) 
 	if err != nil {
 		return AliyunProvisionResult{}, err
 	}
-	policyDoc, err := BuildAliyunOSSPolicyDocument(bucket, mode, req.AllowRestore)
+	allowRestore := req.restoreEnabled(mode)
+	policyDoc, err := BuildAliyunOSSPolicyDocument(bucket, mode, allowRestore)
 	if err != nil {
 		return AliyunProvisionResult{}, err
 	}
-	userName, policyName := BuildAliyunRAMNames(bucket, mode, req.DeviceLabel)
+	userName, policyName := BuildAliyunRAMNames(bucket, mode, req.DeviceLabel, allowRestore)
 
 	res := AliyunProvisionResult{
 		Applied:            false,
@@ -731,7 +758,7 @@ func PreviewAliyunOSSProvision(ctx context.Context, req AliyunProvisionRequest) 
 		Region:             region,
 		Prefix:             prefix,
 		Mode:               mode,
-		AllowRestore:       req.AllowRestore,
+		AllowRestore:       allowRestore,
 		DeviceLabel:        strings.TrimSpace(req.DeviceLabel),
 		RAMUserName:        userName,
 		PolicyName:         policyName,
@@ -764,6 +791,9 @@ func PreviewAliyunOSSProvision(ctx context.Context, req AliyunProvisionRequest) 
 		"UserName": userName,
 	}, nil); err == nil {
 		res.UserExisted = true
+		if err := client.checkUserPolicies(ctx, userName, policyName); err != nil {
+			return res, err
+		}
 	} else if !isAliyunErrorCode(err, "EntityNotExist.User") {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("检查 RAM 用户状态时出现警告：%v", err))
 	}
@@ -809,11 +839,12 @@ func ApplyAliyunOSSProvision(ctx context.Context, db *ledger.DB, vault *S3Secret
 	if err != nil {
 		return AliyunProvisionResult{}, err
 	}
-	policyDoc, err := BuildAliyunOSSPolicyDocument(bucket, mode, req.AllowRestore)
+	allowRestore := req.restoreEnabled(mode)
+	policyDoc, err := BuildAliyunOSSPolicyDocument(bucket, mode, allowRestore)
 	if err != nil {
 		return AliyunProvisionResult{}, err
 	}
-	userName, policyName := BuildAliyunRAMNames(bucket, mode, req.DeviceLabel)
+	userName, policyName := BuildAliyunRAMNames(bucket, mode, req.DeviceLabel, allowRestore)
 
 	client := newAliyunClientForRequest(req, ak, sk)
 	arn, canAuto, permReason, idErr := checkAliyunCallerPermission(ctx, client)
@@ -834,7 +865,7 @@ func ApplyAliyunOSSProvision(ctx context.Context, db *ledger.DB, vault *S3Secret
 		Region:             region,
 		Prefix:             prefix,
 		Mode:               mode,
-		AllowRestore:       req.AllowRestore,
+		AllowRestore:       allowRestore,
 		DeviceLabel:        strings.TrimSpace(req.DeviceLabel),
 		RAMUserName:        userName,
 		PolicyName:         policyName,
@@ -855,11 +886,17 @@ func ApplyAliyunOSSProvision(ctx context.Context, db *ledger.DB, vault *S3Secret
 			"UserName":    userName,
 			"DisplayName": displayName,
 			"Comments":    "Managed by HomeRoll least-privilege OSS provisioner",
-		}, nil); cErr != nil && !isAliyunErrorCode(cErr, "EntityAlreadyExists.User") {
+		}, nil); cErr != nil {
 			return res, fmt.Errorf("create RAM user: %w", cErr)
 		}
 	} else {
 		return res, fmt.Errorf("check RAM user: %w", err)
+	}
+
+	if res.UserExisted {
+		if err := client.checkUserPolicies(ctx, userName, policyName); err != nil {
+			return res, err
+		}
 	}
 
 	// 2. Ensure custom policy exists and has latest least-privilege document as default version.

@@ -1262,6 +1262,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const { items: clusters } = groups.exact;
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
+  const [captureOSS, setCaptureOSS] = useState(false);
   const captureView = useRef<(target?: string) => boolean>(() => false);
   const compareReady = useRef<SimilarCluster | undefined>(undefined);
   const activeCapture = useRef("");
@@ -1269,6 +1270,11 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
+      if (target === "oss_wizard") {
+        const section = document.querySelector(".s3-wizard-sheet .s3-mode-cards");
+        section?.scrollIntoView({ block: "center", behavior: "instant" });
+        return !!section;
+      }
       if (target === "dedupe_compare" || target === "dedupe_similar") {
         if (tab !== "dedupe" || dedupeSubView !== "similar") return false;
       } else if (target === "dedupe_cloud") {
@@ -3140,7 +3146,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3150,6 +3156,8 @@ function Desktop({ native }: { native?: AppInfo }) {
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
+              if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
+              if (hidden) setCaptureOSS(nextTab === "oss_wizard");
               activeCapture.current = reqId;
               if (hidden) {
                 setCompareCluster(null);
@@ -9181,6 +9189,20 @@ function Desktop({ native }: { native?: AppInfo }) {
           </div>
         );
       })()}
+
+      {hidden && captureOSS && (
+        <div hidden>
+          <S3CredentialsBar
+            previewWizardForCapture
+            cloud={{ endpoint: "https://oss-cn-shanghai.aliyuncs.com", region: "oss-cn-shanghai",
+              bucket: "example-family", prefix: "", path_style: false }}
+            keys={{ access_key_id: "", secret_access_key: "" }}
+            s3Vault={null}
+            vaultMatches={false}
+            onRefreshVault={async () => null}
+          />
+        </div>
+      )}
 
       {/* Google Photos 统一接入弹窗（OAuth + Picker 在线选图导入 / Takeout 离线全量导入） */}
       {activeSheet === "takeout" && (

@@ -431,6 +431,24 @@ func TestAliyunProvisionHTTPEndpoint(t *testing.T) {
 	srv.SetAliyunProvisionEndpointsForTest(mockAliyun.URL, mockAliyun.URL, aliyunCfg, mockAliyun.Client())
 	h := srv.Handler()
 
+	for _, tc := range []struct {
+		opts        map[string]any
+		wantRestore bool
+		suffix      string
+	}{
+		{map[string]any{}, false, "-ReadOnly"},
+		{map[string]any{"mode": "readonly", "allow_restore": true}, false, "-ReadOnly"},
+		{map[string]any{"mode": "backup_full"}, true, "-BackupRestore"},
+		{map[string]any{"mode": "backup_full", "allow_restore": false}, false, "-BackupNoRestore"},
+		{map[string]any{"mode": "backup_full", "allow_restore": true}, true, "-BackupRestore"},
+	} {
+		tc.opts["bucket"] = "http-family-bucket"
+		rec := doJSONReq(t, h, http.MethodPost, "/api/s3/aliyun/provision", tc.opts, "http://localhost:1420")
+		var result connector.AliyunProvisionResult
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Applied || result.AllowRestore != tc.wantRestore || strings.Contains(result.PolicyDocumentJSON, "oss:RestoreObject") != tc.wantRestore || !strings.HasSuffix(result.PolicyName, tc.suffix) {
+			t.Fatalf("preview %v: %s", tc.opts, rec.Body.String())
+		}
+	}
 	// Dry-Run preview
 	prevRec := doJSONReq(t, h, http.MethodPost, "/api/s3/aliyun/provision", map[string]any{
 		"bucket":  "http-family-bucket",
