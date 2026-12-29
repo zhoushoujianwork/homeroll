@@ -39,11 +39,16 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 		sourceName = "Google Photos Takeout"
 	}
 
+	excluded, err := scanExclusions(db, absRoot)
+	if err != nil {
+		return ScanStats{}, err
+	}
 	src, err := db.UpsertSource(sourceName, domain.SourceGooglePhotos, absRoot, 40)
 	if err != nil {
 		return ScanStats{}, err
 	}
 
+	childRoots := nestedChildSourceRoots(db, src.ID, absRoot)
 	stats := ScanStats{
 		SourceID:   src.ID,
 		SourceName: src.Name,
@@ -56,7 +61,7 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if strings.HasPrefix(name, ".") && path != absRoot {
+			if path != absRoot && (strings.HasPrefix(name, ".") || excluded.skipChild(absRoot, path, d) || isNestedChildDir(path, childRoots)) {
 				return filepath.SkipDir
 			}
 			return nil
