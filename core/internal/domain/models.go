@@ -109,6 +109,7 @@ type Asset struct {
 	DateReliable       bool          `json:"date_reliable"`
 	PairGroup          string        `json:"pair_group,omitempty"`
 	PairRole           string        `json:"pair_role,omitempty"`
+	LiveVideoID        string        `json:"live_video_id,omitempty"`
 	BurstID            string        `json:"burst_id,omitempty"`
 	Category           AssetCategory `json:"category"`
 	CanonicalReplicaID string        `json:"canonical_replica_id,omitempty"`

@@ -276,6 +276,7 @@ CREATE INDEX IF NOT EXISTS idx_replicas_asset ON replicas(asset_id);
 CREATE INDEX IF NOT EXISTS idx_replicas_sha256 ON replicas(sha256);
 CREATE INDEX IF NOT EXISTS idx_asset_origins_asset ON asset_origins(asset_id);
 CREATE INDEX IF NOT EXISTS idx_asset_origins_source ON asset_origins(source_id);
+CREATE INDEX IF NOT EXISTS idx_assets_live ON assets(family_id,pair_group,pair_role,media_type,id) WHERE pair_group GLOB 'lp_?*';
 CREATE INDEX IF NOT EXISTS idx_assets_capture ON assets(capture_time DESC);
 CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_archived_records_asset ON archived_records(asset_id);

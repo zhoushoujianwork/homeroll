@@ -12,6 +12,7 @@ import (
 )
 
 type AssetQuery struct {
+	CollapseLive    bool
 	MediaType       string
 	Category        string
 	Tag             string
@@ -444,6 +445,9 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 
 	conds = append(conds, `EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')`)
 
+	if opts.CollapseLive {
+		conds = append(conds, "a.id NOT IN (SELECT video_id FROM live_pairs)")
+	}
 	if mt := strings.TrimSpace(opts.MediaType); mt != "" {
 		conds = append(conds, `a.media_type = ?`)
 		args = append(args, mt)
@@ -511,7 +515,8 @@ func (db *DB) CountAssets(opts AssetQuery) (int, error) {
 		return 0, err
 	}
 	var total int
-	err = db.sql.QueryRow(`SELECT COUNT(*)`+assetFrom+where, args...).Scan(&total)
+	cte, args := opts.galleryCTE(args, false)
+	err = db.sql.QueryRow(cte+`SELECT COUNT(*)`+assetFrom+where, args...).Scan(&total)
 	return total, err
 }
 
@@ -530,12 +535,17 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 	if opts.IncludeMetadata {
 		metadata = "a.photo_metadata"
 	}
-	sqlQuery := `
+	cte, args := opts.galleryCTE(args, false)
+	liveID := "''"
+	if opts.CollapseLive {
+		liveID = `CASE WHEN a.pair_role='primary' THEN COALESCE((SELECT video_id FROM live_pairs WHERE photo_id=a.id),'') ELSE '' END`
+	}
+	sqlQuery := cte + `
 		SELECT a.id, a.family_id, a.owner_member_id, a.media_type, a.capture_time, a.date_source, a.date_reliable,
 		       a.pair_group, a.pair_role, COALESCE(a.burst_id, ''), a.category, a.canonical_replica_id, a.primary_sha256,
 		       COALESCE(r.original_name, ''), COALESCE(r.uri, ''), COALESCE(r.size_bytes, 0),
 		       COALESCE(r.width, 0), COALESCE(r.height, 0), COALESCE(r.storage_class, ''), COALESCE(r.restore_status, ''),
-		       COALESCE(a.ocr_text, ''), a.created_at, ` + metadata +
+		       COALESCE(a.ocr_text, ''), a.created_at, ` + metadata + ", " + liveID +
 		assetFrom + where + ` ORDER BY ` + assetOrder + ` LIMIT ? OFFSET ?`
 
 	rows, err := db.sql.Query(sqlQuery, args...)
@@ -555,7 +565,7 @@ func (db *DB) SearchAssets(opts AssetQuery) ([]domain.Asset, error) {
 			&a.ID, &a.FamilyID, &a.OwnerMemberID, &a.MediaType, &capStr, &a.DateSource, &relInt,
 			&a.PairGroup, &a.PairRole, &a.BurstID, &a.Category, &a.CanonicalReplicaID, &a.PrimarySHA256,
 			&a.OriginalName, &a.CanonicalURI, &a.SizeBytes, &a.Width, &a.Height, &a.StorageClass, &a.RestoreStatus,
-			&a.OCRSnippet, &createdStr, &rawMetadata,
+			&a.OCRSnippet, &createdStr, &rawMetadata, &a.LiveVideoID,
 		); err != nil {
 			return nil, err
 		}

@@ -1066,6 +1066,7 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	opts := ledger.AssetQuery{
+		CollapseLive:    true,
 		Query:           strings.TrimSpace(q.Get("q")),
 		Limit:           limit,
 		Offset:          offset,
@@ -1126,6 +1127,12 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		videoURL := ""
 		if a.MediaType == domain.MediaVideo {
 			videoURL = "/api/v1/mobile/video/" + escapedID
+		} else if a.LiveVideoID != "" {
+			if rep, err := s.db.ResolveLocalReplicaForAsset(a.LiveVideoID); err == nil {
+				if info, err := os.Stat(rep.URI); err == nil && info.Mode().IsRegular() {
+					videoURL = "/api/v1/mobile/video/" + url.PathEscape(a.LiveVideoID)
+				}
+			}
 		}
 		sourceName := a.SourceName
 		if sourceName == "" {

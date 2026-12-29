@@ -65,8 +65,8 @@ func (db *DB) PhotoGroups(opts AssetQuery, dimension string) ([]PhotoGroup, erro
 	} else if _, ok := opts.Facets["orientation"]; ok {
 		innerFrom = assetFrom
 	}
-	rows, err := db.sql.Query(`
-		WITH grouped AS (
+	cte, args := opts.galleryCTE(args, true)
+	rows, err := db.sql.Query(cte+`grouped AS (
 			SELECT `+expr+` AS bucket,
 				COUNT(*) AS qty,
 				a.id AS cover_id,

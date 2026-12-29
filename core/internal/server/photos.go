@@ -26,7 +26,8 @@ func assetOptions(q url.Values) ledger.AssetQuery {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	opts := ledger.AssetQuery{
-		Category: q.Get("category"), Tag: q.Get("tag"), SourceID: strings.TrimSpace(q.Get("source_id")), Query: q.Get("q"),
+		CollapseLive: queryFlag(q, "collapse_live"),
+		Category:     q.Get("category"), Tag: q.Get("tag"), SourceID: strings.TrimSpace(q.Get("source_id")), Query: q.Get("q"),
 		ExcludeClutter: queryFlag(q, "exclude_clutter"), ExcludeArchived: queryFlag(q, "exclude_archived"), OnlyArchived: queryFlag(q, "only_archived"),
 		Limit: limit, Offset: max(0, offset), Facets: map[string]string{}, IncludeMetadata: true,
 	}
