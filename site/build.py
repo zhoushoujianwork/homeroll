@@ -5,10 +5,11 @@ Keeps video binaries strictly OUTSIDE the Git repository: pass --video-dir to co
 local web-compressed MP4/VTT/poster files into the gitignored site/dist/ at build time.
 
 Usage:
-  python3 site/build.py [out_dir] [--site-url https://rollmori.app] [--video-dir ~/Movies/HomeRoll-Media/tour-01]
+  python3 site/build.py [out_dir] [--site-url https://rollmori.app] [--video-dir ~/Movies/RollMori-Media/tour-01]
 """
 from __future__ import annotations
 import argparse
+import hashlib
 import html
 import json
 import shutil
@@ -40,7 +41,7 @@ CONTENT = {
         "nav_changelog": "Changelog",
         "lang_switch_label": "中文",
         "lang_switch_href": "/zh/",
-        "eyebrow": 'RollMori · Formerly HomeRoll · Open-source desktop app',
+        "eyebrow": 'RollMori · Open-source desktop app',
         "h1": 'Give every family photo <span class="accent">a place to call home.</span>',
         "hero_sub": 'Bring family photos from old drives, Apple Photos and cloud exports into one library. Find duplicates without changing your originals, then back up to a drive or storage account you control.',
         "cta_download": "Build from source",
@@ -51,7 +52,7 @@ CONTENT = {
             "Zero Telemetry · Local SQLite",
             "Built-in MCP for Claude & Codex",
         ],
-        "mode_video": "Watch 2-Min Story (EN)",
+        "mode_video": "Watch the product tour",
         "mode_shot": "Live App Runtime",
         "video_file": "/assets/video/story-en.mp4",
         "vtt_file": "/assets/video/story-en.vtt",
@@ -84,9 +85,9 @@ CONTENT = {
                 "Archive straight to your own external drive, optionally mirror to cheap S3 / R2 / Aliyun OSS dual backup, and sync the lightweight family catalog across Mac, Windows, and Linux.",
             ),
         ],
-        "tour_tag": "Inside the Running App",
-        "tour_h2": "Real runtime frames, real engineering safeguards",
-        "tour_p": f"Every screenshot below is captured directly from HomeRoll v{APP_VERSION} running on an isolated demo library. Click any screenshot to zoom.",
+        "tour_tag": "Product tour",
+        "tour_h2": "Organize family photos in RollMori",
+        "tour_p": f"Explore RollMori v{APP_VERSION} with a sample library. Click any image to zoom.",
         "tour_tabs": [
             (
                 "Dual-Backup Flow",
@@ -203,14 +204,14 @@ CONTENT = {
         "title": "RollMori 影森 — 全家的照片，自己保管",
         "desc": "先用只读扫描把旧硬盘、苹果相册和各家网盘聚拢归一，建出真正的唯一照片库，再接入 AI 筛质量、告别网盘会员并全家共享。MIT 开源免费，无需 24 小时服务器。",
         "nav_why": "为什么做",
-        "nav_tour": "实机框架",
+        "nav_tour": "界面导览",
         "nav_compare": "方案对比",
         "nav_guides": "实战指南",
         "nav_download": "获取方式",
         "nav_changelog": "更新日志",
         "lang_switch_label": "English",
         "lang_switch_href": "/",
-        "eyebrow": '影森 RollMori · 原 HomeRoll · 桌面端免费开源',
+        "eyebrow": '影森 RollMori · 桌面端免费开源',
         "h1": '让每一张照片，<br><span class="accent">都有归处。</span>',
         "hero_sub": '把旧硬盘、苹果相册和网盘里的家庭照片放在一起看。只读扫描找出重复照片，保留原片，再备份到你自己的硬盘或云存储。',
         "cta_download": "从源码构建",
@@ -221,8 +222,8 @@ CONTENT = {
             "零埋点遥测 · 本地 SQLite 台账",
             "内置 MCP 接入 Claude / Codex",
         ],
-        "mode_video": "观看 2 分钟真实故事",
-        "mode_shot": "查看实机界面",
+        "mode_video": "观看产品演示",
+        "mode_shot": "查看产品界面",
         "video_file": "/assets/video/story-zh.mp4",
         "vtt_file": "/assets/video/story-zh.vtt",
         "poster_file": "/assets/video/poster-zh.webp",
@@ -254,14 +255,14 @@ CONTENT = {
                 "不必再给一堆网盘交年费会员。直接归档到本地大硬盘，保险起见配一个自有 OSS / R2 / S3 做双备份，多台电脑共享台账，不用 24 小时开机。",
             ),
         ],
-        "tour_tag": "真实 App 运行时界面",
-        "tour_h2": "每一帧都来自 RollMori 实机运行框架",
-        "tour_p": f"以下界面全部截取自 HomeRoll v{APP_VERSION} 在隔离演示库中的真实运行状态，点击任意画面可放大细看。",
+        "tour_tag": "产品导览",
+        "tour_h2": "在 RollMori 里整理家庭照片",
+        "tour_p": f"以下是 RollMori v{APP_VERSION} 使用演示数据的界面。点击图片可放大查看。",
         "tour_tabs": [
             (
-                "双备份流转框架",
-                "归档同步 · 内置双备份流转框架与 10 张试归档",
-                "自由选择本地外接盘、自有 S3/R2/OSS 云端或双备份。实机内建同步路径流转图，先跑最多 10 张试归档预览，确认前绝不写一字节。",
+                "双备份流程",
+                "归档同步 · 内置双备份流程与 10 张试归档",
+                "自由选择本地外接盘、自有 S3/R2/OSS 云端或双备份。在同步路径图中核对目标，先跑最多 10 张试归档预览，确认前绝不写一字节。",
                 "/assets/screens/archive-flow-zh.webp",
             ),
             (
@@ -757,7 +758,7 @@ def render_guide_byos(lang: str) -> str:
         </ul>
         <figure class="guide-fig">
           <img class="zoomable" src="/assets/screens/archive-flow-zh.webp" alt="RollMori 双备份流转演示" />
-          <figcaption>RollMori 实机「归档同步」内置双备份流转图：手机局域网直传 Mac → 本地归档盘 ↔ 云端对象存储双向核对。</figcaption>
+          <figcaption>RollMori「归档同步」内置双备份流转图：手机局域网直传 Mac → 本地归档盘 ↔ 云端对象存储双向核对。</figcaption>
         </figure>
         <h2>2. 四步落地双备份（零风险）</h2>
         <ol>
@@ -902,13 +903,13 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
 
     # Optionally bundle local web-compressed videos ONLY into gitignored out_dir
     has_video = False
-    if video_dir and (video_dir / "story-en.mp4").is_file() and (video_dir / "story-zh.mp4").is_file():
+    media = [f"{stem}-{lang}.{ext}" for lang in ("en", "zh")
+             for stem, ext in (("story", "mp4"), ("story", "vtt"), ("poster", "webp"))]
+    if video_dir and all((video_dir / name).is_file() for name in media):
         v_dst = out_dir / "assets" / "video"
         v_dst.mkdir(parents=True, exist_ok=True)
-        for fname in ("story-en.mp4", "story-zh.mp4", "story-en.vtt", "story-zh.vtt", "poster-en.webp", "poster-zh.webp"):
-            src = video_dir / fname
-            if src.is_file():
-                shutil.copyfile(src, v_dst / fname)
+        for fname in media:
+            shutil.copyfile(video_dir / fname, v_dst / fname)
         has_video = True
 
     # Generate scannable SVG QR code for {site_url}/testflight (302 -> Apple TestFlight)
@@ -965,6 +966,19 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
     (out_dir / "ios-support").mkdir(exist_ok=True)
     shutil.copyfile(SITE_DIR / "ios-support.html", out_dir / "ios-support/index.html")
 
+    # Keep old direct links working while refreshing previously cached media.
+    media_urls = {}
+    for asset in (out_dir / "assets").rglob("*"):
+        if asset.is_file():
+            url = "/" + asset.relative_to(out_dir).as_posix()
+            digest = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+            media_urls[url] = f"{url}?v={digest}"
+    for page in out_dir.rglob("*.html"):
+        source = page.read_text(encoding="utf-8")
+        for url, versioned in media_urls.items():
+            source = source.replace(url + '"', versioned + '"')
+        page.write_text(source, encoding="utf-8")
+
     # Cloudflare Pages headers & redirects + SEO files
     (out_dir / "_headers").write_text(
         "/*\n"
@@ -973,7 +987,7 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
         "  Referrer-Policy: strict-origin-when-cross-origin\n"
         "  Permissions-Policy: camera=(), microphone=(), geolocation=()\n\n"
         "/assets/*\n"
-        "  Cache-Control: public, max-age=31536000, immutable\n",
+        "  Cache-Control: public, max-age=3600, must-revalidate\n",
         encoding="utf-8",
     )
     (out_dir / "_redirects").write_text(
@@ -1009,6 +1023,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out_dir", nargs="?", type=Path, default=SITE_DIR / "dist")
     p.add_argument("--site-url", default="https://rollmori.app")
-    p.add_argument("--video-dir", type=Path, default=Path.home() / "Movies/HomeRoll-Media/tour-01")
+    p.add_argument("--video-dir", type=Path, default=Path.home() / "Movies/RollMori-Media/tour-01")
     args = p.parse_args()
     build(args.out_dir.resolve(), args.site_url, args.video_dir.expanduser() if args.video_dir else None)
