@@ -1,4 +1,10 @@
 mod background_process;
+#[cfg(target_os = "macos")]
+mod hidden_fixture;
+
+fn verify_hidden() -> bool {
+    cfg!(target_os = "macos") && std::env::var_os("HOMEROLL_VERIFY_HIDDEN").is_some()
+}
 mod ollama;
 mod s3_vault;
 
@@ -54,6 +60,7 @@ mod macos_capture {
     use std::sync::mpsc;
 
     extern "C" {
+        pub fn homeroll_disable_restoration();
         pub fn homeroll_configure_window(window: *mut c_void);
         fn homeroll_capture_wkwebview(
             wkwebview_ptr: *mut c_void,
@@ -309,6 +316,9 @@ fn start_core_if_needed(app: &tauri::AppHandle, core: &ManagedCore) -> Result<()
     if core_is_reachable() || owned.as_ref().is_some_and(BackgroundProcess::is_running) {
         return Ok(());
     }
+    if verify_hidden() {
+        return Err("isolated Core is unavailable".into());
+    }
     let bin = resolve_core_binary()
         .ok_or("未检测到本地引擎，请检查 ~/.local/bin/homeroll-core 是否存在")?;
     let addr = core_addr();
@@ -534,9 +544,10 @@ if [ "$RELAUNCH" = "1" ]; then
 fi
 "#;
 
-    let test_relaunch = std::env::var("HOMEROLL_TEST_RELAUNCH")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let test_relaunch = verify_hidden()
+        || std::env::var("HOMEROLL_TEST_RELAUNCH")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
 
     let mut cmd = Command::new("/bin/sh");
     cmd.arg("-c")
@@ -559,6 +570,10 @@ fi
         "HOMEROLL_MCP_SOCKET",
         "HOMEROLL_CORE_BIN",
         "HOMEROLL_TEST_RELAUNCH",
+        "HOMEROLL_VERIFY_HIDDEN",
+        "HOMEROLL_VERIFY_QUIT_FILE",
+        "HOME",
+        "CFFIXED_USER_HOME",
     ] {
         if let Ok(val) = std::env::var(env_key) {
             if !val.trim().is_empty() {
@@ -639,6 +654,7 @@ fn app_info(app: tauri::AppHandle) -> serde_json::Value {
         "os_version": detect_os_version(),
         "platform": detect_platform(),
         "min_macos": env!("HOMEROLL_MIN_MACOS"),
+        "verify_hidden": verify_hidden(),
         "core_url": core_url(),
         "core_reachable": core_is_reachable()
     })
@@ -781,6 +797,10 @@ async fn stage_update_install(
                 .executable
                 .unwrap_or_else(|| "homeroll-desktop".to_string());
 
+            if verify_hidden() && !hidden_fixture::valid_upgrade(&staged_app_path, &executable_name) {
+                return cleanup_and_err("更新包无法在隔离后台验证模式中启动".into());
+            }
+
             Ok(StagedInstall {
                 staged_app_path,
                 target_bundle_path,
@@ -859,14 +879,26 @@ fn ensure_core_running(
     Err("本地引擎 homeroll-core 未响应，请检查 ~/.local/bin/homeroll-core 是否存在".to_string())
 }
 
+fn require_fixture_hidden(window: &WebviewWindow) -> Result<(), String> {
+    if verify_hidden()
+        && (window.is_visible().map_err(|e| e.to_string())?
+            || window.is_focused().map_err(|e| e.to_string())?)
+    {
+        return Err("verification window became visible or focused".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn resize_window(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     if width < 640.0 || height < 420.0 {
         return Err("window size below minimum".to_string());
     }
+    require_fixture_hidden(&window)?;
     window
         .set_size(Size::Logical(LogicalSize { width, height }))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    require_fixture_hidden(&window)
 }
 
 #[tauri::command]
@@ -877,10 +909,18 @@ async fn capture_window(window: WebviewWindow) -> Result<CapturePayload, String>
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let out_path = format!("/tmp/homeroll-capture-{ts}.png");
+        let out_path = if verify_hidden() {
+            std::env::var("HOME").map(|p| format!("{p}/homeroll-capture-{ts}.png"))
+                .map_err(|e| e.to_string())?
+        } else {
+            format!("/tmp/homeroll-capture-{ts}.png")
+        };
         let path_clone = out_path.clone();
         let (width, height) = tauri::async_runtime::spawn_blocking(move || {
-            macos_capture::snapshot_webview(&window, &path_clone)
+            require_fixture_hidden(&window)?;
+            let size = macos_capture::snapshot_webview(&window, &path_clone)?;
+            require_fixture_hidden(&window)?;
+            Ok::<_, String>(size)
         })
         .await
         .map_err(|e| format!("capture task join error: {e}"))??;
@@ -1262,7 +1302,15 @@ pub fn run() {
         return;
     }
 
-    let app = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let (context, builder) = {
+        let mut context = context;
+        let hidden = hidden_fixture::configure(&mut context);
+        (context, builder.activate_ignoring_other_apps(!hidden))
+    };
+    let builder = builder
         .manage(ManagedCore(Mutex::new(None)))
         .manage(PendingUpdateInstall(Mutex::new(None)))
         .setup(|app| {
@@ -1273,6 +1321,11 @@ pub fn run() {
             }
             if let Ok(menu) = build_app_menu(app) {
                 let _ = app.set_menu(menu);
+            }
+            #[cfg(target_os = "macos")]
+            if verify_hidden() {
+                hidden_fixture::watch_quit(app.handle().clone());
+                return Ok(());
             }
             let _ = start_core_if_needed(app.handle(), &app.state::<ManagedCore>());
             Ok(())
@@ -1287,8 +1340,21 @@ pub fn run() {
                     serde_json::json!({ "source": "menu" }),
                 );
             }
-        })
-        .invoke_handler(tauri::generate_handler![
+        });
+
+    // Do not expose permission, Keychain, file-picker or model commands to a fixture.
+    let builder = if verify_hidden() {
+        builder.invoke_handler(tauri::generate_handler![
+            app_info,
+            set_ui_preferences,
+            stage_update_install,
+            cancel_install_on_quit,
+            ensure_core_running,
+            resize_window,
+            capture_window
+        ])
+    } else {
+        builder.invoke_handler(tauri::generate_handler![
             app_info,
             s3_vault::s3_source_keys_save,
             s3_vault::s3_source_keys_load,
@@ -1311,8 +1377,17 @@ pub fn run() {
             apple_photos_video_path,
             pick_folders
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building HomeRoll desktop shell");
+    };
+    let app = builder.build(context).expect("error while building HomeRoll desktop shell");
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if verify_hidden() {
+            // Tao applies this when launching, before any window is created.
+            app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        }
+        app
+    };
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
