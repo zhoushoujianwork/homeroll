@@ -9,7 +9,7 @@ import { tr } from "./i18n";
 import { RestoredPreview } from "./MobilePreviewPanel";
 import { s3LifecycleErrorMessage } from "./s3Lifecycle";
 
-const examplePath = "~/HomeRoll/Originals";
+const examplePath = "~/.homeroll/Originals";
 
 export function OriginalLibrarySetting({ online, capture }: { online: boolean; capture: boolean }) {
   const [path, setPath] = useState("");

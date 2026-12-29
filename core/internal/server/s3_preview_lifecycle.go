@@ -109,6 +109,9 @@ type s3LifecyclePreviewState struct {
 }
 
 type S3RestorePreviewResult struct {
+	LibraryPath    string         `json:"library_path,omitempty"`
+	LibraryOnly    bool           `json:"library_only,omitempty"`
+	LibraryReason  string         `json:"library_reason,omitempty"`
 	PreviewID      string         `json:"preview_id"`
 	Count          int            `json:"count"`
 	TotalBytes     int64          `json:"total_bytes"`
@@ -129,14 +132,16 @@ type s3RestoreItem struct {
 }
 
 type s3RestorePreviewState struct {
-	ID       string
-	Endpoint string
-	Region   string
-	PathStyle bool
+	Library      *libraryPreview
+	LibraryOnly  bool
+	ID           string
+	Endpoint     string
+	Region       string
+	PathStyle    bool
 	HasPathStyle bool
-	Tier     string
-	Days     int
-	Items    []s3RestoreItem
+	Tier         string
+	Days         int
+	Items        []s3RestoreItem
 }
 
 // SetS3PreviewHTTPClientForTest overrides the HTTP client used by S3 preview, lifecycle,
@@ -152,6 +157,7 @@ func newPrefixedPreviewID(prefix string) string {
 }
 
 func (s *Server) s3PreviewLifecycleRoutes() {
+	s.libraryRoutes()
 	s.mux.HandleFunc("GET /api/s3/preview/status", s.handleGetS3PreviewStatus)
 	s.mux.HandleFunc("POST /api/s3/preview/settings", s.handleUpdateS3PreviewSettings)
 	s.mux.HandleFunc("POST /api/jobs/s3/warmup-previews", s.handleStartS3WarmupPreviews)
@@ -1022,6 +1028,7 @@ func estimateRestoreHours(classes map[string]int, tier string) string {
 
 func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Save      bool     `json:"save_to_library"`
 		AssetIDs  []string `json:"asset_ids"`
 		Tier      string   `json:"tier"`
 		Days      int      `json:"days"`
@@ -1034,6 +1041,10 @@ func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if req.Save && (!localAutoRequest(r) || len(req.AssetIDs) != 1) {
+		writeJSON(w, 400, map[string]string{"error": "请在本机逐个预览取回的原片"})
+		return
+	}
 	days := req.Days
 	if days <= 0 {
 		days = 3
@@ -1066,13 +1077,30 @@ func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) 
 	hasArchive := false
 	hasDeepCold := false
 
+	var library *libraryPreview
+	var reason, root string
+	var libraryOnly bool
 	for _, rep := range reps {
-		if !connector.IsColdStorageClass(rep.StorageClass) || connector.IsRestoredInfo(rep.RestoreStatus) {
+		if !connector.IsColdStorageClass(rep.StorageClass) || (!req.Save && alreadyRequested(rep)) {
 			continue
 		}
 		bucket, key, ok := parseS3URI(rep.URI)
 		if !ok {
 			continue
+		}
+		if req.Save {
+			if len(items) > 0 {
+				writeJSON(w, 409, map[string]string{"error": "存在多个云端副本，请先核对来源"})
+				return
+			}
+			libraryOnly = alreadyRequested(rep)
+			var e error
+			library, _, e = s.prepareLibrary(rep)
+			if e != nil {
+				reason = e.Error()
+			} else {
+				root = library.Root
+			}
 		}
 		items = append(items, s3RestoreItem{
 			ReplicaID:    rep.ID,
@@ -1102,10 +1130,10 @@ func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var warnings []string
-	if hasDeepCold && tier == "Bulk" {
+	if !libraryOnly && hasDeepCold && tier == "Bulk" {
 		warnings = append(warnings, "DeepColdArchive 不支持 Bulk 批量解冻，将自动使用 Standard（约 48 小时）模式提交。")
 	}
-	if len(items) > 0 {
+	if len(items) > 0 && !libraryOnly {
 		warnings = append(warnings, "解冻冷归档原图将产生取回费用及临时可读副本存储费用，请在确认后提交。")
 	}
 
@@ -1113,6 +1141,7 @@ func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) 
 	if len(items) > 0 {
 		previewID = newPrefixedPreviewID("rst")
 		state := &s3RestorePreviewState{
+			Library: library, LibraryOnly: libraryOnly,
 			ID:       previewID,
 			Endpoint: strings.TrimRight(strings.TrimSpace(req.Endpoint), "/"),
 			Region:   strings.TrimSpace(req.Region),
@@ -1129,20 +1158,27 @@ func (s *Server) handlePreviewS3Restore(w http.ResponseWriter, r *http.Request) 
 		s.s3RestorePreview.Store(nil)
 	}
 
+	hours := estimateRestoreHours(storageClasses, tier)
+	if libraryOnly {
+		hours = ""
+		days = 0
+	}
 	writeJSON(w, http.StatusOK, S3RestorePreviewResult{
+		LibraryPath: root, LibraryOnly: libraryOnly, LibraryReason: reason,
 		PreviewID:      previewID,
 		Count:          len(items),
 		TotalBytes:     totalBytes,
 		StorageClasses: storageClasses,
 		Tier:           tier,
 		Days:           days,
-		EstimatedHours: estimateRestoreHours(storageClasses, tier),
+		EstimatedHours: hours,
 		Warnings:       warnings,
 	})
 }
 
 func (s *Server) handleApplyS3Restore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Save            bool   `json:"save_to_library"`
 		PreviewID       string `json:"preview_id"`
 		Confirm         bool   `json:"confirm"`
 		AccessKeyID     string `json:"access_key_id"`
@@ -1165,6 +1201,53 @@ func (s *Server) handleApplyS3Restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if prev.LibraryOnly && !req.Save {
+		writeJSON(w, 409, map[string]string{"error": "该申请仅用于取回原片，不会重新解冻"})
+		return
+	}
+	if req.Save {
+		if !localAutoRequest(r) || prev.Library == nil || len(prev.Items) != 1 {
+			writeJSON(w, 400, map[string]string{"error": "请先预览取回目标"})
+			return
+		}
+		rep, cfg, e := s.checkLibraryPreview(prev.Library)
+		if e != nil {
+			writeJSON(w, 409, map[string]string{"error": e.Error()})
+			return
+		}
+		if !s.s3RestorePreview.CompareAndSwap(prev, nil) {
+			writeJSON(w, 409, map[string]string{"error": "请重新预览"})
+			return
+		}
+		var sent, ready int
+		if !prev.LibraryOnly {
+			item := prev.Items[0]
+			restored, err := connector.RestoreS3Object(r.Context(), cfg, item.Key, item.StorageClass, prev.Tier, prev.Days)
+			if err != nil {
+				writeJSON(w, 200, map[string]any{"requested_count": 0, "already_restored_count": 0, "errors": []string{path.Base(item.Key) + ": " + err.Error()}})
+				return
+			}
+			if restored {
+				ready = 1
+				rep.RestoreStatus = `ongoing-request="false"`
+			} else {
+				sent = 1
+				rep.RestoreStatus = `ongoing-request="true"`
+			}
+			if err := s.db.UpdateReplicaRestoreStatus(rep.ID, rep.RestoreStatus); err != nil {
+				writeJSON(w, 500, map[string]string{"error": "已提交解冻，记录状态失败，请勿重复提交"})
+				return
+			}
+		}
+		e = s.queueLibrary(rep, cfg)
+		var errs []string
+		if e != nil {
+			errs = append(errs, "未能加入原片库取回任务："+e.Error())
+		}
+		s.hub.RecordLedgerMutation("s3_restore_requested", "ui", map[string]any{"requested_count": sent, "already_restored_count": ready, "library_queued": e == nil})
+		writeJSON(w, 200, map[string]any{"requested_count": sent, "already_restored_count": ready, "library_queued": e == nil, "errors": errs})
+		return
+	}
 	ep := strings.TrimRight(strings.TrimSpace(req.Endpoint), "/")
 	if ep == "" {
 		ep = prev.Endpoint
