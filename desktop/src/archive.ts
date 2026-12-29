@@ -214,16 +214,25 @@ export function matchingVolume(location: string, volumes: StorageVolume[]) {
     (v.mount_path && location.startsWith(v.mount_path + "/")));
 }
 
+// Match the decimal capacity shown by Finder for archive disks and their contents.
+export function formatDiskBytes(bytes: number): string {
+  return scaledBytes(bytes, 1000, 2);
+}
+
 export function formatBytes(bytes: number): string {
+  return scaledBytes(bytes, 1024, 1);
+}
+
+function scaledBytes(bytes: number, base: number, precision: number): string {
   if (!bytes) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let idx = 0;
   let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
+  while (val >= base && idx < units.length - 1) {
+    val /= base;
     idx++;
   }
-  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+  return `${val.toFixed(idx === 0 ? 0 : precision)} ${units[idx]}`;
 }
 
 // Job snapshots retain their own destination even after settings change.

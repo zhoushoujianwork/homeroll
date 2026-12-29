@@ -3161,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3170,7 +3170,10 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
-              if (nextTab === "plan_release" || nextTab === "plan_results") {
+              const resultView = nextTab === "plan_results" ? "gallery" : nextTab === "plan_disks" ? "disks" :
+                nextTab === "plan_history" ? "history" : null;
+              const archiveCapture = nextTab === "plan_release" || !!resultView;
+              if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
               }
@@ -3244,22 +3247,24 @@ function Desktop({ native }: { native?: AppInfo }) {
                 const deadline = performance.now() + 8500;
                 const ready = () => {
                   if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
-                  return captureView.current(nextTab === "plan_release" || nextTab === "plan_results" ? "plan" : nextTab);
+                  return captureView.current(archiveCapture ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
                 // Capture events can retain the initial offline state. Publish the
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
-                if (nextTab === "plan" || nextTab === "plan_results") {
+                if (hidden && (nextTab === "plan" || resultView)) {
                   await waitForCapture(() => ready() && !!document.querySelector(".archive-results[data-ready=true] [data-results-gallery]"),
                     deadline, ev.payload?.width, ev.payload?.height);
-                  if (nextTab === "plan_results" && !document.querySelector(".results-gallery")) {
-                    document.querySelector<HTMLButtonElement>("[data-results-gallery]")?.click();
+                  if (resultView && !document.querySelector(".results-" + resultView)) {
+                    document.querySelector<HTMLButtonElement>("[data-results-" + resultView + "]")?.click();
                   }
-                  const selector = nextTab === "plan_results" ? ".results-gallery" : ".archive-results";
                   await waitForCapture(() => {
-                    const image = document.querySelector<HTMLImageElement>(selector + " img");
-                    return ready() && !!image && image.complete && image.naturalWidth > 0;
+                    const view = document.querySelector(".results-" + (resultView ?? "strip"));
+                    if (!ready() || !view) return false;
+                    if (resultView === "history" || resultView === "disks") return true;
+                    const images = [...view.querySelectorAll("img")];
+                    return images.length > 0 && images.every(img => img.complete && img.naturalWidth > 0);
                   }, deadline, ev.payload?.width, ev.payload?.height);
                 }
                 if (nextTab === "plan_release") {

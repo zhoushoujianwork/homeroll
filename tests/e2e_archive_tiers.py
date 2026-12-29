@@ -15,7 +15,7 @@ def check(browser, width, height):
     pending = None
     calls = []
     offsets = []
-    copies = [dict(asset_id=f"a{i}", local_replica_id=f"r{i}", name=f"IMG_{i}.jpg",
+    copies = [dict(asset_id=f"a{i}", record_id=f"r{i}", name=f"IMG_{i}.jpg",
                    path=f"/fixture/c/HomeRoll-Originals/00/{i:064x}.jpg", bytes=1024,
                    archived_at="2026-12-15T02:00:00Z", media_type="photo") for i in range(25)]
 
@@ -28,7 +28,7 @@ def check(browser, width, height):
             if DIST in file.parents and file.is_file():
                 return route.fulfill(path=str(file))
             return route.abort()
-        if url.path == "/api/media/file":
+        if url.path == "/api/archive/results/thumb":
             return route.fulfill(content_type="image/svg+xml", body=(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
                 '<rect width="100" height="80" fill="#245075"/></svg>'))

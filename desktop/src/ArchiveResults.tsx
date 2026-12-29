@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ArchiveResultItem, type ArchiveResultsPage } from "./api";
-import { formatBytes } from "./archive";
+import { formatDiskBytes } from "./archive";
 import { tr } from "./i18n";
 import { IconDrive, IconPlay } from "./icons";
 import "./archiveResults.css";
@@ -32,13 +32,13 @@ function DiskList({ disks }: Pick<ArchiveResultsPage, "disks">) {
     {disks.map(disk => <section key={disk.path}>
       <div className="results-row">
         <IconDrive /><strong>{disk.name}</strong>
-        <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatBytes(disk.bytes)}</span>
+        <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatDiskBytes(disk.bytes)}</span>
       </div>
       <small>{disk.path}</small>
       {disk.online && disk.total_bytes > 0
         ? <>
           <progress aria-label={disk.name} value={disk.total_bytes - disk.free_bytes} max={disk.total_bytes} />
-          <small>{tr("可用 {0} / 共 {1}", formatBytes(disk.free_bytes), formatBytes(disk.total_bytes))}</small>
+          <small>{tr("可用 {0} / 共 {1}", formatDiskBytes(disk.free_bytes), formatDiskBytes(disk.total_bytes))}</small>
         </>
         : <small>{disk.online ? tr("容量未知") : tr("离线")}</small>}
     </section>)}
@@ -103,7 +103,7 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
         onClick={onRelease}>{tr("可释放空间 · 预览")}</button>
     </div>
     <div className="results-stats">
-      <div><b title={page.bytes.toLocaleString() + " B"}>{formatBytes(page.bytes)}</b> {count}</div>
+      <div><b title={page.bytes.toLocaleString() + " B"}>{formatDiskBytes(page.bytes)}</b> {count}</div>
       {page.eligible > 0 ? <div title={tr("每个活跃本地原件至少有一份最终层本地归档记录即计入。")}>
         <div className="results-row"><small>{tr("已有本地归档的原件")}</small>
           <strong>{page.covered.toLocaleString()} / {page.eligible.toLocaleString()}</strong>
@@ -124,7 +124,7 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
     </div>
     {view === "disks" ? <DiskList disks={page.disks} /> : view === "history"
       ? <div className="results-history">{page.history.length ? page.history.map(day =>
-        <div key={day.day}><time>{day.day}</time><span>{tr("{0} 份副本", day.count.toLocaleString())}</span><strong>{formatBytes(day.bytes)}</strong></div>
+        <div key={day.day}><time>{day.day}</time><span>{tr("{0} 份副本", day.count.toLocaleString())}</span><strong>{formatDiskBytes(day.bytes)}</strong></div>
       ) : <small>{tr("暂无归档历史")}</small>}</div>
       : <>
         {selected && <div className="results-detail">
@@ -132,7 +132,7 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
             <strong>{selected.name}</strong>
             <button type="button" className="apple-btn" onClick={() => setSelected(undefined)}>{tr("关闭")}</button>
           </div>
-          <small>{formatBytes(selected.bytes)} · {new Date(selected.archived_at).toLocaleString()} · {tr("归档副本路径")}</small>
+          <small>{formatDiskBytes(selected.bytes)} · {new Date(selected.archived_at).toLocaleString()} · {tr("归档副本路径")}</small>
           <div>{selected.path}</div>
         </div>}
         {page.total === 0 ? <small>{tr("本地分层归档完成后，副本会显示在这里。")}</small> : <>

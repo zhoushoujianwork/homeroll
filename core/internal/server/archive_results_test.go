@@ -1,7 +1,13 @@
 package server
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -126,5 +132,77 @@ func TestTierArchiveResults(t *testing.T) {
 	got = get("?offset=100", 200)
 	if got.HasMore || len(got.Items) != 0 || got.Total != 2 {
 		t.Fatal(got)
+	}
+}
+
+// The source does not exist. Only the registered final copy can supply pixels.
+func TestArchiveResultThumb(t *testing.T) {
+	t.Setenv("HOMEROLL_MOBILE_ADDR", "off")
+	dir := t.TempDir()
+	db, err := ledger.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := filepath.Join(dir, "dest")
+	if err = os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	src, err := db.UpsertSource("in", domain.SourceLocal, dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.SaveArchiveConfig(domain.ArchiveConfig{Configured: true, TargetKind: domain.SourceLocal, TargetLocation: root}); err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	if err = png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 32, 32))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(data.Bytes()))
+	n := int64(data.Len())
+	aid, rid, _, err := db.UpsertAssetReplica(ledger.IngestItem{SourceID: src.ID, URI: filepath.Join(dir, "absent.png"), OriginalName: "absent.png", SHA256: sha, SizeBytes: n, MediaType: domain.MediaPhoto, DateSource: domain.DateSourceMTime, Category: domain.CategoryFamily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join("HomeRoll-Originals", sha[:2], sha+".png")
+	path := filepath.Join(root, rel)
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UpsertArchivedRecord(domain.ArchivedRecord{ID: "sample", AssetID: aid, ReplicaID: rid, PrimarySHA256: sha, TargetKind: domain.SourceLocal, TargetLocation: root, DestRelPath: rel, DestAbsPath: path, SourceBytes: n, WrittenBytes: n}); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(db, hruntime.NewHub())
+	defer srv.Close()
+	check := func(id string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/archive/results/thumb?record_id="+id, nil)
+		if status != 403 {
+			r.RemoteAddr = "127.0.0.1:1234"
+		}
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("got %d want %d", w.Code, status)
+		}
+		if status == 200 {
+			if _, err := jpeg.Decode(w.Body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check("sample", 403)
+	check("unknown", 404)
+	check("sample", 200)
+	if err = os.Rename(path, filepath.Join(dir, "moved.png")); err != nil {
+		t.Fatal(err)
+	}
+	check("sample", 404)
+	if os.Symlink(filepath.Join(dir, "moved.png"), path) == nil {
+		check("sample", 404)
 	}
 }
