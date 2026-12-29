@@ -198,3 +198,22 @@ func TestLibraryRegistrationRejectsConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestLibrarySourceAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		location string
+		want     bool
+	}{
+		{"s3://family/videos/", true},
+		{"s3+https://oss-cn-shanghai.aliyuncs.com/virtual/family/homeroll-archive", true},
+		{"s3+https://oss-cn-shanghai.aliyuncs.com/virtual/family/videos/homeroll-archive", true},
+		{"s3+http://127.0.0.1:9000/path/family/videos/homeroll-archive", true},
+		{"s3+https://oss-cn-shanghai.aliyuncs.com/virtual/family/video/homeroll-archive", false},
+		{"s3+https://oss-cn-shanghai.aliyuncs.com/virtual/another/videos/homeroll-archive", false},
+		{"s3+https://oss-cn-shanghai.aliyuncs.com/virtual/family/../homeroll-archive", false},
+	} {
+		if got := libraryCloudSource(tc.location, "s3://family/videos/班级.mp4"); got != tc.want {
+			t.Errorf("%q got %t", tc.location, got)
+		}
+	}
+}
