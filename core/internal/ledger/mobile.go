@@ -23,6 +23,7 @@ var (
 // MobileDevice represents a paired mobile companion device stored in SQLite.
 // Only the SHA-256 hash of its bearer token is persisted; the raw token is never stored.
 type MobileDevice struct {
+	MemberID      string `json:"member_id,omitempty"`
 	ID            string `json:"id"`
 	FamilyID      string `json:"family_id"`
 	Name          string `json:"name"`
@@ -45,6 +46,32 @@ func hashMobileToken(rawToken string) string {
 
 // CreateMobileDevice registers a newly paired mobile device, storing only the SHA-256 hex digest of rawToken.
 func (db *DB) CreateMobileDevice(name, deviceModel, deviceModelID, osVersion, platform, appVersion, rawToken string) (MobileDevice, error) {
+	return db.CreateMemberMobileDevice("", name, deviceModel, deviceModelID, osVersion, platform, appVersion, rawToken)
+}
+
+// MobilePairingMemberExists limits new grants to the current local family.
+func (db *DB) MobilePairingMemberExists(memberID string) (bool, error) {
+	familyID, _, err := db.EnsureDefaultFamily()
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = db.sql.QueryRow("SELECT EXISTS(SELECT 1 FROM members WHERE id=? AND family_id=?)", memberID, familyID).Scan(&exists)
+	return exists, err
+}
+
+// MobileDeviceCanWrite resolves the current role at request and approval time.
+// Empty IDs are legacy or generic invitations with the pre-existing permissions.
+func (db *DB) MobileDeviceCanWrite(dev MobileDevice) bool {
+	if dev.MemberID == "" {
+		return true
+	}
+	var role string
+	err := db.sql.QueryRow("SELECT role FROM members WHERE id=? AND family_id=?", dev.MemberID, dev.FamilyID).Scan(&role)
+	return err == nil && (role == "member" || role == "owner")
+}
+
+func (db *DB) CreateMemberMobileDevice(memberID, name, deviceModel, deviceModelID, osVersion, platform, appVersion, rawToken string) (MobileDevice, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
 		return MobileDevice{}, fmt.Errorf("bearer token is required")
@@ -68,6 +95,7 @@ func (db *DB) CreateMobileDevice(name, deviceModel, deviceModelID, osVersion, pl
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	dev := MobileDevice{
+		MemberID:      memberID,
 		ID:            newID("mob"),
 		FamilyID:      familyID,
 		Name:          name,
@@ -81,14 +109,18 @@ func (db *DB) CreateMobileDevice(name, deviceModel, deviceModelID, osVersion, pl
 		LastSeenAt:    now,
 	}
 	tokenHash := hashMobileToken(rawToken)
-	_, err = db.sql.Exec(`
+	res, err := db.sql.Exec(`
 		INSERT INTO mobile_devices(
-			id, family_id, name, device_model, device_model_id, os_version, platform, app_version, token_hash,
+			id, family_id, member_id, name, device_model, device_model_id, os_version, platform, app_version, token_hash,
 			uploaded_count, created_at, last_seen_at, revoked_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '')
-	`, dev.ID, dev.FamilyID, dev.Name, dev.DeviceModel, dev.DeviceModelID, dev.OSVersion, dev.Platform, dev.AppVersion, tokenHash, dev.CreatedAt, dev.LastSeenAt)
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ''
+		WHERE ? = '' OR EXISTS(SELECT 1 FROM members WHERE id=? AND family_id=?)
+	`, dev.ID, dev.FamilyID, dev.MemberID, dev.Name, dev.DeviceModel, dev.DeviceModelID, dev.OSVersion, dev.Platform, dev.AppVersion, tokenHash, dev.CreatedAt, dev.LastSeenAt, memberID, memberID, familyID)
 	if err != nil {
 		return MobileDevice{}, fmt.Errorf("insert mobile device: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return MobileDevice{}, errors.New("pairing member unavailable")
 	}
 	return dev, nil
 }
@@ -176,11 +208,11 @@ func (db *DB) UpdateMobileDeviceInfo(id, deviceName, model, modelID, osVersion, 
 func (db *DB) GetMobileDeviceByID(id string) (MobileDevice, error) {
 	var dev MobileDevice
 	err := db.sql.QueryRow(`
-		SELECT id, family_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
+		SELECT id, family_id, member_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
 		FROM mobile_devices
 		WHERE id = ?
 	`, strings.TrimSpace(id)).Scan(
-		&dev.ID, &dev.FamilyID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
+		&dev.ID, &dev.FamilyID, &dev.MemberID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
 		&dev.Platform, &dev.AppVersion, &dev.UploadedCount, &dev.CreatedAt, &dev.LastSeenAt, &dev.RevokedAt,
 	)
 	if err != nil {
@@ -188,6 +220,13 @@ func (db *DB) GetMobileDeviceByID(id string) (MobileDevice, error) {
 	}
 	dev.Revoked = dev.RevokedAt != ""
 	return dev, nil
+}
+
+// UpsertMobileAssetReplica attributes new assets to their trusted device source.
+// Exact duplicates keep their original owner.
+func (db *DB) UpsertMobileAssetReplica(src domain.Source, item IngestItem) (string, string, bool, error) {
+	item.SourceID = src.ID
+	return db.upsertAssetReplica(item, src.FamilyID, src.MemberID, nil)
 }
 
 // MobileDeviceSourceLocation returns the original folder even after a device rename.
@@ -208,6 +247,9 @@ func (db *DB) UpsertMobileDeviceSource(dev MobileDevice, fallbackLocation string
 	familyID, memberID, err := db.EnsureDefaultFamily()
 	if err != nil {
 		return domain.Source{}, err
+	}
+	if dev.MemberID != "" {
+		memberID = dev.MemberID
 	}
 	// Reserve the folder in the same transaction as the device lookup so
 	// simultaneous QR and discovery approvals cannot claim the same path.
@@ -319,11 +361,13 @@ func (db *DB) AuthenticateMobileToken(rawToken string) (MobileDevice, bool, erro
 
 	var dev MobileDevice
 	err := db.sql.QueryRow(`
-		SELECT id, family_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
+		SELECT id, family_id, member_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
 		FROM mobile_devices
-		WHERE token_hash = ?
+		WHERE token_hash = ? AND (member_id = '' OR EXISTS (
+			SELECT 1 FROM members m WHERE m.id=mobile_devices.member_id AND m.family_id=mobile_devices.family_id
+		))
 	`, tokenHash).Scan(
-		&dev.ID, &dev.FamilyID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
+		&dev.ID, &dev.FamilyID, &dev.MemberID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
 		&dev.Platform, &dev.AppVersion, &dev.UploadedCount, &dev.CreatedAt, &dev.LastSeenAt, &dev.RevokedAt,
 	)
 	if err == sql.ErrNoRows {
@@ -344,7 +388,7 @@ func (db *DB) AuthenticateMobileToken(rawToken string) (MobileDevice, bool, erro
 // ListMobileDevices returns all paired mobile devices, active devices first.
 func (db *DB) ListMobileDevices() ([]MobileDevice, error) {
 	rows, err := db.sql.Query(`
-		SELECT id, family_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
+		SELECT id, family_id, member_id, name, device_model, device_model_id, os_version, platform, app_version, uploaded_count, created_at, last_seen_at, revoked_at
 		FROM mobile_devices
 		ORDER BY (revoked_at = '') DESC, created_at DESC
 	`)
@@ -357,7 +401,7 @@ func (db *DB) ListMobileDevices() ([]MobileDevice, error) {
 	for rows.Next() {
 		var dev MobileDevice
 		if err := rows.Scan(
-			&dev.ID, &dev.FamilyID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
+			&dev.ID, &dev.FamilyID, &dev.MemberID, &dev.Name, &dev.DeviceModel, &dev.DeviceModelID, &dev.OSVersion,
 			&dev.Platform, &dev.AppVersion, &dev.UploadedCount, &dev.CreatedAt, &dev.LastSeenAt, &dev.RevokedAt,
 		); err != nil {
 			return nil, err

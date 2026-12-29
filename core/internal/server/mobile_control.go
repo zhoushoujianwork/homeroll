@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -200,6 +201,29 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "enable mobile LAN reception before pairing"})
 		return
 	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+	var fields map[string]string
+	if err != nil || (len(bytes.TrimSpace(body)) > 0 && (json.Unmarshal(body, &fields) != nil || fields == nil)) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	memberID, specified := fields["member_id"]
+	if len(fields) != 0 {
+		memberID = strings.TrimSpace(memberID)
+		if !specified || memberID == "" || len(fields) != 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid member_id"})
+			return
+		}
+		exists, err := s.db.MobilePairingMemberExists(memberID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !exists {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown family member"})
+			return
+		}
+	}
 	running, _, _, _, _ := s.mobileStatusSnapshot()
 	host, port, err := s.EnsureMobileListener()
 	if err != nil {
@@ -209,7 +233,7 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 	if !running {
 		s.publishMobileListenerChanged("ui")
 	}
-	res, err := s.mobilePairing.StartSession(host, port)
+	res, err := s.mobilePairing.StartMemberSession(host, port, memberID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
