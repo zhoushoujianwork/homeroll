@@ -1232,7 +1232,36 @@ function tierRequest<T>(path: string, body: object) {
   return request<T>("/api/archive/tiers/" + path, { method: "POST", body: JSON.stringify(body) });
 }
 
+export interface ArchiveResultItem {
+  record_id?: string;
+  asset_id: string;
+  local_replica_id?: string;
+  name: string;
+  path: string;
+  bytes: number;
+  archived_at: string;
+  media_type: string;
+}
+
+export interface ArchiveResultsPage {
+  total: number;
+  bytes: number;
+  eligible: number;
+  covered: number;
+  items: ArchiveResultItem[];
+  disks: {
+    name: string; path: string; online: boolean; free_bytes: number;
+    total_bytes: number; count: number; bytes: number;
+  }[];
+  history: { day: string; count: number; bytes: number }[];
+  has_more: boolean;
+}
+
 export const api = {
+  archiveResultURL: (recordId: string) =>
+    `${runtimeCoreBase}/api/archive/results/thumb?record_id=${encodeURIComponent(recordId)}`,
+  archiveResults: (offset: number, limit: number, signal: AbortSignal) =>
+    request<ArchiveResultsPage>(`/api/archive/results?offset=${offset}&limit=${limit}`, { signal, cache: "no-store" }),
   archiveTiers: (signal?: AbortSignal) => request<TierState>("/api/archive/tiers", { signal, cache: "no-store" }),
   previewTiers: (revision: string, layout: TierLayout) =>
     tierRequest<TierState & { preview_id: string }>("preview", { revision, layout }),
