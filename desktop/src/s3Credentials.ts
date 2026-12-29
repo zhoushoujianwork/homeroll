@@ -1,4 +1,4 @@
-import type { ArchiveCloud, S3CredentialStatus } from "./api";
+import type { AliyunProvisionRequest, ArchiveCloud, S3CredentialStatus } from "./api";
 import { hasCloud, normalizedCloud } from "./archive.ts";
 import { tr } from "./i18n.ts";
 
@@ -15,6 +15,14 @@ export function vaultBackendLabel(backend?: string): string {
     default:
       return backend?.trim() || tr("本机安全存储");
   }
+}
+
+// Keep the backup preference when toggling modes, but never send it for read-only access.
+export function aliyunWizardPermissions(
+  mode: NonNullable<AliyunProvisionRequest["mode"]> = "backup_full",
+  allowRestore = true
+) {
+  return { mode, allow_restore: mode === "backup_full" && allowRestore };
 }
 
 export function permissionModeMeta(

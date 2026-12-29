@@ -49,6 +49,8 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
+            if tab == "oss_wizard":
+                expected = "overview"
             call("trigger_app_action", action="navigate_" + expected)
             check_ui(expected)
             started = time.time_ns()
@@ -111,7 +113,7 @@ def run(tmp, out):
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan"])
+                        ["overview", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "oss_wizard"])
             finally:
                 stop(proc)
         print(json.dumps({"snapshots": str(out), "guard": guard.report}))

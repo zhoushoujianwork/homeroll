@@ -81,13 +81,13 @@ func TestBuildAliyunOSSPolicyDocumentAndNames(t *testing.T) {
 		t.Fatalf("expected oss:RestoreObject when allowRestore=true: %s", fullDocRestore)
 	}
 
-	u1, p1 := BuildAliyunRAMNames("family-photos", "readonly", "Mom MacBook")
+	u1, p1 := BuildAliyunRAMNames("family-photos", "readonly", "Mom MacBook", false)
 	if u1 != "homeroll-oss-family-photos-mom-macbook" || p1 != "HomeRollOSS-family-photos-ReadOnly" {
 		t.Fatalf("unexpected names: user=%q policy=%q", u1, p1)
 	}
 	longBucket := "very-long-family-photo-archive-bucket-name-for-testing-length-limits"
-	u2, p2 := BuildAliyunRAMNames(longBucket, "backup_full", "grandparents-windows-laptop-2026")
-	if len(u2) > 64 || len(p2) > 64 || !strings.HasSuffix(p2, "-BackupNoDelete") {
+	u2, p2 := BuildAliyunRAMNames(longBucket, "backup_full", "grandparents-windows-laptop-2026", true)
+	if len(u2) > 64 || len(p2) > 64 || !strings.HasSuffix(p2, "-BackupRestore") {
 		t.Fatalf("names exceeded 64 chars or lost suffix: user=%q (%d) policy=%q (%d)", u2, len(u2), p2, len(p2))
 	}
 }
@@ -142,12 +142,12 @@ type mockAliyunServer struct {
 		IsDefaultVersion bool   `json:"IsDefaultVersion"`
 		CreateDate       string `json:"CreateDate"`
 	}
-	attached          map[string][]string
-	deletedVersions   []string
-	mintedAK          string
-	mintedSK          string
-	actions           []string
-	expectedAdminSec  string
+	attached         map[string][]string
+	deletedVersions  []string
+	mintedAK         string
+	mintedSK         string
+	actions          []string
+	expectedAdminSec string
 }
 
 func newMockAliyunServer(t *testing.T, m *mockAliyunServer) *httptest.Server {
@@ -209,6 +209,9 @@ func newMockAliyunServer(t *testing.T, m *mockAliyunServer) *httptest.Server {
 				return
 			}
 			pols := make([]map[string]string, 0, len(m.callerPolicies))
+			for _, p := range m.attached[r.FormValue("UserName")] {
+				pols = append(pols, map[string]string{"PolicyName": p, "PolicyType": "Custom"})
+			}
 			for _, p := range m.callerPolicies {
 				pols = append(pols, map[string]string{"PolicyName": p, "PolicyType": "System"})
 			}
@@ -418,7 +421,6 @@ func TestApplyAliyunOSSProvisionAndPolicyRotation(t *testing.T) {
 		Region:               "oss-cn-shanghai",
 		Prefix:               "archive",
 		Mode:                 "backup_full",
-		AllowRestore:         false,
 		DeviceLabel:          "mom-win",
 		AdminAccessKeyID:     "LTAI5tRootAdmin0001",
 		AdminSecretAccessKey: "admin-root-secret",
@@ -448,6 +450,9 @@ func TestApplyAliyunOSSProvisionAndPolicyRotation(t *testing.T) {
 
 	// Verify created policy explicitly denies DeleteObject!
 	createdDoc := mock.policies[res.PolicyName]
+	if !res.AllowRestore || !strings.Contains(createdDoc, "oss:RestoreObject") {
+		t.Fatal("full backup missing restore permission")
+	}
 	if !strings.Contains(createdDoc, "oss:DeleteObject") || !strings.Contains(createdDoc, `"Effect": "Deny"`) {
 		t.Fatalf("created policy missing explicit Deny DeleteObject: %s", createdDoc)
 	}
@@ -505,7 +510,6 @@ func TestApplyAliyunOSSProvisionAndPolicyRotation(t *testing.T) {
 		Region:               "oss-cn-shanghai",
 		Prefix:               "archive",
 		Mode:                 "backup_full",
-		AllowRestore:         true,
 		DeviceLabel:          "mom-win",
 		AdminAccessKeyID:     "LTAI5tRootAdmin0001",
 		AdminSecretAccessKey: "admin-root-secret",
@@ -522,5 +526,33 @@ func TestApplyAliyunOSSProvisionAndPolicyRotation(t *testing.T) {
 	}
 	if len(mock.deletedVersions) != 1 || mock.deletedVersions[0] != "v1" {
 		t.Fatalf("expected oldest non-default version v1 deleted, got %v", mock.deletedVersions)
+	}
+}
+
+func TestAliyunExistingPolicyConflict(t *testing.T) {
+	const user = "homeroll-oss-family"
+	mock := &mockAliyunServer{
+		identityType: "Account", arn: "acs:ram::123456789012:root", expectedAdminSec: "secret",
+		users:    map[string]bool{user: true},
+		attached: map[string][]string{user: {"HomeRollOSS-family-BackupNoDelete"}},
+	}
+	srv := newMockAliyunServer(t, mock)
+	defer srv.Close()
+	req := AliyunProvisionRequest{
+		Bucket: "family", Region: "oss-cn-shanghai", Mode: "backup_full",
+		AdminAccessKeyID: "admin", AdminSecretAccessKey: "secret",
+		RAMBaseURL: srv.URL, STSBaseURL: srv.URL, HTTPClient: srv.Client(),
+	}
+	if _, err := PreviewAliyunOSSProvision(context.Background(), req); err == nil || !strings.Contains(err.Error(), "设备标识") {
+		t.Fatalf("preview conflict: %v", err)
+	}
+	req.Confirm = true
+	if _, err := ApplyAliyunOSSProvision(context.Background(), nil, nil, req); err == nil || !strings.Contains(err.Error(), "设备标识") {
+		t.Fatalf("apply conflict: %v", err)
+	}
+	for _, op := range mock.actions {
+		if op != "GetUser" && op != "GetCallerIdentity" && op != "ListPoliciesForUser" {
+			t.Fatalf("unexpected operation: %s", op)
+		}
 	}
 }

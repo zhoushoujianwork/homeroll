@@ -623,7 +623,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 		},
 	})
-	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "family", "mobile", "settings", "ai", "ai_models"}
+	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "family", "mobile", "settings", "oss_wizard", "ai", "ai_models"}
 	if photoBeta {
 		captureTabs = append(captureTabs, "ai_search")
 	}
@@ -1279,7 +1279,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			"region":              map[string]any{"type": "string", "description": "Optional OSS region, e.g. oss-cn-hangzhou."},
 			"prefix":              map[string]any{"type": "string", "description": "Optional relative folder prefix inside the bucket."},
 			"mode":                map[string]any{"type": "string", "enum": []string{"readonly", "backup_full"}, "description": "Least-privilege permission mode (default readonly; backup_full still explicitly denies DeleteObject/DeleteBucket)."},
-			"allow_restore":       map[string]any{"type": "boolean", "description": "When mode=backup_full, also allow oss:RestoreObject for cold archive restore."},
+			"allow_restore":       map[string]any{"type": "boolean", "description": "backup_full includes oss:RestoreObject by default. Set false to opt out. readonly never permits restore."},
 			"device_label":        map[string]any{"type": "string", "description": "Optional device suffix for dedicated per-device RAM user (e.g. mom-win, dad-mac)."},
 			"aliyun_profile":      map[string]any{"type": "string", "description": "Optional profile name in ~/.aliyun/config.json; defaults to the active current profile."},
 			"save_to_local_vault": map[string]any{"type": "boolean", "description": "Save minted credentials to this device's OS secure vault (defaults to true when export_bundle_path is empty)."},
@@ -1306,7 +1306,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 				HTTPClient:       r.aliyunHTTPClient,
 			}
 			if v, ok := args["allow_restore"].(bool); ok {
-				req.AllowRestore = v
+				req.AllowRestore = &v
 			}
 			if v, ok := args["save_to_local_vault"].(bool); ok {
 				req.SaveToLocalVault = &v
