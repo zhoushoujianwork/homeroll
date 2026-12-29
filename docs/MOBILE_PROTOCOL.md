@@ -420,9 +420,12 @@ Within the authorized prefix, a legacy object's preview is a Standard JPEG at
 exact UTF-8 object key (including configured prefix, excluding bucket and
 leading slash) followed by a single LF then the ASCII decimal object size
 in bytes, LF, and the lowercase single-part MD5 ETag without quotes.
-Only valid single-part ETags may use this lookup. Originals are never
-restored or changed. Desktop publication requires a local preview and
-explicit confirmation. Only verified matching local content may be used.
+Only valid single-part ETags may use this lookup. Browsing never restores or changes originals. One desktop action authorizes
+both local generation and publication to the selected destination. POST
+`/api/s3/mobile-previews/preview` with `{"publish_when_ready":true,"target":"bucket/prefix"}`
+(or just the bucket name for a root prefix) uses verified local copies only.
+The empty request remains a dry run. Restoring, downloading and publishing
+a cloud-only original's preview require separate approvals.
 Phone lists available warm previews and uses them in read-only mode.
 
 对象键、存储等级及历史照片预览发布流程见 [对象存储目录规范](OBJECT_STORAGE.md)。
