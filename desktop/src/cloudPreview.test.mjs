@@ -12,6 +12,8 @@ import {
   isWarmupPreviewJob,
   parseRestoreStatus,
   restoreResultMessage,
+  mobilePreviewSyncRequest,
+  mobilePreviewTarget,
   publishablePlan,
   restoreTierLabel,
 } from "./cloudPreview.ts";
@@ -256,3 +258,12 @@ for (const requested_count of [0, 1]) {
   assert.equal(message.failed, true);
   assert.match(message.message, /HTTP 403/);
 }
+
+const target = mobilePreviewTarget({ bucket: " photos ", prefix: "/My Path/旅行/" });
+assert.equal(target, "photos/My Path/旅行");
+assert.equal(mobilePreviewTarget({ bucket: "photos", prefix: "/" }), "photos");
+assert.equal(mobilePreviewTarget({ bucket: "", prefix: "sub" }), "");
+assert.deepEqual(mobilePreviewSyncRequest(target, true, true), { publish_when_ready: true, target });
+assert.equal(mobilePreviewSyncRequest(target, false, true), null);
+assert.equal(mobilePreviewSyncRequest(target, true, false), null);
+assert.equal(mobilePreviewSyncRequest("", true, true), null);

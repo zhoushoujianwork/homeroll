@@ -1,5 +1,5 @@
 import { isVideoAsset } from "./mediaKind.ts";
-import type { Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, ScanJob } from "./api";
+import type { ArchiveCloud, Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, ScanJob } from "./api";
 import { formatBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
 import { isColdStorageClass } from "./s3Align.ts";
@@ -319,4 +319,14 @@ export function restoreResultMessage(result: S3RestoreApplyResult) {
 export function publishablePlan(status: MobilePreviewStatus | null, target: string) {
   return status?.state === "ready" && status.generated > 0 && status.bytes > 0 &&
     target && status.target === target && status.plan_id?.trim() ? status.plan_id : null;
+}
+
+export function mobilePreviewTarget(cloud: Pick<ArchiveCloud, "bucket" | "prefix">) {
+  const bucket = cloud.bucket.trim();
+  const prefix = cloud.prefix?.trim().replace(/^\/+|\/+$/g, "");
+  return bucket && prefix ? bucket + "/" + prefix : bucket;
+}
+
+export function mobilePreviewSyncRequest(target: string, saved: boolean, vaultReady: boolean) {
+  return saved && vaultReady && target ? { publish_when_ready: true as const, target } : null;
 }
