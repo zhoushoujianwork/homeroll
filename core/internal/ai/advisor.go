@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
 type BYOKConfig struct {
@@ -128,7 +128,7 @@ func TestBYOKConnection(ctx context.Context, cfg BYOKConfig) (string, error) {
 func connectionTestMessages() []map[string]any {
 	return []map[string]any{
 		{"role": "system", "content": "Reply with one concise line confirming readiness."},
-		{"role": "user", "content": "HomeRoll BYOK connection test. Reply OK."},
+		{"role": "user", "content": "RollMori BYOK connection test. Reply OK."},
 	}
 }
 
@@ -238,9 +238,9 @@ func (g reviewGroup) images(ctx context.Context) []reviewImage {
 }
 
 func modelAdvice(ctx context.Context, cfg BYOKConfig, groups []reviewGroup, images []reviewImage, bursts bool) ([]ClusterAdvice, error) {
-	task := "你是 HomeRoll 家庭照片整理参谋。为每组视觉相似照片挑选一张参考图，禁止认定为原图或建议删除其他照片。"
+	task := "你是 RollMori 家庭照片整理参谋。为每组视觉相似照片挑选一张参考图，禁止认定为原图或建议删除其他照片。"
 	if bursts {
-		task = "你是 HomeRoll 家庭照片连拍精选参谋。为每组连拍挑选一张最佳封面。"
+		task = "你是 RollMori 家庭照片连拍精选参谋。为每组连拍挑选一张最佳封面。"
 	}
 	rule := "仅按给出的分辨率和字节数排序，缺少图片，禁止虚构任何画面内容、画质或人物信息。"
 	if cfg.SendThumbnails {

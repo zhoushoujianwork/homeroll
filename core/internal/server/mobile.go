@@ -19,12 +19,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
-	"github.com/zhoushoujianwork/homeroll/core/internal/places"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
+	"github.com/zhoushoujianwork/rollmori/core/internal/places"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
 const (
@@ -539,11 +539,11 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 func desktopDisplayName() string {
 	host, err := os.Hostname()
 	if err != nil || strings.TrimSpace(host) == "" {
-		return "HomeRoll Desktop"
+		return "RollMori Desktop"
 	}
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
 	if host == "" {
-		return "HomeRoll Desktop"
+		return "RollMori Desktop"
 	}
 	return host
 }

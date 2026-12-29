@@ -23,10 +23,10 @@ import (
 )
 
 const (
-	// ProtocolVersion is the open v1 HomeRoll Mobile LAN pairing & ingest contract version.
+	// ProtocolVersion is the open v1 RollMori Mobile LAN pairing & ingest contract version.
 	ProtocolVersion = 1
 
-	// PairingURIScheme is the private scheme required for HomeRoll pairing QR codes.
+	// PairingURIScheme is the private scheme required for RollMori pairing QR codes.
 	PairingURIScheme = "homeroll-pair"
 
 	// DefaultPairingTTL is the single-use ephemeral session lifetime.

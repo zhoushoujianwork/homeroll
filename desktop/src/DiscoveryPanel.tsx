@@ -165,7 +165,7 @@ export function DiscoveryPanel({ task, online, searchOnly = false }: {
           {!running && task.canceled && tr("已停止，本次完成的索引已保留")}
           {!running && progress && (progress.stage === "done" || task.canceled || task.error) &&
             tr("本次已索引 {0} 张 · 跳过 {1} 张", progress.indexed, progress.skipped)}
-          {!online && tr("等待连接 HomeRoll 核心服务…")}
+          {!online && tr("等待连接 RollMori 核心服务…")}
           {online && !running && !error && (!status || busy) && tr("正在载入…")}
         </div>
         {(error || task.error) && <div role="alert" className="form-row">

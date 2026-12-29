@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 // MarkS3Index binds a completed listing to its public destination, never credentials.

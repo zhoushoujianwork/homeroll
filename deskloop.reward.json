@@ -1,5 +1,5 @@
 {
-  "name": "homeroll-deskloop-v04-full-stack",
+  "name": "rollmori-deskloop-v04-full-stack",
   "target_score": 20.0,
   "gates": [
     {
@@ -62,7 +62,7 @@
     },
     {
       "id": "mcp_tools_exposed",
-      "description": "Native MCP server exposes all 35 allowlisted HomeRoll tools including homeroll_review_photos and the 4 updater tools",
+      "description": "Native MCP server exposes all 35 allowlisted RollMori tools including homeroll_review_photos and the 4 updater tools",
       "command": "make -s smoke-mcp",
       "json_path": "result.tools.length",
       "op": "gte",

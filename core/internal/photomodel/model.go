@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/albums"
+	"github.com/zhoushoujianwork/rollmori/core/internal/albums"
 )
 
 // One offline child per build, not per image. Neither photo paths nor text

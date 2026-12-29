@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 const defaultCloudPreviewBudgetBytes int64 = 50 * 1024 * 1024 // 50 MiB default session budget

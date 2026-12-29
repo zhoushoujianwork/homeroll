@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 func TestMetadataSkipsLinksButRetriesOfflineFiles(t *testing.T) {

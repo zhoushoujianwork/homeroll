@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 type mobileControlStatus struct {

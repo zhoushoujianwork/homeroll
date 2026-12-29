@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // Extraction progress is per replica, since e.g. only the Takeout copy may

@@ -25,11 +25,17 @@ export function tr(source: string, ...values: unknown[]): string {
 
 // These fixed status messages come from the Go service. Leave other diagnostics intact.
 export function statusText(source?: string): string {
-  if (!source || getAppearance().locale !== "en") return source || "";
+  if (!source) return "";
+  // Older Core installations may still report these exact built-in messages.
+  if (source === "插件已安装，等待 HomeRoll 核心引擎桥接启动" ||
+      source === "已检测到本机环境，可一键安装 HomeRoll MCP 插件") {
+    source = source.replace("HomeRoll", "RollMori");
+  }
+  if (getAppearance().locale !== "en") return source;
   return tr(source)
     .replace(/^(Codex CLI|Claude Code) 已识别 · /, "$1 detected · ")
     .replace(/运行正常 · 已识别 (\d+) 个 MCP 工具（实时桥接已连接）$/, "$1 MCP tools · Connected")
-    .replace(/插件已安装，等待 HomeRoll 核心引擎桥接启动$/, "Installed · Waiting for the HomeRoll bridge")
+    .replace(/插件已安装，等待 RollMori 核心引擎桥接启动$/, "Installed · Waiting for the RollMori bridge")
     .replace(/^正在下载 (.+)$/, "Downloading $1")
     .replace(/^正在加载并测试 (.+)…$/, "Loading and testing $1…");
 }

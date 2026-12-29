@@ -1,6 +1,6 @@
-# HomeRoll Plugin (Antigravity / Claude Code / Codex)
+# RollMori Plugin (Antigravity / Claude Code / Codex)
 
-This plugin turns HomeRoll into an **AI-Native desktop application** driven by DeskLoop MCP App Actions and a local-first SQLite family photo ledger.
+This plugin turns RollMori into an **AI-Native desktop application** driven by DeskLoop MCP App Actions and a local-first SQLite family photo ledger.
 
 ## Included Components
 

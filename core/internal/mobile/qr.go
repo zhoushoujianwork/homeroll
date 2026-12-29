@@ -184,7 +184,7 @@ func (q *QRCode) SVG(quietZone int) string {
 	b.WriteString(strconv.Itoa(total))
 	b.WriteByte(' ')
 	b.WriteString(strconv.Itoa(total))
-	b.WriteString(`" shape-rendering="crispEdges" role="img" aria-label="HomeRoll Pairing QR Code"><rect width="100%" height="100%" fill="#ffffff"/><path fill="#000000" d="`)
+	b.WriteString(`" shape-rendering="crispEdges" role="img" aria-label="RollMori Pairing QR Code"><rect width="100%" height="100%" fill="#ffffff"/><path fill="#000000" d="`)
 
 	for r := 0; r < q.Size; r++ {
 		row := q.Modules[r]

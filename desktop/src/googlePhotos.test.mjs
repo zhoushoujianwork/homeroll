@@ -14,7 +14,7 @@ import {
 } from "./googlePhotos.ts";
 
 // Defaults
-assert.equal(GOOGLE_PHOTOS_DEFAULT_ALBUM, "HomeRoll Family Archive");
+assert.equal(GOOGLE_PHOTOS_DEFAULT_ALBUM, "RollMori Family Archive");
 assert.deepEqual([...GOOGLE_PHOTOS_LIMIT_OPTIONS], [0, 10, 100]);
 
 // Credential validation

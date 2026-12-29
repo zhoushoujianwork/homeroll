@@ -1,14 +1,14 @@
-# Contributing to HomeRoll
+# Contributing to RollMori
 
-Thank you for helping make **HomeRoll** a free, open-source, storage-agnostic family photo hub!
+Thank you for helping make **RollMori** a free, open-source, storage-agnostic family photo hub!
 
-HomeRoll is designed around a **Thin Shell + Thick Core** architecture so community contributors can easily add new **Storage Sources** (WebDAV, OneDrive, Baidu Netdisk, Synology/FnOS NAS, iCloud Drive, Backblaze B2, Immich, etc.) or **Cloud Sync Backends** without touching platform-specific UI code.
+RollMori is designed around a **Thin Shell + Thick Core** architecture so community contributors can easily add new **Storage Sources** (WebDAV, OneDrive, Baidu Netdisk, Synology/FnOS NAS, iCloud Drive, Backblaze B2, Immich, etc.) or **Cloud Sync Backends** without touching platform-specific UI code.
 
 ## How to Contribute a New Connector
 
 1. **Core Logic (`core/internal/connector/`)**:
    - Keep connectors **pure Go (CGO-free)** so macOS, Windows, and Linux builds stay single-binary.
-   - Follow HomeRoll's **Read-Only First** safety contract: scanning must never modify or delete source files.
+   - Follow RollMori's **Read-Only First** safety contract: scanning must never modify or delete source files.
    - Normalize discovered files into `ledger.IngestItem` (`SourceID`, `URI`, `OriginalName`, `SizeBytes`, `SHA256`, optional `PerceptualHash`/`Width`/`Height`, `CaptureTime`, `DateSource`, `QualityScore`) and call `db.UpsertAssetReplica(...)`.
    - Register the connector descriptor in `core/internal/connector/connector.go`.
    - Add offline deterministic unit tests using `httptest.NewServer` or `t.TempDir()`.

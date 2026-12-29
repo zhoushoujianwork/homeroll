@@ -138,7 +138,7 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         <section className="member-pairing-body">
           {qr && <img ref={image} width="244" height="244" src={qr} alt={tr("手机局域网配对二维码")} />}
           <span className="pill info">{tr("单次有效 · 剩余 {0}", formatCountdown(seconds))}</span>
-          <p>{tr("请只分享给这位家人。连接同一 Wi-Fi，复制链接后打开 HomeRoll Mobile，或直接扫码。")}</p>
+          <p>{tr("请只分享给这位家人。连接同一 Wi-Fi，复制链接后打开 RollMori Mobile，或直接扫码。")}</p>
           <footer>
             {qr && <button className="apple-btn primary" onClick={() => void copyImage()}>
               {imageCopy?.id === session.session_id && imageCopy.ok ? tr("已复制二维码") : tr("复制二维码")}
@@ -158,7 +158,7 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         <section className="member-pairing-body" role="status">
           {invite.state === "loading" ? tr("生成中…")
             : invite.state === "paired" ? tr("已配对「{0}」", invite.name)
-            : invite.state === "unsupported" ? tr("当前核心服务未返回成员专属配对码，请更新 HomeRoll。")
+            : invite.state === "unsupported" ? tr("当前核心服务未返回成员专属配对码，请更新 RollMori。")
             : invite.state === "disabled" ? tr("局域网接收已关闭。开启后即可为这位家人生成配对码。")
             : invite.state === "failed" ? tr("暂时无法生成配对码，请检查电脑的局域网连接并重试。")
             : tr("二维码已过期")}

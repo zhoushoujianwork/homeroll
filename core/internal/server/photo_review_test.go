@@ -18,11 +18,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 )
 
 func TestSpecialistDecisions(t *testing.T) {

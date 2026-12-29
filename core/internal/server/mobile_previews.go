@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/previewbackfill"
+	"github.com/zhoushoujianwork/rollmori/core/internal/previewbackfill"
 )
 
 type mobilePreviewJob struct {

@@ -15,13 +15,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/albums"
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/albums"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photomodel"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
 )
 
 // Explicit wire types keep the model inputs, source paths, and embeddings

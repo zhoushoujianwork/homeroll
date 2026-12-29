@@ -42,7 +42,7 @@ export const photoReview: Record<string, string> = {
   "已取消审阅，未添加标签": "Review canceled. No tags were added.",
   "已审阅 {0} 张 · 画质待复核 {1} 张 · Ollama 调用 {2} 次": "{0} reviewed · {1} flagged for quality · Ollama calls · {2}",
   "没有可审阅的本地照片": "No local photos to review",
-  "已在 HomeRoll 中新增 {0} 项标签": "Tags added in HomeRoll · {0}",
+  "已在 RollMori 中新增 {0} 项标签": "Tags added in RollMori · {0}",
   "清除选择": "Deselect All",
   "全选可添加的照片": "Select All With Tags",
   "仅追加标签，保留现有标签": "Existing tags are kept",

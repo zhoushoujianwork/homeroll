@@ -12,15 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/server"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mcp"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/server"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 func defaultHomeDir() string {
@@ -351,7 +351,7 @@ func main() {
 		dbPath := fs.String("db", defaultDBPath(), "SQLite ledger path")
 		planID := fs.String("plan-id", "", "Dry-run plan ID")
 		token := fs.String("token", os.Getenv("HOMEROLL_GOOGLE_TOKEN"), "Google OAuth access token (photoslibrary.appendonly)")
-		album := fs.String("album", "HomeRoll Family", "Album title to create")
+		album := fs.String("album", "RollMori Family", "Album title to create")
 		confirm := fs.Bool("confirm", false, "Explicitly confirm upload")
 		_ = fs.Parse(args)
 		db, err := ledger.Open(*dbPath)

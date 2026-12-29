@@ -1,8 +1,8 @@
-# HomeRoll Architecture
+# RollMori Architecture
 
 ## 1. Core Domain Model (4-Layer Family Ledger)
 
-HomeRoll models family media without moving or locking files into a proprietary database:
+RollMori models family media without moving or locking files into a proprietary database:
 
 1. **Family & Member (`families`, `members`)**
    - Supports multi-member ownership and shared family timelines from day one.

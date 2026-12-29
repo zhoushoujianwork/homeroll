@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 var ErrSimilarGroupChanged = errors.New("相似分组已变化，请刷新后重试。")

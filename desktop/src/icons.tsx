@@ -1,10 +1,4 @@
-import { useId } from "react";
 import type { SourceIconKind } from "./provenance";
-
-const SQUIRCLE_128 =
-  "M 64 6 C 118 6 122 10 122 64 C 122 118 118 122 64 122 C 10 122 6 118 6 64 C 6 10 10 6 64 6 Z";
-const SQUIRCLE_128_INNER =
-  "M 64 7.5 C 116.5 7.5 120.5 11.5 120.5 64 C 120.5 116.5 116.5 120.5 64 120.5 C 11.5 120.5 7.5 116.5 7.5 64 C 7.5 11.5 11.5 7.5 64 7.5 Z";
 
 export function BrandLogo({
   size = 28,
@@ -13,72 +7,8 @@ export function BrandLogo({
   size?: number;
   className?: string;
 }) {
-  const uid = useId().replace(/:/g, "");
-  const clipId = `hr-m2-sq-${uid}`;
-  const bgId = `hr-m2-bg-${uid}`;
-  const bloomId = `hr-m2-bloom-${uid}`;
-  const glassId = `hr-m2-glass-${uid}`;
-  const rimId = `hr-m2-rim-${uid}`;
-
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 128 128"
-      fill="none"
-      className={className}
-      aria-hidden="true"
-    >
-      <defs>
-        <clipPath id={clipId}>
-          <path d={SQUIRCLE_128} />
-        </clipPath>
-        <linearGradient id={bgId} x1="0.1" y1="0" x2="0.9" y2="1">
-          <stop offset="0%" stopColor="#FF8A50" />
-          <stop offset="48%" stopColor="#EA4C56" />
-          <stop offset="100%" stopColor="#9A265E" />
-        </linearGradient>
-        <radialGradient id={bloomId} cx="25%" cy="15%" r="65%">
-          <stop offset="0%" stopColor="#FFD48A" stopOpacity="0.45" />
-          <stop offset="55%" stopColor="#FF7849" stopOpacity="0.06" />
-          <stop offset="100%" stopColor="#9A265E" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id={glassId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="100%" stopColor="#FFFFFF" />
-        </linearGradient>
-        <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.44" />
-          <stop offset="40%" stopColor="#FFFFFF" stopOpacity="0.08" />
-          <stop offset="100%" stopColor="#4A0922" stopOpacity="0.26" />
-        </linearGradient>
-      </defs>
-
-      <path d={SQUIRCLE_128} fill={`url(#${bgId})`} />
-      <g clipPath={`url(#${clipId})`}>
-        <path d={SQUIRCLE_128} fill={`url(#${bloomId})`} />
-        <g transform="translate(-8.0777 -8.0777) scale(0.140777)" opacity="0.97">
-          <rect x="240" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
-          <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" />
-          <rect x="458" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
-          <path
-            fillRule="evenodd"
-            fill="#FFFFFF"
-            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"
-          />
-          <rect x="560" y="330" width="66" height="364" rx="20" fill="#FFFFFF" />
-          <path
-            d="M 672 524 L 758 661"
-            stroke="#FFFFFF"
-            strokeWidth="66"
-            strokeLinecap="round"
-          />
-          <circle cx="670" cy="438" r="18" fill="#FFFFFF" />
-        </g>
-        <path d={SQUIRCLE_128_INNER} fill="none" stroke={`url(#${rimId})`} strokeWidth="1.5" />
-      </g>
-    </svg>
-  );
+  // Reuse the generated app mark so the sidebar and the browser tab stay in sync.
+  return <img src="/favicon.svg" alt="" draggable={false} className={className} width={size} height={size} />;
 }
 
 export function IconPhotos() {

@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 const (
@@ -626,7 +626,7 @@ func buildManualAliyunCLICommands(userName, policyName, policyDocJSON string) []
 		compactPolicy = buf.String()
 	}
 	return []string{
-		fmt.Sprintf("aliyun ram CreateUser --UserName %s --DisplayName %q", userName, "HomeRoll OSS ("+userName+")"),
+		fmt.Sprintf("aliyun ram CreateUser --UserName %s --DisplayName %q", userName, "RollMori OSS ("+userName+")"),
 		fmt.Sprintf("aliyun ram CreatePolicy --PolicyName %s --PolicyDocument '%s'", policyName, compactPolicy),
 		fmt.Sprintf("aliyun ram AttachPolicyToUser --PolicyType Custom --PolicyName %s --UserName %s", policyName, userName),
 		fmt.Sprintf("aliyun ram CreateAccessKey --UserName %s", userName),
@@ -878,14 +878,14 @@ func ApplyAliyunOSSProvision(ctx context.Context, db *ledger.DB, vault *S3Secret
 	}, nil); err == nil {
 		res.UserExisted = true
 	} else if isAliyunErrorCode(err, "EntityNotExist.User") {
-		displayName := "HomeRoll OSS " + bucket
+		displayName := "RollMori OSS " + bucket
 		if len(displayName) > 64 {
 			displayName = displayName[:64]
 		}
 		if cErr := client.call(ctx, client.ramBaseURL, aliyunRAMAPIVersion, "CreateUser", map[string]string{
 			"UserName":    userName,
 			"DisplayName": displayName,
-			"Comments":    "Managed by HomeRoll least-privilege OSS provisioner",
+			"Comments":    "Managed by RollMori least-privilege OSS provisioner",
 		}, nil); cErr != nil {
 			return res, fmt.Errorf("create RAM user: %w", cErr)
 		}
@@ -919,7 +919,7 @@ func ApplyAliyunOSSProvision(ctx context.Context, db *ledger.DB, vault *S3Secret
 		if cErr := client.call(ctx, client.ramBaseURL, aliyunRAMAPIVersion, "CreatePolicy", map[string]string{
 			"PolicyName":     policyName,
 			"PolicyDocument": policyDoc,
-			"Description":    fmt.Sprintf("HomeRoll least-privilege OSS policy (%s, no delete) for %s", mode, bucket),
+			"Description":    fmt.Sprintf("RollMori least-privilege OSS policy (%s, no delete) for %s", mode, bucket),
 		}, nil); cErr != nil {
 			return res, fmt.Errorf("create RAM policy: %w", cErr)
 		}

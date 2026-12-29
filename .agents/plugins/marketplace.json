@@ -1,7 +1,7 @@
 {
   "name": "homeroll-local",
   "interface": {
-    "displayName": "HomeRoll"
+    "displayName": "RollMori"
   },
   "plugins": [
     {

@@ -1,4 +1,4 @@
-"""Read-only QA for a local, idle HomeRoll Core. Prints aggregate counts only."""
+"""Read-only QA for a local, idle RollMori Core. Prints aggregate counts only."""
 
 import argparse
 import http.client

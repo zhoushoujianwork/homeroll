@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 func statfsSpace(path string) (freeBytes int64, totalBytes int64, ok bool) {

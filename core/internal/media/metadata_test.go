@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // Build IFD0, ExifIFD and GPSIFD with offsets relative to the TIFF header.

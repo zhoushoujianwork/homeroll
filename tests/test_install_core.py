@@ -25,7 +25,7 @@ class SignedCoreInstallTest(unittest.TestCase):
             old_inode = dest.stat().st_ino
 
             shutil.copyfile("/usr/bin/false", source)
-            env["DEV_SIGN_IDENTITY"] = "HomeRoll Test Identity That Does Not Exist"
+            env["DEV_SIGN_IDENTITY"] = "RollMori Test Identity That Does Not Exist"
             failed = subprocess.run([INSTALLER, source, dest], env=env, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertEqual(dest.read_bytes(), original)

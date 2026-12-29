@@ -155,7 +155,7 @@ export function useOllama(
   return {
     status: coreOnline ? status : null, checking, online, busy, canStart, install, model, manual, id, sendThumbnails,
     plan, progress, notice, ready, choose, execute,
-    error: !coreOnline ? tr("请先连接 HomeRoll 核心服务") : checkError || failure || previewError,
+    error: !coreOnline ? tr("请先连接 RollMori 核心服务") : checkError || failure || previewError,
     refresh() { resetMessages(); setRefreshId(i => i + 1); },
     cancel() { operation.current?.abort(); },
     toggleVision() { resetMessages(); setVision(!sendThumbnails); },

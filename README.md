@@ -1,10 +1,14 @@
-# HomeRoll — Open-Source BYOS Family Photo Hub
+# RollMori 影森 — Open-Source BYOS Family Photo Hub
 
-**HomeRoll** is a free, MIT-licensed, **local-first & BYOS (Bring Your Own Storage)** family photo aggregation, deduplication, and multi-device sync hub.
+**RollMori** is a free, MIT-licensed, **local-first & BYOS (Bring Your Own Storage)** family photo aggregation, deduplication, and multi-device sync hub.
 
 > 免费开源的本地优先、自带云存储（BYOS）家庭多源照片聚合与跨端同步中枢——不绑架你的云盘，不需要 24 小时自建重型服务器。
 
-## Why HomeRoll?
+[Website](https://rollmori.app/) · [中文官网](https://rollmori.app/zh/) · [TestFlight](https://rollmori.app/testflight)
+
+RollMori was formerly HomeRoll. Existing installations keep their library in `~/.homeroll`. The `homeroll-core` command, `homeroll_*` MCP tools and `homeroll-pair://` links remain compatible. Keep the existing data directory in place.
+
+## Why RollMori?
 
 Family photos are fragmented across devices and clouds — Mac/iPhone Apple Photos, Aliyun OSS / Tencent COS / Cloudflare R2 / AWS S3, Google Photos, YiKe (一刻相册), and old external hard drives.
 
@@ -22,7 +26,7 @@ Family photos are fragmented across devices and clouds — Mac/iPhone Apple Phot
 ## Architecture (DeskLoop Track 3: Thin Shell + Thick Core)
 
 ```text
-homeroll/
+rollmori/
 ├── core/                   # Pure-Go CGO-free Core (SQLite ledger, dHash, connectors, S3 sync, HTTP/SSE, MCP)
 ├── desktop/                # Tauri 2 + React + TypeScript Apple-HIG desktop app (macOS / Windows / Linux)
 ├── helpers/apple-photos/   # Standalone macOS Swift PhotoKit CLI helper
@@ -46,7 +50,7 @@ make e2e-functional
 # Build & install local binary + 3-harness AI plugin
 ./install-plugin.sh
 
-# Build & install macOS Dev app (/Applications/HomeRoll Dev.app)
+# Build & install macOS Dev app (/Applications/RollMori Dev.app)
 make install-dev-app
 ```
 
@@ -62,30 +66,30 @@ The first launch uses Simplified Chinese and follows the system theme.
 
 在 **归档同步** 选择 **本地**、**云端** 或 **双备份**，设置截图与连拍规则后先预览，再确认写入。双备份会向本地目录和 S3 兼容存储各写一份，两个目标都已记账的照片才会标为已归档。中断后重新预览即可补齐未完成的项目。切换目标会保留旧副本，源文件保持不变。仅有云端或系统图库索引、缺少可读本地副本的照片会列为跳过。
 
-**本地自动归档** 在完整预览中确认开启一次即可。HomeRoll 运行时分批处理当前来源中已入库的本地文件，后续入库的项目也会按相同规则归档。每批最多 32 项，源文件合计约 256 MiB，更大的单个文件独立处理。两批之间等待约 10 秒，空闲时约每 5 分钟检查一次。退出后停止，重新打开时继续。归档只写入目标目录，保留原片，不会自动清理。
+**本地自动归档** 在完整预览中确认开启一次即可。RollMori 运行时分批处理当前来源中已入库的本地文件，后续入库的项目也会按相同规则归档。每批最多 32 项，源文件合计约 256 MiB，更大的单个文件独立处理。两批之间等待约 10 秒，空闲时约每 5 分钟检查一次。退出后停止，重新打开时继续。归档只写入目标目录，保留原片，不会自动清理。
 
 可选择在目标盘预留 10 GB 或 50 GB。磁盘离线或可用空间不足时自动等待。更换磁盘、来源或归档规则后需要重新预览确认。停用会停止后续写入，已经归档的文件保留。试归档、云端和双备份仍需单次确认。
 
 **家庭空间** 共用归档同步中保存的云端设置。即使照片只归档到本地，也可以单独同步家庭台账。台账包含设备、照片和副本信息，不传原片。密钥仅在本次应用运行中使用。
 
-**Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside HomeRoll does not invalidate that index.
+**Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside RollMori does not invalidate that index.
 
-**Automatic local archiving** requires one full preview and approval. While HomeRoll is running it processes existing and newly indexed items from those sources, in small verified batches. It waits for the same disk to return or for enough space above the selected 10 GB or 50 GB reserve. Relaunch to resume after quitting. Changing the sources, destination or rules requires a new approval. No cleanup is scheduled. Trials, cloud transfers and dual backups remain manual.
+**Automatic local archiving** requires one full preview and approval. While RollMori is running it processes existing and newly indexed items from those sources, in small verified batches. It waits for the same disk to return or for enough space above the selected 10 GB or 50 GB reserve. Relaunch to resume after quitting. Changing the sources, destination or rules requires a new approval. No cleanup is scheduled. Trials, cloud transfers and dual backups remain manual.
 
 **Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Enter credentials once per app session. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
 
-### Mobile Companion — HomeRoll Mobile（官方移动端伴侣与开放接入协议）
+### Mobile Companion — RollMori Mobile（官方移动端伴侣与开放接入协议）
 
-在桌面端 **家庭空间** 添加成员后，会自动弹出这位成员的手机配对邀请。家人连接同一局域网后，在 HomeRoll Mobile 扫码、识别二维码截图或粘贴配对链接，核对后确认连接。也可以从已有成员旁的 **配对手机** 重新生成邀请。若已关闭局域网接收，请在弹窗内主动开启。
+在桌面端 **家庭空间** 添加成员后，会自动弹出这位成员的手机配对邀请。家人连接同一局域网后，在 RollMori Mobile 扫码、识别二维码截图或粘贴配对链接，核对后确认连接。也可以从已有成员旁的 **配对手机** 重新生成邀请。若已关闭局域网接收，请在弹窗内主动开启。
 
 每个码有效 10 分钟，只供一台设备使用。仅向受邀家人分享，配对后可查看家庭照片。新设备的照片来源归属所选成员，只读成员不能上传或修改照片标记。原有 **连接手机** 页面仍可生成通用配对码。
 
-- **HomeRoll Mobile（iOS / Android 官方伴侣）**：为家庭日常拍摄打造的原生移动端应用，支持 **原生后台增量备份**（锁屏/切后台不中断）、**Live Photo 原片与动图无损配对 + 上传前 SHA-256 去重**，以及 **回家局域网直传本机 + 外出直传自有 BYOS 云存储（OSS / COS / R2 / S3）**。采用 **一次买断 · Apple 家人共享** 模式，零账号服务器、无持续订阅。
+- **RollMori Mobile（iOS / Android 官方伴侣）**：为家庭日常拍摄打造的原生移动端应用，支持 **原生后台增量备份**（锁屏/切后台不中断）、**Live Photo 原片与动图无损配对 + 上传前 SHA-256 去重**，以及 **回家局域网直传本机 + 外出直传自有 BYOS 云存储（OSS / COS / R2 / S3）**。采用 **一次买断 · Apple 家人共享** 模式，零账号服务器、无持续订阅。
 - **开放协议 · 零 DRM 锁定**：桌面端 `homeroll-pair://v1` 配对流程（单次短时效二维码 + X25519 / AES-256-GCM 局域网加密握手）与局域网接收接口完全开源、无任何私有锁定，完整规范见 [docs/MOBILE_PROTOCOL.md](docs/MOBILE_PROTOCOL.md)，欢迎社区自由构建兼容客户端或自动化脚本。
 
-Add a member in **Family Space** to display a single-use, ten-minute pairing invitation for that member. Use the phone pairing action next to an existing member to invite another device. On the same LAN, scan the code or paste the link in HomeRoll Mobile and confirm the connection. A paired device can browse family photos, so share the invitation privately. The **Connect Phone** page still offers generic pairing.
+Add a member in **Family Space** to display a single-use, ten-minute pairing invitation for that member. Use the phone pairing action next to an existing member to invite another device. On the same LAN, scan the code or paste the link in RollMori Mobile and confirm the connection. A paired device can browse family photos, so share the invitation privately. The **Connect Phone** page still offers generic pairing.
 
-- **HomeRoll Mobile (Official iOS / Android Companion)**: Native mobile companion engineered for effortless family backups — **OS-native background incremental uploads** (continues after locking the screen), **lossless Live Photo pairing + pre-upload SHA-256 deduplication**, and dual-mode **LAN direct sync + BYOS cloud sync (OSS / COS / R2 / S3)**. Offered as a **one-time purchase with Apple Family Sharing** — no account servers and no recurring subscriptions.
+- **RollMori Mobile (Official iOS / Android Companion)**: Native mobile companion engineered for effortless family backups — **OS-native background incremental uploads** (continues after locking the screen), **lossless Live Photo pairing + pre-upload SHA-256 deduplication**, and dual-mode **LAN direct sync + BYOS cloud sync (OSS / COS / R2 / S3)**. Offered as a **one-time purchase with Apple Family Sharing** — no account servers and no recurring subscriptions.
 - **Open Protocol · Zero DRM Lock-in**: The `homeroll-pair://v1` pairing handshake (single-use short-TTL QR with X25519 + AES-256-GCM encrypted LAN exchange) and LAN ingest endpoints are completely open and unencumbered by DRM. See [docs/MOBILE_PROTOCOL.md](docs/MOBILE_PROTOCOL.md) to build compatible community clients or custom mobile workflows.
 
 ### Explore your library
@@ -98,7 +102,7 @@ Original camera wall times take precedence. Where only a PhotoKit or Takeout ins
 
 ### Reviewing copies
 
-In **重复项目 → 精确重复**, green marks the path selected to stay. Select a different path before previewing if needed. A matching hash alone cannot identify the first file created. Overlapping sources count the same path once. The list excludes cloud identifiers, files inside managed Apple photo libraries, and numbered sequences such as `frame_000267.jpg`. Check for other project dependencies before approving a move. The name filter cannot recognize every editing project. After confirmation, HomeRoll checks file identity and rechecks both local SHA-256 values before moving eligible copies to reversible Trash. Offline, changed and unverifiable pairs are skipped. The size estimate counts file bytes and may differ from space reclaimed on disk.
+In **重复项目 → 精确重复**, green marks the path selected to stay. Select a different path before previewing if needed. A matching hash alone cannot identify the first file created. Overlapping sources count the same path once. The list excludes cloud identifiers, files inside managed Apple photo libraries, and numbered sequences such as `frame_000267.jpg`. Check for other project dependencies before approving a move. The name filter cannot recognize every editing project. After confirmation, RollMori checks file identity and rechecks both local SHA-256 values before moving eligible copies to reversible Trash. Offline, changed and unverifiable pairs are skipped. The size estimate counts file bytes and may differ from space reclaimed on disk.
 
 **视觉相似** is read-only. Every pair in a group must meet the distance threshold. Distance is the number of differing bits in a 64-bit brightness fingerprint, measured from the fixed reference image. Even a distance of zero can occur with different content. A possible compressed version needs matching trusted capture times and similar framing, fewer pixels and bytes, and a close fingerprint. Missing evidence leaves the relationship unconfirmed.
 
@@ -112,7 +116,7 @@ Takeout and YiKe exports. It skips cloud placeholders and Photos library
 packages. Review face counts, screenshot evidence, and quality warnings.
 Faces are counted without identifying anyone. Quality warnings never trigger
 cleanup. Select the photos you want and confirm to add their suggested tags
-in HomeRoll. Existing tags and original files stay intact. The preview expires
+in RollMori. Existing tags and original files stay intact. The preview expires
 after 30 minutes, a new completed preview, or a core restart.
 
 Use **旧聊天截图标签** to recheck rule-tagged items outside Screenshots
@@ -151,7 +155,7 @@ index uses the native and rule-based classifiers without calling Ollama.
 
 ### Setting up Ollama
 
-Open **AI 助手 → 模式 B → 本地 Ollama**. HomeRoll checks the service on
+Open **AI 助手 → 模式 B → 本地 Ollama**. RollMori checks the service on
 `127.0.0.1:11434` and lists installed models separately from downloads.
 Ollama cloud models are excluded from local review.
 
@@ -162,13 +166,13 @@ Ollama cloud models are excluded from local review.
 2. Select a model. **下载并运行** downloads missing files from Ollama.
    **运行模型** uses an installed model. Choose a vision model such as
    `qwen2.5vl:3b` to include thumbnails.
-3. HomeRoll tests the model with a text prompt before replacing the saved AI
+3. RollMori tests the model with a text prompt before replacing the saved AI
    configuration. Only a subsequent review uses your photo metadata and,
    when **视觉看图** is enabled, thumbnails. No API key is required.
 
 On macOS, an independently launched Ollama may reject a download if a proxy
 resolves the registry or its storage host to a Fake-IP address. For known
-Ollama hosts, HomeRoll retries the confirmed download once with a temporary
+Ollama hosts, RollMori retries the confirmed download once with a temporary
 loopback-only Ollama process using the configured HTTPS proxy. It checks the
 model lists first and leaves the original service in charge of verification
 and inference. If the retry is unavailable, exclude the indicated download

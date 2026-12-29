@@ -1,6 +1,6 @@
-# HomeRoll AI-Native Safety Rules
+# RollMori AI-Native Safety Rules
 
-When operating HomeRoll through its MCP server (`homeroll_*` tools):
+When operating RollMori through its MCP server (`homeroll_*` tools):
 
 - **Read-only scanning first**: Always inspect the current ledger with `homeroll_get_summary` before starting new scans or proposing cleanup.
 - **Never delete or mutate source files directly**: Source directories, Apple Photos libraries, and external drives are strictly read-only inputs.

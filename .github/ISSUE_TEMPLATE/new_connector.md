@@ -1,6 +1,6 @@
 ---
 name: New Storage Source / Cloud Sync Connector
-about: Propose or request a new photo source or BYOS cloud sync backend for HomeRoll
+about: Propose or request a new photo source or BYOS cloud sync backend for RollMori
 title: "[Connector] "
 labels: enhancement, connector
 ---

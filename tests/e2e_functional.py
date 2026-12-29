@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end functional verification suite for HomeRoll.
+"""End-to-end functional verification suite for RollMori.
 
 Spins up an isolated homeroll-core HTTP + DeskLoop MCP Unix socket daemon in /tmp
 (never touching ~/.homeroll/ledger.db) and verifies:

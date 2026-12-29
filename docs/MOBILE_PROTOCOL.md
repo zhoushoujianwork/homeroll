@@ -1,8 +1,8 @@
-# HomeRoll Mobile v1 LAN Pairing & Append-Only Ingest Protocol
+# RollMori Mobile v1 LAN Pairing & Append-Only Ingest Protocol
 
 > **Open-Source, Zero-DRM Specification**
 >
-> The HomeRoll Mobile v1 protocol is a fully open, MIT-licensed local-network protocol implemented in `homeroll-core`. There are **no proprietary lockouts, client attestations, or DRM checks**. Both the official **HomeRoll Mobile** companion apps (iOS / Android) and any third-party, community, or self-built clients (e.g., Shortcuts, CLI uploaders, NAS sync tools) are welcome to pair and ingest photos directly into a family's local HomeRoll ledger.
+> The RollMori Mobile v1 protocol is a fully open, MIT-licensed local-network protocol implemented in `homeroll-core`. There are **no proprietary lockouts, client attestations, or DRM checks**. Both the official **RollMori Mobile** companion apps (iOS / Android) and any third-party, community, or self-built clients (e.g., Shortcuts, CLI uploaders, NAS sync tools) are welcome to pair and ingest photos directly into a family's local RollMori ledger.
 
 ---
 
@@ -88,7 +88,7 @@ Decoded JSON payload (`PairingQRPayload`):
   "sync_config": {
     "archive_mode": "both",
     "archive_configured": true,
-    "archive_target_label": "/Volumes/FamilySSD/HomeRoll + s3://family-archive/photos",
+    "archive_target_label": "/Volumes/FamilySSD/RollMori + s3://family-archive/photos",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
     "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",
@@ -175,7 +175,7 @@ Returns the set of active SHA-256 digests already indexed across the entire fami
   "sync_config": {
     "archive_mode": "local",
     "archive_configured": true,
-    "archive_target_label": "/Volumes/FamilySSD/HomeRoll",
+    "archive_target_label": "/Volumes/FamilySSD/RollMori",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
     "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",

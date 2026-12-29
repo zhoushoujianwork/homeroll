@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 func assertSourceStats(t *testing.T, summary domain.LedgerSummary, sourceID string, want domain.SourceStats) {

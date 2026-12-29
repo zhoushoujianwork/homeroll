@@ -530,7 +530,7 @@ export function GooglePhotosSheet({
                   <>
                     <div className="sheet-note">
                       {tr(
-                        "Google Photos Picker API 允许你在浏览器中精准勾选要导入的照片或视频（无需授予全库读取权限）。HomeRoll 会将原片下载到上方目录并自动入库去重。"
+                        "Google Photos Picker API 允许你在浏览器中精准勾选要导入的照片或视频（无需授予全库读取权限）。RollMori 会将原片下载到上方目录并自动入库去重。"
                       )}
                     </div>
                     <div className="sheet-actions">
@@ -662,7 +662,7 @@ export function GooglePhotosSheet({
                     onClick={async () => {
                       const [picked] = await onPickFolder(
                         false,
-                        tr("选择 Google Takeout 解压目录（HomeRoll 仅只读扫描）")
+                        tr("选择 Google Takeout 解压目录（RollMori 仅只读扫描）")
                       );
                       if (picked) setTakeoutPath(picked);
                     }}

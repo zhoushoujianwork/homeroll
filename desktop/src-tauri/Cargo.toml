@@ -1,7 +1,7 @@
 [package]
 name = "homeroll-desktop"
 version = "0.10.0"
-description = "HomeRoll cross-platform family photo aggregation desktop shell"
+description = "RollMori cross-platform family photo aggregation desktop shell"
 authors = ["zhoushoujian"]
 edition = "2021"
 

@@ -108,7 +108,7 @@ export function bundleFilename(bucket?: string, deviceLabel?: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "");
-  const parts = ["homeroll", sanitize(bucket) || "oss", sanitize(deviceLabel)].filter(Boolean);
+  const parts = ["rollmori", sanitize(bucket) || "oss", sanitize(deviceLabel)].filter(Boolean);
   return `${parts.join("-")}.homeroll-cred`;
 }
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 var (
@@ -122,7 +122,7 @@ func PairSignature(path string) (pairGroup string, pairRole string) {
 	}
 }
 
-// ComputeQualityScore ranks replicas so HomeRoll automatically picks the highest-fidelity canonical master.
+// ComputeQualityScore ranks replicas so RollMori automatically picks the highest-fidelity canonical master.
 func ComputeQualityScore(kind domain.SourceKind, mediaType domain.MediaType, sizeBytes int64, dateReliable bool) int {
 	return ComputeQualityScoreWithDims(kind, mediaType, sizeBytes, dateReliable, 0, 0)
 }

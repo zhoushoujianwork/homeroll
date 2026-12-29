@@ -8,7 +8,7 @@
     {
       "name": "homeroll",
       "source": "./plugins/homeroll",
-      "description": "Drive HomeRoll via MCP to scan local drives, Apple Photos, OSS/S3, YiKe exports, review duplicate clusters, classify non-family media, and generate safe Dry-Run archive plans.",
+      "description": "Drive RollMori via MCP to scan local drives, Apple Photos, OSS/S3, YiKe exports, review duplicate clusters, classify non-family media, and generate safe Dry-Run archive plans.",
       "category": "Productivity"
     }
   ]

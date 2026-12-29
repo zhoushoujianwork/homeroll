@@ -25,7 +25,7 @@ func savePlatformS3Secret(data []byte) (string, error) {
 	if hasLinuxSecretTool() {
 		encoded := base64.StdEncoding.EncodeToString(data)
 		cmd := exec.Command("secret-tool", "store",
-			"--label=HomeRoll OSS Credentials",
+			"--label=RollMori OSS Credentials",
 			"service", s3KeychainService,
 			"account", s3KeychainAccount,
 		)

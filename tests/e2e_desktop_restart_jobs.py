@@ -22,7 +22,7 @@ from test_updater_upgrade import (
     wait_ui_version,
 )
 
-DEV_APP = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app"))
+DEV_APP = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/RollMori Dev.app"))
 CORE = Path(__file__).resolve().parents[1] / "core/bin/homeroll-core"
 
 # Mark PhotoKit-independent helpers executable and run them with this suite's
@@ -90,7 +90,7 @@ def write_helper(path, body):
 def exercise(tmp, version, build, identity, bundle_id):
     from quiet_fixture import isolated_env
 
-    app = tmp / "HomeRoll Restart Test.app"
+    app = tmp / "RollMori Restart Test.app"
     prepare_signed_bundle(
         DEV_APP, app, bundle_id=bundle_id, version=version, build=build,
         channel="dev", sign_identity=identity,
@@ -224,7 +224,7 @@ def exercise(tmp, version, build, identity, bundle_id):
 
 if __name__ == "__main__":
     if sys.platform != "darwin":
-        raise SystemExit("This check requires the signed macOS HomeRoll Dev app")
+        raise SystemExit("This check requires the signed macOS RollMori Dev app")
     version, build, _, _ = read_bundle_version_info(DEV_APP)
     identity = find_macos_signing_identity() or "-"
     from quiet_fixture import QuietGuard

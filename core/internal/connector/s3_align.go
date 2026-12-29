@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 type S3AlignConfig struct {
@@ -96,7 +96,7 @@ func computeLocalFileMD5(filePath string, expectedSize int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// extractHomeRollSHA16 parses HomeRoll's deterministic archive suffix "_<16-hex>.<ext>".
+// extractHomeRollSHA16 parses RollMori's deterministic archive suffix "_<16-hex>.<ext>".
 func extractHomeRollSHA16(baseName string) string {
 	ext := path.Ext(baseName)
 	stem := strings.TrimSuffix(baseName, ext)
@@ -238,7 +238,7 @@ func PreviewS3ArchiveAlignment(ctx context.Context, db *ledger.DB, cfg S3AlignCo
 
 			var matched *localReplicaEntry
 
-			// 1. Check HomeRoll archive key suffix _<16-hex>.<ext>
+			// 1. Check RollMori archive key suffix _<16-hex>.<ext>
 			if sha16 := extractHomeRollSHA16(baseName); sha16 != "" {
 				if cands := bySHA16[sha16]; len(cands) > 0 {
 					for _, c := range cands {

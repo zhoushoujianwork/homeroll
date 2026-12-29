@@ -1,13 +1,13 @@
 ---
 name: homeroll
-description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
+description: Operate the RollMori family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live RollMori desktop UI.
 metadata:
   version: "0.9.0"
 ---
 
-# HomeRoll AI-Native Workflow
+# RollMori AI-Native Workflow
 
-HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
+RollMori exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that automatically bridges to a running desktop daemon (`~/.homeroll/mcp/bridge.sock`) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
 ## Available MCP Tools (38)
 
@@ -46,7 +46,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (`homeroll-core mcp`) that aut
 | `homeroll_sync_google_photos` | Confirmed upload | Upload approved canonical family assets via official `photoslibrary.appendonly` API (`confirm: true`, idempotent) |
 | `homeroll_get_ui_state` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |
 | `homeroll_trigger_app_action` | DeskLoop UI control | Drive the live desktop UI (`navigate_overview`, `navigate_timeline`, `navigate_plan`, `refresh_ledger`). Use `navigate_dedupe` when the live action schema advertises it |
-| `homeroll_capture_window` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live HomeRoll window (supports `tab`, `width`, `height`, `include_image`) for multimodal UI inspection |
+| `homeroll_capture_window` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live RollMori window (supports `tab`, `width`, `height`, `include_image`) for multimodal UI inspection |
 | `homeroll_get_update_state` | Read-only | Inspect installed version/build, release channel, updater phase, progress, and preferences |
 | `homeroll_check_updates` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
 | `homeroll_configure_updater` | Updater config | Persist updater preferences and test metadata |
