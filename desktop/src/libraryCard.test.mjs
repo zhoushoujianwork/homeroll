@@ -28,7 +28,12 @@ try {
   assert.doesNotMatch(compact, /tier-card|data-tier-index|draggable|移除|备份/);
   assert.match(card("sources", undefined), /受保护/);
   const empty = card("sources", { ...library, photos: 0, videos: 0, total_bytes: 0 });
-  assert.match(empty, /library-view" disabled/);
+  assert.doesNotMatch(empty, /library-view" disabled/);
+  const { SourceScope } = await vite.ssrLoadModule("/src/SourceScope.tsx");
+  const scope = renderToStaticMarkup(createElement(SourceScope, {
+    sources: [{ name: "OSS", id: "bucket", location: "s3://photos" }], value: "@library", onChange() {},
+  }));
+  assert.match(scope, /aria-pressed="true"[^>]*>本机原片库.*外部来源.*仅云端.*value="bucket"/s);
   assert.doesNotMatch(empty, /<meter|NaN/);
 
   const sources = ["s3-oss", "local", "apple-photos"].map(kind => ({

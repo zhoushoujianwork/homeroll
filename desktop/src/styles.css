@@ -3990,3 +3990,10 @@ body,
   padding: 6px 12px;
   max-width: calc(100% - 24px);
 }
+
+.source-filter-bar { flex-wrap: wrap; }
+.source-filter-bar select { max-width: min(100%, 14rem); text-overflow: ellipsis; }
+.mac-scroll > .source-filter-bar { max-width: 960px; margin: 0 auto 14px; }
+.discover-left .row-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.discover-left .row-title { display: flex; align-items: center; gap: 6px; }
+.discover-left .row-title svg { color: var(--accent); flex: none; }

@@ -223,8 +223,9 @@ export function stepBack(view: View, fallback: Dimension = "year"): View {
   return view;
 }
 
-export function exploreParams(view: View, query: string, hideArchived: boolean) {
+export function exploreParams(view: View, query: string, hideArchived: boolean, sourceId = "") {
   const params = new URLSearchParams(view.facets);
+  if (sourceId) params.set("source_id", sourceId);
   if (query.trim()) params.set("q", query.trim());
   if (hideArchived) params.set("exclude_archived", "1");
   return params.toString();

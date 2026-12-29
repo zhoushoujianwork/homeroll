@@ -76,9 +76,7 @@ import {
   primaryOrigin,
   sourceIconKind,
 } from "./provenance";
-import {
-  formatSourceChipTooltip,
-} from "./sourceStats";
+import { SourceScope, scopeLabel } from "./SourceScope";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
 import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
 import { BatchSelectionBar, type BatchSelectionAction } from "./BatchSelectionBar";
@@ -1145,6 +1143,11 @@ function Desktop({ native }: { native?: AppInfo }) {
 
   const [coreOnline, setCoreOnline] = useState(false);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
+  const externalSummary = useMemo(() => {
+    if (!summary) return null;
+    const sources = (summary.sources ?? []).filter(s => s.id !== summary.library?.source_id);
+    return { ...summary, sources, sources_count: sources.length };
+  }, [summary]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [groupRevision, setGroupRevision] = useState(0);
   // The ledger counts backup resources. The sidebar counts gallery entries.
@@ -1209,6 +1212,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [tagData, setTagData] = useState<TagListResponse | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [querySource, setQuerySource] = useState("");
   const [queryAssets, setQueryAssets] = useState<Asset[] | null>(null);
   const [queryLoading, setQueryLoading] = useState(false);
   const [queryRefreshTick, setQueryRefreshTick] = useState(0);
@@ -1276,6 +1280,13 @@ function Desktop({ native }: { native?: AppInfo }) {
         const section = document.querySelector(target === "restore_settings" ? "#restore-days" : ".restore-summary");
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
+      }
+      if (target === "sources_config" || target === "discover_sources") {
+        if (!hidden || tab !== "overview") return false;
+        const card = document.querySelector(".src-discover-card");
+        if (target === "discover_sources") return !!document.querySelector(".discover-modal-sheet .discover-check");
+        card?.scrollIntoView({ block: "center", behavior: "instant" });
+        return !!card && !discoverModalOpen;
       }
       if (target === "oss_wizard") {
         const section = document.querySelector(".s3-wizard-sheet .s3-mode-cards");
@@ -2125,6 +2136,14 @@ function Desktop({ native }: { native?: AppInfo }) {
     syncAppUIState({ active_tab: tabRef.current });
   }
 
+  function viewLibrary() {
+    setSearchQuery("");
+    setActiveTag(null);
+    setTimelineFilter("all");
+    setSelectedSourceId("@library");
+    navigateTab("timeline");
+  }
+
   function navigateTab(next: Tab, recordHistory = true) {
     // SSE listeners are long-lived. Use the native build channel, never the updater preview.
     const betaTab = isAIBetaTab(next);
@@ -2182,7 +2201,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setDiscovering(true);
     try {
       const res = await api.discoverLocal();
-      const list = res.candidates ?? [];
+      const list = (res.candidates ?? []).filter(c => !c.already_connected);
       setCandidates(list);
       setSelectedCandidates((prev) => {
         const next: Record<string, boolean> = {};
@@ -2247,7 +2266,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     (permissions?.photos_status ?? appleAuthStatus) === "limited";
 
   const explorer = useExplorer({
-    active: tab === "explore", online: coreOnline, search: searchQuery,
+    active: tab === "explore", sourceId: selectedSourceId, online: coreOnline, search: searchQuery,
     hideArchived: globalSettings.hideArchived, refreshTick: queryRefreshTick,
     busy: hidden || busy || !!activeSheet || discoverModalOpen || !!pendingCleanup || !!settingsSection || showOnboarding,
     previewOpen: !!lightboxAssetId, job: jobs.find(j => j.kind === "photo_metadata"),
@@ -3142,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "plan_release" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3157,12 +3176,21 @@ function Desktop({ native }: { native?: AppInfo }) {
               }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
+              const sourceConfig = nextTab === "sources_config" || nextTab === "discover_sources";
+              if (sourceConfig && !hidden) throw new Error("Source capture requires a hidden fixture");
               const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
               if (restoreTarget && !hidden) throw new Error("Restore capture requires a hidden fixture");
               if (hidden) {
                 setCaptureOSS(nextTab === "oss_wizard");
                 setCaptureRestore(restoreTarget);
-                if (restoreTarget) navigateTab("overview", false);
+                setSourcesView(sourceConfig ? "config" : "board");
+                setDiscoverModalOpen(nextTab === "discover_sources");
+                setCandidates(sourceConfig ? ["Pictures", "Camera"].map((name, i) => ({
+                  name, path: i ? "/Volumes/Travel/DCIM/Camera" : "/Users/demo/Pictures",
+                  kind: "local", tag: i ? "外接硬盘" : "本机", media_count: 125 + i * 50,
+                  total_bytes: 840000000 * (i + 1), already_connected: false, has_more: false,
+                })) : []);
+                if (sourceConfig || restoreTarget) navigateTab("overview", false);
               }
               activeCapture.current = reqId;
               if (hidden) {
@@ -3648,7 +3676,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   // Periodic background incremental rescan when enabled and local sources exist
   useEffect(() => {
     if (hidden || !coreOnline || !globalSettings.autoScanEnabled) return;
-    const hasLocal = (summary?.sources ?? []).some(
+    const hasLocal = (externalSummary?.sources ?? []).some(
       (s) => s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos"
     );
     if (!hasLocal) return;
@@ -3657,10 +3685,10 @@ function Desktop({ native }: { native?: AppInfo }) {
       void handleRescanSources("", true);
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, summary?.sources_count]);
+  }, [coreOnline, globalSettings.autoScanEnabled, globalSettings.autoScanMinutes, externalSummary?.sources_count]);
 
   useEffect(() => {
-    if (selectedSourceId && summary?.sources && !summary.sources.some((s) => s.id === selectedSourceId)) {
+    if (selectedSourceId && !selectedSourceId.startsWith("@") && summary?.sources && !summary.sources.some((s) => s.id === selectedSourceId)) {
       setSelectedSourceId("");
     }
   }, [selectedSourceId, summary?.sources]);
@@ -3684,6 +3712,10 @@ function Desktop({ native }: { native?: AppInfo }) {
 
     const tagChanged = prevActiveTagRef.current !== activeTag;
     const sourceChanged = prevSourceIdRef.current !== selectedSourceId;
+    if (sourceChanged) {
+      setQueryAssets(null);
+      setQueryLoading(true);
+    }
     prevActiveTagRef.current = activeTag;
     prevSourceIdRef.current = selectedSourceId;
     const delayMs = tagChanged || sourceChanged ? 0 : 220;
@@ -3722,6 +3754,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       void queryPromise
         .then((res) => {
           if (searchReqIdRef.current === reqId) {
+            setQuerySource(selectedSourceId);
             setQueryAssets(res.assets ?? []);
           }
         })
@@ -3769,7 +3802,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setDirectLightboxAsset(directVideoPlaceholder(group));
     setLightboxAssetId(group.cover_id);
     const nextView = drillInto(explorer.view, group.key);
-    const filters = exploreParams(nextView, searchQuery, globalSettings.hideArchived);
+    const filters = exploreParams(nextView, searchQuery, globalSettings.hideArchived, selectedSourceId);
     void api
       .exploreAssets(filters, 0, 1, controller.signal)
       .then((res) => {
@@ -3831,7 +3864,7 @@ function Desktop({ native }: { native?: AppInfo }) {
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (queryAssets !== null) {
+    if (queryAssets !== null && querySource === selectedSourceId) {
       return queryAssets.filter((a) => {
         if (globalSettings.hideArchived && a.archived) {
           return false;
@@ -3843,7 +3876,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           return false;
         }
         if (
-          selectedSourceId &&
+          selectedSourceId && !selectedSourceId.startsWith("@") &&
           (a.source_id || (a.origins && a.origins.length > 0)) &&
           !assetMatchesSource(a, selectedSourceId)
         ) {
@@ -3852,6 +3885,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         return true;
       });
     }
+    if (selectedSourceId.startsWith("@")) return [];
     return assets.filter((a) => {
       if (globalSettings.hideArchived && a.archived) {
         return false;
@@ -3872,14 +3906,14 @@ function Desktop({ native }: { native?: AppInfo }) {
       const hay = `${a.original_name || ""} ${a.canonical_uri || ""} ${a.capture_time || ""} ${a.media_type} ${a.source_name || ""} ${a.origin_dir || ""} ${originsText} ${(a.tags ?? []).join(" ")} ${a.ocr_snippet || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, queryAssets, timelineFilter, activeTag, selectedSourceId, searchQuery, globalSettings.hideArchived]);
+  }, [assets, queryAssets, querySource, timelineFilter, activeTag, selectedSourceId, searchQuery, globalSettings.hideArchived]);
 
   const filteredSources = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = summary?.sources ?? [];
+    const list = externalSummary?.sources ?? [];
     if (!q) return list;
     return list.filter((s) => `${s.name} ${s.location} ${s.kind}`.toLowerCase().includes(q));
-  }, [summary, searchQuery]);
+  }, [externalSummary, searchQuery]);
 
   const cleanBurstStacks = useMemo(() => {
     const clutterIds = new Set(
@@ -3916,6 +3950,12 @@ function Desktop({ native }: { native?: AppInfo }) {
     [cleanBurstStacks, activeBurstId]
   );
 
+  useEffect(() => {
+    if (tab === "timeline" && timelineFilter === "bursts" && selectedSourceId.startsWith("@")) {
+      setSelectedSourceId("");
+    }
+  }, [tab, timelineFilter, selectedSourceId]);
+
   const sourceFilteredBurstStacks = useMemo(() => {
     if (!selectedSourceId) return cleanBurstStacks;
     return cleanBurstStacks.filter((st) =>
@@ -3950,7 +3990,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         return { asset: cover, burst: st };
       });
     }
-    if (!collapseBursts || timelineFilter === "clutter" || timelineFilter === "tags" || Boolean(activeTag)) {
+    if (selectedSourceId.startsWith("@") || !collapseBursts || timelineFilter === "clutter" || timelineFilter === "tags" || Boolean(activeTag)) {
       return filteredAssets.map((a) => ({ asset: a, burst: undefined as BurstStack | undefined }));
     }
     const emittedStackIds = new Set<string>();
@@ -5457,7 +5497,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const runningLocations = useMemo(() => new Set(runningJobs.map((j) => j.location)), [runningJobs]);
 
   const needsAlignConfig = Boolean(
-    (summary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
+    (externalSummary?.sources_count ?? 0) > 0 && archiveConfig && !archiveConfig.configured
   );
   const totalBurstFrames = useMemo(
     () => sourceFilteredBurstStacks.reduce((acc, s) => acc + s.count, 0),
@@ -6017,7 +6057,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           >
             <span className="nav-icon"><IconDrive /></span>
             <span className="nav-label">{tr("输入源")}</span>
-            <span className="nav-count">{summary?.sources_count ?? 0}</span>
+            <span className="nav-count">{externalSummary?.sources_count ?? 0}</span>
           </button>
           <button
             type="button"
@@ -6354,6 +6394,10 @@ function Desktop({ native }: { native?: AppInfo }) {
         )}
 
         <main className={`mac-scroll${hasBatchBar ? " has-batch-bar" : ""}`} ref={scrollMainRef}>
+          {tab === "explore" && (
+            <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
+              onChange={id => { setSelectedSourceId(id); explorer.reset(); }} />
+          )}
           {tab === "explore" && (
             <PhotoExplorer state={explorer} onOpen={setLightboxAssetId}
               onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
@@ -6699,7 +6743,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             )}
                             {selectedSourceId && (() => {
                               const activeSrc = summary?.sources?.find((s) => s.id === selectedSourceId);
-                              const srcName = activeSrc ? compactSourceLabel(activeSrc.name) || activeSrc.name : selectedSourceId;
+                              const srcName = activeSrc ? compactSourceLabel(activeSrc.name) || activeSrc.name : scopeLabel(selectedSourceId);
                               return (
                                 <button
                                   type="button"
@@ -6876,40 +6920,8 @@ function Desktop({ native }: { native?: AppInfo }) {
                   </>
                 ) : (
                   <>
-                    {summary?.sources && summary.sources.length > 0 && (
-                      <div className="source-filter-bar" role="group" aria-label={tr("按来源筛选")}>
-                        <span className="source-filter-label">{tr("来源")}</span>
-                        <div className="source-filter-chips">
-                          <button
-                            type="button"
-                            className={`source-filter-chip ${selectedSourceId === "" ? "active" : ""}`}
-                            aria-pressed={selectedSourceId === ""}
-                            onClick={() => setSelectedSourceId("")}
-                          >
-                            <span className="source-filter-chip-text">{tr("全部来源")}</span>
-                          </button>
-                          {summary.sources.map((src) => {
-                            const active = selectedSourceId === src.id;
-                            const label = compactSourceLabel(src.name) || src.name;
-                            const iconKind = sourceIconKind(src.kind, undefined, src.name);
-                            const tip = formatSourceChipTooltip(src, tr);
-                            return (
-                              <button
-                                key={src.id}
-                                type="button"
-                                className={`source-filter-chip ${active ? "active" : ""}`}
-                                aria-pressed={active}
-                                title={tip}
-                                onClick={() => setSelectedSourceId(active ? "" : src.id)}
-                              >
-                                <SourceKindIcon kind={iconKind} size={11} />
-                                <span className="source-filter-chip-text">{label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
+                      bursts={timelineFilter === "bursts"} onChange={setSelectedSourceId} />
 
                     {selectedSourceObj?.kind === "s3-oss" && (
                       <CloudPreviewBar
@@ -7036,7 +7048,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {allHiddenByArchive
                               ? tr("所有照片均已归档对齐")
                               : selectedSourceId && !searchQuery
-                              ? tr("该来源下暂无照片")
+                              ? selectedSourceId === "@library" ? tr("本机原片库暂无匹配项目") : tr("该来源下暂无照片")
                               : timelineFilter === "bursts"
                               ? tr("暂未检测到连拍组图")
                               : timelineFilter === "clutter"
@@ -7049,7 +7061,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {allHiddenByArchive
                               ? tr("当前已开启「隐藏已归档」，新拍摄或新接入的待归档照片会自动出现在此处。")
                               : selectedSourceId && !searchQuery
-                              ? tr("可切换其他来源或清除来源筛选查看全部照片。")
+                              ? selectedSourceId === "@library" ? tr("取回的原片会保存在这里。") : tr("可切换其他来源或清除来源筛选查看全部照片。")
                               : timelineFilter === "bursts"
                               ? tr("接入包含 iPhone 连拍、相机快速连拍或同场景多拍的照片目录后，会自动聚合成组图卡片。")
                               : timelineFilter === "clutter"
@@ -7101,14 +7113,13 @@ function Desktop({ native }: { native?: AppInfo }) {
           {/* 输入源工作台：数据看板 + 接入配置 */}
           {tab === "overview" && (
             <SourcesWorkspace
-              summary={summary}
+              library={summary?.library}
+              onViewLibrary={viewLibrary}
+              onManageLibrary={() => openSettings("general")}
+              summary={externalSummary}
               filteredSources={filteredSources}
               searchQuery={searchQuery}
-              view={
-                summary && (summary.sources_count ?? 0) === 0
-                  ? "config"
-                  : sourcesView
-              }
+              view={sourcesView}
               onViewChange={setSourcesView}
               needsAlignConfig={needsAlignConfig}
               alignNudgeDismissed={alignNudgeDismissed}
@@ -7586,6 +7597,9 @@ function Desktop({ native }: { native?: AppInfo }) {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                library={summary?.library}
+                onViewLibrary={viewLibrary}
+                onManageLibrary={() => openSettings("general")}
                 receiver={mobileReceiver.status}
                 cloudSources={cloudSources}
                 onManageCloud={cloud=>openSourceConfig("s3",cloud)}
@@ -8823,7 +8837,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             <div className="group-section">
               <div className="group-header">{tr("全局扫描与归档配置")}</div>
               <div className="inset-list">
-                <OriginalLibrarySetting online={coreOnline} capture={hidden} />
+                <OriginalLibrarySetting library={summary?.library} onViewLibrary={viewLibrary} online={coreOnline} capture={hidden} />
                 <div className="list-row">
                   <div className="row-main">
                     <label className="row-title" htmlFor="restore-days">{tr("解冻后保留天数")}</label>
@@ -9048,7 +9062,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 <div>
                   <h2>{tr("自动发现本机照片源")}</h2>
                   <div className="discover-modal-sub">
-                    {tr("仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 RollMori 台账。")}
+                    {tr("仅显示未接入的目录，跳过原片库和归档目录。")}
                   </div>
                 </div>
                 <div className="header-actions">
@@ -9091,7 +9105,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             {!isApple && !c.already_connected && !isRunningThis ? (
                               <input
                                 type="checkbox"
-                                className="discover-check"
+                                className="discover-check" aria-label={c.path}
                                 checked={checked}
                                 onChange={(e) =>
                                   setSelectedCandidates((prev) => ({
@@ -9104,13 +9118,15 @@ function Desktop({ native }: { native?: AppInfo }) {
                               <span className={`discover-dot ${isRunningThis ? "scanning" : ""}`} />
                             )}
                             <div className="row-main">
-                              <div className="row-title">{candidateLabel(c.name)}</div>
+                              <div className="row-title"><SourceKindIcon kind={isApple ? "apple" : "folder"} size={16} />
+                                {candidateLabel(c.name)}</div>
+                              {!isApple && <div className="row-sub mono" title={c.path}>{c.path}</div>}
                               <div className="row-sub mono">
                                 {isApple && isAppleAuthorized
                                   ? tr("已获得系统照片权限，无需重新探测，点右侧直接只读索引系统图库")
                                   : c.note
                                   ? tr(c.note)
-                                  : tr("{0} · 约 {1}{2} 项 ({3})", c.path, c.media_count, c.has_more ? "+" : "", formatBytes(
+                                  : tr("约 {0}{1} 项 · {2}", c.media_count, c.has_more ? "+" : "", formatBytes(
                                       c.total_bytes
                                     ))}
                               </div>

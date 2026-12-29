@@ -39,7 +39,18 @@ export interface Member {
   created_at: string;
 }
 
+export interface LibraryInfo {
+  path: string;
+  source_id: string;
+  photos: number;
+  videos: number;
+  bytes: number;
+  available_bytes: number;
+  total_bytes: number;
+}
+
 export interface LedgerSummary {
+  library?: LibraryInfo;
   family_name: string;
   members_count: number;
   sources_count: number;

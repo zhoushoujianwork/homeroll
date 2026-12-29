@@ -18,6 +18,7 @@ const formatCount = (n: number) => n.toLocaleString("zh-CN");
 const message = (err: unknown) => err instanceof Error ? err.message : String(err);
 
 interface Options {
+  sourceId: string;
   active: boolean;
   online: boolean;
   search: string;
@@ -35,7 +36,7 @@ type NavState = { view: View; fallback: Dimension };
 const initialNav: NavState = { view: firstView, fallback: "year" };
 
 export function useExplorer({
-  active, online, search, hideArchived, refreshTick, busy, previewOpen, job, onJob, onApple, scrollTop,
+  active, online, search, sourceId, hideArchived, refreshTick, busy, previewOpen, job, onJob, onApple, scrollTop,
 }: Options) {
   const [nav, setNav] = useState<NavState>(initialNav);
   const [summary, setSummary] = useState<GroupResponse | null>(null);
@@ -65,7 +66,7 @@ export function useExplorer({
   const localAttempted = useRef(false);
   const { view } = nav;
   const { dimension } = view;
-  const filters = exploreParams(view, search, hideArchived);
+  const filters = exploreParams(view, search, hideArchived, sourceId);
   const key = dimension + "?" + filters;
   const ready = key === dataKey;
   const isAlbum = dimension === "photos";

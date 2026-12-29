@@ -20,7 +20,6 @@ export function LibraryCard({ view, library, onViewLibrary, onManageLibrary, fal
   const settings = view === "settings";
   const title = en ? "RollMori Originals" : "RollMori 原片库";
   const path = library?.path || fallbackPath;
-  const count = library && library.photos + library.videos;
   const stats = library && (en
     ? `${library.photos.toLocaleString()} ${library.photos === 1 ? "photo" : "photos"} · ${library.videos.toLocaleString()} ${library.videos === 1 ? "video" : "videos"}`
     : `${library.photos.toLocaleString()} 张照片 · ${library.videos.toLocaleString()} 个视频`);
@@ -59,7 +58,7 @@ export function LibraryCard({ view, library, onViewLibrary, onManageLibrary, fal
       )}
       <div className="library-actions">
         {onViewLibrary && <button type="button" className="mini-btn library-view"
-          disabled={!count || !library?.source_id} onClick={onViewLibrary}>{en ? "View" : "查看"}</button>}
+          disabled={!library?.path} onClick={onViewLibrary}>{en ? "View" : "查看"}</button>}
         {!settings && onManageLibrary && <button type="button" className="mini-btn library-manage"
           onClick={onManageLibrary}>{en ? "Manage" : "管理"}</button>}
       </div>
