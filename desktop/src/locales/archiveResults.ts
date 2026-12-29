@@ -18,9 +18,4 @@ export const archiveResults: Record<string, string> = {
   "仅显示本地预览，副本状态以实际核验为准。": "Local previews only. Verify copies to confirm their status.",
   "归档副本路径": "Archived copy path",
   "归档成果读取失败": "Could not load archive results",
-  "上一页": "Previous",
-  "下一页": "Next",
-  "离线": "Offline",
-  "关闭": "Close",
-  "重试": "Retry",
 };

@@ -17,6 +17,7 @@ import { controls } from "./locales/controls.ts";
 import { explore } from "./locales/explore.ts";
 import { photoReview } from "./locales/photoReview.ts";
 import { discovery } from "./locales/discovery.ts";
+import { archiveResults } from "./locales/archiveResults.ts";
 import { archive } from "./locales/archive.ts";
 import { mobile } from "./locales/mobile.ts";
 import { cloud } from "./locales/cloud.ts";
@@ -56,7 +57,7 @@ assert.equal(statusText("插件已安装，等待 HomeRoll 核心引擎桥接启
 assert.equal(statusText("/Volumes/HomeRoll/旅行"), "/Volumes/HomeRoll/旅行");
 assert.equal(events.length, 2);
 
-const entries = [general, library, preferences, controls, explore, photoReview, discovery, archive, mobile, cloud].flatMap(Object.entries);
+const entries = [general, library, preferences, controls, explore, photoReview, discovery, archive, archiveResults, mobile, cloud].flatMap(Object.entries);
 assert.equal(new Set(entries.map(([s]) => s)).size, entries.length, "Duplicate translation");
 for (const [source, english] of entries) {
   const tokens = s => (s.match(/\{\d+\}/g) || []).sort();
@@ -71,7 +72,7 @@ assert.equal(translate("en", "toString"), "toString");
 
 // Verify every literal UI message has a translation and enough values for interpolation.
 const messages = new Map(entries);
-for (const name of ["App.tsx", "BatchSelectionBar.tsx", "marqueeSelect.ts", "SourcesWorkspace.tsx", "SourceConnection.tsx", "sourceStats.ts", "DedupeWorkspace.tsx", "dedupePolicy.ts", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "LivePhoto.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "mobileReceiver.ts", "useMobileReceiver.ts", "S3AlignPanel.tsx", "s3Align.ts", "S3CredentialsBar.tsx", "s3Credentials.ts", "S3LifecyclePanel.tsx", "s3Lifecycle.ts", "CloudPreviewBar.tsx", "MobilePreviewPanel.tsx", "cloudPreview.ts", "GooglePhotosSheet.tsx", "GooglePhotosArchiveCard.tsx", "googlePhotos.ts"]) {
+for (const name of ["App.tsx", "BatchSelectionBar.tsx", "marqueeSelect.ts", "SourcesWorkspace.tsx", "SourceConnection.tsx", "sourceStats.ts", "DedupeWorkspace.tsx", "dedupePolicy.ts", "CopyTraceDialog.tsx", "duplicateReview.ts", "SettingsDialog.tsx", "OllamaPanel.tsx", "ollama.ts", "updater.ts", "PhotoExplore.tsx", "LivePhoto.tsx", "explore.ts", "PhotoReviewPanel.tsx", "QuickPhotoSearch.tsx", "photoReview.ts", "jsonLines.ts", "DiscoveryPanel.tsx", "discovery.ts", "ArchivePanel.tsx", "ArchiveResults.tsx", "ArchiveActivity.tsx", "AdvisorActivity.tsx", "archive.ts", "useArchive.ts", "MobileCompanionPanel.tsx", "mobileReceiver.ts", "useMobileReceiver.ts", "S3AlignPanel.tsx", "s3Align.ts", "S3CredentialsBar.tsx", "s3Credentials.ts", "S3LifecyclePanel.tsx", "s3Lifecycle.ts", "CloudPreviewBar.tsx", "MobilePreviewPanel.tsx", "cloudPreview.ts", "GooglePhotosSheet.tsx", "GooglePhotosArchiveCard.tsx", "googlePhotos.ts"]) {
   const file = ts.createSourceFile(name, readFileSync(new URL(name, import.meta.url), "utf8"), ts.ScriptTarget.Latest);
   function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
