@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -2093,38 +2094,9 @@ func TestMobileMemberInvitations(t *testing.T) {
 	writer := start("member")
 	viewer := start("viewer")
 	lan := srv.MobileHandler()
-	complete := func(qr mobile.StartPairingResult) mobile.PairingGrant {
-		t.Helper()
-		payload, err := mobile.ParsePairingURI(qr.URI)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key, err := ecdh.X25519().GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := json.Marshal(map[string]string{
-			"session_id": payload.SessionID, "mobile_pubkey": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
-			"device_name": "iPhone", "member_id": "mem_owner",
-		})
-		res := httptest.NewRecorder()
-		lan.ServeHTTP(res, httptest.NewRequest("POST", "/api/v1/mobile/pairing/complete", bytes.NewReader(body)))
-		if res.Code != 200 {
-			t.Fatalf("complete: %s", res.Body.String())
-		}
-		var sealed mobile.EncryptedPairingResponse
-		if err := json.Unmarshal(res.Body.Bytes(), &sealed); err != nil {
-			t.Fatal(err)
-		}
-		grant, err := mobile.DecryptPairingGrant(key, payload, sealed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return grant
-	}
 	// Reverse order, identical names and a spoofed completion member_id.
-	v := complete(viewer)
-	w := complete(writer)
+	v := completeMobileInvite(t, lan, viewer, "")
+	w := completeMobileInvite(t, lan, writer, "")
 	want := map[string]string{w.DeviceID: writer.MemberID, v.DeviceID: viewer.MemberID}
 	status := readMobileControlStatus(t, srv)
 	if len(status.Devices) != len(want) {
@@ -2175,5 +2147,121 @@ func TestMobileMemberInvitations(t *testing.T) {
 	assets, err := db.ListAssets(10)
 	if err != nil || len(assets) != 1 || assets[0].OwnerMemberID != writer.MemberID {
 		t.Fatalf("asset attribution: %+v %v", assets, err)
+	}
+}
+
+func completeMobileInvite(t *testing.T, lan http.Handler, qr mobile.StartPairingResult, previous string) mobile.PairingGrant {
+	t.Helper()
+	payload, err := mobile.ParsePairingURI(qr.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+	fields := map[string]string{
+		"session_id": payload.SessionID, "mobile_pubkey": pub,
+		"device_name": "iPhone", "member_id": "mem_owner",
+	}
+	if previous != "" {
+		keyHash := sha256.Sum256([]byte(previous))
+		mac := hmac.New(sha256.New, keyHash[:])
+		fmt.Fprintf(mac, "homeroll-reinvite-v1\n%s\n%s", payload.SessionID, pub)
+		fields["previous_proof"] = hex.EncodeToString(mac.Sum(nil))
+	}
+	body, _ := json.Marshal(fields)
+	res := httptest.NewRecorder()
+	lan.ServeHTTP(res, httptest.NewRequest("POST", "/api/v1/mobile/pairing/complete", bytes.NewReader(body)))
+	if res.Code != 200 {
+		t.Fatalf("complete: %s", res.Body.String())
+	}
+	var sealed mobile.EncryptedPairingResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &sealed); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := mobile.DecryptPairingGrant(key, payload, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return grant
+}
+
+func TestMobileReinvitation(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := New(db, hruntime.NewHub())
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(t.TempDir())
+	defer srv.Close()
+	_, owner, err := db.EnsureDefaultFamily()
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := db.AddMember("访客", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	join := func(member, token string) mobile.PairingGrant {
+		t.Helper()
+		body := "{}"
+		if member != "" {
+			body = fmt.Sprintf(`{"member_id":%q}`, member)
+		}
+		var qr mobile.StartPairingResult
+		mobileControlRequest(t, srv, "POST", "/api/mobile/pairing/start", body, 200, &qr)
+		return completeMobileInvite(t, srv.MobileHandler(), qr, token)
+	}
+
+	legacy := join("", "")
+	if err := db.TouchMobileDeviceUpload(legacy.DeviceID, 7); err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.ListSources()
+	if err != nil || len(before) != 1 {
+		t.Fatalf("sources before renewal: %v %v", before, err)
+	}
+	upgraded := join(owner, legacy.BearerToken)
+	renewed := join(owner, upgraded.BearerToken)
+	if upgraded.DeviceID != legacy.DeviceID || renewed.DeviceID != legacy.DeviceID {
+		t.Fatal("renewal duplicated device")
+	}
+	for _, old := range []mobile.PairingGrant{legacy, upgraded} {
+		if _, ok, err := db.AuthenticateMobileToken(old.BearerToken); err != nil || ok {
+			t.Fatalf("old grant accepted: %v %v", ok, err)
+		}
+	}
+	dev, ok, err := db.AuthenticateMobileToken(renewed.BearerToken)
+	if err != nil || !ok || dev.MemberID != owner || dev.UploadedCount != 7 || dev.CreatedAt != legacy.PairedAt {
+		t.Fatalf("renewed device: %+v %v", dev, err)
+	}
+	after, err := db.ListSources()
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Location != before[0].Location {
+		t.Fatalf("duplicated or moved source: %v %v", after, err)
+	}
+
+	guest := join(viewer.ID, renewed.BearerToken)
+	sameGuest := join("", guest.BearerToken)
+	d, ok, err := db.AuthenticateMobileToken(sameGuest.BearerToken)
+	if err != nil || !ok || d.ID == renewed.DeviceID || d.ID != guest.DeviceID || d.MemberID != viewer.ID || db.MobileDeviceCanWrite(d) {
+		t.Fatalf("cross-member merge or privilege change: %+v %v", d, err)
+	}
+	if other := join(owner, "wrong-token"); other.DeviceID == renewed.DeviceID {
+		t.Fatal("unrelated same-name phone adopted existing device")
+	}
+	if err := db.RevokeMobileDevice(renewed.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if next := join(owner, renewed.BearerToken); next.DeviceID == renewed.DeviceID {
+		t.Fatal("revoked grant was revived")
+	}
+	all, err := db.ListMobileDevices()
+	if err != nil || len(all) != 4 {
+		t.Fatalf("unexpected device history: %+v %v", all, err)
 	}
 }
