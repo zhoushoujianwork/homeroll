@@ -123,7 +123,7 @@ func TestMobileEndToEndPairingManifestIngestDedupeRevokeAndIsolation(t *testing.
 	}
 	resp.Body.Close()
 
-	if !strings.HasPrefix(started.URI, "homeroll-pair://v1/lan?d=") || started.Port <= 0 || started.TTLSeconds != 180 {
+	if !strings.HasPrefix(started.URI, "homeroll-pair://v1/lan?d=") || started.Port <= 0 || started.TTLSeconds != 600 {
 		t.Fatalf("unexpected pairing start response: %+v", started)
 	}
 	if !strings.Contains(started.QRSVG, "<svg ") {
@@ -2085,7 +2085,7 @@ func TestMobileMemberInvitations(t *testing.T) {
 		}
 		var qr mobile.StartPairingResult
 		mobileControlRequest(t, srv, "POST", route, fmt.Sprintf(`{"member_id":%q}`, m.ID), 200, &qr)
-		if qr.MemberID != m.ID || qr.QRSVG == "" {
+		if qr.MemberID != m.ID || qr.QRSVG == "" || qr.TTLSeconds != 600 {
 			t.Fatal("wrong invitation metadata")
 		}
 		return qr
