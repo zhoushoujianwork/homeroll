@@ -638,6 +638,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
               <div class="ios-meta">
                 <a class="btn btn-primary btn-sm" href="/testflight" target="_blank" rel="noopener">{html.escape(c["dl_ios_btn"])}</a>
                 <p class="ios-note">{html.escape(c["dl_ios_note"])}</p>
+                <a href="/ios-support/" lang="zh-Hans">{"iOS 隐私与支持" if lang == "zh" else "iOS privacy and support (中文)"}</a>
               </div>
             </div>
           </div>
@@ -961,6 +962,9 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
         encoding="utf-8",
     )
 
+    (out_dir / "ios-support").mkdir(exist_ok=True)
+    shutil.copyfile(SITE_DIR / "ios-support.html", out_dir / "ios-support/index.html")
+
     # Cloudflare Pages headers & redirects + SEO files
     (out_dir / "_headers").write_text(
         "/*\n"
@@ -984,7 +988,7 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
         encoding="utf-8",
     )
     pages = [
-        "/", "/zh/",
+        "/", "/zh/", "/ios-support/",
         "/guides/byos-backup.html", "/zh/guides/byos-backup.html",
         "/guides/safe-dedupe.html", "/zh/guides/safe-dedupe.html",
         "/changelog.html", "/zh/changelog.html",
