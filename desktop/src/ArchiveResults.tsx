@@ -86,8 +86,10 @@ function ArchiveGrid({ items, gallery }: { items: ArchiveResultItem[]; gallery: 
   }
 
   function previewKey(event: KeyboardEvent<HTMLDialogElement>) {
-    if (!plainKey(event)) return;
-    if (event.key === "Escape" || (event.key === " " && !(event.target instanceof HTMLButtonElement))) {
+    const closeShortcut = !event.nativeEvent.isComposing && !event.shiftKey && !event.altKey &&
+      event.metaKey !== event.ctrlKey && event.key.toLowerCase() === "w";
+    if (!plainKey(event) && !closeShortcut) return;
+    if (closeShortcut || event.key === "Escape" || (event.key === " " && !(event.target instanceof HTMLButtonElement))) {
       event.preventDefault();
       if (!event.repeat) dialog.current?.close();
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -133,7 +135,7 @@ function ArchiveGrid({ items, gallery }: { items: ArchiveResultItem[]; gallery: 
             onClick={() => select(index + 1)}>{tr("下一项")}</button>
         </div>
       </div>
-      <div ref={stage} className="quick-stage" tabIndex={-1}>
+      <div ref={stage} className="quick-stage" role="group" aria-label={current?.name} tabIndex={-1}>
         {previewing && current && <Preview key={current.path} item={current} large />}
       </div>
       {current && <div className="quick-caption">

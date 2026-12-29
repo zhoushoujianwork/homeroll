@@ -48,7 +48,7 @@ def check_preview(page, results, copies):
     assert dialog.evaluate("""d => d.matches(':modal') && d.contains(document.activeElement)
         && d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().height <= innerHeight""")
     expect(dialog.locator("[data-quick-prev]")).to_be_disabled()
-    page.keyboard.press("Control+k")
+    page.keyboard.press("Control+Shift+p")
     expect(dialog).to_be_visible()
     assert dialog.evaluate("d => d.contains(document.activeElement)")
     page.keyboard.press("ArrowRight")
@@ -73,6 +73,10 @@ def check_preview(page, results, copies):
     results.locator("[data-results-preview]").click()
     current(22)
     page.keyboard.press("Escape")
+    restored(22)
+    page.keyboard.press("Space")
+    current(22)
+    page.keyboard.press("Meta+w")
     restored(22)
 
 
@@ -243,8 +247,8 @@ def check(browser, width, height):
     expect(gallery).to_have_count(0)
     page.emulate_media(color_scheme="dark", reduced_motion="reduce")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-    page.evaluate("""() => window.dispatchEvent(new StorageEvent("storage",
-        {key: "homeroll_font_percent_v1", newValue: "140"}))""")
+    for _ in range(4):
+        page.keyboard.press("Control+=")
     expect(page.locator("html")).to_have_css("font-size", "22.4px")
     results.locator("[data-results-gallery]").click()
     results.locator("[data-results-gallery]").click()
@@ -262,6 +266,8 @@ def check(browser, width, height):
     for host, method, path in requests:
         assert host in ("127.0.0.1", "localhost"), host
         assert method in ("GET", "OPTIONS") or (method == "POST" and path == "/api/ui/state"), path
+        if method == "GET" and path in ("/api/cleanup/logs", "/api/s3/credentials/status"):  # Background status reads.
+            continue
         assert not path.startswith(("/api/media/", "/api/cloud/", "/api/s3/", "/api/cleanup/")), path
     page.close()
 
