@@ -216,7 +216,7 @@ func validateTierLayout(nodes []tierNode, l tierLayout) error {
 			}
 			delete(remaining, id)
 			final := i == len(l.Levels)-1
-			if i > 0 && (!n.CanTarget || (!final && n.Kind != "local")) {
+			if i > 0 && (!n.CanTarget || (!final && (n.Kind != "local" || !n.CanRelease))) {
 				return errors.New("此存储不支持目标层级")
 			}
 			switch l.Release[id] {

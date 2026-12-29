@@ -28,7 +28,7 @@ export interface TierBatch {
 }
 
 export function accepts(node: TierNode, position: number, length: number) {
-  return position === 0 || (node.can_target && (position === length - 1 || node.kind === "local"));
+  return position === 0 || (node.can_target && (position === length - 1 || (node.kind === "local" && node.can_release)));
 }
 
 // Draft edits never mutate the saved layout. A former destination starts with

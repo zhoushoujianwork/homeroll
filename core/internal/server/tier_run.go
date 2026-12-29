@@ -3,16 +3,17 @@ package server
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
 	"github.com/zhoushoujianwork/homeroll/core/internal/media"
 	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
 )
@@ -25,6 +26,7 @@ type tierRunItem struct {
 	Bytes         int64    `json:"bytes"`
 	op            planner.TierFile
 	asset, policy string
+	stages        []string
 }
 type tierBatch struct {
 	ID       string        `json:"preview_id"`
@@ -63,7 +65,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 		nodes[n.ID] = n
 	}
 	positions := map[string]int{}
-	var roots []string
+	var roots, stages []string
 	var bottom int
 	cloud := false
 	for i, level := range levels {
@@ -92,6 +94,17 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			fi, err := os.Stat(n.Location)
 			if err != nil || !fi.IsDir() {
 				return b, errors.New("目标目录不可用")
+			}
+			for _, other := range roots {
+				if tierUnder(other, n.Location) || tierUnder(n.Location, other) || os.SameFile(fi, b.roots[other]) {
+					return b, errors.New("目标目录重复或相互包含，请选择独立的存储位置")
+				}
+			}
+			if i < len(levels)-1 {
+				if !n.CanRelease {
+					return b, errors.New("固定归档目录不能作为临时中转，请选择可管理的本地来源")
+				}
+				stages = append(stages, id)
 			}
 			b.roots[n.Location] = fi
 			roots = append(roots, n.Location)
@@ -135,7 +148,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 		if !known || node.Kind != "local" || pos == len(levels)-1 || !node.Online {
 			continue
 		}
-		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) {
+		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || strings.Contains(filepath.ToSlash(rep.URI), "/HomeRoll-Originals/") {
 			continue
 		}
 		if _, err := hex.DecodeString(rep.SHA256); err != nil {
@@ -169,7 +182,13 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 		}
 		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: roots[start:]}
 		missing := false
-		for _, root := range op.Roots {
+		for idx, root := range op.Roots {
+			// Transit copies are ordinary indexed source replicas, never backup
+			// evidence. Do not recreate released transit files on a complete route.
+			if start+idx < bottom {
+				op.Targets = append(op.Targets, filepath.Join(root, "HomeRoll-Transit", rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI)))
+				continue
+			}
 			record, ok := records[root][rep.AssetID]
 			dst := filepath.Join(root, "HomeRoll-Originals", rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			if ok && !record.Compressed && record.PrimarySHA256 == rep.SHA256 && tierUnder(root, record.DestAbsPath) {
@@ -204,7 +223,7 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 			}
 		}
 		seen[rep.AssetID] = true
-		b.Items = append(b.Items, tierRunItem{op.Source, op.Targets, op.Size, op, rep.AssetID, policy})
+		b.Items = append(b.Items, tierRunItem{Source: op.Source, Targets: op.Targets, Bytes: op.Size, op: op, asset: rep.AssetID, policy: policy, stages: stages[start:]})
 		if len(b.Items) == 20 {
 			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
 			break
@@ -235,6 +254,13 @@ func (s *Server) executeTierItem(ctx context.Context, item tierRunItem) error {
 		return nil
 	}
 	for i, root := range op.Roots {
+		if i < len(item.stages) {
+			_, _, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{SourceID: item.stages[i], URI: op.Targets[i], OriginalName: filepath.Base(op.Source), SizeBytes: op.Size, SHA256: op.SHA256})
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		rel, err := filepath.Rel(root, op.Targets[i])
 		if err != nil {
 			return err
@@ -261,8 +287,7 @@ func (s *Server) tierRunRoutes() {
 				ID       string `json:"preview_id"`
 				Confirm  bool   `json:"confirm"`
 			}
-			if json.NewDecoder(r.Body).Decode(&req) != nil {
-				fail(400, "请求格式错误")
+			if !decodeTierBody(w, r, &req) {
 				return
 			}
 			if !s.archiveScope.TryLock() {

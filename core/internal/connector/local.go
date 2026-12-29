@@ -190,7 +190,8 @@ func ScanLocalDirectoryWithProgress(
 		name := d.Name()
 		if d.IsDir() {
 			if path != absRoot {
-				if strings.HasPrefix(name, ".") {
+				// Managed tier originals are backup evidence, never new source replicas.
+				if strings.HasPrefix(name, ".") || strings.EqualFold(name, "HomeRoll-Originals") {
 					return filepath.SkipDir
 				}
 				if skipPhotoLibraries && media.IsPhotoLibraryPath(path) {
