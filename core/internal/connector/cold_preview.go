@@ -55,12 +55,13 @@ func PublishColdPreview(ctx context.Context, cfg CloudSyncConfig, id string, b [
 	sum := md5.Sum(b)
 	req.Header.Set("Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
 	req.Header.Set("Content-Type", "image/jpeg")
-	req.Header.Set("If-None-Match", "*")
 	if isAliyunOSSEndpoint(cfg.Endpoint) && !cfg.PathStyle {
+		// Native OSS rejects S3's If-None-Match on PutObject (400 NotImplemented).
 		req.Header.Set("x-oss-forbid-overwrite", "true")
 		req.Header.Set("x-oss-storage-class", "Standard")
 		signAliyunOSSV4WithHeaders(req, cfg.Bucket, normalizeAliyunOSSRegion(cfg.Endpoint, cfg.Region), cfg.AccessKeyID, cfg.SecretAccessKey, "UNSIGNED-PAYLOAD", time.Now().UTC())
 	} else {
+		req.Header.Set("If-None-Match", "*")
 		req.Header.Set("x-amz-storage-class", "STANDARD")
 		signS3V4WithPayload(req, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, b, time.Now().UTC())
 	}

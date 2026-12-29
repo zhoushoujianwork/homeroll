@@ -28,7 +28,7 @@ func TestColdPreviewOSSConditionalWrite(t *testing.T) {
 			if calls == 1 && r.Method == "HEAD" {
 				return &http.Response{StatusCode: code, Header: http.Header{"Location": []string{"https://unexpected.invalid/"}}, Body: http.NoBody}, nil
 			}
-			if calls != 2 || r.Method != "PUT" || r.Header.Get("x-oss-forbid-overwrite") != "true" || r.Header.Get("x-oss-storage-class") != "Standard" || r.Header.Get("Content-MD5") == "" {
+			if calls != 2 || r.Method != "PUT" || r.Header.Get("If-None-Match") != "" || r.Header.Get("x-oss-forbid-overwrite") != "true" || r.Header.Get("x-oss-storage-class") != "Standard" || r.Header.Get("Content-MD5") == "" {
 				t.Fatal("unsafe request")
 			}
 			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
