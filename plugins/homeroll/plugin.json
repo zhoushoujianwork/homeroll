@@ -1,16 +1,16 @@
 {
   "name": "homeroll",
-  "displayName": "HomeRoll",
+  "displayName": "RollMori",
   "version": "0.10.0",
-  "description": "AI-Native family photo aggregation & deduplication plugin powered by HomeRoll MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
+  "description": "AI-Native family photo aggregation & deduplication plugin powered by RollMori MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "zhoushoujianwork"
   },
-  "repository": "https://github.com/zhoushoujianwork/homeroll",
+  "repository": "https://github.com/zhoushoujianwork/rollmori",
   "suggestedPrompts": [
-    "Scan my photo folders into HomeRoll and summarize cross-source duplicates",
-    "Review duplicate clusters in HomeRoll and switch the app to the Dedupe tab",
+    "Scan my photo folders into RollMori and summarize cross-source duplicates",
+    "Review duplicate clusters in RollMori and switch the app to the Dedupe tab",
     "Generate a safe Dry-Run archive plan for Google Photos without modifying originals"
   ]
 }

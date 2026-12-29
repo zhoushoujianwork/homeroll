@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build homeroll-core and install the HomeRoll AI plugin for Antigravity, Claude Code, and Codex.
+# Build homeroll-core and install the RollMori AI plugin for Antigravity, Claude Code, and Codex.
 #   ./install-plugin.sh [--only claude,agy,codex] [--copy] [--skip-build] [--dry-run]
 set -euo pipefail
 

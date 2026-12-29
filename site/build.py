@@ -16,7 +16,7 @@ from pathlib import Path
 
 SITE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SITE_DIR.parent
-GITHUB_URL = "https://github.com/zhoushoujianwork/homeroll"
+GITHUB_URL = "https://github.com/zhoushoujianwork/rollmori"
 RELEASES_URL = f"{GITHUB_URL}/releases"
 ISSUES_URL = f"{GITHUB_URL}/issues"
 TESTFLIGHT_TARGET = "https://testflight.apple.com/join/7tKVbtwB"
@@ -419,7 +419,7 @@ def render_home(lang: str, site_url: str, has_video: bool) -> str:
     canonical = f"{site_url}/" if lang == "en" else f"{site_url}/zh/"
     og_img = f"{site_url}/assets/og-{lang}.png"
     first_tab = c["tour_tabs"][0]
-    clone_cmd = "git clone https://github.com/zhoushoujianwork/homeroll.git"
+    clone_cmd = "git clone https://github.com/zhoushoujianwork/rollmori.git"
     copied_label = "已复制" if lang == "zh" else "Copied"
     copy_label = "复制" if lang == "zh" else "Copy"
 
@@ -720,7 +720,7 @@ def render_privacy_body(lang: str) -> str:
           <li><strong>版本更新检查</strong>：定期访问 GitHub Releases 的公开 <code>latest.json</code>，不包含个人身份或相册数据，可在设置中关闭。</li>
         </ul>
         <h2>4. 源码透明可审计</h2>
-        <p>所有网络行为均可在开源仓库 <a href="https://github.com/zhoushoujianwork/homeroll" style="color:var(--rose);font-weight:700;">zhoushoujianwork/homeroll</a> 公开审计。</p>
+        <p>所有网络行为均可在开源仓库 <a href="https://github.com/zhoushoujianwork/rollmori" style="color:var(--rose);font-weight:700;">zhoushoujianwork/rollmori</a> 公开审计。</p>
         """
     return """
         <span class="sec-tag">Privacy & Local-First</span>
@@ -738,7 +738,7 @@ def render_privacy_body(lang: str) -> str:
           <li><strong>Update Checks</strong>: Reads public release metadata (<code>latest.json</code>) from GitHub Releases with zero personal or library identifiers; can be disabled in Settings.</li>
         </ul>
         <h2>4. Open-Source Auditability</h2>
-        <p>Every network call can be inspected directly in the public source repository at <a href="https://github.com/zhoushoujianwork/homeroll" style="color:var(--rose);font-weight:700;">zhoushoujianwork/homeroll</a>.</p>
+        <p>Every network call can be inspected directly in the public source repository at <a href="https://github.com/zhoushoujianwork/rollmori" style="color:var(--rose);font-weight:700;">zhoushoujianwork/rollmori</a>.</p>
         """
 
 

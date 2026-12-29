@@ -1,4 +1,4 @@
-// HomeRoll official site lightweight client interactions (zero telemetry, zero external calls)
+// RollMori official site lightweight client interactions (zero telemetry, zero external calls)
 (function () {
   // 1. Hero live-runtime / 2-min story video switcher
   const heroBtns = document.querySelectorAll('[data-hero-mode]');
@@ -31,7 +31,7 @@
       if (descEl) descEl.textContent = tab.dataset.desc || '';
       if (imgEl && tab.dataset.img) {
         imgEl.src = tab.dataset.img;
-        imgEl.alt = tab.dataset.title || 'HomeRoll';
+        imgEl.alt = tab.dataset.title || 'RollMori';
       }
     });
   });
@@ -48,7 +48,7 @@
     }
     const im = lb.querySelector('img');
     im.src = src;
-    im.alt = alt || 'HomeRoll';
+    im.alt = alt || 'RollMori';
     lb.classList.remove('hidden');
   }
   function closeLightbox() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-source version checker & synchronizer for HomeRoll.
+"""Single-source version checker & synchronizer for RollMori.
 
 Reads version.json at repository root and verifies (--check) or updates (--write)
 all 8 version-bearing targets across Desktop, Tauri, macOS Info.plist, Plugins,
@@ -284,7 +284,7 @@ def sync_all(root: pathlib.Path, write: bool) -> tuple[bool, list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Check or synchronize HomeRoll version metadata from version.json"
+        description="Check or synchronize RollMori version metadata from version.json"
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(

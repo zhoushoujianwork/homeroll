@@ -73,10 +73,10 @@ def capture(sock, profile, bundle_id, out, tabs):
 
 
 def run(tmp, out):
-    source = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app"))
+    source = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/RollMori Dev.app"))
     if not supports_hidden(source):
         raise RuntimeError("No hidden-capable Dev build. Refusing a visible fallback.")
-    bundle = tmp / "HomeRoll Fixture.app"
+    bundle = tmp / "RollMori Fixture.app"
     bid = "com.homeroll.app.dev.verify." + uuid.uuid4().hex
     meta = json.loads((ROOT / "version.json").read_text())
     prepare_signed_bundle(source, bundle, bundle_id=bid, version=meta["version"],

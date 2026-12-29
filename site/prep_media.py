@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare HomeRoll official website media into site/assets.
+"""Prepare RollMori official website media into site/assets.
 
 Generates optimized WebP UI screenshots (EN + ZH, 1600px wide), web-compressed
 story MP4s + WebVTT subtitles + WebP posters, favicons, and 1200x630 OG cards.
@@ -15,7 +15,7 @@ ASSETS = SITE / "assets"
 LOCAL_VIDEO_OUT = Path.home() / "Movies/HomeRoll-Media/tour-01"
 SHOTS_IN = Path("/Users/mikas/.gemini/antigravity-cli/brain/5338eba9-b636-4a95-bebb-3b4cbf8d20a7/scratch/homeroll-ep01/site-assets")
 VIDEO_IN = Path("/Volumes/1TB/github/app-growth-ops/projects/homeroll/outputs/channels/tour-01")
-ICON_IN = Path("/Volumes/1TB/github/homeroll/desktop/src-tauri/icons/icon.png")
+ICON_IN = SITE.parent / "desktop/src-tauri/icons/icon.png"
 FONT_BOLD = Path.home() / ".cache/commit-trail-video/fonts/NotoSansSC-Black.ttf"
 FONT_MED = Path.home() / ".cache/commit-trail-video/fonts/NotoSansSC-Medium.ttf"
 
@@ -69,7 +69,7 @@ def icons():
     im = Image.open(ICON_IN).convert("RGBA")
     for size, name in ((512, "icon-512.png"), (180, "apple-touch-icon.png"), (64, "favicon.png")):
         im.resize((size, size), Image.LANCZOS).save(ASSETS / name)
-    shutil.copyfile(Path("/Volumes/1TB/github/homeroll/desktop/src-tauri/icons/icon.svg"), ASSETS / "icon.svg")
+    shutil.copyfile(ICON_IN.with_suffix(".svg"), ASSETS / "icon.svg")
     print("icons ok")
 
 
@@ -99,13 +99,13 @@ def og():
         f_title = ImageFont.truetype(str(FONT_BOLD), 68 if lang == "zh" else 62)
         f_sub = ImageFont.truetype(str(FONT_MED), 30)
         f_foot = ImageFont.truetype(str(FONT_MED), 25)
-        d.text((232, 104), "HomeRoll", font=f_name, fill="#fff1f2")
+        d.text((232, 104), "RollMori", font=f_name, fill="#fff1f2")
         y = 252
         for ln in lines:
             d.text((72, y), ln, font=f_title, fill="#ffffff")
             y += 88
         d.text((72, y + 18), sub, font=f_sub, fill="#ffb085")
-        d.text((72, 556), "github.com/zhoushoujianwork/homeroll · Free & MIT Open Source", font=f_foot, fill="#e5c2ce")
+        d.text((72, 556), "github.com/zhoushoujianwork/rollmori · Free & MIT Open Source", font=f_foot, fill="#e5c2ce")
         bg.save(ASSETS / f"og-{lang}.png", optimize=True)
         print("og", lang)
 

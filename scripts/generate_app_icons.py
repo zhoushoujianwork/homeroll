@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate HomeRoll Minimal Scheme 2 (Golden-Hour Gradient 'HR') app icons and favicon.
+"""Generate RollMori Minimal Scheme 2 (Golden-Hour Gradient 'RM') app icons and favicon.
 
 Produces:
   - Release icon set: desktop/src-tauri/icons/
@@ -58,12 +58,10 @@ def squircle_path(x: float, y: float, w: float, h: float, n: float = 5.0, steps:
 
 SQ_ICON = squircle_path(100, 100, 824, 824, n=5.0, steps=180)
 SQ_INNER = squircle_path(104, 104, 816, 816, n=5.0, steps=180)
-SQ_FAVICON = squircle_path(6, 6, 116, 116, n=5.0, steps=120)
-SQ_FAVICON_INNER = squircle_path(7.5, 7.5, 113, 113, n=5.0, steps=120)
 
 
 def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
-    """Minimal Scheme 2: Golden-Hour Modern Gradient 'HR' — sleek Swiss geometric white HR on editorial sunset gradient."""
+    """Minimal Scheme 2: Golden-Hour Modern Gradient 'RM' — sleek Swiss geometric white RM on editorial sunset gradient."""
     dev_defs = ""
     dev_layer = ""
     if dev_badge:
@@ -82,7 +80,7 @@ def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.24"/>
     </linearGradient>"""
         dev_layer = """
-    <!-- Matte-Obsidian DEV Capsule Pill (x=572..876, y=738..864, rx=48; clear of y=330..694 HR monogram) -->
+    <!-- Matte-Obsidian DEV Capsule Pill (x=572..876, y=738..864, rx=48; clear of y=330..694 RM monogram) -->
     <g filter="url(#devBadgeShadowM2)">
       <rect x="572" y="738" width="304" height="126" rx="48" fill="url(#devBadgeGradM2)"/>
       <rect x="574.5" y="740.5" width="299" height="121" rx="45.5" fill="none" stroke="url(#devRimGradM2)" stroke-width="4.5"/>
@@ -134,22 +132,10 @@ def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
   <g clip-path="url(#clipM2)">
     <path d="{SQ_ICON}" fill="url(#topBloomM2)"/>
 
-    <!-- Airy, ultra-crisp Swiss Geometric 'HR' Monogram (aligned baseline y=330..694, zero overlap seams) -->
     <g filter="url(#glyphShadowM2)" opacity="0.97">
-      <!-- H: left stem, crossbar, center stem -->
-      <rect x="240" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
-      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF"/>
-      <rect x="458" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
-
-      <!-- R: sleek geometric ring + baseline-aligned diagonal leg -->
-      <path fill-rule="evenodd" fill="#FFFFFF"
-            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z
-               M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"/>
-      <rect x="560" y="330" width="66" height="364" rx="20" fill="#FFFFFF"/>
-      <path d="M 672 524 L 758 661" stroke="#FFFFFF" stroke-width="66" stroke-linecap="round"/>
-
-      <!-- Tiny pure-white luminous dot inside R aperture -->
-      <circle cx="670" cy="438" r="18" fill="#FFFFFF"/>
+      <path transform="translate(96 96) scale(13)" fill="none" stroke="white"
+            stroke-width="5" stroke-linejoin="round" stroke-linecap="round"
+            d="M11 45V19h8a7 7 0 0 1 0 14h-8m8 0 8 12m6 0V19l10 17 10-17v26"/>
     </g>{dev_layer}
 
     <path d="{SQ_INNER}" fill="none" stroke="url(#rimM2)" stroke-width="5"/>
@@ -159,53 +145,7 @@ def build_minimal_2_svg(*, dev_badge: bool = False) -> str:
 
 
 def build_favicon_svg() -> str:
-    """Crisp full-bleed Minimal Scheme 2 squircle favicon (128x128 viewBox, tight 6..122 padding, no drop shadows)."""
-    scale = 116.0 / 824.0
-    tx = 6.0 - 100.0 * scale
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <defs>
-    <clipPath id="favSqClip">
-      <path d="{SQ_FAVICON}"/>
-    </clipPath>
-    <linearGradient id="favBg" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#FF8A50"/>
-      <stop offset="48%" stop-color="#EA4C56"/>
-      <stop offset="100%" stop-color="#9A265E"/>
-    </linearGradient>
-    <radialGradient id="favBloom" cx="25%" cy="15%" r="65%">
-      <stop offset="0%" stop-color="#FFD48A" stop-opacity="0.45"/>
-      <stop offset="55%" stop-color="#FF7849" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#9A265E" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="favGlass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#FFFFFF"/>
-    </linearGradient>
-    <linearGradient id="favRim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.44"/>
-      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#4A0922" stop-opacity="0.26"/>
-    </linearGradient>
-  </defs>
-
-  <path d="{SQ_FAVICON}" fill="url(#favBg)"/>
-  <g clip-path="url(#favSqClip)">
-    <path d="{SQ_FAVICON}" fill="url(#favBloom)"/>
-    <g transform="translate({tx:.4f} {tx:.4f}) scale({scale:.6f})">
-      <rect x="240" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
-      <rect x="276" y="480" width="214" height="62" rx="14" fill="#FFFFFF" opacity="0.82"/>
-      <rect x="458" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
-      <path fill-rule="evenodd" fill="url(#favGlass)"
-            d="M 560 330 L 664 330 C 736 330 784 374 784 438 C 784 502 736 546 664 546 L 560 546 Z
-               M 626 394 L 660 394 C 696 394 718 412 718 438 C 718 464 696 482 660 482 L 626 482 Z"/>
-      <rect x="560" y="330" width="66" height="364" rx="20" fill="url(#favGlass)"/>
-      <path d="M 672 524 L 758 661" stroke="url(#favGlass)" stroke-width="66" stroke-linecap="round"/>
-      <circle cx="670" cy="438" r="18" fill="#FFFFFF" opacity="0.94"/>
-    </g>
-    <path d="{SQ_FAVICON_INNER}" fill="none" stroke="url(#favRim)" stroke-width="1.5"/>
-  </g>
-</svg>
-'''
+    return (REPO_ROOT / "site/assets/rollmori.svg").read_text(encoding="utf-8")
 
 
 def rasterize_svg_chrome(svg_path: Path, png_path: Path, size: int = 1024) -> None:
@@ -272,7 +212,7 @@ def build_icon_bundle(out_dir: Path, svg_content: str) -> None:
     # Full macOS .icns via temporary .iconset
     icns_path = out_dir / "icon.icns"
     with tempfile.TemporaryDirectory(prefix="homeroll-iconset-") as tmpdir:
-        iconset_dir = Path(tmpdir) / "HomeRoll.iconset"
+        iconset_dir = Path(tmpdir) / "RollMori.iconset"
         iconset_dir.mkdir()
         for filename, px in ICONSET_SPECS:
             img = master if px == 1024 else master.resize((px, px), Image.Resampling.LANCZOS)

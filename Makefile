@@ -1,7 +1,7 @@
 .PHONY: check-version sync-version test-core build-core cross-win serve-core smoke-core smoke-mcp validate-plugin test-desktop e2e-functional e2e-updater e2e-restart-jobs build-swift check-tauri install-plugin build-dev-app install-dev-app verify
 
 CARGO_ENV := RUSTUP_HOME=$${RUSTUP_HOME:-/Volumes/1TB/dev-tools/rustup} CARGO_HOME=$${CARGO_HOME:-/Volumes/1TB/dev-tools/cargo} PATH="$$HOME/.cargo/bin:/Volumes/1TB/dev-tools/cargo/bin:$$PATH"
-VERSION_PKG := github.com/zhoushoujianwork/homeroll/core/internal/version
+VERSION_PKG := github.com/zhoushoujianwork/rollmori/core/internal/version
 
 check-version:
 	python3 scripts/sync_version.py --check
@@ -84,28 +84,32 @@ build-dev-app: build-core build-swift
 install-dev-app: build-dev-app
 	./scripts/install-core.sh "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
 	./install-plugin.sh --skip-build
-	@pkill -f "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-desktop" 2>/dev/null || true
+	@pkill -f "^/Applications/(HomeRoll|RollMori) Dev[.]app/Contents/MacOS/homeroll-desktop( |$$)" 2>/dev/null || true
 	# The installed binary is used next time Core starts. Keep active jobs running.
-	rm -rf "/Applications/HomeRoll Dev.app"
-	cp -R "desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" "/Applications/HomeRoll Dev.app"
+	rm -rf "/Applications/RollMori Dev.app"
+	cp -R "desktop/src-tauri/target/release/bundle/macos/RollMori Dev.app" "/Applications/RollMori Dev.app"
 	mkdir -p "$$HOME/.local/bin"
 	/usr/bin/install -S -m 755 "helpers/apple-photos/.build/homeroll-apple-photos" "$$HOME/.local/bin/homeroll-apple-photos"
 	/usr/bin/install -S -m 755 "helpers/photo-index/homeroll-photo-index" "$$HOME/.local/bin/homeroll-photo-index"
 	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "$$HOME/.local/bin/homeroll-vision-tagger"
-	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"
+	cp "helpers/vision-tagger/.build/homeroll-vision-tagger" "/Applications/RollMori Dev.app/Contents/MacOS/homeroll-vision-tagger"
 	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
 	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
-	PLIST="/Applications/HomeRoll Dev.app/Contents/Info.plist"; \
+	PLIST="/Applications/RollMori Dev.app/Contents/Info.plist"; \
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$APP_VERSION" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $$APP_VERSION" "$$PLIST"; \
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$APP_BUILD" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $$APP_BUILD" "$$PLIST"; \
 	/usr/libexec/PlistBuddy -c "Set :HomeRollChannel dev" "$$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string dev" "$$PLIST"
-	@xattr -cr "/Applications/HomeRoll Dev.app" 2>/dev/null || true
+	@xattr -cr "/Applications/RollMori Dev.app" 2>/dev/null || true
 	@set -e; SIGN_ID=$$(./scripts/install-core.sh --signing-identity); \
 	if [ -z "$$SIGN_ID" ]; then SIGN_ID=-; fi; \
-	codesign --force --sign "$$SIGN_ID" "/Applications/HomeRoll Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
-	codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/HomeRoll Dev.app"
-	codesign --verify --deep --strict "/Applications/HomeRoll Dev.app"
-	@echo "installed /Applications/HomeRoll Dev.app"
+	codesign --force --sign "$$SIGN_ID" "/Applications/RollMori Dev.app/Contents/MacOS/homeroll-vision-tagger"; \
+	codesign --force --sign "$$SIGN_ID" --identifier "com.homeroll.app.dev" "/Applications/RollMori Dev.app"
+	codesign --verify --deep --strict "/Applications/RollMori Dev.app"
+	@legacy="/Applications/HomeRoll Dev.app"; \
+	if [ -d "$$legacy" ] && [ ! -L "$$legacy" ] && [ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$$legacy/Contents/Info.plist")" = com.homeroll.app.dev ]; then \
+		mv -n "$$legacy" "$$HOME/.Trash/HomeRoll Dev-$$(date +%Y%m%d-%H%M%S).app"; \
+	fi
+	@echo "installed /Applications/RollMori Dev.app"
 
 verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri
 
@@ -114,4 +118,4 @@ verify-hidden:
 	@test "$$(uname -s)" = Darwin && case "$$(pwd -P)" in /private/tmp/*|/tmp/*) true;; *) echo "Use a disposable clean dev clone in /tmp"; exit 1;; esac
 	@test "$$(git branch --show-current)" = dev && test -z "$$(git status --porcelain)"
 	$(MAKE) build-dev-app
-	HOMEROLL_VERIFY_APP="$(CURDIR)/desktop/src-tauri/target/release/bundle/macos/HomeRoll Dev.app" python3 -B tests/e2e_quiet_window.py
+	HOMEROLL_VERIFY_APP="$(CURDIR)/desktop/src-tauri/target/release/bundle/macos/RollMori Dev.app" python3 -B tests/e2e_quiet_window.py

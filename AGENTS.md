@@ -1,10 +1,10 @@
-# AGENTS.md — HomeRoll Engineering & Multi-Agent Development Guide
+# AGENTS.md — RollMori Engineering & Multi-Agent Development Guide
 
 This file is the single source of truth for all AI agents (Antigravity, Claude Code, Codex, Gemini CLI) working in `homeroll`. `CLAUDE.md` is a committed relative symlink to `AGENTS.md`; `.claude/skills` is a committed relative symlink to `.agents/skills`.
 
 ## 1. Architecture & Safety Guardrails
 
-HomeRoll follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
+RollMori follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
 
 - **`core/` (Go, pure cross-platform, CGO-free)**:
   - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`, `asset_tags`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), App-Level smart tagging + OCR full-text search, pure-Go screenshot compression on archive write, mounted external disk detection, background scan/alignment/tag-indexing job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, signed in-app updater (Ed25519 + SHA-256 verification, coalesced checks, restart/on-quit staging), and the 34-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
@@ -19,7 +19,7 @@ HomeRoll follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
 
 ## 2. Multi-Agent Development Requirements (Mandatory)
 
-HomeRoll is developed with a **multi-agent collaborative workflow**. For any non-trivial feature, refactor, or cross-layer task (touching 2+ layers such as `core/` + `desktop/` + `tests/`/`plugins/`), agents MUST decompose and execute work via multi-agent delegation rather than doing everything serially in one monolithic context:
+RollMori is developed with a **multi-agent collaborative workflow**. For any non-trivial feature, refactor, or cross-layer task (touching 2+ layers such as `core/` + `desktop/` + `tests/`/`plugins/`), agents MUST decompose and execute work via multi-agent delegation rather than doing everything serially in one monolithic context:
 
 ### 2.1 Role Split & Disjoint File Ownership
 
@@ -44,7 +44,7 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
    - Multi-file / multi-angle fan-out or staged pipelines -> `run_workflow` or `/teamwork` / `/swarm` (only when explicitly invoked by the user).
    - Pure codebase exploration -> `research` subagent so the coordinator's context stays clean.
 4. **Shared builds & installs come ONLY from clean `dev`**:
-   - Never package or install `/Applications/HomeRoll Dev.app` or `~/.local/bin/homeroll-core` from a worker worktree.
+   - Never package or install `/Applications/RollMori Dev.app` or `~/.local/bin/homeroll-core` from a worker worktree.
    - Merge verified worker branches into `dev` first, verify all gates on the integrated tip, then build a hidden fixture from clean `dev`. Reserve `make install-dev-app` for a requested installation. It stops the installed desktop and must never be a verification step.
 5. **Immediate worktree cleanup**:
    - Once a worker's branch is merged into `dev` and pushed, immediately remove its worktree (`git worktree remove`) and delete the merged task branch (`git branch -d`) in the same turn.
@@ -60,8 +60,8 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 ## 4. Verification & DeskLoop Hygiene
 
 - **Single-source version truth (`version.json`)**: `version.json` defines `version`, `build`, `min_macos`, and `release_notes` for all 8 targets (`desktop/package.json`, `tauri.conf.json`, `Cargo.toml`, `Info.plist`, 3 plugin manifests, `core/internal/version/version.go`). Always verify alignment via `make check-version` (or sync via `make sync-version`); `make build-core` and `make install-dev-app` stamp version/build/channel metadata directly from `version.json`.
-- Strict two-slot macOS install hygiene: `/Applications/HomeRoll.app` (Release, `com.homeroll.app`) and `/Applications/HomeRoll Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
-- **Persistent macOS Dev Signing**: `make install-dev-app` stamps `CFBundleShortVersionString`, `CFBundleVersion`, and `HomeRollChannel=dev` from `version.json` before signing `/Applications/HomeRoll Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
+- Strict two-slot macOS install hygiene: `/Applications/RollMori.app` (Release, `com.homeroll.app`) and `/Applications/RollMori Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
+- **Persistent macOS Dev Signing**: `make install-dev-app` stamps `CFBundleShortVersionString`, `CFBundleVersion`, and `HomeRollChannel=dev` from `version.json` before signing `/Applications/RollMori Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
 - Always run headless verification before UI launch (or via `python3 /Volumes/1TB/github/DeskLoop/harness/deskloop_reward.py --spec deskloop.reward.json`):
   1. `make check-version`
   2. `cd core && go test -v ./...` & `make cross-win`

@@ -13,7 +13,7 @@ DeskLoop v0.5.1+ verification rules:
   - Suite 2 (`completed_upgrades`, runs under `--signed-upgrade` or automatically
       on macOS when a hidden-fixture-capable Dev app and a local signing identity
       are available):
-      Clones `/Applications/HomeRoll Dev.app` into `/tmp/homeroll-upgrade-e2e.XXXXXX`
+      Clones `/Applications/RollMori Dev.app` into `/tmp/homeroll-upgrade-e2e.XXXXXX`
       under an isolated bundle ID (`com.homeroll.app.dev.upgradetest`), signs older
       (`0.8.9` Build `8`) and newer (`0.9.0` Build `9`) builds with the SAME bundle ID
       and SAME signing identity, seeds isolated SQLite + defaults preferences, and
@@ -24,7 +24,7 @@ DeskLoop v0.5.1+ verification rules:
           without relaunch, codesign --verify --deep --strict passes, relaunch readback
           confirms `0.9.0` Build `9`, user data & preferences survived, `up_to_date`).
       Always cleans up temporary `/tmp` test processes, isolated defaults domain,
-      and `/tmp` directory without touching `/Applications/HomeRoll Dev.app`.
+      and `/tmp` directory without touching `/Applications/RollMori Dev.app`.
 """
 
 from __future__ import annotations
@@ -321,7 +321,7 @@ def make_dummy_archive(path: pathlib.Path, content: bytes = b"homeroll-test-bund
     marker = src_dir / "payload.txt"
     marker.write_bytes(content)
     with tarfile.open(path, "w:gz") as tf:
-        tf.add(marker, arcname="HomeRoll.app/Contents/Resources/payload.txt")
+        tf.add(marker, arcname="RollMori.app/Contents/Resources/payload.txt")
 
 
 def tamper_signature(sig_b64: str) -> str:
@@ -343,7 +343,7 @@ def run_feed_checks(core_bin: pathlib.Path) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="homeroll-feed-e2e.") as td:
             tmp = pathlib.Path(td)
             pub_key, priv_key = run_update_keygen(core_bin)
-            artifact_path = tmp / "HomeRoll-0.9.1-test.app.tar.gz"
+            artifact_path = tmp / "RollMori-0.9.1-test.app.tar.gz"
             make_dummy_archive(artifact_path)
             artifact_url = feed.put_artifact(artifact_path.name, artifact_path.read_bytes())
 
@@ -544,7 +544,7 @@ def run_feed_checks(core_bin: pathlib.Path) -> dict[str, Any]:
                 cases["incompatible_os_rejected"] = {"passed": True, "error_code": st["error_code"]}
 
                 # 7. Invalidly signed build -> error_code == "invalid_signature", staged file absent
-                bad_artifact = tmp / "HomeRoll-0.9.2-badsig.app.tar.gz"
+                bad_artifact = tmp / "RollMori-0.9.2-badsig.app.tar.gz"
                 make_dummy_archive(bad_artifact, b"tampered-or-bad-sig-payload")
                 bad_url = feed.put_artifact(bad_artifact.name, bad_artifact.read_bytes())
                 bad_feed = build_signed_feed(
@@ -959,7 +959,7 @@ def _run_hidden_upgrades(
     cases: dict[str, dict[str, Any]] = {}
 
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="homeroll-upgrade-e2e.", dir="/tmp"))
-    install_app = tmp_dir / "install" / "HomeRoll UpgradeTest.app"
+    install_app = tmp_dir / "install" / "RollMori UpgradeTest.app"
     core_proc: subprocess.Popen[bytes] | None = None
     app_env = None
 
@@ -968,7 +968,7 @@ def _run_hidden_upgrades(
 
         # Build newer target bundle (0.9.0 Build 9) with SAME isolated bundle ID & signing identity
         target_dir = tmp_dir / "target_build"
-        target_app = target_dir / "HomeRoll UpgradeTest.app"
+        target_app = target_dir / "RollMori UpgradeTest.app"
         prepare_signed_bundle(
             dev_app,
             target_app,
@@ -978,7 +978,7 @@ def _run_hidden_upgrades(
             channel="dev",
             sign_identity=sign_identity,
         )
-        archive_name = f"HomeRoll-{NEW_VERSION}-{plat}.app.tar.gz"
+        archive_name = f"RollMori-{NEW_VERSION}-{plat}.app.tar.gz"
         archive_path = tmp_dir / archive_name
         subprocess.run(
             ["tar", "-czf", str(archive_path), "-C", str(target_dir), target_app.name],
@@ -1240,7 +1240,7 @@ def _run_hidden_upgrades(
 def main(argv: list[str] | None = None) -> int:
     repo = pathlib.Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
-        description="HomeRoll controlled updater feed & isolated macOS signed-upgrade E2E harness"
+        description="RollMori controlled updater feed & isolated macOS signed-upgrade E2E harness"
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -1267,8 +1267,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dev-app",
         type=pathlib.Path,
-        default=pathlib.Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app")),
-        help="Path to installed HomeRoll Dev.app bundle (macOS)",
+        default=pathlib.Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/RollMori Dev.app")),
+        help="Path to installed RollMori Dev.app bundle (macOS)",
     )
     args = parser.parse_args(argv)
 

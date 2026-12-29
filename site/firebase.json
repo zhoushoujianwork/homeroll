@@ -27,7 +27,7 @@
       },
       {
         "source": "/download",
-        "destination": "https://github.com/zhoushoujianwork/homeroll/releases",
+        "destination": "https://github.com/zhoushoujianwork/rollmori/releases",
         "type": 302
       }
     ],
