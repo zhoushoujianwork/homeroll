@@ -403,6 +403,43 @@ func BuildRestoreObjectXML(storageClass, tier string, days int) (string, string,
 	}
 }
 
+// DefaultCloudRegion preserves explicit regions and the legacy S3 fallback.
+// Native OSS signing must use the bucket region, including on preview requests.
+func DefaultCloudRegion(cfg *CloudSyncConfig) {
+	if strings.TrimSpace(cfg.Region) != "" {
+		return
+	}
+	if isAliyunOSSEndpoint(cfg.Endpoint) && !cfg.PathStyle {
+		cfg.Region = "oss-" + normalizeAliyunOSSRegion(cfg.Endpoint, "")
+		return
+	}
+	cfg.Region = "oss-cn-hangzhou"
+}
+
+// Only return known error codes. Provider messages can contain credentials or signing details.
+func restoreForbidden(body []byte, oss bool) error {
+	var detail struct{ Code string }
+	if xml.Unmarshal(body, &detail) != nil {
+		detail.Code = ""
+	}
+	const prefix = "restore object failed (HTTP 403)"
+	switch detail.Code {
+	case "AccessDenied":
+		if oss {
+			return errors.New(prefix + " AccessDenied：请检查当前 RAM 身份对该对象的 oss:RestoreObject 权限及显式拒绝策略")
+		}
+		return errors.New(prefix + " AccessDenied：请检查该对象的 s3:RestoreObject 权限及显式拒绝策略")
+	case "SignatureDoesNotMatch":
+		return errors.New(prefix + " SignatureDoesNotMatch：请核对 Endpoint、地域和签名凭据")
+	case "InvalidAccessKeyId":
+		return errors.New(prefix + " InvalidAccessKeyId：请检查访问密钥是否有效")
+	case "RequestTimeTooSkewed":
+		return errors.New(prefix + " RequestTimeTooSkewed：请校准系统时间")
+	default:
+		return errors.New(prefix + "：请检查解冻权限、地域和访问凭据")
+	}
+}
+
 // RestoreS3Object sends POST /<key>?restore to thaw an Archive, ColdArchive, or DeepColdArchive object.
 // HTTP 200 returns alreadyRestored=true; HTTP 202 returns alreadyRestored=false (restore initiated).
 func RestoreS3Object(ctx context.Context, cfg CloudSyncConfig, key, storageClass, tier string, days int) (alreadyRestored bool, err error) {
@@ -419,9 +456,7 @@ func RestoreS3Object(ctx context.Context, cfg CloudSyncConfig, key, storageClass
 	if cleanKey == "" {
 		return false, errors.New("object key is required")
 	}
-	if cfg.Region == "" {
-		cfg.Region = "oss-cn-hangzhou"
-	}
+	DefaultCloudRegion(&cfg)
 
 	xmlBody, _, _, err := BuildRestoreObjectXML(storageClass, tier, days)
 	if err != nil {
@@ -470,6 +505,8 @@ func RestoreS3Object(ctx context.Context, cfg CloudSyncConfig, key, storageClass
 		return true, nil
 	case http.StatusAccepted:
 		return false, nil
+	case http.StatusForbidden:
+		return false, restoreForbidden(body, isAliyunOSSEndpoint(cfg.Endpoint))
 	case http.StatusConflict:
 		if strings.Contains(string(body), "RestoreAlreadyInProgress") {
 			return false, nil

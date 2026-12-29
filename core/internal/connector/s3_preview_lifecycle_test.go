@@ -648,3 +648,29 @@ func TestRestoreS3ObjectXMLAndStatusHandling(t *testing.T) {
 		t.Fatalf("expected Archive days=8 to fail validation")
 	}
 }
+
+func TestRestoreForbidden(t *testing.T) {
+	const oss = "https://oss-cn-shanghai.aliyuncs.com"
+	for _, tc := range []struct{ endpoint, code, want string }{
+		{oss, "AccessDenied", "oss:RestoreObject"},
+		{"https://s3.example.com", "AccessDenied", "s3:RestoreObject"},
+		{oss, "SignatureDoesNotMatch", "SignatureDoesNotMatch"},
+		{oss, "InvalidAccessKeyId", "InvalidAccessKeyId"},
+		{oss, "RequestTimeTooSkewed", "RequestTimeTooSkewed"},
+		{oss, "secret", "HTTP 403"},
+		{oss, "<", "HTTP 403"},
+	} {
+		cfg := connector.CloudSyncConfig{Endpoint: tc.endpoint, Bucket: "family-archive", AccessKeyID: "ak", SecretAccessKey: "sk",
+			HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if tc.endpoint == oss && !strings.Contains(r.Header.Get("Authorization"), "/cn-shanghai/oss/") {
+					t.Error("unexpected OSS signing region")
+				}
+				body := "<Error><Code>" + tc.code + "</Code><Message>secret</Message></Error>"
+				return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}}
+		already, err := connector.RestoreS3Object(context.Background(), cfg, "视频/活动.mp4", "DeepColdArchive", "Standard", 3)
+		if already || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") || (tc.code != "AccessDenied" && strings.Contains(err.Error(), ":RestoreObject")) {
+			t.Errorf("%s: %v", tc.code, err)
+		}
+	}
+}

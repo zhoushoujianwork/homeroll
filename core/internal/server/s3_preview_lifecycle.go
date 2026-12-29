@@ -357,9 +357,7 @@ func (s *Server) resolveCloudPreviewConfig(uriBucket string, reqEndpoint, reqReg
 		cfg.AccessKeyID = strings.TrimSpace(reqAK)
 		cfg.SecretAccessKey = strings.TrimSpace(reqSK)
 	}
-	if cfg.Region == "" {
-		cfg.Region = "oss-cn-hangzhou"
-	}
+	connector.DefaultCloudRegion(&cfg)
 	if cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
 		if vak, vsk, ok := s.s3Store().ResolveForDestination(cfg); ok {
 			cfg.AccessKeyID = vak
