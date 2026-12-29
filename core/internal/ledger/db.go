@@ -772,6 +772,21 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 			return "", "", false, err
 		}
 	}
+	// A restored cloud listing still carries the scanner's ETag fingerprint
+	// after its asset was promoted to a verified content SHA. Reuse that
+	// binding only for the unchanged remote replica, never for a new version.
+	if replicaID != "" && strings.HasPrefix(item.URI, "s3://") {
+		var boundID, fingerprint string
+		err = db.sql.QueryRow(`SELECT a.id,r.sha256 FROM replicas r JOIN assets a ON a.id=r.asset_id
+			WHERE r.id=? AND a.family_id=? AND r.size_bytes=? AND r.sha256<>a.primary_sha256
+			AND (r.sha256=? OR (a.primary_sha256=? AND r.md5<>'' AND lower(r.md5)=lower(?)))`,
+			replicaID, familyID, item.SizeBytes, item.SHA256, item.SHA256, item.MD5).Scan(&boundID, &fingerprint)
+		if err == nil {
+			assetID, item.SHA256 = boundID, fingerprint
+		} else if err != sql.ErrNoRows {
+			return "", "", false, err
+		}
+	}
 	newReplica := replicaID == ""
 	if newReplica {
 		replicaID = stmts.nextID("rep")
@@ -878,7 +893,8 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		FROM replicas r
 		JOIN sources s ON s.id = r.source_id
 		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+		ORDER BY (s.kind='local' AND s.config_json='{"library_originals":true}') DESC,
+		         r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
 		LIMIT 1
 	`, assetID).Scan(&bestReplicaID)
 		if err == nil && bestReplicaID != "" {
