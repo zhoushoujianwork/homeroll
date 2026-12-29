@@ -62,6 +62,11 @@ def check(browser, dist, width, height):
             if dist in file.parents and file.is_file():
                 return route.fulfill(path=str(file))
             return route.abort()
+        if url.path == "/api/media/file":
+            return route.fulfill(content_type="image/svg+xml", body=(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 750">'
+                '<rect width="1000" height="750" fill="#245075"/>'
+                '<circle cx="490" cy="370" r="100" fill="#f1b561"/></svg>'))
         data = mock_api(url.path)
         if req.method == "POST" and url.path == "/api/similar/preference":
             body = req.post_data_json
@@ -106,6 +111,25 @@ def check(browser, dist, width, height):
     page.get_by_role("button", name="并排比较").click()
     compare = page.get_by_role("dialog")
     expect(compare).to_be_visible()
+    left, right = compare.get_by_label("左侧照片"), compare.get_by_label("右侧照片")
+    right.select_option("2")
+    left.select_option("2")
+    expect(left).to_have_value("2")
+    expect(right).to_have_value("0")
+    compare.get_by_role("button", name="2×").click()
+    frames = compare.locator(".compare-frame")
+    expect(frames.locator("> div").first).to_have_css("transform", "matrix(2, 0, 0, 2, 0, 0)")
+    box = frames.first.bounding_box()
+    page.mouse.move(box["x"] + 50, box["y"] + 50)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 75, box["y"] + 60)
+    page.mouse.up()
+    transforms = frames.locator("> div").evaluate_all(
+        "els => els.map(el => new DOMMatrix(getComputedStyle(el).transform).toString())")
+    assert len(transforms) == 2 and transforms[0] == transforms[1]
+    assert transforms[0] != "matrix(2, 0, 0, 2, 0, 0)"
+    compare.locator("summary").first.click()
+    expect(compare.get_by_text("/fixture/sample-2.jpg", exact=True)).to_be_visible()
     page.keyboard.press("Delete")
     assert_safe()
     page.keyboard.press("Escape")

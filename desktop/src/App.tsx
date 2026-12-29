@@ -3092,7 +3092,7 @@ export function App() {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3108,6 +3108,11 @@ export function App() {
               if (nextTab === "explore" || nextTab === "explore_places") {
                 explorer.reset(nextTab === "explore_places" ? "place" : "year");
                 navigateTab("explore", true);
+              } else if (nextTab === "dedupe_similar" || nextTab === "dedupe_cloud") {
+                setDedupeSourceId("");
+                setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
+                handleDedupeSubViewChange(nextTab === "dedupe_cloud" ? "insights" : "similar");
+                navigateTab("dedupe", true);
               } else if (nextTab === "timeline_bursts") {
                 navigateTab("timeline", true);
                 setTimelineFilter("bursts");

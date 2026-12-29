@@ -623,7 +623,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 		},
 	})
-	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "plan", "family", "mobile", "settings", "ai", "ai_models"}
+	captureTabs := []string{"timeline", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_cloud", "plan", "family", "mobile", "settings", "ai", "ai_models"}
 	if photoBeta {
 		captureTabs = append(captureTabs, "ai_search")
 	}
