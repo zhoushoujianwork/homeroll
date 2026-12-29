@@ -65,6 +65,15 @@ func current(db *ledger.DB) (connector.CloudSyncConfig, string, error) {
 	return cfg, a.CloudLocation, nil
 }
 
+// CurrentTarget binds the displayed label to a full archive location, including endpoint.
+func CurrentTarget(db *ledger.DB) (string, string, error) {
+	c, loc, err := current(db)
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSuffix(c.Bucket+"/"+c.Prefix, "/"), loc, nil
+}
+
 func generate(ctx context.Context, s source, dir string) (preview, bool) {
 	var empty preview
 	st, e := os.Lstat(s.File)
@@ -106,9 +115,18 @@ func generate(ctx context.Context, s source, dir string) (preview, bool) {
 }
 
 func Preview(ctx context.Context, db *ledger.DB, report func(Status)) error {
+	return PreviewAt(ctx, db, "", report)
+}
+
+// PreviewAt rejects target changes between the user's action and job startup.
+// Publish separately checks the staged location after generation.
+func PreviewAt(ctx context.Context, db *ledger.DB, expectedLocation string, report func(Status)) error {
 	c, loc, e := current(db)
 	if e != nil {
 		return e
+	}
+	if expectedLocation != "" && expectedLocation != loc {
+		return stale
 	}
 	src, e := db.ColdPreviewSources(ctx, loc, c.Bucket, c.Prefix)
 	if e != nil {
