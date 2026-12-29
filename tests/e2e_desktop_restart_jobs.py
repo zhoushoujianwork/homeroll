@@ -4,7 +4,6 @@
 import os
 from pathlib import Path
 import plistlib
-import signal
 import subprocess
 import sys
 import tempfile
@@ -23,7 +22,7 @@ from test_updater_upgrade import (
     wait_ui_version,
 )
 
-DEV_APP = Path("/Applications/HomeRoll Dev.app")
+DEV_APP = Path(os.environ.get("HOMEROLL_VERIFY_APP", "/Applications/HomeRoll Dev.app"))
 CORE = Path(__file__).resolve().parents[1] / "core/bin/homeroll-core"
 
 # Mark PhotoKit-independent helpers executable and run them with this suite's
@@ -88,8 +87,9 @@ def write_helper(path, body):
     path.chmod(0o700)
 
 
-def exercise(tmp, version, build, identity):
-    bundle_id = f"com.homeroll.desktop-restart-test.{uuid.uuid4().hex}"
+def exercise(tmp, version, build, identity, bundle_id):
+    from quiet_fixture import isolated_env
+
     app = tmp / "HomeRoll Restart Test.app"
     prepare_signed_bundle(
         DEV_APP, app, bundle_id=bundle_id, version=version, build=build,
@@ -106,17 +106,19 @@ def exercise(tmp, version, build, identity):
     env = dict(
         os.environ,
         HOMEROLL_CORE_URL=base,
+        HOMEROLL_CHANNEL="dev",
+        HOMEROLL_VERIFY_QUIT_FILE=str(tmp / "quit-request"),
         HOMEROLL_CORE_BIN=str(CORE),
         HOMEROLL_DB=str(tmp / "ledger.db"),
         HOMEROLL_MCP_SOCKET=str(tmp / "bridge.sock"),
-        HOMEROLL_MOBILE_DISABLE_LAN="1",
-        HOMEROLL_MOBILE_ADDR="off",
         HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused",
         HOMEROLL_VISION_HELPER=str(review_helper),
         HOMEROLL_PHOTO_INDEX_HELPER=str(index_helper),
         HR_TEST_REVIEW_GATE=str(review_gate),
         HR_TEST_INDEX_GATE=str(index_gate),
     )
+
+    env = isolated_env(env, app)
 
     def launch():
         return subprocess.Popen(
@@ -141,12 +143,17 @@ def exercise(tmp, version, build, identity):
         make_scene_png(source / f"photo-{number}.png", 48, tint=number)
 
     initial = relaunched = None
+    core_proc = subprocess.Popen(
+        [CORE, "serve", "--addr", f"127.0.0.1:{port}"], env=env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
     try:
-        initial = launch()
         wait_core_healthy(base)
-        wait_ui_version(base, version, build)
         before_pid = listener_pid(port, CORE)
-        assert before_pid is not None
+        if before_pid != core_proc.pid or not (tmp / "bridge.sock").is_socket():
+            raise RuntimeError("Restart fixture failed to bind its own endpoints")
+        initial = launch()
+        wait_ui_version(base, version, build, sock_path=env["HOMEROLL_MCP_SOCKET"], bundle_id=bundle_id)
 
         scan = post("jobs/scan/local", {"source_name": "Restart fixture", "path": str(source)}, 202)
 
@@ -170,10 +177,7 @@ def exercise(tmp, version, build, identity):
             )
         partial = wait_for(lambda: task("index"), has_index_progress, "one photo indexed before quit")
 
-        subprocess.run(
-            ["/usr/bin/osascript", "-e", f'tell application id "{bundle_id}" to quit'],
-            check=True, capture_output=True, timeout=12,
-        )
+        Path(env["HOMEROLL_VERIFY_QUIT_FILE"]).touch(exist_ok=False)
         initial.wait(timeout=12)
         wait_for(lambda: get("ui/state"), lambda ui: ui.get("connected_ui") == 0, "Desk window closed")
         assert listener_pid(port, CORE) == before_pid
@@ -187,7 +191,7 @@ def exercise(tmp, version, build, identity):
         assert sum(event.get("stage") == "item" for event in completed_review["events"]) == 4
 
         relaunched = launch()
-        wait_ui_version(base, version, build)
+        wait_ui_version(base, version, build, sock_path=env["HOMEROLL_MCP_SOCKET"], bundle_id=bundle_id)
         assert listener_pid(port, CORE) == before_pid
         assert task("index") == partial
         assert task("review") == completed_review
@@ -202,16 +206,20 @@ def exercise(tmp, version, build, identity):
         assert done.get("stage") == "done" and done.get("indexed") == 4, done
         print("Desk restart verified: same Core PID, scan history, review completed while closed, index 1/4 → 4/4.")
     finally:
-        review_gate.touch()
-        index_gate.touch()
-        terminate_bundle_processes(app)
-        for proc in [initial, relaunched]:
-            if proc is not None:
-                proc.wait(timeout=8)
-        pid = listener_pid(port, CORE)
-        if pid is not None:
-            os.kill(pid, signal.SIGTERM)
-            wait_for(lambda: listener_pid(port, CORE), lambda active: active is None, "fixture Core stopped")
+        try:
+            review_gate.touch()
+            index_gate.touch()
+            terminate_bundle_processes(app)
+            for proc in [initial, relaunched]:
+                if proc is not None:
+                    proc.wait(timeout=8)
+        finally:
+            core_proc.terminate()
+            try:
+                core_proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                core_proc.kill()
+                core_proc.wait(timeout=5)
 
 
 if __name__ == "__main__":
@@ -219,5 +227,8 @@ if __name__ == "__main__":
         raise SystemExit("This check requires the signed macOS HomeRoll Dev app")
     version, build, _, _ = read_bundle_version_info(DEV_APP)
     identity = find_macos_signing_identity() or "-"
-    with tempfile.TemporaryDirectory(prefix="hr-restart-") as directory:
-        exercise(Path(directory), version, build, identity)
+    from quiet_fixture import QuietGuard
+    bundle_id = f"com.homeroll.app.dev.verify.{uuid.uuid4().hex}"
+    with QuietGuard(bundle_id) as guard, tempfile.TemporaryDirectory(prefix="hr-restart-", dir="/tmp") as directory:
+        exercise(Path(directory), version, build, identity, bundle_id)
+    print("Hidden desktop verification:", guard.report)
