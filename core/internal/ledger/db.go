@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 CREATE TABLE IF NOT EXISTS mobile_devices (
 	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL DEFAULT '',
 	family_id TEXT NOT NULL,
 	name TEXT NOT NULL,
 	device_model TEXT NOT NULL DEFAULT '',
@@ -307,6 +308,9 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 		return err
 	}
 	if err := db.ensureColumn("archive_configs", "keep_one_source", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("mobile_devices", "member_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := db.ensureColumn("mobile_devices", "device_model", "TEXT NOT NULL DEFAULT ''"); err != nil {

@@ -330,3 +330,52 @@ func TestDeleteRevokedMobileDevices(t *testing.T) {
 		t.Fatalf("expected only activeDev remaining, got %+v", devices)
 	}
 }
+
+func TestMobileMemberMigrationAndPermissionChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateMobileDevice("old", "", "", "", "ios", "", "old-token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sql.Exec("ALTER TABLE mobile_devices DROP COLUMN member_id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old, ok, err := db.AuthenticateMobileToken("old-token")
+	if err != nil || !ok || old.MemberID != "" || !db.MobileDeviceCanWrite(old) {
+		t.Fatalf("legacy pairing was changed: %+v %v", old, err)
+	}
+	m, err := db.AddMember("user", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := db.CreateMemberMobileDevice(m.ID, "new", "", "", "", "ios", "", "new-token")
+	if err != nil || !db.MobileDeviceCanWrite(dev) {
+		t.Fatalf("member unavailable: %v", err)
+	}
+	if _, err := db.sql.Exec("UPDATE members SET role='viewer' WHERE id=?", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if db.MobileDeviceCanWrite(dev) {
+		t.Fatal("still allowed after downgrade")
+	}
+	if _, err := db.sql.Exec("DELETE FROM members WHERE id=?", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := db.AuthenticateMobileToken("new-token"); err != nil || ok {
+		t.Fatalf("removed member auth ok=%v, err=%v", ok, err)
+	}
+	if _, err := db.CreateMemberMobileDevice(m.ID, "another", "", "", "", "ios", "", "expired"); err == nil {
+		t.Fatal("issued grant after member was removed")
+	}
+}

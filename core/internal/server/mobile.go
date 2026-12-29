@@ -788,6 +788,19 @@ func (s *Server) authenticateMobileRequest(r *http.Request) (ledger.MobileDevice
 	return dev, true
 }
 
+func (s *Server) authorizeMobileWrite(w http.ResponseWriter, r *http.Request) (ledger.MobileDevice, bool) {
+	dev, ok := s.authenticateMobileRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
+		return ledger.MobileDevice{}, false
+	}
+	if !s.db.MobileDeviceCanWrite(dev) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "read-only family member"})
+		return ledger.MobileDevice{}, false
+	}
+	return dev, true
+}
+
 func (s *Server) handleMobilePing(w http.ResponseWriter, r *http.Request) {
 	authed := false
 	deviceName := ""
@@ -850,13 +863,13 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 
 	var pairedDev ledger.MobileDevice
 	sessionID := strings.TrimSpace(req.SessionID)
-	encResp, err := s.mobilePairing.CompletePairing(sessionID, req.MobilePubKey, func(host string, port int) (mobile.PairingGrant, error) {
+	encResp, err := s.mobilePairing.CompletePairing(sessionID, req.MobilePubKey, func(host string, port int, memberID string) (mobile.PairingGrant, error) {
 		rawToken, err := mobile.GenerateBearerToken()
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
-		dev, err := s.db.CreateMobileDevice(
-			req.DeviceName,
+		dev, err := s.db.CreateMemberMobileDevice(
+			memberID, req.DeviceName,
 			req.DeviceModel,
 			req.DeviceModelID,
 			req.OSVersion,
@@ -1325,9 +1338,8 @@ func isDiscardedTagged(tags []string) bool {
 }
 
 func (s *Server) handleMobilePhotoTriage(w http.ResponseWriter, r *http.Request) {
-	dev, ok := s.authenticateMobileRequest(r)
+	dev, ok := s.authorizeMobileWrite(w, r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
 	_ = s.syncMobileDeviceHeaders(dev, r)
@@ -1615,9 +1627,8 @@ func (s *Server) reserveMobileSpace(dir string, size int64) bool {
 }
 
 func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
-	dev, ok := s.authenticateMobileRequest(r)
+	dev, ok := s.authorizeMobileWrite(w, r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or revoked bearer token"})
 		return
 	}
 	dev = s.syncMobileDeviceHeaders(dev, r)
@@ -1834,9 +1845,8 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 	category := media.DetectCategory(filepath.Base(destPath))
 	score := media.ComputeQualityScoreWithDims(domain.SourceLocal, mediaType, written, dateReliable, fp.Width, fp.Height)
 
-	assetID, replicaID, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{
+	assetID, replicaID, _, err := s.db.UpsertMobileAssetReplica(src, ledger.IngestItem{
 		Metadata:       meta,
-		SourceID:       src.ID,
 		URI:            destPath,
 		OriginDir:      originDir,
 		OriginalName:   filepath.Base(destPath),

@@ -2057,3 +2057,123 @@ func TestMobilePreviewLocalFallbacks(t *testing.T) {
 	}
 	check(archived, token, 200)
 }
+
+func TestMobileMemberInvitations(t *testing.T) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := New(db, hruntime.NewHub())
+	srv.SetMobileListenAddr("127.0.0.1:0")
+	srv.SetMobileInboxDir(t.TempDir())
+	defer srv.Close()
+	const route = "/api/mobile/pairing/start"
+	for _, body := range []string{`{"member_id":"unknown"}`, `{"member_id":" "}`, `{"member_id":null}`, `{"member":1}`, `null`, `{}{}`} {
+		mobileControlRequest(t, srv, "POST", route, body, 400, nil)
+	}
+	if readMobileControlStatus(t, srv).Running {
+		t.Fatal("invalid invitation started listener")
+	}
+
+	start := func(role string) mobile.StartPairingResult {
+		t.Helper()
+		m, err := db.AddMember("同名", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var qr mobile.StartPairingResult
+		mobileControlRequest(t, srv, "POST", route, fmt.Sprintf(`{"member_id":%q}`, m.ID), 200, &qr)
+		if qr.MemberID != m.ID || qr.QRSVG == "" {
+			t.Fatal("wrong invitation metadata")
+		}
+		return qr
+	}
+	writer := start("member")
+	viewer := start("viewer")
+	lan := srv.MobileHandler()
+	complete := func(qr mobile.StartPairingResult) mobile.PairingGrant {
+		t.Helper()
+		payload, err := mobile.ParsePairingURI(qr.URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(map[string]string{
+			"session_id": payload.SessionID, "mobile_pubkey": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+			"device_name": "iPhone", "member_id": "mem_owner",
+		})
+		res := httptest.NewRecorder()
+		lan.ServeHTTP(res, httptest.NewRequest("POST", "/api/v1/mobile/pairing/complete", bytes.NewReader(body)))
+		if res.Code != 200 {
+			t.Fatalf("complete: %s", res.Body.String())
+		}
+		var sealed mobile.EncryptedPairingResponse
+		if err := json.Unmarshal(res.Body.Bytes(), &sealed); err != nil {
+			t.Fatal(err)
+		}
+		grant, err := mobile.DecryptPairingGrant(key, payload, sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grant
+	}
+	// Reverse order, identical names and a spoofed completion member_id.
+	v := complete(viewer)
+	w := complete(writer)
+	want := map[string]string{w.DeviceID: writer.MemberID, v.DeviceID: viewer.MemberID}
+	status := readMobileControlStatus(t, srv)
+	if len(status.Devices) != len(want) {
+		t.Fatal("missing devices")
+	}
+	for _, d := range status.Devices {
+		if d.MemberID == "" || want[d.ID] != d.MemberID {
+			t.Errorf("incorrect status member: %+v", d)
+		}
+	}
+	for _, path := range []string{"ingest", "photos/test/triage", "credentials/request", "manifest"} {
+		method, expected := "POST", 403
+		if path == "manifest" {
+			method, expected = "GET", 200
+		}
+		req := httptest.NewRequest(method, "/api/v1/mobile/"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+v.BearerToken)
+		res := httptest.NewRecorder()
+		lan.ServeHTTP(res, req)
+		if res.Code != expected {
+			t.Fatalf("viewer %s: %d", path, res.Code)
+		}
+	}
+	photo := makeTestJPEG(t, 123)
+	req := httptest.NewRequest("POST", "/api/v1/mobile/ingest", bytes.NewReader(photo))
+	req.Header.Set("Authorization", "Bearer "+w.BearerToken)
+	req.Header.Set("X-HomeRoll-Device-Name", "Renamed")
+	req.Header.Set("X-HomeRoll-SHA256", sha256Hex(photo))
+	req.Header.Set("X-HomeRoll-Filename", "upload.jpg")
+	res := httptest.NewRecorder()
+	lan.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("member ingest: %d %s", res.Code, res.Body.String())
+	}
+	sources, err := db.ListSources()
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("sources %+v: %v", sources, err)
+	}
+	for _, src := range sources {
+		var cfg map[string]string
+		if err := json.Unmarshal([]byte(src.ConfigJSON), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if want[cfg["mobile_device_id"]] != src.MemberID {
+			t.Fatalf("incorrect attribution: %+v", src)
+		}
+	}
+	assets, err := db.ListAssets(10)
+	if err != nil || len(assets) != 1 || assets[0].OwnerMemberID != writer.MemberID {
+		t.Fatalf("asset attribution: %+v %v", assets, err)
+	}
+}

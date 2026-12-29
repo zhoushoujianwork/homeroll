@@ -133,6 +133,7 @@ type EncryptedPairingResponse struct {
 
 // StartPairingResult contains the public QR session data returned to the loopback desktop UI.
 type StartPairingResult struct {
+	MemberID   string `json:"member_id,omitempty"`
 	SessionID  string `json:"session_id"`
 	URI        string `json:"uri"`
 	QRSVG      string `json:"qr_svg"`
@@ -192,6 +193,7 @@ type DiscoveryStatusResponse struct {
 }
 
 type pairingSession struct {
+	memberID    string
 	id          string
 	host        string
 	port        int
@@ -297,6 +299,12 @@ func (m *PairingManager) DiscardPendingSessions() {
 
 // StartSession creates a fresh single-use ephemeral X25519 LAN pairing session and renders its QR SVG.
 func (m *PairingManager) StartSession(host string, port int) (StartPairingResult, error) {
+	return m.StartMemberSession(host, port, "")
+}
+
+// StartMemberSession keeps attribution on Desktop only. The phone cannot select
+// a member by editing the public QR payload or the completion request.
+func (m *PairingManager) StartMemberSession(host string, port int, memberID string) (StartPairingResult, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
 		host = DetectLANIP()
@@ -331,6 +339,7 @@ func (m *PairingManager) StartSession(host string, port int) (StartPairingResult
 		}
 	}
 	m.sessions[sessionID] = &pairingSession{
+		memberID:    memberID,
 		id:          sessionID,
 		host:        host,
 		port:        port,
@@ -358,6 +367,7 @@ func (m *PairingManager) StartSession(host string, port int) (StartPairingResult
 	}
 
 	return StartPairingResult{
+		MemberID:   memberID,
 		SessionID:  sessionID,
 		URI:        uri,
 		QRSVG:      qrSVG,
@@ -373,7 +383,7 @@ func (m *PairingManager) StartSession(host string, port int) (StartPairingResult
 func (m *PairingManager) CompletePairing(
 	sessionID string,
 	mobilePubKeyB64 string,
-	buildGrant func(host string, port int) (PairingGrant, error),
+	buildGrant func(host string, port int, memberID string) (PairingGrant, error),
 ) (EncryptedPairingResponse, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -410,7 +420,7 @@ func (m *PairingManager) CompletePairing(
 		return EncryptedPairingResponse{}, err
 	}
 
-	grant, err := buildGrant(sess.host, sess.port)
+	grant, err := buildGrant(sess.host, sess.port, sess.memberID)
 	if err != nil {
 		return EncryptedPairingResponse{}, err
 	}

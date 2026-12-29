@@ -54,7 +54,7 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("GenerateBearerToken: %v", err)
 	}
 
-	resp, err := mgr.CompletePairing(payload.SessionID, mobilePubB64, func(host string, port int) (PairingGrant, error) {
+	resp, err := mgr.CompletePairing(payload.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		return PairingGrant{
 			DeviceID:        "mob_test123",
 			DeviceName:      "Mikas iPhone",
@@ -82,7 +82,7 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 	}
 
 	// Replay MUST fail immediately because session is single-use.
-	_, err = mgr.CompletePairing(payload.SessionID, mobilePubB64, func(host string, port int) (PairingGrant, error) {
+	_, err = mgr.CompletePairing(payload.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		t.Fatalf("buildGrant must not be called on replay")
 		return PairingGrant{}, nil
 	})
@@ -102,7 +102,7 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("StartSession(2): %v", err)
 	}
 	current = baseNow.Add(181 * time.Second)
-	_, err = mgr.CompletePairing(expSession.SessionID, mobilePubB64, func(host string, port int) (PairingGrant, error) {
+	_, err = mgr.CompletePairing(expSession.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		t.Fatalf("buildGrant must not be called on expired session")
 		return PairingGrant{}, nil
 	})
@@ -118,7 +118,7 @@ func TestPairingInvalidPubKeyConsumesSessionWithoutCallingBuildGrant(t *testing.
 		t.Fatalf("StartSession: %v", err)
 	}
 
-	_, err = mgr.CompletePairing(started.SessionID, "not-a-valid-key", func(host string, port int) (PairingGrant, error) {
+	_, err = mgr.CompletePairing(started.SessionID, "not-a-valid-key", func(host string, port int, memberID string) (PairingGrant, error) {
 		t.Fatalf("buildGrant should not run for invalid pubkey")
 		return PairingGrant{}, nil
 	})
@@ -129,7 +129,7 @@ func TestPairingInvalidPubKeyConsumesSessionWithoutCallingBuildGrant(t *testing.
 	// Session must already be consumed after first failed attempt.
 	mobilePriv, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	mobilePubB64 := base64.RawURLEncoding.EncodeToString(mobilePriv.PublicKey().Bytes())
-	_, err = mgr.CompletePairing(started.SessionID, mobilePubB64, func(host string, port int) (PairingGrant, error) {
+	_, err = mgr.CompletePairing(started.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		return PairingGrant{}, nil
 	})
 	if !errors.Is(err, ErrSessionNotFound) {
