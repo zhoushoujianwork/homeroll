@@ -5,6 +5,7 @@ Generates optimized WebP UI screenshots (EN + ZH, 1600px wide), web-compressed
 story MP4s + WebVTT subtitles + WebP posters, favicons, and 1200x630 OG cards.
 Usage: /usr/bin/python3 site/prep_media.py
 """
+import argparse
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,9 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 SITE = Path(__file__).resolve().parent
 ASSETS = SITE / "assets"
-LOCAL_VIDEO_OUT = Path.home() / "Movies/HomeRoll-Media/tour-01"
-SHOTS_IN = Path("/Users/mikas/.gemini/antigravity-cli/brain/5338eba9-b636-4a95-bebb-3b4cbf8d20a7/scratch/homeroll-ep01/site-assets")
-VIDEO_IN = Path("/Volumes/1TB/github/app-growth-ops/projects/homeroll/outputs/channels/tour-01")
+LOCAL_VIDEO_OUT = Path.home() / "Movies/RollMori-Media/tour-01"
 ICON_IN = SITE.parent / "desktop/src-tauri/icons/icon.png"
 FONT_BOLD = Path.home() / ".cache/commit-trail-video/fonts/NotoSansSC-Black.ttf"
 FONT_MED = Path.home() / ".cache/commit-trail-video/fonts/NotoSansSC-Medium.ttf"
@@ -31,12 +30,12 @@ SHOTS = {
 }
 
 
-def screens():
+def screens(source: Path):
     out = ASSETS / "screens"
     out.mkdir(parents=True, exist_ok=True)
     for lang in ("en", "zh"):
         for name, cap in SHOTS.items():
-            src = SHOTS_IN / f"screen-{cap}-{lang}.png"
+            src = source / f"screen-{cap}-{lang}.png"
             im = Image.open(src).convert("RGB")
             w = 1600
             im = im.resize((w, round(im.height * w / im.width)), Image.LANCZOS)
@@ -44,12 +43,12 @@ def screens():
             print("screen", name, lang, im.size)
 
 
-def videos():
-    # Keep video binaries strictly outside the source repository (local ~/Movies/HomeRoll-Media)
+def videos(source: Path):
+    # Keep video binaries strictly outside the source repository (local ~/Movies/RollMori-Media)
     out = LOCAL_VIDEO_OUT
     out.mkdir(parents=True, exist_ok=True)
     for lang in ("en", "zh"):
-        src = VIDEO_IN / f"tour-01-{lang}.mp4"
+        src = source / f"tour-01-{lang}.mp4"
         dst = out / f"story-{lang}.mp4"
         subprocess.run([
             "ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
@@ -57,10 +56,10 @@ def videos():
             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dst),
         ], check=True)
         subprocess.run([
-            "ffmpeg", "-y", "-loglevel", "error", "-i", str(VIDEO_IN / f"tour-01-{lang}.srt"),
+            "ffmpeg", "-y", "-loglevel", "error", "-i", str(source / f"tour-01-{lang}.srt"),
             str(out / f"story-{lang}.vtt"),
         ], check=True)
-        shutil.copyfile(VIDEO_IN / f"tour-01-{lang}.webp", out / f"poster-{lang}.webp")
+        shutil.copyfile(source / f"tour-01-{lang}.webp", out / f"poster-{lang}.webp")
         print("video", lang, round(dst.stat().st_size / 1e6, 2), "MB")
 
 
@@ -111,7 +110,13 @@ def og():
 
 
 if __name__ == "__main__":
-    screens()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screens", type=Path, help="Directory of bilingual demo PNGs")
+    parser.add_argument("--videos", type=Path, help="Directory of bilingual tour MP4, SRT and WebP masters")
+    args = parser.parse_args()
+    if args.screens:
+        screens(args.screens)
     icons()
     og()
-    videos()
+    if args.videos:
+        videos(args.videos)

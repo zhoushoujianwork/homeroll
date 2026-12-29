@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/storagepath"
 )
 
 var (
@@ -52,7 +53,7 @@ func detectStorageVolumesPlatform(configuredTarget string) []domain.StorageVolum
 		out = append(out, domain.StorageVolume{
 			Name:              fmt.Sprintf("%c:", letter),
 			MountPath:         drive,
-			SuggestedPath:     filepath.Join(drive, "HomeRoll-Archive"),
+			SuggestedPath:     storagepath.DefaultDir(drive, "-Archive"),
 			TotalBytes:        totalBytes,
 			FreeBytes:         freeBytes,
 			UsedBytes:         usedBytes,

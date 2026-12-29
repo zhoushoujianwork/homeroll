@@ -20,7 +20,7 @@
    - Desktop SQLite stores only `SHA-256(bearer_token)` in `mobile_devices.token_hash`; raw tokens are never written to disk or logs.
 4. **Append-Only, Read-Only Source Guarantee**:
    - Mobile clients read from their photo library without mutating or deleting originals.
-   - Desktop ingest streams uploads directly to `<inbox>/.tmp/`, verifies exact SHA-256 integrity, skips family-wide duplicates, and atomically moves new files into `<inbox>/<safe_device_name>/<YYYY-MM>/<collision_safe_name>` (default inbox: `~/Pictures/HomeRoll Mobile Inbox`, configurable via `HOMEROLL_MOBILE_INBOX`).
+   - Desktop ingest streams uploads directly to `<inbox>/.tmp/`, verifies exact SHA-256 integrity, skips family-wide duplicates, and atomically moves new files into `<inbox>/<safe_device_name>/<YYYY-MM>/<collision_safe_name>`. The default inbox is `~/Pictures/RollMori Mobile Inbox`. Upgrades reuse an existing `~/Pictures/HomeRoll Mobile Inbox` directory. The `HOMEROLL_MOBILE_INBOX` override always takes precedence.
 
 ---
 
@@ -91,7 +91,7 @@ Decoded JSON payload (`PairingQRPayload`):
     "archive_target_label": "/Volumes/FamilySSD/RollMori + s3://family-archive/photos",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
-    "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",
+    "inbox_dir": "/Users/alex/Pictures/RollMori Mobile Inbox",
     "cloud_configured": true,
     "cloud_endpoint": "https://oss-cn-hangzhou.aliyuncs.com",
     "cloud_region": "oss-cn-hangzhou",
@@ -178,7 +178,7 @@ Returns the set of active SHA-256 digests already indexed across the entire fami
     "archive_target_label": "/Volumes/FamilySSD/RollMori",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
-    "inbox_dir": "/Users/alex/Pictures/HomeRoll Mobile Inbox",
+    "inbox_dir": "/Users/alex/Pictures/RollMori Mobile Inbox",
     "cloud_configured": false
   }
 }
@@ -215,7 +215,7 @@ Streams a single raw media file (photo, RAW, Live Photo still/video companion, o
     "asset_id": "ast_...",
     "replica_id": "rep_...",
     "stored_name": "IMG_1234.HEIC",
-    "stored_path": "/Users/.../Pictures/HomeRoll Mobile Inbox/Alex's iPhone 16 Pro/2026-12/IMG_1234.HEIC",
+    "stored_path": "/Users/.../Pictures/RollMori Mobile Inbox/Alex's iPhone 16 Pro/2026-12/IMG_1234.HEIC",
     "pair_group": "live_1234"
   }
   ```
@@ -255,7 +255,7 @@ These routes are mounted **only** on the loopback desktop HTTP server and guarde
 | :--- | :--- | :--- |
 | `HOMEROLL_MOBILE_ADDR` | `0.0.0.0:47892` | Isolated LAN listener bind address (set to `off` / `disabled` to disable). |
 | `HOMEROLL_MOBILE_HOST` | Auto-detected LAN IPv4 | Optional explicit IP/hostname advertised in pairing QR payloads (useful for Docker/NAS setups). |
-| `HOMEROLL_MOBILE_INBOX` | `~/Pictures/HomeRoll Mobile Inbox` | Root directory where mobile uploads are stored by `<device>/<YYYY-MM>/`. |
+| `HOMEROLL_MOBILE_INBOX` | `~/Pictures/RollMori Mobile Inbox` | Root directory where mobile uploads are stored by `<device>/<YYYY-MM>/`. |
 | `HOMEROLL_MOBILE_DISABLE_LAN` | `0` | Set to `1` to prevent `homeroll-core serve` from auto-starting the isolated `:47892` LAN listener. |
 | `HOMEROLL_DISABLE_BONJOUR` | `0` | Set to `1` to disable `_homeroll._tcp` mDNS/Bonjour advertisement. |
 

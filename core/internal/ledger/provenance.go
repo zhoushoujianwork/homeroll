@@ -88,8 +88,8 @@ func isLegacyMobileSource(sourceName, sourceLocation string) bool {
 	if strings.HasPrefix(strings.TrimSpace(sourceName), "手机直传") {
 		return true
 	}
-	sloc := filepath.ToSlash(strings.TrimSpace(sourceLocation))
-	return strings.Contains(sloc, "/HomeRoll Mobile Inbox/") || strings.HasSuffix(sloc, "/HomeRoll Mobile Inbox")
+	sloc := "/" + filepath.ToSlash(strings.TrimSpace(sourceLocation)) + "/"
+	return strings.Contains(sloc, "/RollMori Mobile Inbox/") || strings.Contains(sloc, "/HomeRoll Mobile Inbox/")
 }
 
 func parseSourceMobileMeta(configJSON string) (isMobile bool, deviceName string, deviceModel string) {

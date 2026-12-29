@@ -1,6 +1,6 @@
 // RollMori official site lightweight client interactions (zero telemetry, zero external calls)
 (function () {
-  // 1. Hero live-runtime / 2-min story video switcher
+  // 1. Hero live-runtime / product tour switcher
   const heroBtns = document.querySelectorAll('[data-hero-mode]');
   const heroVideo = document.getElementById('hero-video-panel');
   const heroShot = document.getElementById('hero-shot-panel');
