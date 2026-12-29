@@ -2208,7 +2208,7 @@ export function App() {
         source_name: "Mac 苹果相册",
         records,
       });
-      showToast(tr("Mac 苹果相册已自动接入：索引 {0} 项（新增 {1}，去重 {2}）", res.media_indexed, res.new_assets, res.duplicate_hits));
+      showToast(tr("Mac 苹果相册已自动接入：索引 {0} 项（新增 {1}，匹配已有内容 {2}）· 未删除文件", res.media_indexed, res.new_assets, res.duplicate_hits));
       await refreshAll();
       await runDiscoverLocal(true);
       if (navigateToTimeline) {
@@ -3309,7 +3309,7 @@ export function App() {
                 setGoogleStatusVersion((v) => v + 1);
               }
               showToast(
-                tr("后台扫描完成「{0}」：索引 {1} 项（新增 {2}，去重 {3}）", job.source_name, job.media_indexed, job.new_assets, job.duplicate_hits)
+                tr("后台扫描完成「{0}」：索引 {1} 项（新增 {2}，匹配已有内容 {3}）· 未删除文件", job.source_name, job.media_indexed, job.new_assets, job.duplicate_hits)
               );
             } else if (job.status === "cancelled") {
               showToast(tr("已停止扫描「{0}」（已保存 {1} 项索引）", job.source_name, job.media_indexed));
@@ -7131,14 +7131,11 @@ export function App() {
                 if (openCloud) { setOpenLifecyclePanel(false); archive.setShowCloud(true); }
                 navigateTab("plan", true);
               }}
-              onNavigateDedupe={(sourceId?: string) => {
+              scanning={runningScanJobs.some(job => job.kind !== "photo_metadata" && !isWarmupPreviewJob(job))}
+              onNavigateDedupe={(sourceId, view) => {
                 setDedupeSourceId(sourceId || "");
                 setDedupeInsightCategory("");
-                handleDedupeSubViewChange(
-                  (summary?.dedupe_breakdown?.reclaimable_groups ?? reclaimableGroupsCount) > 0
-                    ? "exact"
-                    : "insights"
-                );
+                handleDedupeSubViewChange(view ?? (reclaimableGroupsCount > 0 ? "exact" : "insights"));
                 navigateTab("dedupe", true);
               }}
               onViewSourcePhotos={(sourceId) => {
@@ -9956,7 +9953,7 @@ export function App() {
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
                   <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
-                <div>{tr("清空废纸篓前，可在「去重清理 → 回收记录」中随时恢复。")}</div>
+                <div>{tr("清空废纸篓前，可在「去重清理 → 回收站」中随时恢复。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>

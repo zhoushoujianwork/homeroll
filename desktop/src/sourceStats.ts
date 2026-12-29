@@ -421,3 +421,16 @@ export function formatSourceChipTooltip(
   }
   return lines.join("\n");
 }
+
+// Replica counts include backups and protected files. Only Core can nominate copies.
+export function exactReviewState(summary: LedgerSummary | null, scanning: boolean) {
+  if (scanning) return { kind: "scanning" } as const;
+  if (!summary?.sources_count) return { kind: "connect" } as const;
+  const result = summary.dedupe_breakdown;
+  if (!result) return { kind: "unknown" } as const;
+  if (!result.reclaimable_copies) return { kind: "clear", groups: result.total_multi_assets } as const;
+  return {
+    kind: "review", groups: result.reclaimable_groups,
+    copies: result.reclaimable_copies, bytes: result.reclaimable_bytes,
+  } as const;
+}

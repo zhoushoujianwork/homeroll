@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   buildSourcesBoardSummary,
+  exactReviewState,
   formatPercent1,
   formatSourceChipTooltip,
   formatSourceStatsTooltip,
@@ -305,3 +306,15 @@ assert.equal(emptyBoard.segments.length, 0);
 assert.equal(emptyBoard.rows.length, 0);
 
 console.log("Per-source stats summarization, board aggregation, and tooltip tests passed");
+
+const indexed = { sources_count: 8, dedupe_breakdown: {
+  total_multi_assets: 2409, total_extra_replicas: 6911, reclaimable_copies: 0,
+}};
+assert.equal(exactReviewState(null, false).kind, "connect");
+assert.equal(exactReviewState({ sources_count: 1 }, false).kind, "unknown");
+assert.deepEqual(exactReviewState(indexed, false), { kind: "clear", groups: 2409 });
+const withLocal = { sources_count: 2, dedupe_breakdown: {
+  reclaimable_groups: 1, reclaimable_copies: 2, reclaimable_bytes: 240,
+}};
+assert.deepEqual(exactReviewState(withLocal, false), { kind: "review", groups: 1, copies: 2, bytes: 240 });
+assert.equal(exactReviewState(withLocal, true).kind, "scanning");

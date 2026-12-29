@@ -21,6 +21,7 @@ import {
 import { sourceIconKind } from "./provenance";
 import {
   buildSourcesBoardSummary,
+  exactReviewState,
   formatPercent1,
   formatSourceStatsTooltip,
   sortAndFilterBoardRows,
@@ -42,7 +43,8 @@ export interface SourcesWorkspaceProps {
   alignNudgeDismissed: boolean;
   onDismissAlignNudge: () => void;
   onNavigatePlan: (openCloud?: boolean, location?: string) => void;
-  onNavigateDedupe?: (sourceId?: string) => void;
+  scanning: boolean;
+  onNavigateDedupe?: (sourceId?: string, view?: "exact" | "insights") => void;
   onViewSourcePhotos: (sourceId: string) => void;
   runningScanJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
@@ -172,6 +174,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
   const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  const review = exactReviewState(summary, props.scanning);
   const board = useMemo(() => buildSourcesBoardSummary(summary, tr, 5), [summary]);
 
   // Respect global toolbar search filter if user typed a search query while on overview.
@@ -395,8 +398,38 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
         </div>
       </div>
 
+      {coreOnline && review.kind !== "unknown" && (
+        <section className="align-nudge-card source-review" aria-live="polite">
+          <div className="align-nudge-body">
+            <div className="align-nudge-icon"><IconShield /></div>
+            <div>
+              <strong>
+                {review.kind === "connect" ? tr("接入后先检查完全重复的文件")
+                  : review.kind === "scanning" ? tr("正在只读扫描并比对内容")
+                  : review.kind === "review" ? tr("全库有 {0} 组完全重复 · 可移除 {1} 份本地副本，约 {2}",
+                      review.groups.toLocaleString(), review.copies.toLocaleString(), formatBytes(review.bytes))
+                  : tr("当前全库没有可清理的本地重复副本")}
+              </strong>
+              <div className="align-nudge-sub">
+                {review.kind === "clear" && review.groups > 0
+                  ? tr("共 {0} 组多副本。云端备份和受保护文件会保留。", review.groups.toLocaleString())
+                  : review.kind === "review"
+                    ? tr("先核对保留和移除的位置。确认后移入废纸篓，清空前可在「回收站」恢复。")
+                    : tr("扫描不会删除文件。只检查内容完全相同的本地副本，相似照片全部保留。")}
+              </div>
+            </div>
+          </div>
+          {onNavigateDedupe && (review.kind === "review" || (review.kind === "clear" && review.groups > 0)) && (
+            <button type="button" className="apple-btn compact-btn"
+              onClick={() => onNavigateDedupe("", "exact")}>
+              {review.kind === "review" ? tr("核对重复文件") : tr("查看保留原因")}
+            </button>
+          )}
+        </section>
+      )}
+
       {/* 推动配置对齐存储（仅已接入输入源且未配置对齐目标时展示，可随时关闭） */}
-      {needsAlignConfig && !alignNudgeDismissed && (
+      {review.kind !== "review" && review.kind !== "scanning" && needsAlignConfig && !alignNudgeDismissed && (
         <div className="align-nudge-card">
           <div className="align-nudge-body">
             <div className="align-nudge-icon">
@@ -445,7 +478,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                     <span className="pill info">{tr("后台运行中")}</span>
                   </div>
                   <div className="row-sub mono">
-                    {tr("已索引")} {job.media_indexed} {tr("项（新增")} {job.new_assets} {tr("· 去重")} {job.duplicate_hits} {tr("· 跳过")}{" "}
+                    {tr("已索引")} {job.media_indexed} {tr("项（新增")} {job.new_assets} {tr("· 已匹配")} {job.duplicate_hits} {tr("· 跳过")}{" "}
                     {job.skipped_unchanged}{tr("）")}
                     {job.bytes_hashed > 0 ? tr(" · 已读取 {0}", formatBytes(job.bytes_hashed)) : ""}
                     {job.current_file ? ` · ${job.current_file}` : ""}
@@ -515,12 +548,12 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                   <div className="src-kpi-divider" />
 
                   <div className="src-kpi">
-                    <div className="src-kpi-label">{tr("已去重合并")}</div>
+                    <div className="src-kpi-label">{tr("额外副本")}</div>
                     {board.deduplicatedItems > 0 && onNavigateDedupe ? (
                       <button
                         type="button"
                         className="src-kpi-value src-kpi-value-btn accent-warn"
-                        onClick={() => onNavigateDedupe("")}
+                        onClick={() => onNavigateDedupe("", "insights")}
                         title={tr("前往去重清理查看明细")}
                       >
                         {board.deduplicatedItems.toLocaleString()}
@@ -535,14 +568,12 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                         <button
                           type="button"
                           className="src-kpi-link"
-                          onClick={() => onNavigateDedupe("")}
+                          onClick={() => onNavigateDedupe("", "insights")}
                         >
-                          {board.reclaimableBytes > 0
-                            ? tr("可释放 {0}", formatBytes(board.reclaimableBytes))
-                            : tr("查看去重明细 · {0}", formatPercent1(board.dedupeRatePercent))}
+                          {tr("查看副本构成")}
                         </button>
                       ) : (
-                        tr("去重占比 {0}", formatPercent1(board.dedupeRatePercent))
+                        tr("额外副本占比 {0}", formatPercent1(board.dedupeRatePercent))
                       )}
                     </div>
                   </div>
@@ -671,7 +702,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                         ["default", "默认"],
                         ["total", "所有数据"],
                         ["contributed", "新增贡献"],
-                        ["duplicates", "重复项"],
+                        ["duplicates", "重复记录"],
                       ] as Array<[SourceSortKey, string]>
                     ).map(([key, label]) => (
                       <button
@@ -690,7 +721,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                   <div>{tr("输入源与位置")}</div>
                   <div className="src-align-right">{tr("所有数据")}</div>
                   <div className="src-align-right">{tr("新增贡献")}</div>
-                  <div className="src-align-right">{tr("重复项")}</div>
+                  <div className="src-align-right">{tr("重复记录")}</div>
                   <div className="src-align-right">{tr("操作")}</div>
                 </div>
 
