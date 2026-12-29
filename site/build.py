@@ -5,7 +5,7 @@ Keeps video binaries strictly OUTSIDE the Git repository: pass --video-dir to co
 local web-compressed MP4/VTT/poster files into the gitignored site/dist/ at build time.
 
 Usage:
-  python3 site/build.py [out_dir] [--site-url https://homeroll-app.web.app] [--video-dir ~/Movies/HomeRoll-Media/tour-01]
+  python3 site/build.py [out_dir] [--site-url https://rollmori.app] [--video-dir ~/Movies/HomeRoll-Media/tour-01]
 """
 from __future__ import annotations
 import argparse
@@ -1004,7 +1004,7 @@ def build(out_dir: Path, site_url: str, video_dir: Path | None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out_dir", nargs="?", type=Path, default=SITE_DIR / "dist")
-    p.add_argument("--site-url", default="https://homeroll-app.web.app")
+    p.add_argument("--site-url", default="https://rollmori.app")
     p.add_argument("--video-dir", type=Path, default=Path.home() / "Movies/HomeRoll-Media/tour-01")
     args = p.parse_args()
     build(args.out_dir.resolve(), args.site_url, args.video_dir.expanduser() if args.video_dir else None)

@@ -1,4 +1,4 @@
-# HomeRoll 官网维护与部署（Firebase Hosting 与 Cloudflare Pages）
+# 影森 RollMori 官网维护与部署（Firebase Hosting 与 Cloudflare Pages）
 
 双语静态官网源码位于 `site/`，执行构建后输出到已被 `.gitignore` 忽略的 `site/dist/`。
 
@@ -15,7 +15,7 @@
 ```bash
 # 默认自动读取 ~/Movies/HomeRoll-Media/tour-01 注入视频到 site/dist/
 python3 -m pip install qrcode
-python3 site/build.py --site-url https://homeroll-app.web.app
+python3 site/build.py --site-url https://rollmori.app
 
 # 本地预览
 python3 -m http.server 8787 -d site/dist
@@ -23,10 +23,10 @@ python3 -m http.server 8787 -d site/dist
 
 ## 发布到 Firebase Hosting
 
-主站为 https://homeroll-app.web.app/zh/ 。在仓库根目录执行以下命令。构建地址控制规范网址、站点地图及二维码。
+中文主站为 https://rollmori.app/zh/ ，Firebase 默认入口 https://homeroll-app.web.app/zh/ 继续保留。在仓库根目录执行以下命令。构建地址控制规范网址、站点地图及二维码。
 
 ```bash
-python3 site/build.py --site-url https://homeroll-app.web.app
+python3 site/build.py --site-url https://rollmori.app
 (cd site && npx firebase-tools deploy --only hosting --project homeroll-app)
 ```
 
