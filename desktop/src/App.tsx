@@ -1,3 +1,5 @@
+import { TimelineBrowser } from "./TimelineBrowser";
+import { allPhotos, captureDay, type TimeFrame } from "./timelineDates";
 import { validateFixture, waitForCapture } from "./quietCapture";
 import { SimilarCompare } from "./SimilarCompare";
 import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
@@ -1032,6 +1034,10 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
 const replicaCount = (group: DedupeCluster) => group.replicas.length;
 const memberCount = (group: SimilarCluster) => group.members.length;
 
+function preferTimeCover(a: Asset) {
+  return !isS3URI(a.canonical_uri) || !!a.preview_cached || hasLocalCompanionOrigin(a);
+}
+
 export function App() {
   const [native, setNative] = useState<AppInfo>();
   useEffect(() => {
@@ -1498,9 +1504,28 @@ function Desktop({ native }: { native?: AppInfo }) {
   hideArchivedRef.current = globalSettings.hideArchived;
 
   const scrollPositions = useRef(new Map<string, number>());
+  const [timePath, setTimePath] = useState<TimeFrame[]>([]);
+  const timeFocus = useRef<string | null>(null);
+  const browseTime = tab === "timeline" && timelineFilter === "all";
+  const frame = browseTime ? timePath.at(-1) ?? allPhotos : allPhotos;
+  const dayFilter = frame.view === "all" ? frame.prefix : undefined;
+  function changeTime(path: TimeFrame[], drillKey?: string) {
+    setSelectedTimelineIds(new Set());
+    timelineAnchorRef.current = null;
+    timeFocus.current = drillKey ? "[data-time-back]" : null;
+    setTimePath(drillKey ? [...timePath, ...path] : path);
+  }
+  function backTime() {
+    changeTime(timePath.slice(0, -1));
+    timeFocus.current = frame.prefix ? `[data-time-bucket="${frame.prefix}"]` : '[data-time-view="all"]';
+  }
+  React.useLayoutEffect(() => {
+    setTimePath([]);
+    timeFocus.current = null;
+  }, [searchQuery, activeTag, selectedSourceId, globalSettings.hideArchived]);
   const pageKey =
     tab === "timeline"
-      ? `${tab}:${timelineFilter}:${selectedSourceId}`
+      ? `${tab}:${timelineFilter}:${selectedSourceId}:${frame.view}:${frame.prefix ?? ""}`
       : tab === "dedupe"
       ? `${tab}:${dedupeSubView}:${dedupeSourceId}:${dedupeInsightCategory}`
       : tab;
@@ -1509,6 +1534,10 @@ function Desktop({ native }: { native?: AppInfo }) {
     const main = scrollMainRef.current;
     if (!main) return;
     main.scrollTop = initialOffset;
+    if (timeFocus.current) {
+      main.querySelector<HTMLElement>(timeFocus.current)?.focus({ preventScroll: true });
+      timeFocus.current = null;
+    }
     const save = () => scrollPositions.current.set(pageKey, main.scrollTop);
     main.addEventListener("scroll", save, { passive: true });
     return () => main.removeEventListener("scroll", save);
@@ -4162,9 +4191,14 @@ function Desktop({ native }: { native?: AppInfo }) {
     [clusters, dedupeSourceId]
   );
 
+  const visibleEntries = useMemo(() => dayFilter
+    ? displayTimelineEntries.filter(e => captureDay(e.asset) === dayFilter)
+    : displayTimelineEntries, [dayFilter, displayTimelineEntries]);
+  const dayAssets = useMemo(() => dayFilter ? visibleEntries.map(e => e.asset) : filteredAssets,
+    [dayFilter, visibleEntries, filteredAssets]);
   const selectableTimelineAssets = useMemo(
-    () => displayTimelineEntries.filter((e) => !e.burst).map((e) => e.asset),
-    [displayTimelineEntries]
+    () => visibleEntries.filter((e) => !e.burst).map((e) => e.asset),
+    [visibleEntries]
   );
   const selectableTimelineIds = useMemo(
     () => selectableTimelineAssets.map((a) => a.id),
@@ -4202,7 +4236,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     hasSelectionBlockingModal
       ? null
       : tab === "timeline" &&
-        timelineFilter !== "bursts" &&
+        frame.view === "all" && timelineFilter !== "bursts" &&
         (timelineFilter !== "tags" || activeTag !== null || Boolean(searchQuery.trim()))
       ? "timeline"
       : tab === "dedupe" && dedupeSubView === "exact" && filteredExactClusters.length > 0
@@ -4286,7 +4320,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           : []
       : tab === "dedupe" && dedupeSubView === "discarded"
       ? discardedAssets
-      : filteredAssets;
+      : dayAssets;
   const lightboxIndex = useMemo(
     () => (lightboxAssetId ? previewAssets.findIndex((a) => a.id === lightboxAssetId) : -1),
     [previewAssets, lightboxAssetId]
@@ -4420,6 +4454,8 @@ function Desktop({ native }: { native?: AppInfo }) {
           setLightboxAssetId(null);
         } else if (clearActiveSelection()) {
           // Cleared active drag/batch selection first
+        } else if (browseTime && timePath.length) {
+          backTime();
         } else if (searchQuery) {
           setSearchQuery("");
         } else if (tab === "explore" && explorer.canBack) {
@@ -4630,7 +4666,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [paletteOpen, traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedExactGroupIds, selectedDiscardedIds]);
+  }, [browseTime, timePath, paletteOpen, traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedExactGroupIds, selectedDiscardedIds]);
 
   const exactCount =
     summary?.dedupe_breakdown?.reclaimable_groups ??
@@ -7135,7 +7171,17 @@ function Desktop({ native }: { native?: AppInfo }) {
                         </div>
                       );
                     })() : (
-                      renderPhotoGrid(displayTimelineEntries)
+                      browseTime ? (
+                        <>
+                          <TimelineBrowser frame={frame} entries={displayTimelineEntries} english={locale === "en"}
+                            change={changeTime} back={backTime} prefer={preferTimeCover}
+                            thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
+                              uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized}
+                              storageClass={a.storage_class} restoreStatus={a.restore_status}
+                              previewCached={a.preview_cached} hasLocalCompanion={hasLocalCompanionOrigin(a)} />} />
+                          {frame.view === "all" && renderPhotoGrid(visibleEntries)}
+                        </>
+                      ) : renderPhotoGrid(displayTimelineEntries)
                     )}
                   </>
                 )}

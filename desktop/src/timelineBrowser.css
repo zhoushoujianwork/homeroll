@@ -1,0 +1,20 @@
+.timeline-browser { margin: 8px 0 14px; }
+.time-toolbar, .time-switch, .time-caption { display: flex; align-items: center; }
+.time-toolbar { gap: 8px; flex-wrap: wrap; }
+.time-toolbar strong { font-size: 1.12em; }
+.time-toolbar small { color: var(--text-secondary); }
+.timeline-browser button { border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.time-toolbar [data-time-back] { display: grid; place-items: center; width: 28px; height: 28px; background: var(--seg-bg); border-radius: 50%; }
+.time-switch { margin-left: auto; padding: 2px; border-radius: 8px; background: var(--seg-bg); }
+.time-switch button { border-radius: 6px; min-width: 3.6em; padding: 4px 10px; font-size: .92em; font-weight: 500; }
+.time-switch [aria-pressed=true] { background: var(--seg-active); box-shadow: var(--shadow-sm); }
+.time-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 14em),1fr)); gap: 14px; margin-top: 14px; }
+.time-grid button { position: relative; border-radius: 13px; overflow: hidden; aspect-ratio: 4/3; background: var(--seg-bg); box-shadow: var(--shadow-sm); }
+.time-cover { position: absolute; inset: 0; }
+.time-cover .thumb-img { width: 100%; height: 100%; object-fit: cover; }
+.time-caption { position: absolute; inset: auto 0 0; gap: 6px; justify-content: space-between; align-items: end; color: white; padding: 38px 12px 11px; background: linear-gradient(transparent,rgba(0,0,0,.78)); }
+.time-caption b { font-size: 1.16em; }
+.time-caption span { font-size: .9em; white-space: nowrap; }
+.timeline-browser button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.time-toolbar button:hover:not([aria-pressed=true]) { background: var(--seg-bg); }
+.time-grid button:hover { box-shadow: 0 0 0 2px var(--accent); }
