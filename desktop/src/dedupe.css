@@ -587,3 +587,50 @@
   padding: 0 4px;
   color: var(--text);
 }
+
+.dd-similar-item {
+  align-items: center;
+  gap: 8px;
+}
+
+.dd-similar-item.dd-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dd-similar-item > .mini-btn,
+.dd-compare-btn {
+  flex-shrink: 0;
+}
+
+.dd-open-trace {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dd-open-trace:hover .trace-link {
+  text-decoration: underline;
+}
+
+.dd-open-trace .dedupe-top {
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.dd-open-trace .row-title,
+.dd-open-trace .row-sub,
+.similar-preference .row-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

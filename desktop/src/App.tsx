@@ -1,3 +1,5 @@
+import { SimilarCompare } from "./SimilarCompare";
+import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
 import { CommandPalette } from "./CommandPalette";
 import { changeFont } from "./fontZoom";
 import { clearOptions } from "./rememberedOptions";
@@ -1204,8 +1206,12 @@ export function App() {
   const [skippedDedupeAssets, setSkippedDedupeAssets] = useState<Set<string>>(() => new Set());
   const [selectedTimelineIds, setSelectedTimelineIds] = useState<Set<string>>(() => new Set());
   const timelineAnchorRef = useRef<string | null>(null);
-  const [selectedSimilarIds, setSelectedSimilarIds] = useState<Set<string>>(() => new Set());
-  const similarAnchorRef = useRef<string | null>(null);
+  const [compareCluster, setCompareCluster] = useState<SimilarCluster | null>(null);
+  const [preferenceChoice, setPreferenceChoice] = useState<PreferenceChoice | null>(null);
+  function chooseSimilar(cluster: SimilarCluster, id: string) {
+    setCompareCluster(null);
+    setPreferenceChoice({ cluster, assetId: id === cluster.preferred_asset_id ? "" : id });
+  }
   const [selectedExactGroupIds, setSelectedExactGroupIds] = useState<Set<string>>(() => new Set());
   const exactAnchorRef = useRef<string | null>(null);
   const [selectedDiscardedIds, setSelectedDiscardedIds] = useState<Set<string>>(() => new Set());
@@ -1322,23 +1328,6 @@ export function App() {
   }, [clusters]);
 
   useEffect(() => {
-    setSelectedSimilarIds((prev) => {
-      if (prev.size === 0) return prev;
-      const validIds = new Set<string>();
-      for (const sc of similarClusters) {
-        for (const m of sc.members) validIds.add(m.asset_id);
-      }
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (validIds.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [similarClusters]);
-
-  useEffect(() => {
     if (!coreOnline || (tab !== "dedupe" && discardedRefreshTick === 0)) return;
     const controller = new AbortController();
     setDiscardedLoading(true);
@@ -1379,11 +1368,6 @@ export function App() {
     setSelectedTimelineIds(new Set());
     timelineAnchorRef.current = null;
   }, [tab, timelineFilter, activeTag, selectedSourceId]);
-
-  useEffect(() => {
-    setSelectedSimilarIds(new Set());
-    similarAnchorRef.current = null;
-  }, [tab, dedupeSubView]);
 
   useEffect(() => {
     setSelectedExactGroupIds(new Set());
@@ -2273,7 +2257,6 @@ export function App() {
       const job = await api.startCleanupJob({ items, confirm: true, label });
       setPendingCleanup(null);
       setSelectedTimelineIds(new Set());
-      setSelectedSimilarIds(new Set());
       setSelectedExactGroupIds(new Set());
       setSelectedDiscardedIds(new Set());
       setDiscardedRefreshTick((n) => n + 1);
@@ -4024,22 +4007,6 @@ export function App() {
     return map;
   }, [selectableTimelineAssets]);
 
-  const { orderedSimilarIds, similarSizeById } = useMemo(() => {
-    const seen = new Set<string>();
-    const ids: string[] = [];
-    const sizes = new Map<string, number>();
-    for (const sc of similarClusters) {
-      for (const m of sc.members) {
-        if (!seen.has(m.asset_id)) {
-          seen.add(m.asset_id);
-          ids.push(m.asset_id);
-          sizes.set(m.asset_id, m.replica.size_bytes ?? 0);
-        }
-      }
-    }
-    return { orderedSimilarIds: ids, similarSizeById: sizes };
-  }, [similarClusters]);
-
   const orderedExactIds = useMemo(
     () => filteredExactClusters.map((c) => c.asset_id),
     [filteredExactClusters]
@@ -4062,15 +4029,13 @@ export function App() {
       traceSelection
   );
 
-  const activeSelectionScope: "timeline" | "similar" | "exact" | "discarded" | null =
+  const activeSelectionScope: "timeline" | "exact" | "discarded" | null =
     hasSelectionBlockingModal
       ? null
       : tab === "timeline" &&
         timelineFilter !== "bursts" &&
         (timelineFilter !== "tags" || activeTag !== null || Boolean(searchQuery.trim()))
       ? "timeline"
-      : tab === "dedupe" && dedupeSubView === "similar" && similarClusters.length > 0
-      ? "similar"
       : tab === "dedupe" && dedupeSubView === "exact" && filteredExactClusters.length > 0
       ? "exact"
       : tab === "dedupe" && dedupeSubView === "discarded" && discardedAssets.length > 0
@@ -4080,8 +4045,6 @@ export function App() {
   const activeSelectedIds: ReadonlySet<string> =
     activeSelectionScope === "timeline"
       ? selectedTimelineIds
-      : activeSelectionScope === "similar"
-      ? selectedSimilarIds
       : activeSelectionScope === "exact"
       ? selectedExactGroupIds
       : activeSelectionScope === "discarded"
@@ -4091,8 +4054,6 @@ export function App() {
   const handleMarqueeSelectionChange = (next: Set<string>) => {
     if (activeSelectionScope === "timeline") {
       setSelectedTimelineIds(next);
-    } else if (activeSelectionScope === "similar") {
-      setSelectedSimilarIds(next);
     } else if (activeSelectionScope === "exact") {
       setSelectedExactGroupIds(next);
     } else if (activeSelectionScope === "discarded") {
@@ -4132,11 +4093,6 @@ export function App() {
     if (tab === "timeline" && selectedTimelineIds.size > 0) {
       setSelectedTimelineIds(new Set());
       timelineAnchorRef.current = null;
-      return true;
-    }
-    if (tab === "dedupe" && dedupeSubView === "similar" && selectedSimilarIds.size > 0) {
-      setSelectedSimilarIds(new Set());
-      similarAnchorRef.current = null;
       return true;
     }
     if (tab === "dedupe" && dedupeSubView === "exact" && selectedExactGroupIds.size > 0) {
@@ -4354,7 +4310,7 @@ export function App() {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4363,7 +4319,7 @@ export function App() {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4382,7 +4338,7 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -4424,11 +4380,6 @@ export function App() {
         if (activeSelectionScope === "timeline" && selectableTimelineIds.length > 0) {
           e.preventDefault();
           setSelectedTimelineIds(new Set(selectableTimelineIds));
-          return;
-        }
-        if (activeSelectionScope === "similar" && orderedSimilarIds.length > 0) {
-          e.preventDefault();
-          setSelectedSimilarIds(new Set(orderedSimilarIds));
           return;
         }
         if (activeSelectionScope === "exact" && orderedExactIds.length > 0) {
@@ -4501,7 +4452,7 @@ export function App() {
       clearPendingChord();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [paletteOpen, traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedSimilarIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedSimilarIds, selectedExactGroupIds, selectedDiscardedIds]);
+  }, [paletteOpen, traceSelection, activeSheet, discoverModalOpen, activeTag, selectedSourceId, previewAssets, lightboxAssetId, lightboxIndex, activeBurst, activeBurstId, activeBurstIndex, pendingCleanup, searchQuery, showShortcuts, showOnboarding, updatePopoverOpen, coreOnline, singleKeyShortcuts, tab, dedupeSubView, explorer.canBack, explorer.back, activeSelectionScope, selectableTimelineIds, orderedExactIds, orderedDiscardedIds, selectedTimelineIds, selectedExactGroupIds, selectedDiscardedIds]);
 
   const exactCount =
     summary?.dedupe_breakdown?.reclaimable_groups ??
@@ -5535,42 +5486,6 @@ export function App() {
           },
           {
             id: "trash-selected",
-            label: tr("移入废纸篓…"),
-            tone: "danger",
-            disabled: disabledAll,
-            onClick: () => void handleBatchTrashAssets(ids, { tagFirst: true }),
-          },
-        ],
-      };
-    }
-
-    if (tab === "dedupe" && dedupeSubView === "similar" && selectedSimilarIds.size > 0) {
-      const ids = Array.from(selectedSimilarIds);
-      let bytes = 0;
-      for (const id of ids) bytes += similarSizeById.get(id) ?? 0;
-      return {
-        count: ids.length,
-        totalBytes: bytes,
-        itemUnit: tr("张"),
-        canSelectAll: ids.length < orderedSimilarIds.length,
-        onSelectAll: () => setSelectedSimilarIds(new Set(orderedSimilarIds)),
-        onClear: () => {
-          setSelectedSimilarIds(new Set());
-          similarAnchorRef.current = null;
-        },
-        actions: [
-          {
-            id: "similar-mark-discard",
-            label: tr("标为待清理"),
-            disabled: disabledAll,
-            onClick: () =>
-              void handleBatchMarkDiscarded(ids, () => {
-                setSelectedSimilarIds(new Set());
-                similarAnchorRef.current = null;
-              }),
-          },
-          {
-            id: "similar-trash",
             label: tr("移入废纸篓…"),
             tone: "danger",
             disabled: disabledAll,
@@ -7433,48 +7348,20 @@ export function App() {
                     scroll={scrollMainRef}
                     items={similarClusters}
                     count={memberCount}
-                    className={selectedSimilarIds.size > 0 ? "selection-active" : undefined}
                   >
                     {(sc, start, end) => {
                       const adv = aiAdvice?.advices?.find((a) => a.cluster_id === sc.cluster_id);
-                      const nonRefIds = sc.members
-                        .filter((m) => m.replica.id !== sc.canonical_replica_id)
-                        .map((m) => m.asset_id);
-                      const allNonRefSelected =
-                        nonRefIds.length > 0 &&
-                        nonRefIds.every((id) => selectedSimilarIds.has(id));
                       return (
                         <>
                           {start === 0 && (
                             <div className="dedupe-card-head">
                               <div className="dedupe-head-left">
                                 <span>{tr("{0} 张相似照片", sc.members.length)}</span>
-                                <span className="muted">{tr("拖选批量清理，或点击核对位置与归档")}</span>
+                                {sc.preferred_asset_id && <span className="pill ok">{tr("已优选")}</span>}
                                 {adv && <span className="pill info">{tr("AI：")}{adv.reason}</span>}
                               </div>
-                              {nonRefIds.length > 0 && (
-                                <div className="header-actions">
-                                  <button
-                                    type="button"
-                                    className={`mini-btn${allNonRefSelected ? " active-toggle" : ""}`}
-                                    onClick={() => {
-                                      setSelectedSimilarIds((prev) => {
-                                        const next = new Set(prev);
-                                        if (allNonRefSelected) {
-                                          for (const id of nonRefIds) next.delete(id);
-                                        } else {
-                                          for (const id of nonRefIds) next.add(id);
-                                        }
-                                        return next;
-                                      });
-                                    }}
-                                  >
-                                    {allNonRefSelected
-                                      ? tr("取消选其余 {0} 张", nonRefIds.length)
-                                      : tr("保留参考图，选其余 {0} 张", nonRefIds.length)}
-                                  </button>
-                                </div>
-                              )}
+                              <button type="button" className="mini-btn dd-compare-btn"
+                                onClick={() => setCompareCluster(sc)}>{tr("并排比较")}</button>
                             </div>
                           )}
                           <div className="dedupe-grid">
@@ -7482,7 +7369,7 @@ export function App() {
                               const r = m.replica;
                               const reference = r.id === sc.canonical_replica_id;
                               const compressed = m.relation === "possible_compressed";
-                              const isSelected = selectedSimilarIds.has(m.asset_id);
+                              const picked = m.asset_id === sc.preferred_asset_id;
                               const details = reference
                                 ? tr("参考图仅用于比较画面，无法据此认定原图。")
                                 : compressed
@@ -7502,78 +7389,43 @@ export function App() {
                                 });
                               return (
                                 <div
-                                  role="button"
-                                  tabIndex={0}
-                                  className={`dedupe-item clickable-card${isSelected ? " is-selected" : ""}`}
-                                  data-select-id={m.asset_id}
-                                  draggable={false}
+                                  className={`dedupe-item dd-similar-item${picked ? " dd-picked" : ""}`}
                                   key={r.id}
-                                  onClick={(e) => {
-                                    if (e.metaKey || e.ctrlKey || e.shiftKey) {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      toggleSelectionItem(
-                                        m.asset_id,
-                                        orderedSimilarIds,
-                                        similarAnchorRef,
-                                        setSelectedSimilarIds,
-                                        e.shiftKey
-                                      );
-                                      return;
-                                    }
-                                    openTrace();
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      openTrace();
-                                    }
-                                  }}
-                                  title={details}
                                 >
-                                  <div className="dedupe-thumb">
-                                    <MediaThumb
-                                      replicaId={r.id}
-                                      name={r.original_name}
-                                      uri={r.uri}
-                                      appleAuthorized={isAppleAuthorized}
-                                    />
-                                    <button
-                                      type="button"
-                                      className={`tile-select-check${isSelected ? " is-selected" : ""}`}
-                                      aria-label={tr("选择照片")}
-                                      aria-pressed={isSelected}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleSelectionItem(
-                                          m.asset_id,
-                                          orderedSimilarIds,
-                                          similarAnchorRef,
-                                          setSelectedSimilarIds,
-                                          e.shiftKey
-                                        );
-                                      }}
-                                    >
-                                      {isSelected && renderCheckGlyph(11)}
-                                    </button>
-                                  </div>
-                                  <div className="dedupe-info">
-                                    <div className="dedupe-top">
-                                      <span className={`pill ${reference ? "info" : "subtle"}`}>
-                                        {reference ? tr("参考图") : tr("距离 {0}", m.hamming_distance)}
-                                      </span>
-                                      {compressed && (
-                                        <span className="pill warn">{tr("疑似压缩")}</span>
-                                      )}
-                                      <span className="muted" title={size}>
-                                        {size}
-                                      </span>
+                                  <button type="button" className="dd-open-trace" onClick={openTrace}
+                                    title={details} aria-label={tr("位置与归档") + " · " + r.original_name}>
+                                    <div className="dedupe-thumb">
+                                      <MediaThumb
+                                        replicaId={r.id}
+                                        name={r.original_name}
+                                        uri={r.uri}
+                                        appleAuthorized={isAppleAuthorized}
+                                      />
                                     </div>
-                                    <div className="row-title">{r.original_name}</div>
-                                    <div className="row-sub trace-link">
-                                      {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
+                                    <div className="dedupe-info">
+                                      <div className="dedupe-top">
+                                        <span className={`pill ${reference ? "info" : "subtle"}`}>
+                                          {reference ? tr("参考图") : tr("距离 {0}", m.hamming_distance)}
+                                        </span>
+                                        {compressed && (
+                                          <span className="pill warn">{tr("疑似压缩")}</span>
+                                        )}
+                                        <span className="muted" title={size}>
+                                          {size}
+                                        </span>
+                                      </div>
+                                      <div className="row-title">{r.original_name}</div>
+                                      <div className="row-sub trace-link">
+                                        {tr("{0} 个位置 · {1} 条归档记录", m.copy_count, m.archive_count)} ›
+                                      </div>
                                     </div>
-                                  </div>
+                                  </button>
+                                  <button type="button" className={`mini-btn${picked ? " active-toggle" : ""}`}
+                                    disabled={busy || !coreOnline || !groups.similar.ready}
+                                    aria-pressed={picked} title={r.original_name}
+                                    onClick={() => chooseSimilar(sc, m.asset_id)}>
+                                    {picked ? tr("取消优选") : sc.preferred_asset_id ? tr("改选") : tr("优选")}
+                                  </button>
                                 </div>
                               );
                             })}
@@ -9941,8 +9793,32 @@ export function App() {
         );
       })()}
 
+      {compareCluster && (
+        <SimilarCompare cluster={compareCluster} preferredId={compareCluster.preferred_asset_id ?? ""}
+          onClose={() => setCompareCluster(null)} onPick={id => chooseSimilar(compareCluster, id)}
+          busy={busy || !coreOnline || !groups.similar.ready}
+          renderPreview={r => <MediaThumb replicaId={r.id} name={r.original_name} uri={r.uri}
+            highRes appleAuthorized={isAppleAuthorized} />} formatBytes={formatBytes} />
+      )}
+
+      {preferenceChoice && (() => {
+        const { cluster, assetId } = preferenceChoice;
+        const chosen = cluster.members.find(m => m.asset_id === (assetId || cluster.preferred_asset_id))?.replica;
+        return (
+          <SimilarPreferenceDialog choice={preferenceChoice} onClose={() => setPreferenceChoice(null)}
+            onSaved={() => {
+              setPreferenceChoice(null);
+              groups.similar.retry();
+              showToast(assetId ? tr("已保存优选") : tr("已取消优选"));
+            }}>
+            {chosen && <MediaThumb replicaId={chosen.id} name={chosen.original_name} uri={chosen.uri}
+              appleAuthorized={isAppleAuthorized} />}
+          </SimilarPreferenceDialog>
+        );
+      })()}
+
       {traceSelection && (() => {
-        const matchingExactCluster = groups.exact.ready
+        const matchingExactCluster = groups.exact.ready && !(tab === "dedupe" && dedupeSubView === "similar")
           ? clusters.find((c) => c.asset_id === traceSelection.assetId)
           : undefined;
         return (

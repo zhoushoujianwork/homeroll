@@ -313,7 +313,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               <span className="dd-tab-badge">{similarClusters.length.toLocaleString()}</span>
             )}
           </button>
-          {(discardedCount > 0 || subView === "discarded") && (
+          {subView !== "similar" && (discardedCount > 0 || subView === "discarded") && (
             <button
               type="button"
               role="tab"
@@ -329,7 +329,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           )}
         </div>
 
-        <div className="dd-topbar-right">
+        {subView !== "similar" && <div className="dd-topbar-right">
           {sources.length > 1 && (
             <select
               className="apple-input dd-source-select"
@@ -360,7 +360,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               )}
             </button>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* 后台清理进度（有任务时始终可见） */}
@@ -608,10 +608,10 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           <div className="dd-action-strip">
             <div className="dd-action-summary">
               <strong>
-                {tr("{0} 组画面相似的照片", similarClusters.length.toLocaleString())}
+                {tr("已优选 {0} / {1} 组", similarClusters.filter(group => group.preferred_asset_id).length.toLocaleString(), similarClusters.length.toLocaleString())}
               </strong>
               <span className="dd-action-sub">
-                {tr("画面相似不代表文件相同，可点开对比清晰度与保存位置。")}
+                {tr("每组可优选一张，随时改选或取消。所有照片都会保留。")}
               </span>
             </div>
             {similarClusters.length > 0 && (
@@ -704,7 +704,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               </div>
               <div className="empty-title">{tr("当前没有待清理照片")}</div>
               <p className="empty-desc">
-                {tr("在照片时间轴或画面相似中拖选照片并标为待清理，即可在此统一移入废纸篓。")}
+                {tr("在照片时间轴中拖选照片并标为待清理，即可在此统一移入废纸篓。")}
               </p>
             </div>
           ) : (

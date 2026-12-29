@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
 import {
   confirmedIndex, type DiscoveryStatus, type IndexEdit, type IndexEvent, type IndexPreview,
@@ -242,6 +243,7 @@ export interface SimilarMember {
 }
 
 export interface SimilarCluster {
+  preferred_asset_id?: string;
   cluster_id: string;
   canonical_asset_id: string;
   canonical_replica_id: string;
@@ -1489,6 +1491,24 @@ export const api = {
   duplicates: (signal?: AbortSignal) => request<{ clusters: DedupeCluster[] }>("/api/duplicates", { signal }),
   similar: (maxDistance = 8, signal?: AbortSignal) =>
     request<{ max_distance: number; clusters: SimilarCluster[] }>(`/api/similar?max_distance=${maxDistance}`, { signal }),
+  async similarPreference(cluster: SimilarCluster, assetId: string, confirm: boolean, signal?: AbortSignal) {
+    const result = await request<{ cluster_id: string; preferred_asset_id: string; applied: boolean }>(
+      "/api/similar/preference", {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          cluster_id: cluster.cluster_id,
+          member_ids: cluster.members.map(m => m.asset_id),
+          preferred_asset_id: assetId,
+          max_distance: 8,
+          confirm,
+        }),
+      }
+    );
+    if (result.cluster_id !== cluster.cluster_id || result.preferred_asset_id !== assetId || result.applied !== confirm) {
+      throw new Error(tr("预览内容已变化，请刷新后重试。"));
+    }
+  },
   bursts: (windowSec = 8, maxDistance = 14, signal?: AbortSignal) =>
     request<{ count: number; stacks: BurstStack[] }>(
       `/api/bursts?window=${windowSec}&max_distance=${maxDistance}`, { signal }
