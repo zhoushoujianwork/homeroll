@@ -168,6 +168,16 @@
   flex-wrap: wrap;
 }
 
+.original-library-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lightbox-cold-bar .s3-align-buttons {
+  flex-wrap: wrap;
+}
+
 .restore-summary {
   font-size: 0.8125rem;
   line-height: 1.5;

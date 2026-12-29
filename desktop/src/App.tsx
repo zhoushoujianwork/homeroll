@@ -10,7 +10,7 @@ import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
-import { RestoredPreview } from "./MobilePreviewPanel";
+import { OriginalLibrarySetting, RestoreOriginalBar } from "./RestoreOriginalBar";
 import { CloudPreviewBar } from "./CloudPreviewBar";
 import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import "./cloudPreview.css";
@@ -57,7 +57,6 @@ import {
   LedgerSummary,
   Member,
   LocalCandidate,
-  S3RestorePreviewResult,
   SavedAIConfig,
   ScanJob,
   setCoreBase,
@@ -96,9 +95,6 @@ import {
   isWarmupPreviewJob,
   parseRestoreStatus,
   restorePreferences,
-  restoreSummary,
-  restoreWarnings,
-  restoreResultMessage,
   restoreTierLabel,
 } from "./cloudPreview";
 import { isColdStorageClass } from "./s3Align";
@@ -1554,11 +1550,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
   const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
   const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
-  const [restorePreview, setRestorePreview] = useState<S3RestorePreviewResult | null>(null);
   const { restoreTier, restoreDays } = globalSettings;
-  const [restorePhase, setRestorePhase] = useState<"idle" | "previewing" | "applying">("idle");
-  const [restoreError, setRestoreError] = useState("");
-  const restoreRequest = useRef(0);
   const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
 
   const refreshCloudPreviewStatus = async () => {
@@ -4233,15 +4225,6 @@ function Desktop({ native }: { native?: AppInfo }) {
     date_source: "unknown", date_reliable: false, primary_sha256: "", size_bytes: 128 * 1024 * 1024,
   } : lightboxIndex >= 0 ? previewAssets[lightboxIndex] : null;
 
-  // Invalidate the previous confirmation before the new asset or settings can be clicked.
-  React.useLayoutEffect(() => {
-    restoreRequest.current++;
-    setRestorePreview(null);
-    setRestoreError("");
-    setRestorePhase("idle");
-  }, [lightboxAssetId, lightboxAsset?.canonical_uri, lightboxAsset?.restore_status,
-    lightboxAsset?.storage_class, restoreDays, restoreTier, captureVideo, coreOnline]);
-
   function handleToggleSingleKeyShortcuts(next: boolean) {
     setSingleKeyShortcuts(next);
     saveSingleKeyShortcutsEnabled(next);
@@ -5375,58 +5358,6 @@ function Desktop({ native }: { native?: AppInfo }) {
     );
   }
 
-  async function handlePreviewRestore(asset: Asset) {
-    if (captureVideo || restorePhase !== "idle" || !coreOnline || asset.id !== lightboxAssetId) return;
-    setRestorePreview(null);
-    const request = ++restoreRequest.current;
-    setRestorePhase("previewing");
-    setRestoreError("");
-    try {
-      const res = await api.previewS3Restore({
-        asset_ids: [asset.id],
-        tier: restoreTier,
-        days: restoreDays,
-      });
-      if (request === restoreRequest.current) setRestorePreview(res);
-    } catch (err) {
-      if (request === restoreRequest.current) setRestoreError(s3LifecycleErrorMessage(err));
-    } finally {
-      if (request === restoreRequest.current) setRestorePhase("idle");
-    }
-  }
-
-  async function handleApplyRestore() {
-    if (captureVideo || !restorePreview?.preview_id || !restorePreview.count || restorePhase !== "idle" || !coreOnline) return;
-    if (!hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved) {
-      setRestoreError(tr("请在输入源配置凭据"));
-      return;
-    }
-    const request = ++restoreRequest.current;
-    setRestorePhase("applying");
-    setRestoreError("");
-    try {
-      const res = await api.applyS3Restore({
-        preview_id: restorePreview.preview_id,
-        confirm: true,
-        access_key_id: hasKeys(archive.familyKeys) ? archive.familyKeys.access_key_id.trim() : "",
-        secret_access_key: hasKeys(archive.familyKeys) ? archive.familyKeys.secret_access_key.trim() : "",
-      });
-      const result = restoreResultMessage(res);
-      if (request === restoreRequest.current) {
-        setRestorePreview(null);
-        if (result.failed) setRestoreError(result.message);
-      }
-      if (!result.failed || request !== restoreRequest.current) showToast(result.message);
-      scheduleRefresh();
-    } catch (err) {
-      if (request === restoreRequest.current) {
-        setRestorePreview(null);
-        setRestoreError(s3LifecycleErrorMessage(err));
-      } else showToast(s3LifecycleErrorMessage(err));
-    } finally {
-      if (request === restoreRequest.current) setRestorePhase("idle");
-    }
-  }
   const runningCleanupJobs = useMemo(
     () => runningJobs.filter((j) => j.kind === "cleanup_trash"),
     [runningJobs]
@@ -8892,6 +8823,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             <div className="group-section">
               <div className="group-header">{tr("全局扫描与归档配置")}</div>
               <div className="inset-list">
+                <OriginalLibrarySetting online={coreOnline} capture={hidden} />
                 <div className="list-row">
                   <div className="row-main">
                     <label className="row-title" htmlFor="restore-days">{tr("解冻后保留天数")}</label>
@@ -9580,12 +9512,6 @@ function Desktop({ native }: { native?: AppInfo }) {
           isColdStorageClass(lightboxAsset.storage_class || "") && !hasLocalCompanionOrigin(lightboxAsset);
         const status = parseRestoreStatus(lightboxAsset.restore_status);
         const canPlayOriginal = !coldCloud || status === "restored";
-        const preview: S3RestorePreviewResult | null = captureVideo ? {
-          preview_id: "", days: restoreDays, tier: restoreTier, estimated_hours: "48h",
-          count: 1, total_bytes: lightboxAsset.size_bytes!, storage_classes: { DeepColdArchive: 1 },
-        } : restorePreview;
-        const warnings = restoreWarnings(preview?.warnings);
-        const needsKeys = !captureVideo && !hasKeys(archive.familyKeys) && !archive.vaultMatchesSaved;
         const currentTags = lightboxAsset.tags ?? [];
         const suggestedTags = PRESET_QUICK_TAGS.filter((t) => !currentTags.includes(t));
         const isLightboxVideo = isVideoAsset(
@@ -9629,54 +9555,14 @@ function Desktop({ native }: { native?: AppInfo }) {
               </div>
 
               {coldCloud && (
-                <div className="lightbox-cold-bar">
-                  <div className="lightbox-cold-top">
-                    {status === "restored" ? (
-                      <span className="row-sub">{tr("原片已解冻，可临时取回。")}</span>
-                    ) : status === "in_progress" ? (
-                      <span className="pill info">{tr("解冻中…")}</span>
-                    ) : preview ? (
-                      <>
-                        <span className="restore-summary">
-                          {preview.count ? restoreSummary(preview, lightboxAsset.size_bytes) : tr("当前没有需要解冻的文件。")}
-                        </span>
-                        <div className="s3-align-buttons">
-                          {needsKeys && (
-                            <button type="button" className="mini-btn" onClick={() => {
-                              setLightboxAssetId(null);
-                              openSourceConfig("s3", archiveConfig?.cloud);
-                            }}>{tr("配置凭据")}</button>
-                          )}
-                          <button type="button" className="mini-btn" disabled={restorePhase !== "idle"}
-                            onClick={() => {
-                              restoreRequest.current++;
-                              setRestorePreview(null);
-                              setRestoreError("");
-                            }}>{tr("取消")}</button>
-                          <button type="button" className="apple-btn primary compact-btn"
-                            disabled={captureVideo || !coreOnline || restorePhase !== "idle" ||
-                              !preview.preview_id || !preview.count || needsKeys}
-                            onClick={() => void handleApplyRestore()}>
-                            {restorePhase === "applying" ? tr("正在提交解冻…") : tr("确认解冻")}
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <button type="button" className="mini-btn"
-                        disabled={!coreOnline || !lightboxAsset.id || restorePhase !== "idle"}
-                        onClick={() => void handlePreviewRestore(lightboxAsset)}>
-                        {restorePhase === "previewing" ? tr("正在评估解冻…") : tr("解冻")}
-                      </button>
-                    )}
-                    {!isLightboxVideo && !preview && (
-                      <RestoredPreview key={lightboxAsset.id} assetID={lightboxAsset.id}
-                        bytes={lightboxAsset.size_bytes} disabled={!coreOnline || restorePhase !== "idle"}
-                        openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }} />
-                    )}
-                  </div>
-                  {warnings.length > 0 && <div className="s3-lifecycle-note warn">{warnings.join(" ")}</div>}
-                  {restoreError && <div role="alert" className="archive-warning">{restoreError}</div>}
-                </div>
+                <RestoreOriginalBar
+                  key={JSON.stringify([lightboxAsset.id, lightboxAsset.canonical_uri, lightboxAsset.storage_class,
+                    lightboxAsset.restore_status, restoreDays, restoreTier, captureVideo, coreOnline])}
+                  asset={lightboxAsset} isVideo={isLightboxVideo} online={coreOnline} capture={captureVideo}
+                  tier={restoreTier} days={restoreDays} keys={archive.familyKeys} vaultReady={archive.vaultMatchesSaved}
+                  openSource={() => { setLightboxAssetId(null); openSourceConfig("s3", archiveConfig?.cloud); }}
+                  openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }}
+                  notify={showToast} refresh={scheduleRefresh} />
               )}
 
               {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}

@@ -123,7 +123,13 @@ func (s *Server) loadTierState() (tierState, error) {
 		state.Layout.Levels[idx] = append(state.Layout.Levels[idx], n.ID)
 		state.Layout.Release[n.ID] = "keep"
 	}
+	libraryRoot, _ := s.db.LibraryRoot()
 	for _, src := range sources {
+		// The app library participates in browsing, not the user's storage layout.
+		// Its first download must not invalidate an existing tier inventory.
+		if libraryRoot != "" && src.Kind == domain.SourceLocal && filepath.Clean(src.Location) == libraryRoot {
+			continue
+		}
 		st := stats[src.ID]
 		n := tierNode{ID: src.ID, Name: tierLabel(src.Name), Kind: string(src.Kind), Location: tierLabel(src.Location), Count: st.TotalItems, Bytes: st.TotalBytes}
 		target := false

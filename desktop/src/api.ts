@@ -1074,7 +1074,17 @@ export interface S3LifecycleApplyResult {
   preserved_rule_count?: number;
 }
 
+export interface LibraryOriginal {
+  status: "none" | "waiting" | "downloading" | "saved" | "failed" | "cancelled";
+  message?: string;
+  path?: string;
+  library_path: string;
+}
+
 export interface S3RestorePreviewResult {
+  library_path?: string;
+  library_only?: boolean;
+  library_reason?: string;
   preview_id: string;
   tier: string;
   days: number;
@@ -1086,6 +1096,7 @@ export interface S3RestorePreviewResult {
 }
 
 export interface S3RestoreApplyResult {
+  library_queued?: boolean;
   requested_count: number;
   already_restored_count: number;
   errors: string[] | null;
@@ -1648,7 +1659,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getLibraryOriginal: (assetID?: string, signal?: AbortSignal) =>
+    request<LibraryOriginal>("/api/library/original" + (assetID ? "?asset_id=" + encodeURIComponent(assetID) : ""),
+      { cache: "no-store", signal }),
+  cancelLibraryOriginal: (payload: { asset_id: string; confirm: true }) =>
+    request<LibraryOriginal>("/api/library/original/cancel", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   previewS3Restore: (payload: {
+    save_to_library: true;
     asset_ids: string[];
     tier?: "Standard" | "Expedited" | "Bulk";
     days?: number;
@@ -1658,6 +1678,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   applyS3Restore: (payload: {
+    save_to_library: boolean;
     preview_id: string;
     confirm: true;
     access_key_id?: string;
