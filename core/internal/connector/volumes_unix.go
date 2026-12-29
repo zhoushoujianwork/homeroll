@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/storagepath"
 )
 
 func statfsSpace(path string) (freeBytes int64, totalBytes int64, ok bool) {
@@ -59,7 +60,7 @@ func inspectUnixMount(mountPath string) domain.StorageVolume {
 	return domain.StorageVolume{
 		Name:          filepath.Base(mountPath),
 		MountPath:     mountPath,
-		SuggestedPath: filepath.Join(mountPath, "HomeRoll-Archive"),
+		SuggestedPath: storagepath.DefaultDir(mountPath, "-Archive"),
 		TotalBytes:    totalBytes,
 		FreeBytes:     freeBytes,
 		UsedBytes:     max(totalBytes-freeBytes, 0),

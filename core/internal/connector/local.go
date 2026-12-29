@@ -40,7 +40,7 @@ type ScanStats struct {
 // nestedChildSourceRoots returns cleaned absolute paths of any other connected
 // filesystem sources that live strictly underneath absRoot. Skipping them during
 // a parent scan prevents false parent-child overlap duplicates (for example,
-// scanning ~/Pictures while ~/Pictures/HomeRoll Mobile Inbox/iPhone 17 is its own source).
+// scanning ~/Pictures while ~/Pictures/RollMori Mobile Inbox/iPhone 17 is its own source).
 func nestedChildSourceRoots(db *ledger.DB, selfSourceID, absRoot string) []string {
 	sources, err := db.ListSources()
 	if err != nil {

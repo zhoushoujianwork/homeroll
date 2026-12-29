@@ -25,6 +25,7 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
 	"github.com/zhoushoujianwork/rollmori/core/internal/places"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/storagepath"
 )
 
 const (
@@ -53,11 +54,7 @@ func defaultMobileInboxDir() string {
 	if env := strings.TrimSpace(os.Getenv("HOMEROLL_MOBILE_INBOX")); env != "" {
 		return env
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return filepath.Join(".", "HomeRoll Mobile Inbox")
-	}
-	return filepath.Join(home, "Pictures", "HomeRoll Mobile Inbox")
+	return storagepath.PicturesDir(" Mobile Inbox")
 }
 
 // SetMobileListenAddr overrides the isolated LAN listener address (primarily for tests, e.g. "127.0.0.1:0").
