@@ -48,9 +48,12 @@ def capture(sock, profile, bundle_id, out, tabs):
     for width, height in [(880, 620), (1040, 680)]:
         for tab in tabs:
             check_ui()
+            expected = "dedupe" if tab.startswith("dedupe_") else tab
+            call("trigger_app_action", action="navigate_" + expected)
+            check_ui(expected)
             started = time.time_ns()
             result = call("capture_window", tab=tab, width=width, height=height, include_image=False)
-            check_ui("dedupe" if tab.startswith("dedupe_") else tab)
+            check_ui(expected)
             path = Path(result["path"]).resolve(strict=True)
             if path.parent != profile or path.stat().st_mtime_ns < started or path in seen:
                 raise RuntimeError("Stale or out-of-profile screenshot")
