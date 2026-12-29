@@ -5,6 +5,7 @@ import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconDrive, IconRefresh } from "./icons";
 import "./archive.css";
+import { ArchiveTiers } from "./ArchiveTiers";
 import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
 import { ArchiveActivity } from "./ArchiveActivity";
@@ -467,6 +468,8 @@ export function ArchivePanel({
 
   return (
     <>
+      <ArchiveTiers online={online} busy={waiting || !!preview} onRefresh={onAligned} />
+      <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (
         <div ref={progress} className="group-section">

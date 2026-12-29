@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { accepts, editStage, moveTier } from "./tierLayout.ts";
+
+const input = { id: "mac", kind: "local", can_target: true, can_release: true };
+const drive = { ...input, id: "drive", can_release: false };
+const cloud = { ...drive, id: "oss", kind: "s3-oss" };
+const photos = { ...drive, id: "library", kind: "apple-photos", can_target: false };
+const initial = { levels: [["mac", "library"], ["drive", "oss"]], release: { mac: "90" } };
+const draft = editStage(initial, 1, false);
+assert.equal(accepts(cloud, 1, 3), false);
+assert.equal(accepts(cloud, 2, 3), true);
+assert.equal(moveTier(draft, cloud, 1), draft);
+assert.equal(moveTier(draft, photos, 2), draft);
+assert.equal(moveTier(draft, input, -1), draft);
+assert.equal(moveTier(draft, input, 0), draft);
+assert.deepEqual(editStage(draft, 1, true), initial);
+assert.equal(editStage(draft, 0, true), draft);
+assert.equal(editStage(draft, 2, true), draft);
+const staged = moveTier(draft, input, 1);
+assert.deepEqual(staged.levels, [["library"], ["mac"], ["drive", "oss"]]);
+assert.equal(staged.release.mac, "90");
+assert.equal(editStage(staged, 1, true), staged);
+const peer = moveTier(staged, input, 2);
+assert.deepEqual(peer.levels[2], ["drive", "oss", "mac"]);
+assert.equal(peer.release.mac, undefined);
+assert.equal(moveTier(peer, input, 0).release.mac, undefined);
+assert.equal(initial.release.mac, "90");
+assert.deepEqual(initial.levels, [["mac", "library"], ["drive", "oss"]]);
