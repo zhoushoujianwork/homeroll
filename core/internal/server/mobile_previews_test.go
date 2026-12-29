@@ -116,6 +116,17 @@ func TestMobilePreviewBackfill(t *testing.T) {
 	poll("idle")
 	post("preview", map[string]any{"restored_asset_id": asset}, 400)
 	post("preview", map[string]any{"confirm_download": true}, 400)
+	post("preview", map[string]any{"publish_when_ready": true}, 400)
+	post("preview", map[string]any{"publish_when_ready": true, "target": "photos/other"}, 409)
+	post("preview", map[string]any{"publish_when_ready": true, "target": "photos/family", "restored_asset_id": asset, "confirm_download": true}, 400)
+	poll("idle")
+	post("preview", map[string]any{"publish_when_ready": true, "target": "photos/family"}, 202)
+	auto := poll("completed")
+	if auto.Published != 1 || auto.Target != "photos/family" || auto.Generated != 1 || calls.Load() != 2 {
+		t.Fatalf("unexpected automatic publication %+v", auto)
+	}
+	post("apply", map[string]any{"confirm": true, "plan_id": auto.PlanID}, 409)
+	calls.Store(0)
 	post("preview", struct{}{}, 202)
 	st := poll("ready")
 	if st.Generated != 1 || st.Target != "photos/family" || st.Bytes == 0 {

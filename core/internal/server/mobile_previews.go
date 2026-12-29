@@ -46,10 +46,12 @@ func (s *Server) mobilePreviewRoutes() {
 func (s *Server) startMobilePreviews(apply bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			RestoredAssetID *string `json:"restored_asset_id"`
-			ConfirmDownload *bool   `json:"confirm_download"`
-			PlanID          string  `json:"plan_id"`
-			Confirm         bool    `json:"confirm"`
+			RestoredAssetID  *string `json:"restored_asset_id"`
+			ConfirmDownload  *bool   `json:"confirm_download"`
+			PublishWhenReady bool    `json:"publish_when_ready"`
+			Target           string  `json:"target"`
+			PlanID           string  `json:"plan_id"`
+			Confirm          bool    `json:"confirm"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
@@ -58,6 +60,10 @@ func (s *Server) startMobilePreviews(apply bool) http.HandlerFunc {
 			return
 		}
 		restored := req.RestoredAssetID != nil || req.ConfirmDownload != nil
+		if (!req.PublishWhenReady && req.Target != "") || req.PublishWhenReady && (apply || restored || strings.TrimSpace(req.Target) == "" || req.PlanID != "") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持将本地生成的缩略图发布到指定云归档目标"})
+			return
+		}
 		if restored && (apply || req.RestoredAssetID == nil || strings.TrimSpace(*req.RestoredAssetID) == "" || req.ConfirmDownload == nil || !*req.ConfirmDownload) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择一张已解冻照片并确认下载"})
 			return
@@ -69,10 +75,20 @@ func (s *Server) startMobilePreviews(apply bool) http.HandlerFunc {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "任务正在运行或计划已失效"})
 			return
 		}
+		var location string
+		if req.PublishWhenReady {
+			target, loc, err := previewbackfill.CurrentTarget(s.db)
+			if err != nil || target != req.Target {
+				j.mu.Unlock()
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "云归档目标已变化，请刷新后重试"})
+				return
+			}
+			location = loc
+		}
 		if apply {
 			j.status.State = "publishing"
 		} else {
-			j.status = previewbackfill.Status{State: "preparing"}
+			j.status = previewbackfill.Status{State: "preparing", Target: req.Target}
 		}
 		st := j.status
 		ctx, cancel := context.WithCancel(context.Background())
@@ -89,16 +105,26 @@ func (s *Server) startMobilePreviews(apply bool) http.HandlerFunc {
 				j.mu.Unlock()
 			}
 			var err error
-			if apply {
+			publish := func() error {
 				s.archiveScope.RLock()
-				err = previewbackfill.Publish(ctx, s.db, s.s3Store(), s.s3PreviewHTTPClient, st, report)
-				s.archiveScope.RUnlock()
+				defer s.archiveScope.RUnlock()
+				return previewbackfill.Publish(ctx, s.db, s.s3Store(), s.s3PreviewHTTPClient, st, report)
+			}
+			if apply {
+				err = publish()
 			} else if restored {
 				s.archiveScope.RLock()
 				err = previewbackfill.PreviewRestoredWithStore(ctx, s.db, s.s3Store(), s.s3PreviewHTTPClient, *req.RestoredAssetID, report)
 				s.archiveScope.RUnlock()
 			} else {
-				err = previewbackfill.Preview(ctx, s.db, report)
+				err = previewbackfill.PreviewAt(ctx, s.db, location, report)
+				if err == nil && req.PublishWhenReady {
+					if st.Generated == 0 {
+						st.State = "completed"
+					} else {
+						err = publish()
+					}
+				}
 			}
 			if err != nil {
 				st.State = "failed"
