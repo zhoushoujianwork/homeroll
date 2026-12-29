@@ -3,7 +3,7 @@ import { api } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
 import { tr } from "./i18n";
-import { accepts, editStage, moveTier, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierState } from "./tierLayout";
+import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierState } from "./tierLayout";
 import "./archiveTiers.css";
 
 interface Props {
@@ -12,7 +12,7 @@ interface Props {
   onRefresh?: () => void;
 }
 type Review = { action: "save"; plan: TierState & { preview_id: string } }
-  | { action: TierAction; plan: TierBatch };
+  | { action: TierAction; plan: TierBatch; consent?: boolean };
 
 function levelName(i: number, count: number) {
   return i === 0 ? tr("接入层") : i === count - 1 ? tr("最终归档层") : tr("中转层 {0}", i);
@@ -116,6 +116,18 @@ function LayoutEditor({ layout, nodes, onEdit }: {
   </div>;
 }
 
+function CloudSummary({ cloud }: { cloud: NonNullable<TierBatch["cloud"]> }) {
+  return <div className="tier-summary">
+    <b>{tr("云端核验 · 已检查 {0} 项", cloud.checked.toLocaleString())}</b>
+    <dl className="tier-cloud-counts">
+      {([["缺少本地副本", cloud.local_missing], ["无有效云端记录", cloud.unmapped],
+        ["云端未通过", cloud.blocked], ["可尝试取回", cloud.ready]] as const).map(([label, value]) =>
+        <div key={label}><dt>{tr(label)}</dt><dd>{value.toLocaleString()}</dd></div>)}
+    </dl>
+    <small>{tr("预览只检查对象状态，不下载或解冻。可尝试取回的原件仍需完整校验。")}</small>
+  </div>;
+}
+
 function ReviewDetails({ review }: { review: Review }) {
   if (review.action === "save") {
     const { layout, nodes } = review.plan;
@@ -137,6 +149,7 @@ function ReviewDetails({ review }: { review: Review }) {
   return <>
     <strong>{release ? tr("释放预览") : tr("分层归档预览")} · {tr("{0} 项 · {1}", items.length,
       formatBytes(items.reduce((sum, item) => sum + item.bytes, 0)))}</strong>
+    {release && review.plan.cloud && <CloudSummary cloud={review.plan.cloud} />}
     {items.length ? <>
       <small>{release ? tr("仅将下列上层原件移入废纸篓。请核对每份保留副本。") : tr("仅复制下列文件到本地目标，保留上层原件。")}</small>
       <ol className="tier-paths">
@@ -145,6 +158,11 @@ function ReviewDetails({ review }: { review: Review }) {
           <div>{item.source}</div>
           <b>{release ? tr("保留副本") : tr("写入位置")}</b>
           {item.targets.map(path => <div key={path}>{path}</div>)}
+          {release && item.cloud_uri && <>
+            <b>{tr("云端原件")}{item.storage_class && " · " + item.storage_class}</b>
+            <div>{item.cloud_uri}</div>
+            {item.restore_expires_at && <small>{tr("解冻有效期至 {0}", new Date(item.restore_expires_at).toLocaleString())}</small>}
+          </>}
         </li>)}
       </ol>
     </> : <small>{tr("本批没有可执行的文件。")}</small>}
@@ -180,7 +198,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
 
   useEffect(() => {
     if (review || error || result.length) panel.current?.scrollIntoView({ block: "nearest" });
-  }, [review, error, result]);
+  }, [review?.plan.preview_id, error, result]);
 
   function edit(next?: TierLayout) {
     setDraft(next);
@@ -189,8 +207,9 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
     setError("");
   }
 
-  async function preview(action: Review["action"]) {
-    if (!state || working || busy) return;
+  async function preview(action: Review["action"], offset?: number) {
+    if (!state || working || busy || !online) return;
+    setReview(undefined);
     setError("");
     setResult([]);
     setWorking(true);
@@ -198,7 +217,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
       if (action === "save" && draft) {
         setReview({ action, plan: await api.previewTiers(state.revision, draft) });
       } else if (action !== "save" && !draft) {
-        setReview({ action, plan: await api.previewTierBatch(state.revision, action) });
+        setReview({ action, plan: await api.previewTierBatch(state.revision, action, offset) });
       }
     } catch (err) {
       setError(tr(archiveMessage(err)));
@@ -217,7 +236,8 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
         setDraft(undefined);
         setResult([tr("分层设置已保存，未移动文件。")]);
       } else {
-        const run = await api.applyTierBatch(review.plan.preview_id);
+        if (!confirmation) return;
+        const run = await api.applyTierBatch(confirmation);
         setResult([review.action === "release" ? tr("已移入废纸篓 {0} 项", run.completed) :
           tr("已完成分层归档 {0} 项", run.completed), ...(run.warnings ?? []).map(w => tr(w))]);
         setReload(n => n + 1);
@@ -232,10 +252,17 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
   }
   const layout = draft ?? state?.layout;
   const warnings = review ? review.plan.warnings : draft ? [] : state?.warnings;
+  const batch = review && review.action !== "save" ? review : undefined;
+  const download = batch && tierDownloadBytes(batch.action, batch.plan);
+  const confirmation = batch && tierConfirmation(batch.action, batch.plan, !!batch.consent);
+  const canConfirm = review?.action === "save" || !!confirmation;
   const runReady = review?.action === "save" || review?.plan.items?.length;
   return <section className="group-section archive-tiers" data-ready={!!state} data-tauri-drag-region="false">
     <div className="tier-line">
-      <button className="tier-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <button className="tier-toggle" type="button" aria-expanded={expanded} onClick={() => {
+        if (expanded && batch?.consent) setReview({ ...batch, consent: false });
+        setExpanded(!expanded);
+      }}>
         <span aria-hidden>{expanded ? "⌄" : "›"}</span> {tr("分层存储")}</button>
       {draft && <small>{tr("未保存")}</small>}
       {online && !review && (draft ?
@@ -252,13 +279,23 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
         {review ? <ReviewDetails review={review} /> : <>
           <small>{tr("拖动卡片或使用 ⇅ 菜单。每个底层目标都应保留完整原件。")}</small>
           <LayoutEditor layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
-          <small>{tr("按修改时间计算保留期，每批释放前需确认。分层归档仅写本地。底层含云端时暂停释放，请在常规归档中补齐云端。")}</small>
+          <small>{tr("按修改时间计算保留期，每批释放前需确认。分层归档仅写本地，云端请用常规归档。深度冷归档不会自动解冻。")}</small>
         </>}
         {warnings && warnings.length > 0 && <div className="tier-notice">{warnings.map((w, i) => <div key={i}>{tr(w)}</div>)}</div>}
+        {batch && download !== undefined &&
+          <label className="tier-notice tier-download">
+            <input type="checkbox" checked={!!batch.consent}
+              onChange={e => setReview({ ...batch, consent: e.target.checked })} />
+            <span>{tr("同意下载完整云端原件（预计 {0}）并校验 SHA-256，可能产生流量和取回费用。", formatBytes(download))}
+              <small>{tr("每项校验通过后才移入废纸篓。校验失败的原件继续保留。")}</small>
+            </span>
+          </label>}
         <div className="tier-actions">
           {review ? <>
             <button type="button" className="apple-btn secondary" onClick={() => setReview(undefined)}>{tr("返回")}</button>
-            {!!runReady && review.plan.preview_id && <button type="button" className={"apple-btn " +
+            {batch && (batch.plan.next_offset ?? 0) > 0 && <button type="button" className="apple-btn secondary"
+              onClick={() => void preview(batch.action, batch.plan.next_offset)}>{tr("查看下一批")}</button>}
+            {!!runReady && review.plan.preview_id && <button type="button" disabled={!canConfirm} className={"apple-btn " +
               (review.action === "release" ? "danger" : "primary")} onClick={() => void apply()}>
               {review.action === "save" ? tr("确认保存布局") : review.action === "release" ?
                 tr("确认移入废纸篓") : tr("确认复制")}</button>}

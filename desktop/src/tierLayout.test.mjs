@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { accepts, editStage, moveTier } from "./tierLayout.ts";
+import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes } from "./tierLayout.ts";
 
 const input = { id: "mac", kind: "local", can_target: true, can_release: true };
 const drive = { ...input, id: "drive", can_release: false };
@@ -26,3 +26,18 @@ assert.equal(peer.release.mac, undefined);
 assert.equal(moveTier(peer, input, 0).release.mac, undefined);
 assert.equal(initial.release.mac, "90");
 assert.deepEqual(initial.levels, [["mac", "library"], ["drive", "oss"]]);
+
+const original = { source: "/input/photo.jpg", targets: ["/archive/photo.jpg"], bytes: 256 };
+const localPlan = { preview_id: "local", items: [original] };
+const mixedPlan = { preview_id: "mixed", items: [original, { ...original, cloud_uri: "s3://bucket/photo.jpg" }] };
+const empty = { preview_id: "", items: [], next_offset: 20 };
+assert.equal(tierConfirmation("release", empty, true), undefined);
+assert.equal(tierDownloadBytes("release", localPlan), undefined);
+assert.equal(tierDownloadBytes("release", mixedPlan), 256);
+assert.equal(tierDownloadBytes("release", { ...mixedPlan, cloud: { download_bytes: 512 } }), 512);
+assert.equal(tierDownloadBytes("copy", mixedPlan), undefined);
+assert.equal(tierConfirmation("release", mixedPlan, false), undefined);
+assert.deepEqual(tierConfirmation("release", mixedPlan, true),
+  { preview_id: "mixed", confirm: true, confirm_downloads: true });
+assert.deepEqual(tierConfirmation("release", localPlan, true), { preview_id: "local", confirm: true });
+assert.deepEqual(tierConfirmation("copy", mixedPlan, true), { preview_id: "mixed", confirm: true });
