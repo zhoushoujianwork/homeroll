@@ -1,5 +1,5 @@
 import { isVideoAsset } from "./mediaKind.ts";
-import type { ArchiveCloud, Asset, CloudPreviewStatus, MobilePreviewStatus, S3RestoreApplyResult, S3RestorePreviewResult, ScanJob } from "./api";
+import type { ArchiveCloud, Asset, CloudPreviewStatus, LibraryOriginal, MobilePreviewStatus, S3RestoreApplyResult, S3RestorePreviewResult, ScanJob } from "./api";
 import { formatBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
 import { isColdStorageClass } from "./s3Align.ts";
@@ -301,13 +301,37 @@ export function restorePreferences(days?: unknown, tier?: unknown) {
   } as const;
 }
 
-export function restoreSummary(preview: S3RestorePreviewResult, fallbackBytes = 0) {
+export function originalStatusLabel(status: LibraryOriginal["status"]) {
+  switch (status) {
+    case "waiting": return tr("等待解冻后存到原片库");
+    case "downloading": return tr("正在取回原片…");
+    case "saved": return tr("已存到本机原片库");
+    case "failed": return tr("取回失败");
+    case "cancelled": return tr("已取消取回");
+    default: return "";
+  }
+}
+
+export function originalPending(status?: LibraryOriginal["status"]) {
+  return status === "waiting" || status === "downloading";
+}
+
+export function restoreChoice(preview: S3RestorePreviewResult, phase: CloudRestorePhase, selected: boolean) {
+  const available = Boolean(preview.library_path?.trim());
+  const libraryOnly = Boolean(preview.library_only);
+  const save = available && (libraryOnly || selected);
+  // A library-only action must never fall back to a new billable thaw.
+  const canConfirm = Boolean(preview.preview_id) && (libraryOnly ? available : phase === "none" && preview.count === 1);
+  return { available, libraryOnly, save, canConfirm };
+}
+
+export function restoreSummary(preview: S3RestorePreviewResult, fallbackBytes = 0, save = false) {
   const parts = [
     preview.count > 1 ? tr("{0} 项", preview.count) : "",
-    tr("解冻后保留 {0}", preview.days === 1 ? tr("1 天") : tr("{0} 天", preview.days)),
-    preview.estimated_hours ? tr("预计等待 {0}", preview.estimated_hours) : "",
+    preview.library_only ? tr("仅取回原片") : tr("解冻后保留 {0}", preview.days === 1 ? tr("1 天") : tr("{0} 天", preview.days)),
+    !preview.library_only && preview.estimated_hours ? tr("预计等待 {0}", preview.estimated_hours) : "",
     formatBytes(preview.total_bytes || fallbackBytes),
-    tr("可能收费"),
+    save ? (preview.library_only ? tr("取回和流量可能收费") : tr("解冻、取回和流量可能收费")) : tr("可能收费"),
   ];
   return parts.filter(Boolean).join(" · ");
 }
@@ -332,9 +356,13 @@ export function restoreTierLabel(tier: string): string {
 
 export function restoreResultMessage(result: S3RestoreApplyResult) {
   const { requested_count: sent, already_restored_count: restored, errors } = result;
+  if (result.library_queued === false && errors?.length) {
+    return { failed: true, message: sent > 0 ? tr("已提交解冻，取回排队失败。{0}", errors[0]) : errors[0] };
+  }
   if (errors?.length) {
     return { failed: true, message: tr("解冻失败 {0} 项 · 已提交 {1} 项 · 已解冻 {2} 项", errors.length, sent, restored) + " · " + errors[0] };
   }
+  if (result.library_queued) return { failed: false, message: tr("已加入原片库取回队列") };
   if (sent > 0) return { failed: false, message: tr("已提交 {0} 项冷归档解冻申请，解冻完成后可按需查看", sent) };
   if (restored > 0) return { failed: false, message: tr("已有 {0} 项解冻完成", restored) };
   return { failed: true, message: tr("未提交解冻申请，请重新预览。") };
