@@ -49,7 +49,7 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
-            if tab == "plan_release":
+            if tab in ("plan_results", "plan_release"):
                 expected = "plan"
             if tab in ("sources_config", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
@@ -126,17 +126,47 @@ def run(tmp, out):
         state["layout"]["release"][levels[0][0]] = "after"
         _, preview = http_json(base, "POST", "/api/archive/tiers/preview",
                                {"revision": state["revision"], "layout": state["layout"]})
-        code, _ = http_json(base, "POST", "/api/archive/tiers/apply",
+        code, saved = http_json(base, "POST", "/api/archive/tiers/apply",
                             {"preview_id": preview["preview_id"], "confirm": True})
         if code != 200:
             raise RuntimeError("Isolated peer setup failed")
+        # Populate both local peers through the same confirmed copy path as the UI.
+        code, plan = http_json(base, "POST", "/api/archive/tiers/run/preview",
+                               {"revision": saved["revision"], "action": "copy"})
+        if code != 200 or len(plan["items"]) != 2 or not plan["preview_id"]:
+            raise RuntimeError("Isolated archive preview failed")
+        roots = {(p / "HomeRoll-Originals").resolve() for p in (archive, peer)}
+        for item in plan["items"]:
+            targets = [Path(t).resolve() for t in item["targets"]]
+            if (Path(item["source"]).resolve().parent != photos.resolve() or len(targets) != 2
+                    or {t.parent.parent for t in targets} != roots):
+                raise RuntimeError("Unexpected archive fixture path")
+        code, result = http_json(base, "POST", "/api/archive/tiers/run/apply",
+                                 {"preview_id": plan["preview_id"], "confirm": True})
+        if code != 200 or result["completed"] != 2 or result["warnings"]:
+            raise RuntimeError("Isolated archive copy failed")
+        for item in plan["items"]:
+            original = Path(item["source"]).read_bytes()
+            if any(Path(t).read_bytes() != original for t in item["targets"]):
+                raise RuntimeError("Isolated archive differs from its source")
+
+        # Keep an unarchived original for the blocked release preview.
+        make_scene_png(photos / "Pending.png", 112, tint=12)
+        code, _ = http_json(base, "POST", "/api/scan/local",
+                            {"source_name": "Examples", "kind": "local", "path": str(photos)})
+        if code != 200:
+            raise RuntimeError("Isolated source refresh failed")
+        code, results = http_json(base, "GET", "/api/archive/results?offset=0&limit=24")
+        if (code != 200 or results["total"] != 4 or results["covered"] != 2 or results["eligible"] != 3
+                or {i["path"] for i in results["items"]} != {t for i in plan["items"] for t in i["targets"]}):
+            raise RuntimeError("Incorrect isolated archive coverage")
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "sources_config", "discover_sources", "timeline", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_release", "oss_wizard",
+                        ["overview", "sources_config", "discover_sources", "timeline", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
             finally:
                 stop(proc)

@@ -1,5 +1,5 @@
 """Verify pointer dragging and confirmed tier changes against a synthetic inventory."""
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 from e2e_similar_review import DIST, ORIGIN, mock_api
 
@@ -14,6 +14,10 @@ def check(browser, width, height):
                        for i, name in zip("abc", ["Mac", "SSD", "NAS"])]}
     pending = None
     calls = []
+    offsets = []
+    copies = [dict(asset_id=f"a{i}", local_replica_id=f"r{i}", name=f"IMG_{i}.jpg",
+                   path=f"/fixture/c/HomeRoll-Originals/00/{i:064x}.jpg", bytes=1024,
+                   archived_at="2026-12-15T02:00:00Z", media_type="photo") for i in range(25)]
 
     def intercept(route):
         nonlocal pending
@@ -24,7 +28,21 @@ def check(browser, width, height):
             if DIST in file.parents and file.is_file():
                 return route.fulfill(path=str(file))
             return route.abort()
+        if url.path == "/api/media/file":
+            return route.fulfill(content_type="image/svg+xml", body=(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
+                '<rect width="100" height="80" fill="#245075"/></svg>'))
         data = mock_api(url.path)
+        if url.path == "/api/archive/results" and req.method != "OPTIONS":
+            query = parse_qs(url.query)
+            assert req.method == "GET" and query["limit"] == ["24"]
+            offset = int(query["offset"][0])
+            offsets.append(offset)
+            data = dict(total=25, bytes=25600, covered=25, eligible=30,
+                        items=copies[offset:offset + 24], has_more=offset + 24 < len(copies),
+                        disks=[dict(name="NAS", path="/fixture/c", online=True, free_bytes=250000,
+                                    total_bytes=1000000, count=25, bytes=25600)],
+                        history=[dict(day="2026-12-15", count=25, bytes=25600)])
         if url.path == "/api/archive/config":
             data = dict(configured=True, target_kind="local", target_location="/fixture/c", volume_name="NAS",
                         volume_online=True, screenshot_mode="original", burst_mode="all", keep_one_source=True)
@@ -64,9 +82,13 @@ def check(browser, width, height):
     page.goto(ORIGIN, wait_until="domcontentloaded")
     page.locator(".nav-item").filter(has_text="归档同步").first.click()
     panel = page.locator(".archive-tiers[data-ready=true]")
+    results = page.locator(".archive-results[data-ready=true]")
+    expect(results).to_be_visible()
+    assert offsets and not any(offsets)
     card = panel.locator(".tier-card").filter(has_text="SSD")
     bottom = panel.locator('[data-bottom="true"]')
     expect(panel.locator(".tier-retain").first).to_be_enabled()
+    bottom.scroll_into_view_if_needed()
     card.locator("strong").drag_to(bottom.locator("b").first)
     expect(bottom.locator(".tier-card")).to_have_count(2)
     panel.locator(".tier-retain").first.select_option("90")
@@ -82,7 +104,10 @@ def check(browser, width, height):
     assert state["layout"]["levels"] == [["a"], ["c", "b"]]
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     for attempt in range(2):
-        panel.get_by_text("预览释放", exact=True).click()
+        if attempt == 0:
+            results.locator("[data-results-release]").click()
+        else:
+            panel.get_by_text("预览释放", exact=True).click()
         expect(panel.locator(".tier-cloud-counts")).to_contain_text("20")
         panel.get_by_text("查看下一批", exact=True).click()
         consent = panel.locator(".tier-download input")
@@ -99,6 +124,26 @@ def check(browser, width, height):
             confirm.click()
             expect(panel.locator('[role="status"]')).to_contain_text("1")
     assert calls.count("run/apply") == 1
+    tier_calls = calls.copy()
+    results.locator("[data-results-gallery]").click()
+    gallery = results.locator(".results-gallery")
+    expect(gallery).to_be_visible()
+    results.locator("[data-results-next]").click()
+    expect(gallery.locator("button")).to_have_count(1)
+    assert offsets[-1] == 24
+    gallery.locator("button").first.click()
+    expect(results.locator(".results-detail")).to_contain_text(copies[-1]["path"])
+    results.locator("[data-results-prev]").click()
+    expect(gallery.locator("button")).to_have_count(24)
+    assert offsets[-1] == 0
+    assert results.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    expect(results.locator(".results-detail")).to_have_count(0)
+    results.locator("[data-results-disks]").click()
+    expect(results.locator(".results-disks")).to_contain_text("/fixture/c")
+    expect(results.locator(".results-disks progress")).to_have_attribute("value", "750000")
+    results.locator("[data-results-history]").click()
+    expect(results.locator(".results-history")).to_contain_text("2026-12-15")
+    assert calls == tier_calls
     page.close()
 
 
