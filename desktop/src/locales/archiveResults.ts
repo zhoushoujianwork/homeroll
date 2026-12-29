@@ -18,4 +18,12 @@ export const archiveResults: Record<string, string> = {
   "仅显示本地预览，副本状态以实际核验为准。": "Local previews only. Verify copies to confirm their status.",
   "归档副本路径": "Archived copy path",
   "归档成果读取失败": "Could not load archive results",
+  "快速查看": "Quick Look",
+  "归档视图": "Archive views",
+  "双击或按空格键预览，方向键切换。": "Double-click or press Space to preview. Use the arrow keys to navigate.",
+  "上一项": "Previous",
+  "下一项": "Next",
+  "视频封面预览": "Video poster preview",
+  "本地缩略图预览": "Local thumbnail preview",
+  "本地预览不可用": "Local preview unavailable",
 };
