@@ -240,8 +240,11 @@ Streams a single raw media file (photo, RAW, Live Photo still/video companion, o
 
 These routes are mounted **only** on the loopback desktop HTTP server and guarded against untrusted browser origins:
 
-- `GET /api/mobile/status`: Returns listener status (`running`, `host`, `port`, `listen_addr`, `inbox_dir`, `protocol_version`, `total_ingested`) and all paired `devices` (never exposing `token_hash`).
+- `GET /api/mobile/status`: Returns listener status (`running`, `host`, `port`, `listen_addr`, `inbox_dir`, `protocol_version`, `total_ingested`) and all paired `devices` (optional `member_id`, never exposing `token_hash`).
 - `POST /api/mobile/pairing/start`: Ensures the isolated LAN listener is running, creates a 180-second single-use X25519 session, and returns `{"session_id","uri","qr_svg","host","port","expires_at","ttl_seconds":180}`.
+  - An empty body or `{}` requests generic pairing. Family Space sends `{"member_id":"<id>"}` after a successful member creation or an explicit invitation. The ID must belong to the local family. The response echoes `member_id` for this request. Clients must check it before displaying the invitation. An explicitly disabled listener returns HTTP 409 until the user enables reception.
+  - Core binds the ID to the temporary session. The QR payload and LAN completion schema stay unchanged. The phone cannot select the member. On success the registered device and its source belong to that member. Viewer devices can read family photos but receive HTTP 403 on ingest, photo triage and cloud credential requests.
+  - Query `GET /api/mobile/status?pairing_session_id=<session_id>` for the matching `paired_device_name`. A failed or expired invitation does not undo member creation. Request a fresh code for each phone.
 - `POST /api/mobile/devices/revoke`: Body `{"device_id":"mob_..."}` immediately revokes the device token and returns `{"ok":true,"device_id":"mob_..."}`.
 
 ---

@@ -76,12 +76,14 @@ The first launch uses Simplified Chinese and follows the system theme.
 
 ### Mobile Companion — HomeRoll Mobile（官方移动端伴侣与开放接入协议）
 
-在桌面端 **家庭空间 → 连接手机 · 局域网原片直传** 中点击 **生成配对二维码**，即可用手机扫码配对并将照片原片通过局域网直传到本机收件目录，同时自动进入 HomeRoll 台账去重与归档流程。
+在桌面端 **家庭空间** 添加成员后，会自动弹出这位成员的手机配对邀请。家人连接同一局域网后，在 HomeRoll Mobile 扫码、识别二维码截图或粘贴配对链接，核对后确认连接。也可以从已有成员旁的 **配对手机** 重新生成邀请。若已关闭局域网接收，请在弹窗内主动开启。
+
+每个码有效 3 分钟，只供一台设备使用。仅向受邀家人分享，配对后可查看家庭照片。新设备的照片来源归属所选成员，只读成员不能上传或修改照片标记。原有 **连接手机** 页面仍可生成通用配对码。
 
 - **HomeRoll Mobile（iOS / Android 官方伴侣）**：为家庭日常拍摄打造的原生移动端应用，支持 **原生后台增量备份**（锁屏/切后台不中断）、**Live Photo 原片与动图无损配对 + 上传前 SHA-256 去重**，以及 **回家局域网直传本机 + 外出直传自有 BYOS 云存储（OSS / COS / R2 / S3）**。采用 **一次买断 · Apple 家人共享** 模式，零账号服务器、无持续订阅。
 - **开放协议 · 零 DRM 锁定**：桌面端 `homeroll-pair://v1` 配对流程（单次短时效二维码 + X25519 / AES-256-GCM 局域网加密握手）与局域网接收接口完全开源、无任何私有锁定，完整规范见 [docs/MOBILE_PROTOCOL.md](docs/MOBILE_PROTOCOL.md)，欢迎社区自由构建兼容客户端或自动化脚本。
 
-Open **Family Space → Connect Phone · LAN Direct Sync** and select **Generate Pairing QR** to pair a phone over your local network for direct original-photo ingestion into HomeRoll.
+Add a member in **Family Space** to display a single-use, three-minute pairing invitation for that member. Use the phone pairing action next to an existing member to invite another device. On the same LAN, scan the code or paste the link in HomeRoll Mobile and confirm the connection. A paired device can browse family photos, so share the invitation privately. The **Connect Phone** page still offers generic pairing.
 
 - **HomeRoll Mobile (Official iOS / Android Companion)**: Native mobile companion engineered for effortless family backups — **OS-native background incremental uploads** (continues after locking the screen), **lossless Live Photo pairing + pre-upload SHA-256 deduplication**, and dual-mode **LAN direct sync + BYOS cloud sync (OSS / COS / R2 / S3)**. Offered as a **one-time purchase with Apple Family Sharing** — no account servers and no recurring subscriptions.
 - **Open Protocol · Zero DRM Lock-in**: The `homeroll-pair://v1` pairing handshake (single-use short-TTL QR with X25519 + AES-256-GCM encrypted LAN exchange) and LAN ingest endpoints are completely open and unencumbered by DRM. See [docs/MOBILE_PROTOCOL.md](docs/MOBILE_PROTOCOL.md) to build compatible community clients or custom mobile workflows.
