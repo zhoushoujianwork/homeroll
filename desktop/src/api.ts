@@ -91,6 +91,7 @@ export interface Asset {
   date_reliable: boolean;
   pair_group?: string;
   pair_role?: string;
+  live_video_id?: string;
   category: string;
   canonical_replica_id?: string;
   primary_sha256: string;
@@ -1405,7 +1406,7 @@ export const api = {
         } = 100,
     signal?: AbortSignal
   ) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ collapse_live: "1" });
     if (typeof limitOrOpts === "number") {
       params.set("limit", String(limitOrOpts));
     } else {
@@ -1428,12 +1429,14 @@ export const api = {
     options?: { countsOnly?: boolean }
   ) => {
     const params = new URLSearchParams(filters);
+    params.set("collapse_live", "1");
     params.set("dimension", dimension);
     if (options?.countsOnly) params.set("counts_only", "1");
     return request<GroupResponse>(`/api/assets/groups?${params}`, { signal, cache: "no-store" });
   },
   exploreAssets: (filters: string, offset: number, limit: number, signal: AbortSignal) => {
     const params = new URLSearchParams(filters);
+    params.set("collapse_live", "1");
     params.set("offset", String(offset));
     params.set("limit", String(limit));
     return request<{ assets: Asset[] }>(`/api/assets?${params}`, { signal, cache: "no-store" });

@@ -2,6 +2,7 @@ import { CommandPalette } from "./CommandPalette";
 import { changeFont } from "./fontZoom";
 import { clearOptions } from "./rememberedOptions";
 import { isVideoAsset } from "./mediaKind.ts";
+import { LivePhotoBadge, LivePhotoControls } from "./LivePhoto";
 import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
@@ -6485,6 +6486,7 @@ export function App() {
                           </button>
                         </>
                       )}
+                      {!burst && a.live_video_id && <LivePhotoBadge />}
                       <span className="tile-date">
                         {photoDate(a)}
                       </span>
@@ -7617,6 +7619,7 @@ export function App() {
                             >
                               {tr("取消待清理")}
                             </button>
+                            {a.live_video_id && <LivePhotoBadge />}
                             <span className="tile-date">{photoDate(a)}</span>
                           </div>
                         </div>
@@ -9530,7 +9533,7 @@ export function App() {
         return (
           <div className="lightbox-backdrop" onClick={() => setLightboxAssetId(null)}>
             <div className="lightbox-card capture-card" onClick={(e) => e.stopPropagation()}>
-              <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : ""}`}>
+              <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : lightboxAsset.live_video_id ? "live-photo-stage" : ""}`}>
                 {isLightboxVideo ? (
                   <LightboxVideoPlayer
                     asset={lightboxAsset}
@@ -9555,6 +9558,10 @@ export function App() {
                     cloudPreviewRevision={cloudPreviewRevision}
                     hasLocalCompanion={hasLocalCompanionOrigin(lightboxAsset)}
                   />
+                )}
+                {!isLightboxVideo && lightboxAsset.live_video_id && (
+                  <LivePhotoControls key={lightboxAsset.id + ":" + lightboxAsset.live_video_id}
+                    companionID={lightboxAsset.live_video_id} />
                 )}
               </div>
 

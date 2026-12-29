@@ -217,3 +217,15 @@ assert.equal(multiOriginDetails["来源设备"], "mikas 的手机 · Mac 备份"
 assert.equal(multiOriginDetails["原始目录"], "mikas 的手机: DCIM/Camera · Mac 备份: 2024日本行/原片");
 
 console.log("Explore drill-down, cross-filtering, Esc tag undo, original photo metadata, provenance and LRU view cache passed");
+
+import { localLiveReplica } from "./mediaKind.ts";
+const companion = { replica_id: "r1", uri: "/photos/IMG_001.mov", status: "verified" };
+const paired = { asset_id: "motion", copies: [companion] };
+assert.equal(localLiveReplica("motion", paired), "r1");
+assert.equal(localLiveReplica("still", paired), undefined);
+for (const patch of [{ status: "changed" }, { status: "unverified" }, { status: "unavailable" },
+  { uri: "s3://cold/photo.mov" }, { uri: "apple-photos://identifier" }, { replica_id: "" }]) {
+  const remote = { ...companion, ...patch };
+  assert.equal(localLiveReplica("motion", { ...paired, copies: [remote] }), undefined);
+  assert.equal(localLiveReplica("motion", { ...paired, copies: [remote, companion] }), "r1");
+}

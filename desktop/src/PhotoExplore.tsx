@@ -6,6 +6,7 @@ import {
   shouldSkipExploreFetch, stepBack,
   type Dimension, type GroupResponse, type PhotoGroup, type View,
 } from "./explore";
+import { LivePhotoBadge } from "./LivePhoto";
 import { tr } from "./i18n";
 import "./explore.css";
 
@@ -514,6 +515,7 @@ export function PhotoExplorer({ state, thumb, onOpen, onOpenDirectVideo, onCance
               <button type="button" className="photo-frame clickable" key={asset.id} title={asset.original_name}
                 onClick={() => onOpen(asset.id)}>
                 {thumb(asset)}
+                {asset.live_video_id && <LivePhotoBadge />}
                 <span className="tile-date">{photoDate(asset)}</span>
                 {asset.archived && <span className="tile-archived-badge">{tr("已归档")}</span>}
               </button>
