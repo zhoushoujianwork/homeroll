@@ -1,10 +1,22 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 
+void homeroll_disable_restoration(void) {
+    @autoreleasepool {
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{
+            @"ApplePersistenceIgnoreState": @YES,
+            @"NSQuitAlwaysKeepsWindows": @NO
+        }];
+    }
+}
+
 // Called during Tauri setup on the AppKit main thread. Keep the resizable
 // style so the green button uses standard desktop zoom and restore.
 void homeroll_configure_window(void *window_ptr) {
     NSWindow *window = (__bridge NSWindow *)window_ptr;
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
+        window.restorable = NO;
+    }
     NSWindowCollectionBehavior behavior = window.collectionBehavior;
     behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary |
                   NSWindowCollectionBehaviorFullScreenAuxiliary |
