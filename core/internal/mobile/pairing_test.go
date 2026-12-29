@@ -24,8 +24,8 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 	if !strings.HasPrefix(started.URI, "homeroll-pair://v1/lan?d=") {
 		t.Fatalf("unexpected pairing URI: %s", started.URI)
 	}
-	if started.TTLSeconds != 180 {
-		t.Fatalf("expected ttl_seconds=180, got %d", started.TTLSeconds)
+	if started.TTLSeconds != 600 {
+		t.Fatalf("expected ttl_seconds=600, got %d", started.TTLSeconds)
 	}
 	if !strings.HasPrefix(started.QRSVG, "<svg ") || !strings.HasSuffix(started.QRSVG, "</svg>") {
 		t.Fatalf("unexpected QRSVG wrapper")
@@ -38,7 +38,7 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 	if payload.Host != "192.168.1.42" || payload.Port != 47892 || payload.SessionID != started.SessionID {
 		t.Fatalf("unexpected parsed payload: %+v", payload)
 	}
-	if payload.ExpiresAt != baseNow.Add(180*time.Second).Unix() {
+	if payload.ExpiresAt != baseNow.Add(10*time.Minute).Unix() || started.ExpiresAt != payload.ExpiresAt {
 		t.Fatalf("unexpected expires_at: %d", payload.ExpiresAt)
 	}
 
@@ -54,6 +54,8 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("GenerateBearerToken: %v", err)
 	}
 
+	// A link remains usable in the last second of the ten-minute window.
+	current = baseNow.Add(599 * time.Second)
 	resp, err := mgr.CompletePairing(payload.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		return PairingGrant{
 			DeviceID:        "mob_test123",
@@ -101,7 +103,7 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartSession(2): %v", err)
 	}
-	current = baseNow.Add(181 * time.Second)
+	current = current.Add(600 * time.Second)
 	_, err = mgr.CompletePairing(expSession.SessionID, mobilePubB64, func(host string, port int, memberID string) (PairingGrant, error) {
 		t.Fatalf("buildGrant must not be called on expired session")
 		return PairingGrant{}, nil
