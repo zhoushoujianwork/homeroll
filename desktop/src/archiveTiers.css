@@ -237,3 +237,33 @@
   border-top: 1px solid var(--sep-strong);
   padding-top: 10px;
 }
+
+.tier-cloud-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.tier-cloud-counts dt {
+  font-size: .75rem;
+  color: var(--text-secondary);
+}
+
+.tier-cloud-counts dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tier-download {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.tier-download input {
+  margin: 3px 0 0;
+  flex-shrink: 0;
+}

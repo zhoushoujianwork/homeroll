@@ -23,8 +23,48 @@ export interface TierState {
 export type TierAction = "copy" | "release";
 export interface TierBatch {
   preview_id: string;
-  items: { source: string; targets: string[]; bytes: number }[];
+  next_offset?: number;
+  items: {
+    source: string;
+    targets: string[];
+    bytes: number;
+    cloud_uri?: string;
+    storage_class?: string;
+    restore_expires_at?: string;
+  }[];
+  cloud?: {
+    local_missing: number;
+    unmapped: number;
+    blocked: number;
+    ready: number;
+    checked: number;
+    download_bytes: number;
+  };
   warnings: string[];
+}
+
+export interface TierConfirmation {
+  preview_id: string;
+  confirm: true;
+  confirm_downloads?: true;
+}
+
+// Only the items in this release preview can request a billable read.
+export function tierDownloadBytes(action: TierAction, plan: TierBatch): number | undefined {
+  if (action !== "release") return undefined;
+  const cloudItems = plan.items?.filter(item => item.cloud_uri);
+  if (!cloudItems?.length) return undefined;
+  return plan.cloud?.download_bytes || cloudItems.reduce((sum, item) => sum + item.bytes, 0);
+}
+
+export function tierConfirmation(action: TierAction, plan: TierBatch, consent: boolean): TierConfirmation | undefined {
+  if (!plan.preview_id || !plan.items?.length) return;
+  const body: TierConfirmation = { preview_id: plan.preview_id, confirm: true };
+  if (tierDownloadBytes(action, plan) !== undefined) {
+    if (!consent) return;
+    body.confirm_downloads = true;
+  }
+  return body;
 }
 
 export function accepts(node: TierNode, position: number, length: number) {
