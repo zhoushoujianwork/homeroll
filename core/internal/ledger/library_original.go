@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +55,24 @@ func libraryPath(root, path string) (string, error) {
 	return NormalizeOriginDir(filepath.Dir(rel)), nil
 }
 
+// The scanner stores s3://bucket/prefix while archive-backed sources may
+// use ArchiveS3Location. Both must cover the replica's exact bucket and prefix.
+func libraryCloudSource(location, uri string) bool {
+	if strings.HasPrefix(location, "s3://") {
+		return strings.HasPrefix(uri, strings.TrimSuffix(location, "/")+"/")
+	}
+	u, err := url.Parse(location)
+	if err != nil || (u.Scheme != "s3+https" && u.Scheme != "s3+http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	mode, rest, ok := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+	if !ok || (mode != "virtual" && mode != "path") || !fs.ValidPath(rest) {
+		return false
+	}
+	base, ok := strings.CutSuffix(rest, "/homeroll-archive")
+	return ok && strings.HasPrefix(uri, "s3://"+base+"/")
+}
+
 // RegisterLibraryOriginal attaches a verified local original to its existing
 // asset. The cloud replica retains its exact scan fingerprint. Neither copy
 // proves that a separate backup was made, so no archive record is created.
@@ -78,18 +98,21 @@ func (db *DB) RegisterLibraryOriginal(rep domain.Replica, path, digest string) e
 		return err
 	}
 	defer tx.Rollback()
-	var family, member, primary, original string
-	err = tx.QueryRow(`SELECT a.family_id, a.owner_member_id, a.primary_sha256, r.original_name
+	var family, member, primary, original, location string
+	err = tx.QueryRow(`SELECT a.family_id, a.owner_member_id, a.primary_sha256, r.original_name, s.location
 FROM replicas r JOIN assets a ON a.id=r.asset_id JOIN sources s ON s.id=r.source_id AND s.family_id=a.family_id
 WHERE r.id=? AND r.asset_id=? AND r.source_id=? AND r.uri=? AND r.status='active'
  AND r.sha256=? AND r.size_bytes=? AND lower(r.md5)=lower(?)
- AND s.kind='s3-oss' AND instr(r.uri,rtrim(s.location,'/') || '/')=1`,
-		rep.ID, rep.AssetID, rep.SourceID, rep.URI, rep.SHA256, rep.SizeBytes, rep.MD5).Scan(&family, &member, &primary, &original)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && primary != rep.SHA256 && primary != digest {
+ AND s.kind='s3-oss'`,
+		rep.ID, rep.AssetID, rep.SourceID, rep.URI, rep.SHA256, rep.SizeBytes, rep.MD5).Scan(&family, &member, &primary, &original, &location)
+	if errors.Is(err, sql.ErrNoRows) {
 		return errLibraryConflict
 	}
 	if err != nil {
 		return err
+	}
+	if !libraryCloudSource(location, rep.URI) || (primary != rep.SHA256 && primary != digest) {
+		return errLibraryConflict
 	}
 	var conflict bool
 	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM assets WHERE family_id=? AND primary_sha256=? AND id<>?)
