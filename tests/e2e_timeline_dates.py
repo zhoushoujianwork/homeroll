@@ -6,10 +6,10 @@ from e2e_similar_review import DIST, ORIGIN, mock_api
 
 
 def check(browser, width, height, theme):
-    page = browser.new_page(locale="zh-CN", color_scheme=theme,
+    page = browser.new_page(locale="zh-CN", timezone_id="Asia/Singapore", color_scheme=theme,
                             viewport={"width": width, "height": height}, service_workers="block")
     writes = []
-    dates = ["2025-08-11", "2025-01-03", None]
+    dates = ["2025-08-10T16:01:00Z", "2025-01-03", None]
 
     def intercept(route):
         req = route.request
@@ -40,6 +40,7 @@ def check(browser, width, height, theme):
     try:
         switch = page.locator("[data-time-view=all]")
         expect(switch).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".tile-date").first).to_have_text("2025-08-11")
         switch.press("ArrowRight")
         expect(page.locator("[data-time-bucket]")).to_have_count(2)
         bucket("2025").press("ArrowRight")

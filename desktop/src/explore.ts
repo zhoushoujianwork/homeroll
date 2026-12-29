@@ -1,3 +1,4 @@
+import { captureDay } from "./timelineDates.ts";
 import { isVideoAsset } from "./mediaKind.ts";
 import type { Asset } from "./api";
 import { tr } from "./i18n.ts";
@@ -234,7 +235,8 @@ export function exploreParams(view: View, query: string, hideArchived: boolean, 
 // Do not run local_time through JS Date. It represents the original wall
 // clock and can differ by a calendar day from the UTC timestamp.
 export function photoDate(asset: Asset) {
-  return (asset.metadata?.local_time || asset.capture_time)?.slice(0, 10) || tr("未知日期");
+  const day = captureDay(asset);
+  return day === "unknown" ? tr("未知日期") : day;
 }
 
 export function photoTime(asset: Asset) {
