@@ -1286,6 +1286,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           : target === "timeline_bursts" || target === "timeline_tags" ? "timeline" : target;
         if (tab !== expected) return false;
       }
+      if (target === "plan") return !!document.querySelector(".archive-tiers[data-ready=true]");
       if (tab !== "dedupe") return true;
       if (dedupeSubView === "similar") return groups.similar.ready &&
         (!similarClusters.length || !!document.querySelector(".dd-similar-item"));
