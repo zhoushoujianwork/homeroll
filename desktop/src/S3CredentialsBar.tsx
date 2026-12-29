@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   api,
@@ -33,6 +33,7 @@ export interface S3CredentialsBarProps {
   disabled?: boolean;
   online?: boolean;
   defaultDeviceLabel?: string;
+  previewWizardForCapture?: boolean;
   onRefreshVault: () => Promise<S3CredentialStatus | null>;
   onAppliedCloud?: (nextCloud?: ArchiveCloud) => void | Promise<void>;
   notify?: (message: string) => void;
@@ -46,6 +47,7 @@ export function S3CredentialsBar({
   disabled = false,
   online = true,
   defaultDeviceLabel = "",
+  previewWizardForCapture = false,
   onRefreshVault,
   onAppliedCloud,
   notify,
@@ -281,8 +283,15 @@ export function S3CredentialsBar({
     setWizError("");
     setWizResult(null);
     setWizardOpen(true);
-    void onRefreshVault();
+    if (!previewWizardForCapture) void onRefreshVault();
   }
+
+  const captureOpened = useRef(false);
+  useEffect(() => {
+    if (!previewWizardForCapture || captureOpened.current) return;
+    captureOpened.current = true;
+    openProvisionWizard();
+  }, [previewWizardForCapture]);
 
   function resetWizardPreview() {
     if (wizResult) setWizResult(null);
@@ -290,7 +299,7 @@ export function S3CredentialsBar({
   }
 
   async function runProvision(confirm: boolean) {
-    if (wizBusy !== "idle" || !online) return;
+    if (previewWizardForCapture || wizBusy !== "idle" || !online) return;
     if (!wizBucket.trim()) {
       setWizError(tr("请先填写存储桶名称"));
       return;
@@ -957,7 +966,7 @@ export function S3CredentialsBar({
                   <button
                     type="button"
                     className="apple-btn secondary"
-                    disabled={wizBusy !== "idle" || !online || !wizBucket.trim()}
+                    disabled={previewWizardForCapture || wizBusy !== "idle" || !online || !wizBucket.trim()}
                     onClick={() => void runProvision(false)}
                   >
                     {wizBusy === "preview"
@@ -1055,7 +1064,7 @@ export function S3CredentialsBar({
                         <button
                           type="button"
                           className="apple-btn primary"
-                          disabled={wizBusy !== "idle" || !online}
+                          disabled={previewWizardForCapture || wizBusy !== "idle" || !online}
                           onClick={() => void runProvision(true)}
                         >
                           {wizBusy === "apply"
