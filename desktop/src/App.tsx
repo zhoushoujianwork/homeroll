@@ -1112,6 +1112,19 @@ export function App() {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [groupRevision, setGroupRevision] = useState(0);
+  // The ledger counts backup resources. The sidebar counts gallery entries.
+  const [galleryCount, setGalleryCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!coreOnline || summary?.assets_count == null) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api.photoGroups("year", "", signal, { countsOnly: true }).then(({ total }) => {
+      if (!signal.aborted) setGalleryCount(total);
+    }).catch(() => {
+      if (!signal.aborted) setGalleryCount(null);
+    });
+    return () => controller.abort();
+  }, [coreOnline, summary?.assets_count, groupRevision]);
   const [toast, setToast] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<ScanJob[]>([]);
@@ -5990,7 +6003,7 @@ export function App() {
           >
             <span className="nav-icon"><IconPhotos /></span>
             <span className="nav-label">{tr("照片")}</span>
-            <span className="nav-count">{(summary?.assets_count ?? 0).toLocaleString()}</span>
+            <span className="nav-count">{(galleryCount ?? summary?.assets_count ?? 0).toLocaleString()}</span>
           </button>
           <button
             className={`nav-item ${tab === "explore" ? "active" : ""}`}
