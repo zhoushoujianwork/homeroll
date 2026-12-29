@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { ArchiveResults } from "./ArchiveResults";
 import { api } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
@@ -234,6 +235,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
       if (review.action === "save") {
         setState(await api.applyTiers(review.plan.preview_id));
         setDraft(undefined);
+        setReload(n => n + 1);
         setResult([tr("分层设置已保存，未移动文件。")]);
       } else {
         if (!confirmation) return;
@@ -257,7 +259,11 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
   const confirmation = batch && tierConfirmation(batch.action, batch.plan, !!batch.consent);
   const canConfirm = review?.action === "save" || !!confirmation;
   const runReady = review?.action === "save" || review?.plan.items?.length;
-  return <section className="group-section archive-tiers" data-ready={!!state} data-tauri-drag-region="false">
+  return <>
+    {!review && <ArchiveResults online={online} refreshKey={reload}
+      releaseDisabled={busy || working || !state || !!draft}
+      onRelease={() => { setExpanded(true); void preview("release"); }} />}
+    <section className="group-section archive-tiers" data-ready={!!state} data-tauri-drag-region="false">
     <div className="tier-line">
       <button className="tier-toggle" type="button" aria-expanded={expanded} onClick={() => {
         if (expanded && batch?.consent) setReview({ ...batch, consent: false });
@@ -308,5 +314,5 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
         </div>
       </fieldset>}
     </>}
-  </section>;
+  </section></>;
 }

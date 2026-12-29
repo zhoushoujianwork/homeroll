@@ -3161,7 +3161,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3170,8 +3170,8 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
-              if (nextTab === "plan_release") {
-                if (!hidden) throw new Error("Release preview capture requires a hidden fixture");
+              if (nextTab === "plan_release" || nextTab === "plan_results") {
+                if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
               }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
@@ -3244,12 +3244,24 @@ function Desktop({ native }: { native?: AppInfo }) {
                 const deadline = performance.now() + 8500;
                 const ready = () => {
                   if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
-                  return captureView.current(nextTab === "plan_release" ? "plan" : nextTab);
+                  return captureView.current(nextTab === "plan_release" || nextTab === "plan_results" ? "plan" : nextTab);
                 };
                 await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
                 // Capture events can retain the initial offline state. Publish the
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
+                if (nextTab === "plan" || nextTab === "plan_results") {
+                  await waitForCapture(() => ready() && !!document.querySelector(".archive-results[data-ready=true] [data-results-gallery]"),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                  if (nextTab === "plan_results" && !document.querySelector(".results-gallery")) {
+                    document.querySelector<HTMLButtonElement>("[data-results-gallery]")?.click();
+                  }
+                  const selector = nextTab === "plan_results" ? ".results-gallery" : ".archive-results";
+                  await waitForCapture(() => {
+                    const image = document.querySelector<HTMLImageElement>(selector + " img");
+                    return ready() && !!image && image.complete && image.naturalWidth > 0;
+                  }, deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (nextTab === "plan_release") {
                   document.querySelector<HTMLButtonElement>('[data-tier-preview="release"]')?.click();
                   await waitForCapture(() => ready() && !!document.querySelector(".tier-cloud-counts"),
