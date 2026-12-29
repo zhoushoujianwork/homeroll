@@ -23,6 +23,9 @@ type TierFile struct {
 	Action, ReplicaID, Source, SourceRoot, SHA256 string
 	Size                                          int64
 	Targets, Roots                                []string
+	// CloudCheck is bound by Core to the confirmed object/version. A nil
+	// callback means that only local copies may count as release evidence.
+	CloudCheck func(context.Context) error `json:"-"`
 }
 
 var errTierPeers = errors.New("释放前需要至少两个位于不同文件系统的独立归档副本")
@@ -78,7 +81,7 @@ func (op TierFile) validate(release bool) error {
 	if op.Size <= 0 || len(op.Roots) == 0 || len(op.Targets) != len(op.Roots) {
 		return media.ErrCopyUnverified
 	}
-	if release && len(op.Targets) < 2 {
+	if release && len(op.Targets) < 2 && op.CloudCheck == nil {
 		return errTierPeers
 	}
 	if err := tierPath(op.SourceRoot, op.Source, false); err != nil {
@@ -115,36 +118,37 @@ func (op TierFile) validate(release bool) error {
 	return nil
 }
 
-// CheckTierTargets performs the same content and volume checks as release
-// without any writes. Execution always verifies again under cleanupLock.
+// CheckTierTargets checks local peers only. It never runs a cloud request
+// and cannot authorize release. ApplyTierFile repeats all checks under lock.
 func CheckTierTargets(op TierFile) error {
 	if err := op.validate(true); err != nil {
 		return err
 	}
-	return op.verifyPeers(context.Background())
+	_, err := op.verifyPeers(context.Background())
+	return err
 }
 
-func (op TierFile) verifyPeers(ctx context.Context) error {
+func (op TierFile) verifyPeers(ctx context.Context) ([]os.FileInfo, error) {
 	src, err := os.Lstat(op.Source)
 	if err != nil || !src.Mode().IsRegular() || src.Size() != op.Size {
-		return media.ErrCopyChanged
+		return nil, media.ErrCopyChanged
 	}
 	seen := map[uint64]bool{}
 	infos := make([]os.FileInfo, len(op.Targets))
 	for i, p := range op.Targets {
 		info, err := os.Lstat(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !info.Mode().IsRegular() || os.SameFile(src, info) {
-			return media.ErrCopyUnverified
+			return nil, media.ErrCopyUnverified
 		}
 		dev, err := tierVolume(p, info)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if seen[dev] {
-			return errTierPeers
+			return nil, errTierPeers
 		}
 		seen[dev] = true
 		infos[i] = info
@@ -152,16 +156,40 @@ func (op TierFile) verifyPeers(ctx context.Context) error {
 	for i, p := range op.Targets {
 		info, err := media.VerifyLocalCopy(ctx, p, op.Size, op.SHA256)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !os.SameFile(info, infos[i]) {
-			return media.ErrCopyChanged
+			return nil, media.ErrCopyChanged
 		}
 	}
 	for i, p := range op.Targets {
 		if tierPath(op.Roots[i], p, false) != nil || !stillVerified(p, infos[i]) {
-			return media.ErrCopyChanged
+			return nil, media.ErrCopyChanged
 		}
+	}
+	return infos, nil
+}
+
+func (op TierFile) checkReleaseLedger(db *ledger.DB, rep domain.Replica) error {
+	if media.IsSequenceFrame(rep.OriginalName) {
+		return errSequenceFrame
+	}
+	cfg, err := db.GetArchiveConfig()
+	if err != nil {
+		return err
+	}
+	if isPathInsideTarget(op.Source, cfg.TargetLocation) {
+		return errors.New("请保留现有归档目录中的文件")
+	}
+	if _, err := db.GetArchivedRecordForAssetAndPath(rep.AssetID, op.Source); !errors.Is(err, sql.ErrNoRows) {
+		return errors.New("无法排除已有归档副本")
+	}
+	blocks, err := db.ArchiveDeletionBlocks()
+	if err != nil {
+		return err
+	}
+	if blocks.Local[rep.AssetID] || blocks.Local[op.SHA256] || (op.CloudCheck != nil && (blocks.Cloud[rep.AssetID] || blocks.Cloud[op.SHA256])) {
+		return errors.New("归档保护标记已变化，请重新预览")
 	}
 	return nil
 }
@@ -198,18 +226,8 @@ func ApplyTierFile(ctx context.Context, db *ledger.DB, op TierFile, confirm bool
 		return err
 	}
 	if release {
-		if media.IsSequenceFrame(rep.OriginalName) {
-			return errSequenceFrame
-		}
-		cfg, err := db.GetArchiveConfig()
-		if err != nil {
+		if err := op.checkReleaseLedger(db, rep); err != nil {
 			return err
-		}
-		if isPathInsideTarget(op.Source, cfg.TargetLocation) {
-			return errors.New("请保留现有归档目录中的文件")
-		}
-		if _, err = db.GetArchivedRecordForAssetAndPath(rep.AssetID, op.Source); !errors.Is(err, sql.ErrNoRows) {
-			return errors.New("无法排除已有归档副本")
 		}
 	}
 	source, err := media.VerifyLocalCopy(ctx, op.Source, op.Size, op.SHA256)
@@ -224,15 +242,52 @@ func ApplyTierFile(ctx context.Context, db *ledger.DB, op TierFile, confirm bool
 		}
 		return nil
 	}
-	if err := op.verifyPeers(ctx); err != nil {
+	peers, err := op.verifyPeers(ctx)
+	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if op.CloudCheck != nil {
+		if !stillVerified(op.Source, source) {
+			return media.ErrCopyChanged
+		}
+		if err := op.CloudCheck(ctx); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Streaming may take minutes. Re-read all files, including files
+		// whose size and timestamp stayed unchanged during the request.
+		if err := op.validate(true); err != nil {
+			return err
+		}
+		if _, err := media.VerifyLocalCopy(ctx, op.Source, op.Size, op.SHA256); err != nil {
+			return err
+		}
+		if _, err := op.verifyPeers(ctx); err != nil {
+			return err
+		}
+	}
 	latest, err := db.GetReplicaByIDContext(ctx, op.ReplicaID)
 	if err != nil || latest.Status != "active" || latest.URI != rep.URI || latest.AssetID != rep.AssetID || latest.SourceID != rep.SourceID || latest.SHA256 != rep.SHA256 || latest.SizeBytes != rep.SizeBytes {
 		return media.ErrCopyChanged
+	}
+	if op.CloudCheck != nil {
+		src, err := db.GetSourceByID(latest.SourceID)
+		if err != nil || src.Kind != domain.SourceLocal || filepath.Clean(src.Location) != op.SourceRoot {
+			return media.ErrCopyChanged
+		}
+		if err = op.checkReleaseLedger(db, latest); err != nil {
+			return err
+		}
+	}
+	for i, p := range op.Targets {
+		if tierPath(op.Roots[i], p, false) != nil || !stillVerified(p, peers[i]) {
+			return media.ErrCopyChanged
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
