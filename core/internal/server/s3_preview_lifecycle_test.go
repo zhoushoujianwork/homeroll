@@ -522,6 +522,9 @@ func TestServerLocalWarmupAndArchiveCloudEquality(t *testing.T) {
 	}
 	var job hruntime.ScanJob
 	_ = json.Unmarshal(warmRec.Body.Bytes(), &job)
+	if job.Kind != "s3_preview_warmup" {
+		t.Fatalf("unexpected warmup job kind %q", job.Kind)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		done := false
