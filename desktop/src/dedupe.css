@@ -565,3 +565,25 @@
     max-width: 165px;
   }
 }
+
+.dd-insight-pages,
+.dd-insight-pages > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dd-insight-pages {
+  justify-content: space-between;
+  padding: 8px 16px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  border-block: 0.5px solid var(--sep);
+}
+
+.dd-insight-pages strong {
+  padding: 0 4px;
+  color: var(--text);
+}

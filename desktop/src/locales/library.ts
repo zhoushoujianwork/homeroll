@@ -1,5 +1,12 @@
 export const library: Record<string, string> = {
-  "显示 {0} / {1} 组": "Showing {0} of {1} groups",
+  "正在读取输入源…": "Loading sources…",
+  "返回的明细与当前筛选或页码不符，请重试。": "The results do not match the current filter or page. Try again.",
+  "索引已变化，请重试。": "The index has changed. Try again.",
+  "索引明细分页": "Index detail pages",
+  "第 {0}–{1} 组，共 {2} 组": "Groups {0}–{1} of {2}",
+  "请更新并重启 HomeRoll Core 以启用分页。": "Update and restart HomeRoll Core to enable pagination.",
+  "首页": "First",
+  "末页": "Last",
   "额外索引记录 {0} 条 · 估算大小 {1}，不代表可释放空间": "{0} extra index entries · Estimated size {1}. Actual savings are unknown.",
   "{0} 条记录": "{0} entries",
   "估算 {0}": "Est. {0}",

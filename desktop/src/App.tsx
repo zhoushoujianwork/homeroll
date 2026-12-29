@@ -83,7 +83,7 @@ import { BatchSelectionBar, type BatchSelectionAction } from "./BatchSelectionBa
 import { computeRangeSelection } from "./marqueeSelect";
 import { useMarqueeSelect } from "./useMarqueeSelect";
 import { CleanupHistoryRow } from "./CleanupHistoryRow";
-import { filterExactClustersBySource } from "./dedupePolicy";
+import { filterExactClustersBySource, insightPage, insightPageSize } from "./dedupePolicy";
 import {
   canAttemptMediaPreview,
   cloudPlaceholderState,
@@ -1188,8 +1188,19 @@ export function App() {
   const [activeBurstId, setActiveBurstId] = useState<string | null>(null);
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
   const [dedupeSubView, setDedupeSubView] = useState<DedupeSubView>("exact");
-  const [dedupeSourceId, setDedupeSourceId] = useState<string>("");
-  const [dedupeInsightCategory, setDedupeInsightCategory] = useState<string>("");
+  const [dedupeSourceId, changeDedupeSource] = useState<string>("");
+  const [dedupeInsightCategory, changeInsightCategory] = useState<string>("");
+  const [insightOffset, setInsightOffset] = useState(0);
+
+  function setDedupeSourceId(id: string) {
+    changeDedupeSource(id);
+    setInsightOffset(0);
+  }
+
+  function setDedupeInsightCategory(category: string) {
+    changeInsightCategory(category);
+    setInsightOffset(0);
+  }
   const [skippedDedupeAssets, setSkippedDedupeAssets] = useState<Set<string>>(() => new Set());
   const [selectedTimelineIds, setSelectedTimelineIds] = useState<Set<string>>(() => new Set());
   const timelineAnchorRef = useRef<string | null>(null);
@@ -1240,13 +1251,24 @@ export function App() {
       .dedupeOverview({
         source_id: dedupeSourceId || undefined,
         category: dedupeInsightCategory || undefined,
-        limit: 80,
+        limit: insightPageSize,
+        offset: insightOffset,
       })
       .then((res) => {
-        if (!cancelled) {
-          setDedupeOverview(res);
-          setDedupeOverviewLoading(false);
+        if (cancelled) return;
+        const page = insightPage(res, dedupeInsightCategory);
+        if (res.source_id !== dedupeSourceId ||
+            (page.supported && (res.category !== dedupeInsightCategory || page.offset !== insightOffset))) {
+          throw new Error(tr("返回的明细与当前筛选或页码不符，请重试。"));
         }
+        // A rescan can remove an entire page. A previous Core version always returns page one.
+        if (insightOffset > page.last) {
+          setInsightOffset(page.last);
+          return;
+        }
+        if (!page.count && page.total) throw new Error(tr("索引已变化，请重试。"));
+        setDedupeOverview(page.supported ? res : { ...res, category: dedupeInsightCategory, offset: undefined });
+        setDedupeOverviewLoading(false);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -1263,6 +1285,7 @@ export function App() {
     groupRevision,
     dedupeSourceId,
     dedupeInsightCategory,
+    insightOffset,
     dedupeOverviewRetry,
   ]);
 
@@ -7186,8 +7209,14 @@ export function App() {
               onInsightCategoryChange={setDedupeInsightCategory}
               sources={summary?.sources ?? []}
               summary={summary}
+              onInsightPageChange={(offset) => {
+                setInsightOffset(offset);
+                scrollMainRef.current?.scrollTo({ top: 0 });
+              }}
               overview={dedupeOverview}
-              overviewLoading={dedupeOverviewLoading}
+              overviewLoading={dedupeOverviewLoading || (!!dedupeOverview &&
+                (dedupeOverview.category !== dedupeInsightCategory ||
+                 (dedupeOverview.offset ?? 0) !== insightOffset))}
               overviewError={dedupeOverviewError}
               onRetryOverview={() => setDedupeOverviewRetry((n) => n + 1)}
               exactClusters={clusters}

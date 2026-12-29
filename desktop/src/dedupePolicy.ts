@@ -1,4 +1,4 @@
-import type { DedupeCluster, Replica } from "./api";
+import type { DedupeCluster, DedupeOverviewResponse, Replica } from "./api";
 
 export type KeepPolicyId =
   | "auto"
@@ -245,4 +245,17 @@ export function dedupeCategoryMeta(key: string): DedupeCategoryMeta {
           "此分类当前为只读受保护状态，HomeRoll 不会自动改动原始文件；点击「位置与归档」可查看全部副本路径。",
       };
   }
+}
+
+export const insightPageSize = 80;
+
+export function insightPage(data: DedupeOverviewResponse, category: string) {
+  const total = (data.breakdown.categories ?? []).reduce((sum, entry) =>
+    sum + ((category ? entry.key === category : entry.key !== "reclaimable_local") ? entry.groups : 0), 0);
+  const limit = data.limit ?? 0;
+  const supported = Number.isInteger(limit) && limit > 0 && data.offset != null && data.category != null;
+  const offset = supported ? (data.offset ?? 0) : 0;
+  const count = data.insights?.length ?? 0;
+  const last = supported && total ? Math.floor((total - 1) / limit) * limit : 0;
+  return { total, count, offset, limit, last, supported };
 }
