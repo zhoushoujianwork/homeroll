@@ -63,6 +63,26 @@ func tierUnder(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// Resolve the directory once per destination during preview. The planner
+// still validates every target (including links and inaccessible directories)
+// and recorded destinations always take precedence over the default.
+func tierDefaultDir(root, suffix string) string {
+	legacy := filepath.Join(root, "HomeRoll-"+suffix)
+	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
+		return filepath.Join(root, "RollMori-"+suffix)
+	}
+	return legacy
+}
+
+func tierOriginalPath(uri string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(uri), "/") {
+		if strings.EqualFold(part, "RollMori-Originals") || strings.EqualFold(part, "HomeRoll-Originals") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
 	return s.planTierPage(ctx, state, action, 0)
 }
@@ -151,7 +171,13 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		return b, nil
 	}
 	records := map[string]map[string]domain.ArchivedRecord{}
-	for _, root := range roots {
+	defaultDirs := make(map[string]string, len(roots))
+	for i, root := range roots {
+		if i < bottom {
+			defaultDirs[root] = tierDefaultDir(root, "Transit")
+		} else {
+			defaultDirs[root] = tierDefaultDir(root, "Originals")
+		}
 		m, _, err := s.db.ListArchivedAssetIDsForTarget(root)
 		if err != nil {
 			return b, err
@@ -218,7 +244,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		if !known || node.Kind != "local" || (peer && release) || !node.Online {
 			continue
 		}
-		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || strings.Contains(filepath.ToSlash(rep.URI), "/HomeRoll-Originals/") {
+		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || tierOriginalPath(rep.URI) {
 			continue
 		}
 		if _, err := hex.DecodeString(rep.SHA256); err != nil {
@@ -259,14 +285,14 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: destinations}
 		missing := false
 		for idx, root := range op.Roots {
+			dst := filepath.Join(defaultDirs[root], rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			// Transit copies are ordinary indexed source replicas, never backup
 			// evidence. Do not recreate released transit files on a complete route.
 			if start+idx < bottom {
-				op.Targets = append(op.Targets, filepath.Join(root, "HomeRoll-Transit", rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI)))
+				op.Targets = append(op.Targets, dst)
 				continue
 			}
 			record, ok := records[root][rep.AssetID]
-			dst := filepath.Join(root, "HomeRoll-Originals", rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			if ok && !record.Compressed && record.PrimarySHA256 == rep.SHA256 && tierUnder(root, record.DestAbsPath) {
 				dst = record.DestAbsPath
 				if st, e := os.Lstat(dst); e != nil || !st.Mode().IsRegular() || st.Size() != rep.SizeBytes {

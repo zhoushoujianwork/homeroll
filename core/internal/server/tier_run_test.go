@@ -35,6 +35,9 @@ func TestTierRunThroughHTTP(t *testing.T) {
 		}
 		ids = append(ids, src.ID)
 	}
+	if err = os.Mkdir(filepath.Join(tmp, "a", "HomeRoll-Originals"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(tmp, "input", "sample.jpg")
 	if err = os.WriteFile(file, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
@@ -80,6 +83,11 @@ func TestTierRunThroughHTTP(t *testing.T) {
 		t.Fatalf("%+v", preview)
 	}
 	paths := preview.Items[0].Targets
+	for i, dir := range []string{"RollMori-Transit", "HomeRoll-Originals", "RollMori-Originals"} {
+		if filepath.Base(filepath.Dir(filepath.Dir(paths[i]))) != dir {
+			t.Fatalf("target %d: expected %q in %q", i, dir, paths[i])
+		}
+	}
 	post("run/apply", map[string]any{"preview_id": preview.ID}, 409, nil)
 	for _, p := range paths {
 		if _, e := os.Stat(p); !os.IsNotExist(e) {
@@ -195,5 +203,29 @@ func TestOnlyBottomPeers(t *testing.T) {
 		if err != nil || len(plan.Items) > 0 {
 			t.Fatal("peer copies must remain in place", err, plan)
 		}
+	}
+}
+
+func TestTierDefaultDirectoryCompatibility(t *testing.T) {
+	root := t.TempDir()
+	for _, suffix := range []string{"Originals", "Transit"} {
+		current, old := filepath.Join(root, "RollMori-"+suffix), filepath.Join(root, "HomeRoll-"+suffix)
+		if got := tierDefaultDir(root, suffix); got != current {
+			t.Fatal(got)
+		}
+		for _, dir := range []string{old, current} {
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if got := tierDefaultDir(root, suffix); got != old {
+				t.Fatal(got)
+			}
+			if tierOriginalPath(filepath.Join(dir, "ab", "photo.jpg")) != (suffix == "Originals") {
+				t.Fatal(dir)
+			}
+		}
+	}
+	if tierOriginalPath(filepath.Join(root, "RollMori-Originals-copy", "photo.jpg")) {
+		t.Fatal("similar directory was mistaken for managed originals")
 	}
 }
