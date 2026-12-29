@@ -6,30 +6,25 @@ import {
   restoreResultMessage, restoreSummary, restoreWarnings,
 } from "./cloudPreview";
 import { tr } from "./i18n";
+import { LibraryCard, type LibraryActions } from "./LibraryCard";
 import { RestoredPreview } from "./MobilePreviewPanel";
 import { s3LifecycleErrorMessage } from "./s3Lifecycle";
 
 const examplePath = "~/.homeroll/Originals";
 
-export function OriginalLibrarySetting({ online, capture }: { online: boolean; capture: boolean }) {
+export function OriginalLibrarySetting({ online, capture, library, onViewLibrary }:
+  { online: boolean; capture: boolean } & Omit<LibraryActions, "onManageLibrary">) {
   const [path, setPath] = useState("");
   useEffect(() => {
-    if (!online || capture) return;
+    if (!online || capture || library?.path) return;
     const controller = new AbortController();
     void api.getLibraryOriginal(undefined, controller.signal).then(result => {
       if (!controller.signal.aborted) setPath(result.library_path);
     }).catch(() => {});
     return () => controller.abort();
-  }, [online, capture]);
-  return (
-    <div className="list-row">
-      <div className="row-main">
-        <div className="row-title">{tr("本机原片库")}</div>
-        <div className="row-sub">{tr("取回的原片长期保存在本机，独立于归档目录和外接盘。")}</div>
-        {(capture || path) && <div className="row-sub mono original-library-path">{capture ? examplePath : path}</div>}
-      </div>
-    </div>
-  );
+  }, [online, capture, library?.path]);
+  return <LibraryCard view="settings" library={library} fallbackPath={capture ? examplePath : path}
+    onViewLibrary={onViewLibrary} />;
 }
 
 interface RestoreProps {

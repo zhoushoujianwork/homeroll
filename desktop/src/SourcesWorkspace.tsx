@@ -1,4 +1,6 @@
 import "./sources.css";
+import { LibraryCard, type LibraryActions } from "./LibraryCard";
+import { getAppearance } from "./appearance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   GooglePhotosStatus,
@@ -33,7 +35,7 @@ import { tr } from "./i18n";
 
 export type SourcesSubView = "board" | "config";
 
-export interface SourcesWorkspaceProps {
+export interface SourcesWorkspaceProps extends LibraryActions {
   summary: LedgerSummary | null;
   filteredSources: Source[];
   searchQuery: string;
@@ -190,10 +192,16 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
     return sortAndFilterBoardRows(base, kindFilter, sortKey);
   }, [board.rows, kindFilter, searchVisibleIds, sortKey]);
 
-  const pendingDiscoverCount = useMemo(
-    () => candidates.filter((c) => !c.already_connected).length,
-    [candidates]
-  );
+  const pending = useMemo(() => candidates.filter(c => !c.already_connected), [candidates]);
+  const pendingDiscoverCount = pending.length;
+  const en = getAppearance().locale === "en";
+  // Preserve the chosen sort order within each external source family.
+  const groups = [
+    { key: "local", title: en ? "Local & system libraries" : "本机与系统图库",
+      rows: visibleRows.filter(row => row.group !== "cloud") },
+    { key: "cloud", title: en ? "Cloud & imported libraries" : "云端与第三方相册",
+      rows: visibleRows.filter(row => row.group === "cloud") },
+  ];
 
   // Count how many distinct kind groups exist to decide whether to show kind filter pills.
   const activeKindGroupsCount =
@@ -331,6 +339,8 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
 
   return (
     <div className="page-stack src-workspace">
+      <LibraryCard view="sources" library={props.library}
+        onViewLibrary={props.onViewLibrary} onManageLibrary={props.onManageLibrary} />
       {/* 顶部模式切换栏：数据看板 vs 接入配置 */}
       <div className="src-mode-bar">
         <div className="segmented src-mode-segmented" role="tablist" aria-label={tr("输入源视图切换")}>
@@ -361,7 +371,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
         </div>
 
         <div className="src-mode-actions">
-          {view === "board" ? (
+          {view === "board" && (
             <>
               <button
                 type="button"
@@ -381,24 +391,11 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                 <span>{tr("全部重扫")}</span>
               </button>
             </>
-          ) : (
-            <button
-              type="button"
-              className={`mini-btn ${pendingDiscoverCount > 0 ? "primary-lite" : ""}`}
-              onClick={onOpenDiscoverModal}
-              disabled={!coreOnline}
-            >
-              {discovering
-                ? tr("探测本机目录中…")
-                : pendingDiscoverCount > 0
-                ? tr("查看 {0} 个待接入目录", pendingDiscoverCount)
-                : tr("重新探测本机目录")}
-            </button>
           )}
         </div>
       </div>
 
-      {coreOnline && summary && review.kind !== "unknown" && (
+      {view === "board" && coreOnline && summary && review.kind !== "unknown" && (
         <section className="align-nudge-card source-review" aria-live="polite">
           <div className="align-nudge-body">
             <div className="align-nudge-icon"><IconShield /></div>
@@ -429,7 +426,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
       )}
 
       {/* 推动配置对齐存储（仅已接入输入源且未配置对齐目标时展示，可随时关闭） */}
-      {review.kind !== "review" && review.kind !== "scanning" && needsAlignConfig && !alignNudgeDismissed && (
+      {view === "board" && review.kind !== "review" && review.kind !== "scanning" && needsAlignConfig && !alignNudgeDismissed && (
         <div className="align-nudge-card">
           <div className="align-nudge-body">
             <div className="align-nudge-icon">
@@ -735,182 +732,190 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                       {tr("当前筛选条件下暂无输入源")}
                     </div>
                   ) : (
-                    visibleRows.map((row) => {
-                      const s = row.source;
-                      const st = row.stats;
-                      const canRescanLocal =
-                        s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
-                      const isAppleSource = s.kind === "apple-photos";
-                      const isS3Source = s.kind === "s3-oss";
-                      const isGoogleSource = s.kind === "google-photos";
-                      const iconKind = sourceIconKind(s.kind, undefined, s.name);
-                      const highlighted = highlightedIds.includes(s.id);
-                      const tooltip = formatSourceStatsTooltip(st, tr);
-                      const shortTime = formatShortScanTime(s.last_scan_at);
+                    groups.filter(group => group.rows.length).map(group => (
+                      <section key={group.key} aria-label={group.title}>
+                        <h3 className="src-origin-group" data-origin={group.key}>
+                          {group.key === "cloud" ? <IconCloud size={14} /> : <IconFolder size={14} />}
+                          {group.title}<span>{group.rows.length}</span>
+                        </h3>
+                        {group.rows.map((row) => {
+                          const s = row.source;
+                          const st = row.stats;
+                          const canRescanLocal =
+                            s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos";
+                          const isAppleSource = s.kind === "apple-photos";
+                          const isS3Source = s.kind === "s3-oss";
+                          const isGoogleSource = s.kind === "google-photos";
+                          const iconKind = sourceIconKind(s.kind, undefined, s.name);
+                          const highlighted = highlightedIds.includes(s.id);
+                          const tooltip = formatSourceStatsTooltip(st, tr);
+                          const shortTime = formatShortScanTime(s.last_scan_at);
 
-                      return (
-                        <div
-                          key={s.id}
-                          ref={(el) => {
-                            rowRefs.current[s.id] = el;
-                          }}
-                          className={`src-grid-row src-grid-item ${highlighted ? "highlighted" : ""}`}
-                        >
-                          {/* 列 1：输入源图标 + 名称 + 路径 */}
-                          <div className="src-col-identity">
-                            <span
-                              className="src-kind-avatar"
-                              style={{
-                                color: row.color,
-                                background: `color-mix(in srgb, ${row.color} 14%, transparent)`,
-                              }}
-                              title={sourceKindLabel(s.kind)}
-                            >
-                              <SourceKindIcon kind={iconKind} size={14} />
-                            </span>
-                            <div className="src-identity-text">
-                              <div className="src-identity-title-row">
-                                <button
-                                  type="button"
-                                  className="src-identity-name-btn"
-                                  onClick={() => onViewSourcePhotos(s.id)}
-                                  title={tr("在照片流中筛选此来源")}
-                                >
-                                  {s.name}
-                                </button>
-                              </div>
-                              <div className="src-identity-sub mono" title={s.location}>
-                                <span className="src-identity-path">{s.location}</span>
-                                {shortTime && (
-                                  <span className="src-identity-time">· {shortTime}</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* 列 2：所有数据 + 容量 */}
-                          <div className="src-col-metric" title={tooltip}>
-                            <div className="src-metric-primary">
-                              {st.hasStats ? st.totalItems.toLocaleString() : "—"}
-                            </div>
-                            <div className="src-metric-sub mono">
-                              {st.totalBytes > 0 ? formatBytes(st.totalBytes) : tr("0 项")}
-                            </div>
-                          </div>
-
-                          {/* 列 3：新增贡献 + 占比条 */}
-                          <div className="src-col-metric" title={tooltip}>
+                          return (
                             <div
-                              className={`src-metric-primary ${
-                                st.contributedAssets > 0 ? "is-new" : "is-muted"
-                              }`}
+                              key={s.id}
+                              ref={(el) => {
+                                rowRefs.current[s.id] = el;
+                              }}
+                              className={`src-grid-row src-grid-item ${highlighted ? "highlighted" : ""}`}
                             >
-                              {st.hasStats
-                                ? st.contributedAssets > 0
-                                  ? `+${st.contributedAssets.toLocaleString()}`
-                                  : "0"
-                                : "—"}
-                            </div>
-                            <div className="src-metric-ratio">
-                              <span className="src-ratio-bar" aria-hidden="true">
+                              {/* 列 1：输入源图标 + 名称 + 路径 */}
+                              <div className="src-col-identity">
                                 <span
-                                  className="src-ratio-fill-new"
-                                  style={{ width: `${st.contributionPercent}%` }}
-                                />
-                                {st.duplicatePercent > 0 && (
-                                  <span
-                                    className="src-ratio-fill-dupe"
-                                    style={{ width: `${st.duplicatePercent}%` }}
-                                  />
-                                )}
-                              </span>
-                              <span className="src-metric-sub">{st.contributionPercent}%</span>
-                            </div>
-                          </div>
+                                  className="src-kind-avatar"
+                                  style={{
+                                    color: row.color,
+                                    background: `color-mix(in srgb, ${row.color} 14%, transparent)`,
+                                  }}
+                                  title={sourceKindLabel(s.kind)}
+                                >
+                                  <SourceKindIcon kind={iconKind} size={14} />
+                                </span>
+                                <div className="src-identity-text">
+                                  <div className="src-identity-title-row">
+                                    <button
+                                      type="button"
+                                      className="src-identity-name-btn"
+                                      onClick={() => onViewSourcePhotos(s.id)}
+                                      title={tr("在照片流中筛选此来源")}
+                                    >
+                                      {s.name}
+                                    </button>
+                                  </div>
+                                  <div className="src-identity-sub mono" title={s.location}>
+                                    <span className="src-identity-path">{s.location}</span>
+                                    {shortTime && (
+                                      <span className="src-identity-time">· {shortTime}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
 
-                          {/* 列 4：重复项 + 重复占比 */}
-                          <div className="src-col-metric" title={tooltip}>
-                            {st.duplicateItems > 0 && onNavigateDedupe ? (
-                              <button
-                                type="button"
-                                className="src-metric-drill-btn"
-                                onClick={() => onNavigateDedupe(s.id)}
-                                title={tr("在去重清理中查看此来源的重复项")}
-                              >
-                                <span className="src-metric-primary is-dupe">
-                                  {st.duplicateItems.toLocaleString()}
-                                </span>
-                                <span className="src-metric-sub src-metric-drill-sub">
-                                  {st.duplicatePercent}% ›
-                                </span>
-                              </button>
-                            ) : (
-                              <>
+                              {/* 列 2：所有数据 + 容量 */}
+                              <div className="src-col-metric" title={tooltip}>
+                                <div className="src-metric-primary">
+                                  {st.hasStats ? st.totalItems.toLocaleString() : "—"}
+                                </div>
+                                <div className="src-metric-sub mono">
+                                  {st.totalBytes > 0 ? formatBytes(st.totalBytes) : tr("0 项")}
+                                </div>
+                              </div>
+
+                              {/* 列 3：新增贡献 + 占比条 */}
+                              <div className="src-col-metric" title={tooltip}>
                                 <div
                                   className={`src-metric-primary ${
-                                    st.duplicateItems > 0 ? "is-dupe" : "is-muted"
+                                    st.contributedAssets > 0 ? "is-new" : "is-muted"
                                   }`}
                                 >
-                                  {st.hasStats ? st.duplicateItems.toLocaleString() : "—"}
+                                  {st.hasStats
+                                    ? st.contributedAssets > 0
+                                      ? `+${st.contributedAssets.toLocaleString()}`
+                                      : "0"
+                                    : "—"}
                                 </div>
-                                <div className="src-metric-sub">
-                                  {st.duplicateItems > 0
-                                    ? `${st.duplicatePercent}%`
-                                    : tr("无重复")}
+                                <div className="src-metric-ratio">
+                                  <span className="src-ratio-bar" aria-hidden="true">
+                                    <span
+                                      className="src-ratio-fill-new"
+                                      style={{ width: `${st.contributionPercent}%` }}
+                                    />
+                                    {st.duplicatePercent > 0 && (
+                                      <span
+                                        className="src-ratio-fill-dupe"
+                                        style={{ width: `${st.duplicatePercent}%` }}
+                                      />
+                                    )}
+                                  </span>
+                                  <span className="src-metric-sub">{st.contributionPercent}%</span>
                                 </div>
-                              </>
-                            )}
-                          </div>
+                              </div>
 
-                          {/* 列 5：精简操作 */}
-                          <div className="src-col-actions">
-                            {isS3Source && (
-                              <button
-                                type="button"
-                                className="src-row-btn"
-                                onClick={() => onNavigatePlan(true, s.location)}
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("对齐")}
-                              </button>
-                            )}
-                            {isGoogleSource && (
-                              <button
-                                type="button"
-                                className="src-row-btn"
-                                onClick={() => onOpenSourceConfig("takeout")}
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("授权")}
-                              </button>
-                            )}
-                            {(canRescanLocal || isAppleSource) && (
-                              <button
-                                type="button"
-                                className="src-row-btn"
-                                onClick={() =>
-                                  isAppleSource
-                                    ? onRescanApplePhotos()
-                                    : onRescanSources(s.id)
-                                }
-                                disabled={busy || !coreOnline}
-                              >
-                                {tr("重扫")}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="src-row-btn ghost-danger"
-                              onClick={() => onDeleteSource(s.id, s.name, s.kind)}
-                              disabled={busy || !coreOnline}
-                              title={tr("仅移除台账索引，不删除磁盘原文件")}
-                            >
-                              {tr("移除")}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
+                              {/* 列 4：重复项 + 重复占比 */}
+                              <div className="src-col-metric" title={tooltip}>
+                                {st.duplicateItems > 0 && onNavigateDedupe ? (
+                                  <button
+                                    type="button"
+                                    className="src-metric-drill-btn"
+                                    onClick={() => onNavigateDedupe(s.id)}
+                                    title={tr("在去重清理中查看此来源的重复项")}
+                                  >
+                                    <span className="src-metric-primary is-dupe">
+                                      {st.duplicateItems.toLocaleString()}
+                                    </span>
+                                    <span className="src-metric-sub src-metric-drill-sub">
+                                      {st.duplicatePercent}% ›
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <>
+                                    <div
+                                      className={`src-metric-primary ${
+                                        st.duplicateItems > 0 ? "is-dupe" : "is-muted"
+                                      }`}
+                                    >
+                                      {st.hasStats ? st.duplicateItems.toLocaleString() : "—"}
+                                    </div>
+                                    <div className="src-metric-sub">
+                                      {st.duplicateItems > 0
+                                        ? `${st.duplicatePercent}%`
+                                        : tr("无重复")}
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+
+                              {/* 列 5：精简操作 */}
+                              <div className="src-col-actions">
+                                {isS3Source && (
+                                  <button
+                                    type="button"
+                                    className="src-row-btn"
+                                    onClick={() => onNavigatePlan(true, s.location)}
+                                    disabled={busy || !coreOnline}
+                                  >
+                                    {tr("对齐")}
+                                  </button>
+                                )}
+                                {isGoogleSource && (
+                                  <button
+                                    type="button"
+                                    className="src-row-btn"
+                                    onClick={() => onOpenSourceConfig("takeout")}
+                                    disabled={busy || !coreOnline}
+                                  >
+                                    {tr("授权")}
+                                  </button>
+                                )}
+                                {(canRescanLocal || isAppleSource) && (
+                                  <button
+                                    type="button"
+                                    className="src-row-btn"
+                                    onClick={() =>
+                                      isAppleSource
+                                        ? onRescanApplePhotos()
+                                        : onRescanSources(s.id)
+                                    }
+                                    disabled={busy || !coreOnline}
+                                  >
+                                    {tr("重扫")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="src-row-btn ghost-danger"
+                                  onClick={() => onDeleteSource(s.id, s.name, s.kind)}
+                                  disabled={busy || !coreOnline}
+                                  title={tr("仅移除台账索引，不删除磁盘原文件")}
+                                >
+                                  {tr("移除")}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </section>
+                    ))
                   )}
                 </div>
 
@@ -947,6 +952,14 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
                     ? tr("已发现 {0} 个尚未接入的照片目录，支持逐项勾选后一键只读接入", pendingDiscoverCount)
                     : tr("快速探测本机常用目录与已挂载外接硬盘，按需挑选接入")}
                 </div>
+                {!discovering && pending.length > 0 && (
+                  <div className="src-discover-examples">
+                    {pending.slice(0, 3).map(candidate => (
+                      <span key={candidate.path} title={candidate.path}>{candidate.name || candidate.path}</span>
+                    ))}
+                    {pending.length > 3 && <span>+{pending.length - 3}</span>}
+                  </div>
+                )}
               </div>
             </div>
             <button
