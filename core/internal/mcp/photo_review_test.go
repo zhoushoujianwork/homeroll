@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 )
 
 func TestReviewSelectionDefaults(t *testing.T) {
@@ -116,12 +116,12 @@ func TestPhotoBetaToolsFollowLaunchChannel(t *testing.T) {
 		if actionErr != nil || r.hub.State().ActiveTab != "dedupe" {
 			t.Fatalf("channel %q did not navigate to duplicate review: %v", channel, actionErr)
 		}
-		if captureErr == nil || !strings.Contains(captureErr.Error(), "no HomeRoll desktop window") {
+		if captureErr == nil || !strings.Contains(captureErr.Error(), "no RollMori desktop window") {
 			t.Fatalf("channel %q did not attempt to capture duplicate review: %v", channel, captureErr)
 		}
 		_, searchCapErr := capture.Handler(map[string]any{"tab": "ai_search"})
 		if enabled {
-			if searchCapErr == nil || !strings.Contains(searchCapErr.Error(), "no HomeRoll desktop window") {
+			if searchCapErr == nil || !strings.Contains(searchCapErr.Error(), "no RollMori desktop window") {
 				t.Fatalf("channel %q did not attempt to capture ai_search: %v", channel, searchCapErr)
 			}
 		} else {

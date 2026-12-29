@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
 func (s *Server) canChangeMark(w http.ResponseWriter, id string) bool {

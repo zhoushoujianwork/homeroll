@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 var lifecycleTierOrder = map[string]int{
@@ -206,7 +206,7 @@ func GetS3BucketLifecycle(ctx context.Context, cfg CloudSyncConfig) ([]S3Lifecyc
 	return out, nil
 }
 
-// BuildS3LifecycleXML merges external non-HomeRoll rules (untouched) with HomeRoll's single
+// BuildS3LifecycleXML merges external non-RollMori rules (untouched) with RollMori's single
 // managed rule ("homeroll-lifecycle-archive") scoped strictly to `<archivePrefix>/` so
 // `homeroll-thumbs/` and `homeroll-sync/` are never transitioned to cold storage.
 func BuildS3LifecycleXML(existingExternal []S3LifecycleRemoteRule, desired []domain.CloudTierRule, archivePrefix string) (string, error) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // Legacy indexes may describe cold objects but lack the exact credentials-free

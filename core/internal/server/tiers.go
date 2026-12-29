@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 const tierSetting = "archive.tiers.v1"

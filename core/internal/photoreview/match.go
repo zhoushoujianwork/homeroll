@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photomodel"
 )
 
 const SearchBetaOnly = "按描述搜图仅在 Beta 版提供"

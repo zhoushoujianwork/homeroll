@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 const googlePhotosWriteNotEnabledMsg = "google photos write permission not enabled; authorize backup destination first"
@@ -464,7 +464,7 @@ func (s *Server) handleGoogleArchivePreview(w http.ResponseWriter, r *http.Reque
 	}
 	albumTitle := strings.TrimSpace(req.AlbumTitle)
 	if albumTitle == "" {
-		albumTitle = "HomeRoll Family"
+		albumTitle = "RollMori Family"
 	}
 	limit := req.Limit
 	if limit < 0 {

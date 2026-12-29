@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 func (s *Server) similarPreference(w http.ResponseWriter, r *http.Request) {

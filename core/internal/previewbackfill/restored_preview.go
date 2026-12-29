@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 func PreviewRestored(ctx context.Context, db *ledger.DB, assetID string, report func(Status)) error {

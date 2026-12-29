@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 var ServerVersion = version.Version
@@ -167,7 +167,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 
 	r.register(Tool{
 		Name:        "homeroll_list_connectors",
-		Description: "List HomeRoll's supported storage connectors (Local, Apple Photos, Aliyun OSS/S3, Google Photos, YiKe) and their status.",
+		Description: "List RollMori's supported storage connectors (Local, Apple Photos, Aliyun OSS/S3, Google Photos, YiKe) and their status.",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			return map[string]any{"connectors": connector.BuiltinSpecs()}, nil
@@ -319,7 +319,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 
 	r.register(Tool{
 		Name:        "homeroll_get_ui_state",
-		Description: "Inspect the live HomeRoll desktop UI state (active tab, connected UI count, last AI action, latest plan ID).",
+		Description: "Inspect the live RollMori desktop UI state (active tab, connected UI count, last AI action, latest plan ID).",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			return r.hub.State(), nil
@@ -334,7 +334,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 	}
 	r.register(Tool{
 		Name:        "homeroll_trigger_app_action",
-		Description: "Drive the live HomeRoll desktop window via the listed DeskLoop App Actions.",
+		Description: "Drive the live RollMori desktop window via the listed DeskLoop App Actions.",
 		Properties: map[string]any{
 			"action": map[string]any{
 				"type": "string",
@@ -549,7 +549,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 
 	r.register(Tool{
 		Name:        "homeroll_list_members",
-		Description: "List all family members registered in the HomeRoll family ledger.",
+		Description: "List all family members registered in the RollMori family ledger.",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			members, err := r.db.ListMembers()
@@ -629,7 +629,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 	}
 	r.register(Tool{
 		Name:        "homeroll_capture_window",
-		Description: "Capture a zero-permission in-process PNG screenshot of the live HomeRoll desktop window (optional tab switch and window width/height for responsive visual verification).",
+		Description: "Capture a zero-permission in-process PNG screenshot of the live RollMori desktop window (optional tab switch and window width/height for responsive visual verification).",
 		Properties: map[string]any{
 			"include_image": map[string]any{"type": "boolean", "description": "Include base64 PNG image block in MCP response (default true)."},
 			"tab":           map[string]any{"type": "string", "enum": captureTabs},
@@ -1388,13 +1388,15 @@ func (r *Router) HandleLine(line []byte) []byte {
 		if supportedProtocolVersions[params.ProtocolVersion] {
 			ver = params.ProtocolVersion
 		}
+		info := map[string]any{"name": "homeroll", "version": version.Version}
+		if ver >= "2025-06-18" {
+			// Keep the machine name stable for existing clients and tool permissions.
+			info["title"] = "RollMori"
+		}
 		return encodeRPCResult(req.ID, map[string]any{
 			"protocolVersion": ver,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo": map[string]any{
-				"name":    "homeroll",
-				"version": version.Version,
-			},
+			"serverInfo":      info,
 		})
 
 	case "ping":

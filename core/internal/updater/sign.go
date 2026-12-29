@@ -13,7 +13,7 @@ import (
 )
 
 // DefaultPublicKey can be overridden at build time via -ldflags -X
-// github.com/zhoushoujianwork/homeroll/core/internal/updater.DefaultPublicKey=...
+// github.com/zhoushoujianwork/rollmori/core/internal/updater.DefaultPublicKey=...
 var DefaultPublicKey = ""
 
 // KeyPair holds a base64-encoded Ed25519 signing key pair.

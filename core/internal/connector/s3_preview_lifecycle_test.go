@@ -24,10 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 func encodeSamplePNG(t *testing.T, w, h int) []byte {
@@ -468,8 +468,8 @@ func TestLifecycleValidationBuildGetPut(t *testing.T) {
 		t.Fatalf("expected empty slice on 404, got rules=%+v err=%v", rules, err)
 	}
 
-	// GET existing external + old HomeRoll rule -> BuildS3LifecycleXML preserves external untouched
-	// and replaces HomeRoll rule scoped strictly to family/homeroll-archive/ (never homeroll-thumbs/).
+	// GET existing external + old RollMori rule -> BuildS3LifecycleXML preserves external untouched
+	// and replaces RollMori rule scoped strictly to family/homeroll-archive/ (never homeroll-thumbs/).
 	var capturedPutBody, capturedPutMD5, capturedPutAuth string
 	ossClient := &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

@@ -3,7 +3,7 @@ package ledger
 import (
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 func TestOverlapAndProtectedCopies(t *testing.T) {

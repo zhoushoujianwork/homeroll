@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 func TestMobileDeletionSnapshotAndLateIngest(t *testing.T) {

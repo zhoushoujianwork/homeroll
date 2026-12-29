@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 func ptrStr(s string) *string { return &s }
@@ -41,7 +41,7 @@ func makeSignedArtifact(t *testing.T, ver string, build int, channel, platform s
 	if err != nil {
 		t.Fatalf("GenerateKeyPair: %v", err)
 	}
-	artPath := filepath.Join(t.TempDir(), fmt.Sprintf("HomeRoll-%s.dmg", ver))
+	artPath := filepath.Join(t.TempDir(), fmt.Sprintf("RollMori-%s.dmg", ver))
 	if err := os.WriteFile(artPath, payload, 0o644); err != nil {
 		t.Fatalf("write artifact: %v", err)
 	}
@@ -183,14 +183,14 @@ func TestUpdaterNewerSemVerDownloadAndVerifyReady(t *testing.T) {
 				Notes:   []string{"Fix A", "Feature B"},
 				Platforms: map[string]updater.FeedPlatform{
 					platform: {
-						URL:       ts.URL + "/HomeRoll-0.9.1.dmg",
+						URL:       ts.URL + "/RollMori-0.9.1.dmg",
 						Size:      fix.Size,
 						SHA256:    fix.SHA256,
 						Signature: fix.Signature,
 					},
 				},
 			})
-		case "/HomeRoll-0.9.1.dmg":
+		case "/RollMori-0.9.1.dmg":
 			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
 			_, _ = w.Write(payload)
 		default:
@@ -401,14 +401,14 @@ func TestUpdaterInvalidSignatureRejectedAndTempCleaned(t *testing.T) {
 				MinOS:   "13.0",
 				Platforms: map[string]updater.FeedPlatform{
 					platform: {
-						URL:       ts.URL + "/HomeRoll.dmg",
+						URL:       ts.URL + "/RollMori.dmg",
 						Size:      fix.Size,
 						SHA256:    fix.SHA256,
 						Signature: fix.Signature, // signed by fix.KeyPair, verified against otherKP!
 					},
 				},
 			})
-		case "/HomeRoll.dmg":
+		case "/RollMori.dmg":
 			_, _ = w.Write(payload)
 		}
 	}))
@@ -463,14 +463,14 @@ func TestUpdaterChecksumMismatchRejectedAndTempCleaned(t *testing.T) {
 				MinOS:   "13.0",
 				Platforms: map[string]updater.FeedPlatform{
 					platform: {
-						URL:       ts.URL + "/HomeRoll.dmg",
+						URL:       ts.URL + "/RollMori.dmg",
 						Size:      fix.Size,
 						SHA256:    fix.SHA256,
 						Signature: fix.Signature,
 					},
 				},
 			})
-		case "/HomeRoll.dmg":
+		case "/RollMori.dmg":
 			_, _ = w.Write(tamperedPayload)
 		}
 	}))
@@ -696,14 +696,14 @@ func TestUpdaterPreferencesAutoCheckAutoDownloadDeferInstallOnQuitAndPersistence
 				Notes:   []string{"Auto download test"},
 				Platforms: map[string]updater.FeedPlatform{
 					platform: {
-						URL:       ts.URL + "/HomeRoll-0.9.5.dmg",
+						URL:       ts.URL + "/RollMori-0.9.5.dmg",
 						Size:      fix.Size,
 						SHA256:    fix.SHA256,
 						Signature: fix.Signature,
 					},
 				},
 			})
-		case "/HomeRoll-0.9.5.dmg":
+		case "/RollMori-0.9.5.dmg":
 			_, _ = w.Write(payload)
 		}
 	}))
@@ -817,7 +817,7 @@ func TestUpdaterUntrustedURLRejected(t *testing.T) {
 			MinOS:   "13.0",
 			Platforms: map[string]updater.FeedPlatform{
 				platform: {
-					URL:       "http://evil.example.com/HomeRoll.dmg",
+					URL:       "http://evil.example.com/RollMori.dmg",
 					Size:      1024,
 					SHA256:    "abc",
 					Signature: "sig",

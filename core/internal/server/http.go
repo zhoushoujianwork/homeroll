@@ -19,17 +19,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ai"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 var openExternalFileFn = defaultOpenExternalFile

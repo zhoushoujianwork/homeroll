@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // ListLocalReplicasBySizes returns active local replicas (URI without "://") whose size_bytes

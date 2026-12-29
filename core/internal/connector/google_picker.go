@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 const DefaultGooglePickerBaseURL = "https://photospicker.googleapis.com"
@@ -283,7 +283,7 @@ func isPickedVideo(item PickedMediaItem) bool {
 
 // ImportPickedMediaItems downloads every user-selected item from a Google Photos Picker session
 // into downloadDir/<YYYY>/<MM>/<safeFilename> atomically without overwriting different files,
-// computes real SHA-256 + dHash + EXIF/QuickTime metadata, and ingests into the HomeRoll ledger.
+// computes real SHA-256 + dHash + EXIF/QuickTime metadata, and ingests into the RollMori ledger.
 func ImportPickedMediaItems(
 	ctx context.Context,
 	db *ledger.DB,

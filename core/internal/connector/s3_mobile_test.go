@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 )
 
 func TestDesktopHandoffOnConfirmedS3Archive(t *testing.T) {

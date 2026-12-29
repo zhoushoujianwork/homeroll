@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 var harnessPluginVersion = version.Version
@@ -672,7 +672,7 @@ func InspectHarnesses(ctx context.Context, env HarnessEnv, deepVerify bool) Harn
 			healthDetail = "本机未检测到该 Harness"
 		case !mcpConfigured:
 			healthStatus = "not_installed"
-			healthDetail = "已检测到本机环境，可一键安装 HomeRoll MCP 插件"
+			healthDetail = "已检测到本机环境，可一键安装 RollMori MCP 插件"
 		case !configuredBinValid:
 			healthStatus = "error"
 			healthDetail = "配置中的 homeroll-core 路径不可执行，点击「重装」即可修复"
@@ -686,7 +686,7 @@ func InspectHarnesses(ctx context.Context, env HarnessEnv, deepVerify bool) Harn
 			}
 		default:
 			healthStatus = "configured_only"
-			healthDetail = "插件已安装，等待 HomeRoll 核心引擎桥接启动"
+			healthDetail = "插件已安装，等待 RollMori 核心引擎桥接启动"
 			if codexCLIConfirmed {
 				healthDetail = "Codex CLI 已识别 · " + healthDetail
 			} else if claudeCLIConfirmed {
@@ -742,7 +742,7 @@ func InspectHarnesses(ctx context.Context, env HarnessEnv, deepVerify bool) Harn
 	return report
 }
 
-// InstallHarness safely installs HomeRoll's MCP configuration and Skill into one or all detected harnesses.
+// InstallHarness safely installs RollMori's MCP configuration and Skill into one or all detected harnesses.
 func InstallHarness(ctx context.Context, env HarnessEnv, harnessID string) (HarnessReport, []string, error) {
 	e := env.normalized()
 	targetID := strings.ToLower(strings.TrimSpace(harnessID))
@@ -774,7 +774,7 @@ func InstallHarness(ctx context.Context, env HarnessEnv, harnessID string) (Harn
 		return HarnessReport{}, nil, err
 	}
 
-	// Step 2: Always write up-to-date shared HomeRoll SKILL.md + version marker.
+	// Step 2: Always write up-to-date shared RollMori SKILL.md + version marker.
 	sharedSkillDir := filepath.Join(e.HomeDir, ".agents", "skills", "homeroll")
 	if err := writeSharedSkillFiles(sharedSkillDir); err != nil {
 		return HarnessReport{}, nil, fmt.Errorf("write shared skill: %w", err)
@@ -1144,8 +1144,12 @@ func installAgyPlugin(homeDir, coreBin string) error {
 			pluginMeta["name"] = "homeroll"
 			needsUpdate = true
 		}
-		if _, ok := pluginMeta["displayName"]; !ok {
-			pluginMeta["displayName"] = "HomeRoll"
+		if label, ok := pluginMeta["displayName"]; !ok || label == "HomeRoll" {
+			pluginMeta["displayName"] = "RollMori"
+			needsUpdate = true
+		}
+		if pluginMeta["repository"] == "https://github.com/zhoushoujianwork/homeroll" {
+			pluginMeta["repository"] = "https://github.com/zhoushoujianwork/rollmori"
 			needsUpdate = true
 		}
 		if _, ok := pluginMeta["version"]; !ok {
@@ -1252,8 +1256,8 @@ func buildUnixLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) stri
 
 	var lines []string
 	lines = append(lines, fmt.Sprintf("export PATH=%s:\"$PATH\"", shellSingleQuote(localBinDir)))
-	lines = append(lines, `printf '\n\033[1;36mHomeRoll AI 助手 · 35 个 MCP 工具已就绪\033[0m\n'`)
-	lines = append(lines, `printf '示例指令: 帮我汇总 HomeRoll 照片账本并找出可释放空间的重复原图\n\n'`)
+	lines = append(lines, `printf '\n\033[1;36mRollMori AI 助手 · 35 个 MCP 工具已就绪\033[0m\n'`)
+	lines = append(lines, `printf '示例指令: 帮我汇总 RollMori 照片账本并找出可释放空间的重复原图\n\n'`)
 
 	if harnessID == "shell" {
 		if cleanPrompt != "" {
@@ -1292,7 +1296,7 @@ func quoteWindowsCmdArg(s string) string {
 }
 
 func buildWindowsLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) string {
-	banner := `echo HomeRoll AI 助手 · 35 个 MCP 工具已就绪 & echo 示例: 帮我检查 HomeRoll 重复照片并生成归档预览`
+	banner := `echo RollMori AI 助手 · 35 个 MCP 工具已就绪 & echo 示例: 帮我检查 RollMori 重复照片并生成归档预览`
 	if harnessID == "shell" {
 		return banner
 	}
@@ -1303,7 +1307,7 @@ func buildWindowsLaunchCommand(e HarnessEnv, harnessID, cliBin, prompt string) s
 	return fmt.Sprintf(`%s & "%s"`, banner, strings.ReplaceAll(cliBin, `"`, ``))
 }
 
-// LaunchHarnessTerminal opens the OS terminal preloaded with HomeRoll's AI banner and chosen CLI harness.
+// LaunchHarnessTerminal opens the OS terminal preloaded with RollMori's AI banner and chosen CLI harness.
 func LaunchHarnessTerminal(ctx context.Context, env HarnessEnv, harnessID, prompt string) (LaunchResult, error) {
 	e := env.normalized()
 	id := strings.ToLower(strings.TrimSpace(harnessID))
@@ -1393,25 +1397,25 @@ func LaunchHarnessTerminal(ctx context.Context, env HarnessEnv, harnessID, promp
 
 const embeddedPluginJSON = `{
   "name": "homeroll",
-  "displayName": "HomeRoll",
+  "displayName": "RollMori",
   "version": "0.9.0",
-  "description": "AI-Native family photo aggregation & deduplication plugin powered by HomeRoll MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
+  "description": "AI-Native family photo aggregation & deduplication plugin powered by RollMori MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "zhoushoujianwork"
   },
-  "repository": "https://github.com/zhoushoujianwork/homeroll",
+  "repository": "https://github.com/zhoushoujianwork/rollmori",
   "suggestedPrompts": [
-    "Scan my photo folders into HomeRoll and summarize cross-source duplicates",
-    "Review duplicate clusters in HomeRoll and switch the app to the Dedupe tab",
+    "Scan my photo folders into RollMori and summarize cross-source duplicates",
+    "Review duplicate clusters in RollMori and switch the app to the Dedupe tab",
     "Generate a safe Dry-Run archive plan for Google Photos without modifying originals"
   ]
 }
 `
 
-const embeddedAgentsMD = `# HomeRoll AI-Native Safety Rules
+const embeddedAgentsMD = `# RollMori AI-Native Safety Rules
 
-When operating HomeRoll through its MCP server (` + "`homeroll_*`" + ` tools):
+When operating RollMori through its MCP server (` + "`homeroll_*`" + ` tools):
 
 - **Read-only scanning first**: Always inspect the current ledger with ` + "`homeroll_get_summary`" + ` before starting new scans or proposing cleanup.
 - **Never delete or mutate source files directly**: Source directories, Apple Photos libraries, and external drives are strictly read-only inputs.
@@ -1421,14 +1425,14 @@ When operating HomeRoll through its MCP server (` + "`homeroll_*`" + ` tools):
 
 const embeddedSkillMD = `---
 name: homeroll
-description: Operate the HomeRoll family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live HomeRoll desktop UI.
+description: Operate the RollMori family photo aggregation hub via its native MCP server (homeroll-core mcp). Use when scanning local drives, Mac Apple Photos, Aliyun OSS/S3 buckets, Google Photos Takeout exports, or YiKe exports, inspecting exact SHA-256 and perceptual dHash similar clusters, reviewing recent local photos and ranking them by a scene description, classifying screenshots, generating and safely applying Dry-Run archive plans (local or Google Photos appendonly API), or driving the live RollMori desktop UI.
 metadata:
   version: "0.9.0"
 ---
 
-# HomeRoll AI-Native Workflow
+# RollMori AI-Native Workflow
 
-HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `) that automatically bridges to a running desktop daemon (` + "`~/.homeroll/mcp/bridge.sock`" + `) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
+RollMori exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `) that automatically bridges to a running desktop daemon (` + "`~/.homeroll/mcp/bridge.sock`" + `) when open, and seamlessly falls back to headless SQLite access when the desktop app is closed.
 
 ## Safety Rules
 
@@ -1471,7 +1475,7 @@ HomeRoll exposes a native JSON-RPC 2.0 MCP server (` + "`homeroll-core mcp`" + `
 | ` + "`homeroll_sync_google_photos`" + ` | Confirmed upload | Upload approved canonical family assets via official ` + "`photoslibrary.appendonly`" + ` API (` + "`confirm: true`" + `) |
 | ` + "`homeroll_get_ui_state`" + ` | Read-only | Inspect the live desktop shell's active tab, connected UI count, and latest plan ID |
 | ` + "`homeroll_trigger_app_action`" + ` | DeskLoop UI control | Drive the live desktop UI via allowlisted App Actions |
-| ` + "`homeroll_capture_window`" + ` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live HomeRoll window |
+| ` + "`homeroll_capture_window`" + ` | DeskLoop Visual E2E | Capture a zero-permission in-process Retina PNG screenshot of the live RollMori window |
 | ` + "`homeroll_get_update_state`" + ` | Read-only | Inspect installed version/build, release channel, updater phase, progress, and preferences |
 | ` + "`homeroll_check_updates`" + ` | Read-only | Trigger a coalesced in-app update check against the configured release feed |
 | ` + "`homeroll_configure_updater`" + ` | Updater config | Persist updater preferences (` + "`auto_check`" + `, ` + "`auto_download`" + `, ` + "`feed_url`" + `) and test metadata |

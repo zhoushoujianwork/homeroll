@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ai"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mcp"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 func writeMockExec(t *testing.T, dir, name, body string) string {
@@ -140,7 +140,7 @@ args = ["@playwright/mcp@latest"]
 	if err := os.MkdirAll(agyPluginDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(agyPluginDir, "plugin.json"), []byte(`{"name":"homeroll","displayName":"HomeRoll","version":"0.8.0","customRepoTag":"keep-me"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(agyPluginDir, "plugin.json"), []byte(`{"name":"homeroll","displayName":"HomeRoll","repository":"https://github.com/zhoushoujianwork/homeroll","version":"0.8.0","customRepoTag":"keep-me"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -310,6 +310,9 @@ args = ["@playwright/mcp@latest"]
 	var agyPlugin map[string]any
 	agyPluginRaw, _ := os.ReadFile(filepath.Join(agyPluginDir, "plugin.json"))
 	_ = json.Unmarshal(agyPluginRaw, &agyPlugin)
+	if agyPlugin["name"] != "homeroll" || agyPlugin["displayName"] != "RollMori" || agyPlugin["repository"] != "https://github.com/zhoushoujianwork/rollmori" {
+		t.Fatalf("expected existing plugin identity with new display name: %+v", agyPlugin)
+	}
 	if agyPlugin["customRepoTag"] != "keep-me" {
 		t.Fatalf("expected customRepoTag preserved in agy plugin.json: %+v", agyPlugin)
 	}

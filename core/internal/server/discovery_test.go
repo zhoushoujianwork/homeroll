@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/albums"
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/albums"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photomodel"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 )
 
 // Exercise the real child/pipe protocol without installing models or using

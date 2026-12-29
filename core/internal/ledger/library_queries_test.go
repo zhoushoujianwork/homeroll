@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // A reproducible synthetic library with duplicate replicas, distinct hashes,

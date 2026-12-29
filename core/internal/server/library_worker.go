@@ -17,8 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 const libraryQueueKey = "library.restores.v1"
@@ -311,7 +311,7 @@ func (s *Server) runLibraryTask(ctx context.Context, id string, t *libraryTask) 
 	}
 	root, err := s.db.LibraryRoot()
 	if err != nil {
-		return "", errors.New("无法访问 HomeRoll 原片库")
+		return "", errors.New("无法访问 RollMori 原片库")
 	}
 	identity, err := libraryIdentity(rep, cfg, root)
 	if err != nil || identity != t.Identity {

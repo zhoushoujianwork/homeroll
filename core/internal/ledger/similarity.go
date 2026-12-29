@@ -8,7 +8,7 @@ import (
 	"math/bits"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 type visualPhoto struct {

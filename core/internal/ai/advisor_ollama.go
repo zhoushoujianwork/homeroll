@@ -32,7 +32,7 @@ type advisorOllamaMessage struct {
 }
 
 // Native Ollama chat can release the runner when the request ends, including
-// if HomeRoll exits. The OpenAI-compatible adapter does not forward keep_alive.
+// if RollMori exits. The OpenAI-compatible adapter does not forward keep_alive.
 func runOllamaAdvisor(parent context.Context, root, model, prompt, input string, images []reviewImage) (text string, err error) {
 	if !loopbackOllama(root) {
 		return "", ErrOllamaOffline

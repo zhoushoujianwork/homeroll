@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 // S3ScanConfig configures read-only scanning of Aliyun OSS (S3-compatible endpoint),
@@ -85,7 +85,7 @@ func IsSinglePartMD5ETag(etag string) (string, bool) {
 	return cleaned, true
 }
 
-// ScanS3CompatibleBucket performs a strictly read-only ListObjectsV2 scan into the HomeRoll ledger.
+// ScanS3CompatibleBucket performs a strictly read-only ListObjectsV2 scan into the RollMori ledger.
 func ScanS3CompatibleBucket(ctx context.Context, db *ledger.DB, cfg S3ScanConfig) (ScanStats, error) {
 	return ScanS3CompatibleBucketWithProgress(ctx, db, cfg, nil)
 }

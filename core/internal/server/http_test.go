@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/server"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ai"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mcp"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/server"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 	"io"
 	"net/url"
 )
@@ -858,7 +858,7 @@ func TestUpdaterHTTPAndSSEWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artPath := filepath.Join(tmp, "HomeRoll-0.9.1.dmg")
+	artPath := filepath.Join(tmp, "RollMori-0.9.1.dmg")
 	if err := os.WriteFile(artPath, payload, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -880,14 +880,14 @@ func TestUpdaterHTTPAndSSEWorkflow(t *testing.T) {
 				Notes:   []string{"Signed update via HTTP test"},
 				Platforms: map[string]updater.FeedPlatform{
 					platform: {
-						URL:       feedSrv.URL + "/HomeRoll-0.9.1.dmg",
+						URL:       feedSrv.URL + "/RollMori-0.9.1.dmg",
 						Size:      sz,
 						SHA256:    sha,
 						Signature: sig,
 					},
 				},
 			})
-		case "/HomeRoll-0.9.1.dmg":
+		case "/RollMori-0.9.1.dmg":
 			_, _ = w.Write(payload)
 		default:
 			http.NotFound(w, r)

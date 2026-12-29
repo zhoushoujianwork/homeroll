@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 func TestSignAliyunRPCRequestDeterministic(t *testing.T) {
@@ -25,10 +25,10 @@ func TestSignAliyunRPCRequestDeterministic(t *testing.T) {
 		"SignatureVersion": "1.0",
 		"SignatureNonce":   "nonce-123",
 		"Action":           "CreateUser",
-		"DisplayName":      "HomeRoll OSS ~ Test*1",
+		"DisplayName":      "RollMori OSS ~ Test*1",
 	}
 	canon, sig := SignAliyunRPCRequest("POST", params, "testsecret")
-	if !strings.Contains(canon, "DisplayName=HomeRoll%20OSS%20~%20Test%2A1") {
+	if !strings.Contains(canon, "DisplayName=RollMori%20OSS%20~%20Test%2A1") {
 		t.Fatalf("unexpected canonical percent encoding: %s", canon)
 	}
 	if sig == "" {

@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
 func TestGoogleTakeoutScanAndAppendOnlySyncIdempotent(t *testing.T) {
@@ -96,7 +96,7 @@ func TestGoogleTakeoutScanAndAppendOnlySyncIdempotent(t *testing.T) {
 	res1, err := connector.SyncPlanToGooglePhotos(context.Background(), db, connector.GooglePhotosSyncConfig{
 		PlanID:      plan.ID,
 		AccessToken: "test-oauth-token",
-		AlbumTitle:  "HomeRoll Family",
+		AlbumTitle:  "RollMori Family",
 		BaseURL:     srv.URL,
 		Confirm:     true,
 		HTTPClient:  srv.Client(),
