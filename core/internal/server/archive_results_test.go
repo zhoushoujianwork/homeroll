@@ -110,7 +110,9 @@ func TestTierArchiveResults(t *testing.T) {
 		}
 	}
 	archive(first, 1, now, false)
-	archive(first, 2, now.Add(-time.Hour), false)
+	second := first
+	second.DestRelPath = strings.Replace(first.DestRelPath, "HomeRoll-", "RollMori-", 1)
+	archive(second, 2, now.Add(-time.Hour), false)
 	archive(other, 0, now, false)
 	archive(other, 1, now, true)
 	other.Compressed = true
@@ -126,7 +128,7 @@ func TestTierArchiveResults(t *testing.T) {
 		t.Fatal(got.Disks)
 	}
 	got = get("?offset=1&limit=1", 200)
-	if got.HasMore || len(got.Items) != 1 || got.Items[0].Path != filepath.Join(roots[2], first.DestRelPath) {
+	if got.HasMore || len(got.Items) != 1 || got.Items[0].Path != filepath.Join(roots[2], second.DestRelPath) {
 		t.Fatal(got)
 	}
 	got = get("?offset=100", 200)

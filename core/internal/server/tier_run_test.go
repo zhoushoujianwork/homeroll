@@ -220,12 +220,12 @@ func TestTierDefaultDirectoryCompatibility(t *testing.T) {
 			if got := tierDefaultDir(root, suffix); got != old {
 				t.Fatal(got)
 			}
-			if tierOriginalPath(filepath.Join(dir, "ab", "photo.jpg")) != (suffix == "Originals") {
+			if ledger.IsTierOriginalPath(filepath.Join(dir, "ab", "photo.jpg")) != (suffix == "Originals") {
 				t.Fatal(dir)
 			}
 		}
 	}
-	if tierOriginalPath(filepath.Join(root, "RollMori-Originals-copy", "photo.jpg")) {
+	if ledger.IsTierOriginalPath(filepath.Join(root, "RollMori-Originals-copy", "photo.jpg")) {
 		t.Fatal("similar directory was mistaken for managed originals")
 	}
 }

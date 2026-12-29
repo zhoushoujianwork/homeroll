@@ -71,7 +71,7 @@ func activeOriginals(ctx context.Context, tx *sql.Tx, sourceIDs []string) (map[s
 		if err := rows.Scan(&id, &path, &name); err != nil {
 			return nil, err
 		}
-		if !filepath.IsAbs(path) || media.IsPhotoLibraryPath(path) || media.IsSequenceFrame(path) || media.IsSequenceFrame(name) || strings.Contains(filepath.ToSlash(path), "/HomeRoll-Originals/") {
+		if !filepath.IsAbs(path) || media.IsPhotoLibraryPath(path) || media.IsSequenceFrame(path) || media.IsSequenceFrame(name) || IsTierOriginalPath(path) {
 			continue
 		}
 		active[id] = false
@@ -110,7 +110,7 @@ func (db *DB) TierArchiveResults(ctx context.Context, sourceIDs, roots []string,
  LEFT JOIN sources s ON s.id=r.source_id
  WHERE ar.target_location IN (SELECT value FROM json_each(?)) AND ar.target_kind='local'
  AND ar.compressed=0 AND ar.source_bytes=ar.written_bytes AND ar.written_bytes>0
- AND ar.dest_rel_path GLOB 'HomeRoll-Originals[/\]*'
+ AND (ar.dest_rel_path GLOB 'HomeRoll-Originals[/\]*' OR ar.dest_rel_path GLOB 'RollMori-Originals[/\]*')
  ORDER BY ar.archived_at DESC,ar.rowid DESC`, string(targets))
 	if err != nil {
 		return out, err
@@ -168,6 +168,16 @@ func addTotal(m map[string]ArchiveTotals, k string, n int64) {
 	m[k] = v
 }
 
+// IsTierOriginalPath identifies managed final copies in both storage layouts.
+func IsTierOriginalPath(uri string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(uri), "/") {
+		if strings.EqualFold(part, "RollMori-Originals") || strings.EqualFold(part, "HomeRoll-Originals") {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidTierArchivePath verifies the lexical layout written by tier_run.
 // Callers opening a file must additionally prevent symlink traversal.
 func ValidTierArchivePath(root, sha, rel, path string) bool {
@@ -181,6 +191,11 @@ func ValidTierArchivePath(root, sha, rel, path string) bool {
 	if strings.ContainsAny(ext, "/:\\\x00") {
 		return false
 	}
-	want := filepath.Join("HomeRoll-Originals", sha[:2], sha+ext)
-	return rel == want && path == filepath.Join(root, want)
+	for _, dir := range []string{"HomeRoll-Originals", "RollMori-Originals"} {
+		want := filepath.Join(dir, sha[:2], sha+ext)
+		if rel == want && path == filepath.Join(root, want) {
+			return true
+		}
+	}
+	return false
 }

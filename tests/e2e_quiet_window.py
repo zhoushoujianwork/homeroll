@@ -106,6 +106,7 @@ def run(tmp, out):
             raise RuntimeError("Synthetic comparison unavailable")
         archive = tmp / "Archive"
         archive.mkdir()
+        (archive / "HomeRoll-Originals").mkdir()  # Existing and fresh drives use different names.
         code, _ = http_json(base, "POST", "/api/archive/config",
                             {"target_kind": "both", "target_location": str(archive), "volume_name": "Archive",
                              "cloud": {"endpoint": "http://127.0.0.1:1", "path_style": True,
@@ -135,7 +136,7 @@ def run(tmp, out):
                                {"revision": saved["revision"], "action": "copy"})
         if code != 200 or len(plan["items"]) != 2 or not plan["preview_id"]:
             raise RuntimeError("Isolated archive preview failed")
-        roots = {(p / "HomeRoll-Originals").resolve() for p in (archive, peer)}
+        roots = {(archive / "HomeRoll-Originals").resolve(), (peer / "RollMori-Originals").resolve()}
         for item in plan["items"]:
             targets = [Path(t).resolve() for t in item["targets"]]
             if (Path(item["source"]).resolve().parent != photos.resolve() or len(targets) != 2

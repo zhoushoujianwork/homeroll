@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
@@ -72,15 +71,6 @@ func tierDefaultDir(root, suffix string) string {
 		return filepath.Join(root, "RollMori-"+suffix)
 	}
 	return legacy
-}
-
-func tierOriginalPath(uri string) bool {
-	for part := range strings.SplitSeq(filepath.ToSlash(uri), "/") {
-		if strings.EqualFold(part, "RollMori-Originals") || strings.EqualFold(part, "HomeRoll-Originals") {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
@@ -244,7 +234,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		if !known || node.Kind != "local" || (peer && release) || !node.Online {
 			continue
 		}
-		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || tierOriginalPath(rep.URI) {
+		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || ledger.IsTierOriginalPath(rep.URI) {
 			continue
 		}
 		if _, err := hex.DecodeString(rep.SHA256); err != nil {
