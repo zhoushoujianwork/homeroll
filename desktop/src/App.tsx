@@ -1,3 +1,4 @@
+import { validateFixture, waitForCapture } from "./quietCapture";
 import { SimilarCompare } from "./SimilarCompare";
 import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
 import { CommandPalette } from "./CommandPalette";
@@ -186,7 +187,7 @@ interface GlobalSettings {
 
 const SETTINGS_STORAGE_KEY = "homeroll_global_settings_v1";
 
-function loadGlobalSettings(): GlobalSettings {
+function loadGlobalSettings(hidden: boolean): GlobalSettings {
   const defaults: GlobalSettings = {
     onboardingCompleted: false,
     autoScanEnabled: true,
@@ -203,6 +204,8 @@ function loadGlobalSettings(): GlobalSettings {
     aiModel: "qwen2.5vl:7b",
     aiSendThumbnails: false,
   };
+  if (hidden) return { ...defaults, onboardingCompleted: true, autoScanEnabled: false,
+    autoDiscoverOnLaunch: false, appleAutoConnectOptOut: true, defaultArchiveDir: "" };
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return defaults;
@@ -1032,6 +1035,33 @@ const replicaCount = (group: DedupeCluster) => group.replicas.length;
 const memberCount = (group: SimilarCluster) => group.members.length;
 
 export function App() {
+  const [native, setNative] = useState<AppInfo>();
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const connect = async () => {
+      try {
+        const info = await invoke<AppInfo>("app_info");
+        if (stopped) return;
+        validateFixture(info);
+        setCoreBase(info.core_url);
+        setNative(info);
+      } catch (error) {
+        console.error("HomeRoll runtime metadata unavailable", error);
+        if (!stopped) timer = window.setTimeout(connect, 800);
+      }
+    };
+    void connect();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, []);
+  // Resolve isolation before any hooks can probe the default Core or permissions.
+  if (isTauriRuntime() && !native) return null;
+  return <Desktop native={native} />;
+}
+
+function Desktop({ native }: { native?: AppInfo }) {
+  const hidden = !!native?.verify_hidden;
   const { locale, theme } = React.useSyncExternalStore(subscribeAppearance, getAppearance);
   useEffect(() => {
     if (isTauriRuntime()) {
@@ -1047,9 +1077,10 @@ export function App() {
   const historyRef = useRef<Tab[]>(["timeline"]);
   const historyIdxRef = useRef<number>(0);
   const [isDevBuild, setIsDevBuild] = useState<boolean>(
-    () => document.title.includes("Dev") || Boolean(import.meta.env.DEV)
+    () => native ? native.channel === "dev" || !!native.prerelease : document.title.includes("Dev") || Boolean(import.meta.env.DEV)
   );
-  const [appInfo, setAppInfo] = useState<AppInfo>(() => {
+  const [appInfo] = useState<AppInfo>(() => {
+    if (native) return native;
     const dev = document.title.includes("Dev") || Boolean(import.meta.env.DEV);
     return {
       name: dev ? "HomeRoll Dev" : "HomeRoll",
@@ -1149,7 +1180,7 @@ export function App() {
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProviders, setAiProviders] = useState<AIProviderPreset[]>(FALLBACK_AI_PROVIDERS);
   const [selectedProviderId, setSelectedProviderId] = useState<string>(() =>
-    inferAIProviderId(FALLBACK_AI_PROVIDERS, { base_url: loadGlobalSettings().aiBaseUrl })
+    inferAIProviderId(FALLBACK_AI_PROVIDERS, { base_url: loadGlobalSettings(hidden).aiBaseUrl })
   );
   const [savedAIConfig, setSavedAIConfig] = useState<SavedAIConfig | null>(null);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
@@ -1231,6 +1262,32 @@ export function App() {
   const { items: clusters } = groups.exact;
   const { items: similarClusters } = groups.similar;
   const { items: burstStacks } = groups.bursts;
+  const captureView = useRef<(target?: string) => boolean>(() => false);
+  const compareReady = useRef<SimilarCluster | undefined>(undefined);
+  const activeCapture = useRef("");
+  React.useLayoutEffect(() => {
+    compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
+    captureView.current = target => {
+      if (!coreOnline || !summary) return false;
+      if (target === "dedupe_compare" || target === "dedupe_similar") {
+        if (tab !== "dedupe" || dedupeSubView !== "similar") return false;
+      } else if (target === "dedupe_cloud") {
+        if (tab !== "dedupe" || dedupeSubView !== "insights" || dedupeInsightCategory !== "cloud_intra_dup") return false;
+      } else if (target === "settings") {
+        return !!settingsSection;
+      } else if (target && target !== "ai_models") {
+        const expected = target === "explore_places" ? "explore"
+          : target === "timeline_bursts" || target === "timeline_tags" ? "timeline" : target;
+        if (tab !== expected) return false;
+      }
+      if (tab !== "dedupe") return true;
+      if (dedupeSubView === "similar") return groups.similar.ready &&
+        (!similarClusters.length || !!document.querySelector(".dd-similar-item"));
+      if (dedupeSubView === "insights") return !dedupeOverviewLoading && !dedupeOverviewError &&
+        dedupeOverview?.category === dedupeInsightCategory && dedupeOverview?.source_id === dedupeSourceId;
+      return dedupeSubView !== "exact" || groups.exact.ready;
+    };
+  });
   const [previewRequest, setPreviewRequest] = useState<AbortController | null>(null);
   useEffect(() => () => previewRequest?.abort(), [previewRequest, tab, dedupeMode, groupRevision]);
 
@@ -1403,7 +1460,7 @@ export function App() {
   const [discovering, setDiscovering] = useState(false);
   const [discoverModalOpen, setDiscoverModalOpen] = useState(false);
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, boolean>>({});
-  const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings());
+  const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(() => loadGlobalSettings(hidden));
   const [permissions, setPermissions] = useState<PermissionReport | null>(null);
   const [checkingPerms, setCheckingPerms] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -1524,6 +1581,7 @@ export function App() {
   useEffect(() => {
     if (!coreOnline) return;
     let active = true;
+    if (hidden) return;
     void api.getGooglePhotosStatus().then((st) => {
       if (active) setGooglePhotosStatus(st);
     }).catch(() => {});
@@ -1564,7 +1622,7 @@ export function App() {
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
   const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
-  const [cloudDevice, setCloudDevice] = useState(() => loadGlobalSettings().deviceName);
+  const [cloudDevice, setCloudDevice] = useState(() => loadGlobalSettings(hidden).deviceName);
   function showToast(msg: string) {
     setToast(msg);
   }
@@ -1616,7 +1674,7 @@ export function App() {
   const indexBuild = useIndexBuild(coreOnline);
   const ollama = useOllama(
     selectedProviderId === "ollama",
-    coreOnline,
+    coreOnline && !hidden,
     savedAIConfig,
     config => hydrateAIConfig(config, aiProvidersRef.current, true)
   );
@@ -1689,6 +1747,7 @@ export function App() {
     void api.cleanupLogs().then(res => {
       if (extrasRead.current === id) setCleanupLogs(res.logs ?? []);
     }).catch(() => {});
+    if (hidden) return;
     void api.harnesses(false).then(report => {
       if (extrasRead.current === id && report) setHarnessReport(report);
     }).catch(() => {});
@@ -1833,6 +1892,7 @@ export function App() {
   }
 
   async function handleCheckUpdates(manual = true, force = false) {
+    if (hidden && !/^http:\/\/127\.0\.0\.1:\d+\//.test(updateStateRef.current?.feed_url ?? "")) return;
     if (checkInFlightRef.current) {
       return checkInFlightRef.current;
     }
@@ -2116,6 +2176,7 @@ export function App() {
   }
 
   async function runDiscoverLocal(silent = false) {
+    if (hidden) return;
     setDiscovering(true);
     try {
       const res = await api.discoverLocal();
@@ -2186,7 +2247,7 @@ export function App() {
   const explorer = useExplorer({
     active: tab === "explore", online: coreOnline, search: searchQuery,
     hideArchived: globalSettings.hideArchived, refreshTick: queryRefreshTick,
-    busy: busy || !!activeSheet || discoverModalOpen || !!pendingCleanup || !!settingsSection || showOnboarding,
+    busy: hidden || busy || !!activeSheet || discoverModalOpen || !!pendingCleanup || !!settingsSection || showOnboarding,
     previewOpen: !!lightboxAssetId, job: jobs.find(j => j.kind === "photo_metadata"),
     onJob: upsertJobState,
     onApple: isTauriRuntime() && isAppleAuthorized && !globalSettings.appleAutoConnectOptOut &&
@@ -2196,6 +2257,7 @@ export function App() {
   });
 
   async function scanApplePhotosDirect(options?: { navigateToTimeline?: boolean; auto?: boolean }) {
+    if (hidden) return;
     const navigateToTimeline = options?.navigateToTimeline ?? true;
     const isAuto = options?.auto ?? false;
     if (!isTauriRuntime()) {
@@ -2770,6 +2832,7 @@ export function App() {
   }
 
   async function runPermissionCheck(announce = false): Promise<PermissionReport | null> {
+    if (hidden) return null;
     setCheckingPerms(true);
     try {
       if (isTauriRuntime()) {
@@ -2883,22 +2946,7 @@ export function App() {
 
     const connect = async () => {
       try {
-        let resolvedInfo = appInfoRef.current;
-        if (isTauriRuntime()) {
-          try {
-            const realInfo = await invoke<AppInfo>("app_info");
-            if (!active) return;
-            if (realInfo.core_url) {
-              setCoreBase(realInfo.core_url);
-            }
-            resolvedInfo = realInfo;
-            appInfoRef.current = realInfo;
-            setAppInfo(realInfo);
-            setIsDevBuild(realInfo.channel === "dev" || Boolean(realInfo.prerelease));
-          } catch {
-            // fallback to initial appInfo
-          }
-        }
+        const resolvedInfo = appInfoRef.current;
         await api.health();
         if (!active) return;
 
@@ -2916,7 +2964,7 @@ export function App() {
           if (active) {
             applyIncomingUpdateState(configured);
             if (
-              !launchUpdateCheckDoneRef.current &&
+              !hidden && !launchUpdateCheckDoneRef.current &&
               configured.auto_check &&
               (configured.channel !== "dev" || Boolean(configured.feed_url)) &&
               configured.phase !== "downloading" &&
@@ -3076,7 +3124,7 @@ export function App() {
               action !== "open_update_popover" &&
               action !== "close_update_popover"
             ) {
-              showToast(tr("AI 协同 · {0}", action ?? tr("已更新视图")));
+              if (!hidden) showToast(tr("AI 协同 · {0}", action ?? tr("已更新视图")));
               // Match sidebar navigation. A full refresh would queue large similarity
               // queries ahead of model detection every time the user changes tabs.
               if (!action?.startsWith("navigate_")) void refreshAll();
@@ -3092,7 +3140,7 @@ export function App() {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3101,6 +3149,12 @@ export function App() {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
+              activeCapture.current = reqId;
+              if (hidden) {
+                setCompareCluster(null);
+                setToast("");
+              }
               if (isAIBetaTab(nextTab) && !showsAIBeta(appInfoRef.current)) {
                 await api.submitCaptureResult({ request_id: reqId, error: "This view is available only in Dev and Beta builds" });
                 return;
@@ -3108,7 +3162,7 @@ export function App() {
               if (nextTab === "explore" || nextTab === "explore_places") {
                 explorer.reset(nextTab === "explore_places" ? "place" : "year");
                 navigateTab("explore", true);
-              } else if (nextTab === "dedupe_similar" || nextTab === "dedupe_cloud") {
+              } else if (nextTab === "dedupe_similar" || nextTab === "dedupe_cloud" || nextTab === "dedupe_compare") {
                 setDedupeSourceId("");
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
                 handleDedupeSubViewChange(nextTab === "dedupe_cloud" ? "insights" : "similar");
@@ -3143,8 +3197,23 @@ export function App() {
                   height: ev.payload.height,
                 });
               }
-              // Wait two paint cycles so layout & segmented controls settle before snapshot
-              await new Promise((resolve) => window.setTimeout(resolve, 220));
+              const visual = nextTab === "dedupe_similar" || nextTab === "dedupe_compare";
+              if (hidden || visual || nextTab === "dedupe_cloud") {
+                const deadline = performance.now() + 8500;
+                const ready = () => {
+                  if (!active || activeCapture.current !== reqId) throw new Error("Capture superseded");
+                  return captureView.current(nextTab);
+                };
+                await waitForCapture(ready, deadline, ev.payload?.width, ev.payload?.height);
+                if (nextTab === "dedupe_compare") {
+                  if (!compareReady.current) throw new Error("Fixture has no similar groups");
+                  setCompareCluster(compareReady.current);
+                  await waitForCapture(() => ready() && !!document.querySelector(".similar-compare[open]"),
+                    deadline, ev.payload?.width, ev.payload?.height);
+                }
+              } else {
+                await new Promise(resolve => window.setTimeout(resolve, 220));
+              }
               if (!isTauriRuntime()) {
                 await api.submitCaptureResult({
                   request_id: reqId,
@@ -3341,12 +3410,14 @@ export function App() {
           void mobileReceiver.refresh();
         });
         es.addEventListener("harnesses_updated", () => {
+          if (hidden) return;
           void api
             .harnesses(false)
             .then((rep) => setHarnessReport(rep))
             .catch(() => {});
         });
         es.addEventListener("ai_config_updated", () => {
+          if (hidden) return;
           const revision = providerChangeRef.current;
           void Promise.all([
             api.aiProviders().catch(() => null),
@@ -3454,7 +3525,7 @@ export function App() {
 
   // Periodic 4-hour quiet update check when auto_check is enabled
   useEffect(() => {
-    if (!coreOnline || !updateState?.auto_check) return;
+    if (hidden || !coreOnline || !updateState?.auto_check) return;
     if (updateState.channel === "dev" && !updateState.feed_url) return;
     const timer = window.setInterval(() => {
       const cur = updateStateRef.current;
@@ -3488,6 +3559,7 @@ export function App() {
 
   // Launch permission check + first-run onboarding trigger + auto re-check on window focus
   useEffect(() => {
+    if (hidden) return;
     void runPermissionCheck(false).then((rep) => {
       if (rep && isTauriRuntime() && !globalSettings.onboardingCompleted) {
         setShowOnboarding(true);
@@ -3502,13 +3574,13 @@ export function App() {
 
   // Auto-discover local photo candidates once core is online (respecting global setting)
   useEffect(() => {
-    if (!coreOnline || !globalSettings.autoDiscoverOnLaunch) return;
+    if (hidden || !coreOnline || !globalSettings.autoDiscoverOnLaunch) return;
     void runDiscoverLocal(true);
   }, [coreOnline, globalSettings.autoDiscoverOnLaunch]);
 
   // Run a live harness verification pass + refresh AI providers & config whenever opening the AI Hub tab
   useEffect(() => {
-    if (tab !== "ai" || !coreOnline) return;
+    if (hidden || tab !== "ai" || !coreOnline) return;
     let cancelled = false;
     void Promise.all([
       api.harnesses(true).catch(() => null),
@@ -3556,7 +3628,7 @@ export function App() {
 
   // Periodic background incremental rescan when enabled and local sources exist
   useEffect(() => {
-    if (!coreOnline || !globalSettings.autoScanEnabled) return;
+    if (hidden || !coreOnline || !globalSettings.autoScanEnabled) return;
     const hasLocal = (summary?.sources ?? []).some(
       (s) => s.kind === "local" || s.kind === "yike-import" || s.kind === "google-photos"
     );

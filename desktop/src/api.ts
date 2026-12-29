@@ -722,6 +722,7 @@ export type UpdatePhase =
   | "disabled";
 
 export interface AppInfo {
+  verify_hidden?: boolean;
   name: string;
   version: string;
   build: number;
