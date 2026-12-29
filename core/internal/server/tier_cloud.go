@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // These counts are for one bounded preview, not an assertion that the entire

@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
 func TestSimilarPreference(t *testing.T) {

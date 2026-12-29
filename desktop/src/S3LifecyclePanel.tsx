@@ -290,7 +290,7 @@ export function S3LifecyclePanel({
   const estimateNote = tr("按原片全部转入最后一层估算。解冻、取回、流量和缩略图另计。");
   const minimumNote = tr("最低计量时长提示：低频 IA 30 天 · 归档 60 天 · 冷归档与深度冷归档 180 天，提前删除或转存可能产生不足期费用。");
   const ruleScope = tr(
-    "规则仅作用于 {0}/ 原片目录，永不影响标准层缩略图目录 {1}/，且自动保留桶内其他非 HomeRoll 规则。",
+    "规则仅作用于 {0}/ 原片目录，永不影响标准层缩略图目录 {1}/，且自动保留桶内其他非 RollMori 规则。",
     archivePrefix,
     thumbsPrefix
   );
@@ -730,7 +730,7 @@ export function S3LifecyclePanel({
                         <span className="mono">{r.id || tr("未命名规则")}</span>
                         <span className="row-sub mono">{r.prefix || "/"}</span>
                         <span className={`pill ${r.managed_by_homeroll ? "info" : "subtle"}`}>
-                          {r.managed_by_homeroll ? "HomeRoll" : r.status || "Enabled"}
+                          {r.managed_by_homeroll ? "RollMori" : r.status || "Enabled"}
                         </span>
                         {r.transitions && r.transitions.length > 0 && (
                           <span className="row-sub">

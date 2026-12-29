@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 // Only hash the requested asset on demand. A compressed archive has no

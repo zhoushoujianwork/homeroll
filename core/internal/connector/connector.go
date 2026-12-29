@@ -1,6 +1,6 @@
 package connector
 
-import "github.com/zhoushoujianwork/homeroll/core/internal/domain"
+import "github.com/zhoushoujianwork/rollmori/core/internal/domain"
 
 type Capability string
 

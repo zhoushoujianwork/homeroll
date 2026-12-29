@@ -16,8 +16,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 type DB struct {

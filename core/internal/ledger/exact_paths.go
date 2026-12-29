@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // Overlapping scan roots can index one path several times. Only distinct

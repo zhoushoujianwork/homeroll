@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 var errPhotoLibrary = errors.New("系统图库受保护，不能移动其中的文件或将它们作为保留副本")

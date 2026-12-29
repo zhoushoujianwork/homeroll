@@ -1,10 +1,10 @@
 {
-  "productName": "HomeRoll Dev",
+  "productName": "RollMori Dev",
   "identifier": "com.homeroll.app.dev",
   "app": {
     "windows": [
       {
-        "title": "HomeRoll Dev",
+        "title": "RollMori Dev",
         "width": 1120,
         "height": 740,
         "minWidth": 880,

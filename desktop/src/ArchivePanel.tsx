@@ -65,7 +65,7 @@ function LocalFolder({ state, volumes, detecting, refresh, choose }: LocalProps)
         <>
           <div className="form-row">
             <input id="archive-directory" className="apple-input grow" aria-label={tr("本地归档目录")}
-              value={location} onChange={e => { setEditing(true); select(e.target.value); }} placeholder="/Volumes/Backup/HomeRoll" />
+              value={location} onChange={e => { setEditing(true); select(e.target.value); }} placeholder="/Volumes/Backup/RollMori" />
             <button className="mini-btn" type="button" onClick={async () => {
               const [path] = await choose();
               if (path) { select(path); setEditing(false); }
@@ -339,7 +339,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   return (
     <section className="archive-consent inset-list">
       <strong>{tr("自动归档")}</strong>
-      <div className="row-sub">{tr("包含当前来源中已入库和今后新入库的可读本地文件。HomeRoll 运行时按系统负载与磁盘状态动态调整并发持续校验并归档，保留源文件。")}</div>
+      <div className="row-sub">{tr("包含当前来源中已入库和今后新入库的可读本地文件。RollMori 运行时按系统负载与磁盘状态动态调整并发持续校验并归档，保留源文件。")}</div>
       <div className="row-sub">{tr("磁盘离线或可用空间低于预留值时自动等待。更改目录、来源或归档规则后需重新确认。")}</div>
       {state.autoStale ? <div className="archive-warning">{tr("连接恢复后更新任务状态")}</div>
         : lowSpace && <div className="archive-warning">{tr("当前可用空间不超过 {0} GB，开启后将等待空间释放。", state.reserve / 1e9)}</div>}

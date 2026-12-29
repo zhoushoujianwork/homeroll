@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ai"
 )
 
 func (s *Server) ollamaRoutes() {

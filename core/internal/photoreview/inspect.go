@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photomodel"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photomodel"
 )
 
 // Explicit MCP allowlist. Never forward the desktop preview, file names,

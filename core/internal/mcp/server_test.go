@@ -12,15 +12,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mcp"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/updater"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mcp"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 func callRPC(t *testing.T, r *mcp.Router, payload map[string]any) map[string]any {
@@ -38,6 +38,25 @@ func callRPC(t *testing.T, r *mcp.Router, payload map[string]any) map[string]any
 		t.Fatalf("unmarshal reply: %v (%s)", err, string(reply))
 	}
 	return out
+}
+
+func TestBrandKeepsMCPIdentity(t *testing.T) {
+	db, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	router := mcp.NewRouter(db, nil)
+	for ver, title := range map[string]any{"2025-03-26": nil, "2025-06-18": "RollMori", "2025-11-25": "RollMori"} {
+		res := callRPC(t, router, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "initialize",
+			"params": map[string]any{"protocolVersion": ver},
+		})
+		info := res["result"].(map[string]any)["serverInfo"].(map[string]any)
+		if info["name"] != "homeroll" || info["title"] != title {
+			t.Fatalf("unexpected server identity for %s: %v", ver, info)
+		}
+	}
 }
 
 func TestMCPProtocolAndAppActions(t *testing.T) {
@@ -427,7 +446,7 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artPath := filepath.Join(tmp, "HomeRoll-mcp.dmg")
+	artPath := filepath.Join(tmp, "RollMori-mcp.dmg")
 	_ = os.WriteFile(artPath, payload, 0o644)
 	sha, sz, sig, err := updater.SignArtifact(kp.PrivateKey, artPath, "0.9.2", 11, "release", platform)
 	if err != nil {
@@ -445,10 +464,10 @@ func TestMCPProtocolAndAppActions(t *testing.T) {
 				MinOS:   "13.0",
 				Notes:   []string{"MCP update note"},
 				Platforms: map[string]updater.FeedPlatform{
-					platform: {URL: feedSrv.URL + "/HomeRoll.dmg", Size: sz, SHA256: sha, Signature: sig},
+					platform: {URL: feedSrv.URL + "/RollMori.dmg", Size: sz, SHA256: sha, Signature: sig},
 				},
 			})
-		case "/HomeRoll.dmg":
+		case "/RollMori.dmg":
 			_, _ = w.Write(payload)
 		}
 	}))

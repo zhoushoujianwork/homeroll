@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
-	"github.com/zhoushoujianwork/homeroll/core/internal/server"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/server"
 )
 
 func waitForJobTerminal(t *testing.T, tsURL, jobID string) hruntime.ScanJob {
@@ -260,7 +260,7 @@ func TestHTTPGooglePhotosReadOnlyThenUpgradeAndArchive(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/albums":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"albums": []map[string]any{
-					{"id": "alb_backup", "title": "HomeRoll Family"},
+					{"id": "alb_backup", "title": "RollMori Family"},
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/uploads":
@@ -420,7 +420,7 @@ func TestHTTPGooglePhotosReadOnlyThenUpgradeAndArchive(t *testing.T) {
 	cbResp2.Body.Close()
 
 	// Archive preview now succeeds with 200 and plans the 1 local asset NOT yet in Google Photos.
-	arcPrevResp, err := http.Post(ts.URL+"/api/google-photos/archive/preview", "application/json", strings.NewReader(`{"album_title":"HomeRoll Family"}`))
+	arcPrevResp, err := http.Post(ts.URL+"/api/google-photos/archive/preview", "application/json", strings.NewReader(`{"album_title":"RollMori Family"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

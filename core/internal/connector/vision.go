@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 type VisionInputItem = ledger.VisionInputItem

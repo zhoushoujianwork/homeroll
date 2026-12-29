@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/albums"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/albums"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 const invalidPerson = "人物选择无效，请刷新后重试"

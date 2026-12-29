@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 const DefaultGooglePhotosBaseURL = "https://photoslibrary.googleapis.com"
@@ -386,7 +386,7 @@ func SyncPlanToGooglePhotosWithProgress(
 		return GooglePhotosSyncResult{}, fmt.Errorf("load plan: %w", err)
 	}
 
-	gpSrc, err := db.UpsertSource("Google Photos (HomeRoll Managed)", domain.SourceGooglePhotos, "google-photos://app-created", 45)
+	gpSrc, err := db.UpsertSource("Google Photos (RollMori Managed)", domain.SourceGooglePhotos, "google-photos://app-created", 45)
 	if err != nil {
 		return GooglePhotosSyncResult{}, err
 	}
@@ -399,7 +399,7 @@ func SyncPlanToGooglePhotosWithProgress(
 		Status:     "synced",
 	}
 
-	// Reuse an existing HomeRoll-created album with the same title before creating a new one.
+	// Reuse an existing RollMori-created album with the same title before creating a new one.
 	if strings.TrimSpace(cfg.AlbumTitle) != "" {
 		albumID, err := FindOrCreateGoogleAlbum(ctx, client, baseURL, cfg.AccessToken, cfg.AlbumTitle)
 		if err != nil {
@@ -430,7 +430,7 @@ func SyncPlanToGooglePhotosWithProgress(
 		itemsPayload := make([]map[string]any, 0, len(batch))
 		for _, p := range batch {
 			itemsPayload = append(itemsPayload, map[string]any{
-				"description":     "Archived by HomeRoll",
+				"description":     "Archived by RollMori",
 				"simpleMediaItem": map[string]any{"fileName": p.fileName, "uploadToken": p.uploadToken},
 			})
 		}
@@ -575,7 +575,7 @@ func SyncPlanToGooglePhotosWithProgress(
 	return res, nil
 }
 
-// FindOrCreateGoogleAlbum lists HomeRoll's app-created albums first and reuses an existing album
+// FindOrCreateGoogleAlbum lists RollMori's app-created albums first and reuses an existing album
 // with a matching title before calling POST /v1/albums.
 func FindOrCreateGoogleAlbum(ctx context.Context, client *http.Client, baseURL, token, title string) (string, error) {
 	want := strings.TrimSpace(title)

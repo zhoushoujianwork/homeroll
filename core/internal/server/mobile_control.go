@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/mobile"
-	"github.com/zhoushoujianwork/homeroll/core/internal/planner"
-	hruntime "github.com/zhoushoujianwork/homeroll/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
 const (

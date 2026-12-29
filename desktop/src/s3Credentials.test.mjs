@@ -110,8 +110,8 @@ assert.equal(inferAliyunEndpointForRegion("oss-cn-shanghai"), "https://oss-cn-sh
 assert.equal(inferAliyunEndpointForRegion("cn-hangzhou"), "https://oss-cn-hangzhou.aliyuncs.com");
 assert.equal(inferAliyunRegionFromEndpoint("https://oss-cn-hangzhou.aliyuncs.com"), "oss-cn-hangzhou");
 assert.equal(inferAliyunRegionFromEndpoint("https://s3.example.com"), "");
-assert.equal(bundleFilename("Family-Photos", "Mom Windows"), "homeroll-family-photos-mom-windows.homeroll-cred");
-assert.equal(bundleFilename("", ""), "homeroll-oss.homeroll-cred");
+assert.equal(bundleFilename("Family-Photos", "Mom Windows"), "rollmori-family-photos-mom-windows.homeroll-cred");
+assert.equal(bundleFilename("", ""), "rollmori-oss.homeroll-cred");
 
 // Error translation
 assert.match(s3CredentialsErrorMessage(new Error("passphrase must be at least 8 characters")), /至少 8 位/);

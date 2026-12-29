@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// The regular daemon may have been started outside HomeRoll, without the
+// The regular daemon may have been started outside RollMori, without the
 // system HTTPS proxy. Only retry a confirmed pull, never inference or probes.
 func (p OllamaPlan) pull(ctx context.Context, emit func(OllamaProgress) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Hour)

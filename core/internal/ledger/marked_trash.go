@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 // Store the recovery ticket before rename. It survives a Core restart even if

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 )
 
 func TestColdPreviewOSSConditionalWrite(t *testing.T) {

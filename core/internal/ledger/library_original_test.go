@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 func TestLibraryRoot(t *testing.T) {
@@ -98,7 +98,7 @@ func TestRegisterLibraryOriginal(t *testing.T) {
 	var localID, sourceID string
 	err := db.sql.QueryRow(`SELECT r.id,r.source_id FROM replicas r JOIN sources s ON r.source_id=s.id
 		WHERE r.asset_id=? AND r.uri=? AND r.sha256=? AND r.original_name=? AND r.status='active'
-		AND s.kind='local' AND s.name='HomeRoll 原片库' AND s.location=?`, rep.AssetID, path, digest, rep.OriginalName, filepath.Dir(path)).Scan(&localID, &sourceID)
+		AND s.kind='local' AND s.name='RollMori 原片库' AND s.location=?`, rep.AssetID, path, digest, rep.OriginalName, filepath.Dir(path)).Scan(&localID, &sourceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestLibraryRegistrationRejectsConflicts(t *testing.T) {
 				t.Fatal("unsafe registration")
 			}
 			var created int
-			if err = db.sql.QueryRow("SELECT count(*) FROM sources WHERE name='HomeRoll 原片库'").Scan(&created); err != nil || created != 0 {
+			if err = db.sql.QueryRow("SELECT count(*) FROM sources WHERE name='RollMori 原片库'").Scan(&created); err != nil || created != 0 {
 				t.Fatal("partial registration")
 			}
 		})

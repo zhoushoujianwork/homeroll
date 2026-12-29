@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 // ErrColdArchiveNotRestored is returned when a cloud preview is requested for an object
@@ -49,7 +49,7 @@ func signCloudGetRequest(req *http.Request, cfg CloudSyncConfig, now time.Time) 
 }
 
 // FetchS3Thumbnail fetches a low-resolution (~25-60KB) JPEG thumbnail for an S3/OSS object:
-//  1. First attempts the Standard-tier HomeRoll cloud thumbnail `<ThumbPrefix(cfg)>/<sha256>.jpg`
+//  1. First attempts the Standard-tier RollMori cloud thumbnail `<ThumbPrefix(cfg)>/<sha256>.jpg`
 //     (works even when the original object is in DeepColdArchive — zero restore fees).
 //  2. Refuses to fetch un-restored cold archive objects, returning ErrColdArchiveNotRestored.
 //  3. For Standard/IA/restored objects: uses Aliyun OSS server-side image processing
@@ -71,7 +71,7 @@ func FetchS3Thumbnail(ctx context.Context, cfg CloudSyncConfig, objectKey, sha25
 	}
 	client := s3Client(cfg.HTTPClient, 20*time.Second)
 
-	// Step 1: Try Standard-tier HomeRoll cloud thumbnail first (zero restore fees even for DeepColdArchive).
+	// Step 1: Try Standard-tier RollMori cloud thumbnail first (zero restore fees even for DeepColdArchive).
 	cleanSHA := strings.ToLower(strings.TrimSpace(sha256HexKey))
 	if cleanSHA != "" {
 		thumbKey := ThumbPrefix(cfg) + "/" + cleanSHA + ".jpg"

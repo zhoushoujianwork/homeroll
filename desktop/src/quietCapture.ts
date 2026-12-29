@@ -41,5 +41,5 @@ export async function waitForCapture(
     if (state === previous && root.offsetWidth && root.offsetHeight) return;
     previous = state;
   }
-  throw new Error("Timed out waiting for a fresh HomeRoll view at the requested size");
+  throw new Error("Timed out waiting for a fresh RollMori view at the requested size");
 }

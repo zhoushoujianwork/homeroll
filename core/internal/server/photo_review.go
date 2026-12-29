@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ai"
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/photoreview"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ai"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
 )
 
 const (

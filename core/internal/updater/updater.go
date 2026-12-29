@@ -17,12 +17,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 const (
-	DefaultReleaseFeedURL = "https://github.com/zhoushoujianwork/homeroll/releases/latest/download/latest.json"
+	DefaultReleaseFeedURL = "https://github.com/zhoushoujianwork/rollmori/releases/latest/download/latest.json"
 
 	PhaseIdle        = "idle"
 	PhaseDisabled    = "disabled"
@@ -59,7 +59,7 @@ type FeedPlatform struct {
 	Signature string `json:"signature"`
 }
 
-// UpdateFeed represents a signed HomeRoll release feed document.
+// UpdateFeed represents a signed RollMori release feed document.
 type UpdateFeed struct {
 	Version   string                  `json:"version"`
 	Build     int                     `json:"build"`
@@ -224,7 +224,7 @@ type Manager struct {
 	dlInflight      *inflightDownload
 }
 
-// DefaultPlatform maps runtime.GOOS and runtime.GOARCH to HomeRoll feed platform keys.
+// DefaultPlatform maps runtime.GOOS and runtime.GOARCH to RollMori feed platform keys.
 func DefaultPlatform() string {
 	arch := runtime.GOARCH
 	switch arch {
@@ -624,7 +624,7 @@ func (m *Manager) executeCheck(ctx context.Context, feedURL, installedVer string
 		}
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", fmt.Sprintf("HomeRoll/%s (%s)", installedVer, platform))
+	req.Header.Set("User-Agent", fmt.Sprintf("RollMori/%s (%s)", installedVer, platform))
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -967,7 +967,7 @@ func (m *Manager) runDownload(dl *inflightDownload) {
 		failDownload(ErrCodeDownloadError, fmt.Sprintf("build download request: %v", err), err)
 		return
 	}
-	req.Header.Set("User-Agent", fmt.Sprintf("HomeRoll/%s (%s)", installedVer, platformKey))
+	req.Header.Set("User-Agent", fmt.Sprintf("RollMori/%s (%s)", installedVer, platformKey))
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {

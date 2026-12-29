@@ -382,7 +382,7 @@ export function MobileCompanionPanel({
     const ok = await copyText(pairing.uri);
     if (ok) {
       flashCopied("uri");
-      notify?.(tr("已复制配对链接，可直接粘贴到模拟器或 HomeRoll Mobile"));
+      notify?.(tr("已复制配对链接，可直接粘贴到模拟器或 RollMori Mobile"));
     } else {
       notify?.(tr("复制失败，请手动选中上方配对链接复制"));
     }
@@ -965,7 +965,7 @@ export function MobileCompanionPanel({
           <div className="mobile-pairing-row">
             <div className="row-main" role="status">
               <div className="row-title">{pairedName ? tr("已配对「{0}」", pairedName) : tr("配对手机")}</div>
-              {!pairedName && <div className="row-sub">{tr("在 HomeRoll Mobile 中扫描二维码。")}</div>}
+              {!pairedName && <div className="row-sub">{tr("在 RollMori Mobile 中扫描二维码。")}</div>}
             </div>
             {!pairing && <button type="button" className="apple-btn primary" disabled={!canGenerateQr}
               onClick={() => void receiver.startPairing()}>
@@ -997,7 +997,7 @@ export function MobileCompanionPanel({
 
               <div className="mobile-qr-details">
                 <div className="mobile-qr-head">
-                  <div className="row-title">{tr("使用 HomeRoll Mobile 扫码配对")}</div>
+                  <div className="row-title">{tr("使用 RollMori Mobile 扫码配对")}</div>
                   <span
                     className={`pill mobile-countdown ${pairingExpired ? "warn" : "info"}`}
                   >
@@ -1232,7 +1232,7 @@ export function MobileCompanionPanel({
               <BrandLogo size={32} className="mobile-showcase-logo" />
               <div className="row-main">
                 <div className="mobile-showcase-title">
-                  {tr("HomeRoll Mobile 官方伴侣（iOS / Android）")}
+                  {tr("RollMori Mobile 官方伴侣（iOS / Android）")}
                 </div>
                 <div className="mobile-showcase-sub">
                   {tr("面向家庭日常拍摄的原生移动伴侣，零账号服务器、无持续订阅。")}

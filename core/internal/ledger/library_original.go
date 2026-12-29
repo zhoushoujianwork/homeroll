@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
 // LibraryRoot returns the private collection for this on-disk profile, never
@@ -126,7 +126,7 @@ WHERE r.id=? AND r.asset_id=? AND r.source_id=? AND r.uri=? AND r.status='active
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	const name = "HomeRoll 原片库"
+	const name = "RollMori 原片库"
 	var source string
 	err = tx.QueryRow(`INSERT INTO sources(id,family_id,member_id,name,kind,location,priority,read_only,config_json,last_scan_at,created_at)
  VALUES (?,?,?,?,'local',?,100,1,'{"library_originals":true}',?,?)

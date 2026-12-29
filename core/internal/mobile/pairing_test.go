@@ -31,6 +31,9 @@ func TestPairingRoundTripSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("unexpected QRSVG wrapper")
 	}
 
+	if !strings.Contains(started.QRSVG, `aria-label="RollMori Pairing QR Code"`) {
+		t.Fatal("pairing QR missing RollMori label")
+	}
 	payload, err := ParsePairingURI(started.URI)
 	if err != nil {
 		t.Fatalf("ParsePairingURI: %v", err)
@@ -144,5 +147,12 @@ func TestDetectLANIPValidIPv4(t *testing.T) {
 	parsed := net.ParseIP(ip)
 	if parsed == nil || parsed.To4() == nil {
 		t.Fatalf("DetectLANIP returned invalid IPv4: %q", ip)
+	}
+}
+
+func TestRollMoriBonjourDiscovery(t *testing.T) {
+	args := BuildBonjourArgs(BonjourConfig{DesktopName: "Family Mac", Port: 47892})
+	if args[1] != "RollMori (Family Mac)" || args[2] != "_homeroll._tcp" {
+		t.Fatalf("expected RollMori display name and compatible Bonjour service: %v", args)
 	}
 }

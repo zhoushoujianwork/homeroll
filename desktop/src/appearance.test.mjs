@@ -9,7 +9,7 @@ import ts from "typescript";
 import {
   appearanceKey, getAppearance, parseAppearance, resolveAppearance, setAppearance, subscribeAppearance,
 } from "./appearance.ts";
-import { tr, translate } from "./i18n.ts";
+import { statusText, tr, translate } from "./i18n.ts";
 import { general } from "./locales/general.ts";
 import { library } from "./locales/library.ts";
 import { preferences } from "./locales/preferences.ts";
@@ -42,6 +42,9 @@ const stop = subscribeAppearance(() => events.push(getAppearance()));
 assert(setAppearance({ language: "en" }));
 assert.equal(tr("照片"), "Photos");
 assert.equal(tr("探索"), "Explore");
+for (const name of ["HomeRoll", "RollMori"]) {
+  assert.equal(statusText(`插件已安装，等待 ${name} 核心引擎桥接启动`), "Installed · Waiting for the RollMori bridge");
+}
 assert(setAppearance({ theme: "dark" }));
 assert.deepEqual(parseAppearance(saved.get(appearanceKey)), { theme: "dark", language: "en" });
 assert.equal(saved.size, 1);
@@ -49,6 +52,8 @@ stop();
 window.localStorage.setItem = () => { throw new Error("Storage disabled"); };
 assert.equal(setAppearance(defaults), false);
 assert.equal(tr("照片"), "照片");
+assert.equal(statusText("插件已安装，等待 HomeRoll 核心引擎桥接启动"), "插件已安装，等待 RollMori 核心引擎桥接启动");
+assert.equal(statusText("/Volumes/HomeRoll/旅行"), "/Volumes/HomeRoll/旅行");
 assert.equal(events.length, 2);
 
 const entries = [general, library, preferences, controls, explore, photoReview, discovery, archive, mobile, cloud].flatMap(Object.entries);

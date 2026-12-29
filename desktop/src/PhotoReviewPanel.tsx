@@ -169,7 +169,7 @@ export function PhotoReviewPanel({ state, online, model, configure }: {
               ? ids.filter(id => id !== item.asset_id) : [...ids, item.asset_id])} />)}
         </div>}
         {done && !!items.length && <div className="review-footer">
-          {phase === "saved" ? <span role="status">{tr("已在 HomeRoll 中新增 {0} 项标签", state.added)}</span>
+          {phase === "saved" ? <span role="status">{tr("已在 RollMori 中新增 {0} 项标签", state.added)}</span>
             : choices.length ? <>
               <button type="button" className="review-link" disabled={locked}
                 onClick={() => setSelected(all ? [] : choices.map(item => item.asset_id))}>

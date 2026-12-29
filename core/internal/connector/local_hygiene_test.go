@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 func writeTestPhoto(t *testing.T, path, content string) {
@@ -106,7 +106,7 @@ func TestScanLocalPrunesStalePhotosLibraryAndOverlapReplicasReadOnly(t *testing.
 		t.Fatal(err)
 	}
 
-	// Seed legacy polluted replicas in parentSrc (as indexed by older HomeRoll builds).
+	// Seed legacy polluted replicas in parentSrc (as indexed by older RollMori builds).
 	if _, _, _, err := db.UpsertAssetReplica(ledger.IngestItem{
 		SourceID: parentSrc.ID, URI: derivPath, OriginalName: "thumb_1_105_c.jpeg",
 		SizeBytes: int64(len("apple-deriv-cache")), SHA256: "sha_deriv_only", MediaType: domain.MediaPhoto,

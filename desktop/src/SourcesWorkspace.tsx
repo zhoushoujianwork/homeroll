@@ -504,7 +504,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
         <>
           {!summary ? (
             <div className="empty-card src-board-empty" role="status">
-              {coreOnline ? tr("正在读取输入源…") : tr("等待连接 HomeRoll 核心服务…")}
+              {coreOnline ? tr("正在读取输入源…") : tr("等待连接 RollMori 核心服务…")}
             </div>
           ) : board.sourcesCount === 0 ? (
             <div className="empty-card src-board-empty">

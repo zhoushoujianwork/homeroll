@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/connector"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
-	"github.com/zhoushoujianwork/homeroll/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 )
 
 func TestGoogleOAuthLoopbackPKCEReadOnlyAndUpgradeAndRefresh(t *testing.T) {
@@ -320,7 +320,7 @@ func TestGooglePhotosArchiveAlbumReuseAndIdempotentPreview(t *testing.T) {
 	}
 
 	// Full-backup preview (empty screenshot/burst mode, limit=0) includes ALL unarchived local assets!
-	plan, err := connector.BuildGooglePhotosArchivePreview(db, "HomeRoll Family", "", "", 0)
+	plan, err := connector.BuildGooglePhotosArchivePreview(db, "RollMori Family", "", "", 0)
 	if err != nil {
 		t.Fatalf("BuildGooglePhotosArchivePreview: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestGooglePhotosArchiveAlbumReuseAndIdempotentPreview(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/albums":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"albums": []map[string]any{
-					{"id": "alb_existing_homeroll", "title": "HomeRoll Family"},
+					{"id": "alb_existing_homeroll", "title": "RollMori Family"},
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/albums":
@@ -361,7 +361,7 @@ func TestGooglePhotosArchiveAlbumReuseAndIdempotentPreview(t *testing.T) {
 	res, err := connector.SyncPlanToGooglePhotosWithProgress(context.Background(), db, connector.GooglePhotosSyncConfig{
 		PlanID:      plan.ID,
 		AccessToken: "valid-token",
-		AlbumTitle:  "HomeRoll Family",
+		AlbumTitle:  "RollMori Family",
 		BaseURL:     srv.URL,
 		Confirm:     true,
 		HTTPClient:  srv.Client(),
@@ -383,7 +383,7 @@ func TestGooglePhotosArchiveAlbumReuseAndIdempotentPreview(t *testing.T) {
 	}
 
 	// Re-preview MUST skip 100% of already-backed-up assets!
-	plan2, err := connector.BuildGooglePhotosArchivePreview(db, "HomeRoll Family", "", "", 0)
+	plan2, err := connector.BuildGooglePhotosArchivePreview(db, "RollMori Family", "", "", 0)
 	if err != nil {
 		t.Fatalf("second BuildGooglePhotosArchivePreview: %v", err)
 	}

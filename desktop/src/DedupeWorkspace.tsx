@@ -259,7 +259,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           (page.offset + page.count).toLocaleString(), page.total.toLocaleString())}
       </span>
       {!page.supported ? (
-        <span>{tr("请更新并重启 HomeRoll Core 以启用分页。")}</span>
+        <span>{tr("请更新并重启 RollMori Core 以启用分页。")}</span>
       ) : page.last > 0 && (
         <div>
           <button className="mini-btn" type="button" disabled={!page.offset}

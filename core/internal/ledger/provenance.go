@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 const maxOriginDirBytes = 512
@@ -108,7 +108,7 @@ func parseSourceMobileMeta(configJSON string) (isMobile bool, deviceName string,
 }
 
 func deriveFallbackOriginDir(kind domain.SourceKind, sourceLocation, replicaURI string, isMobile bool) string {
-	// Never derive HomeRoll's synthetic YYYY-MM mobile inbox folder as the original device directory.
+	// Never derive RollMori's synthetic YYYY-MM mobile inbox folder as the original device directory.
 	if isMobile {
 		return ""
 	}

@@ -487,15 +487,15 @@ func EnsureValidGoogleToken(ctx context.Context, store *GoogleSecretStore, endpo
 
 const oauthSuccessHTML = `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>HomeRoll · 授权成功</title>
+<head><meta charset="utf-8"><title>RollMori · 授权成功</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f5f5f7;color:#1d1d1f}.card{background:#fff;padding:32px 36px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center;max-width:420px}h1{font-size:20px;margin:0 0 10px}p{font-size:14px;color:#555;margin:0;line-height:1.6}</style>
 </head>
-<body><div class="card"><h1>授权成功，请返回 HomeRoll 桌面应用</h1><p>您可以安全关闭此浏览器标签页，HomeRoll 将自动更新 Google Photos 连接状态。</p></div></body>
+<body><div class="card"><h1>授权成功，请返回 RollMori 桌面应用</h1><p>您可以安全关闭此浏览器标签页，RollMori 将自动更新 Google Photos 连接状态。</p></div></body>
 </html>`
 
 const oauthErrorHTML = `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>HomeRoll · 授权未完成</title>
+<head><meta charset="utf-8"><title>RollMori · 授权未完成</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f5f5f7;color:#1d1d1f}.card{background:#fff;padding:32px 36px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center;max-width:440px}h1{font-size:20px;margin:0 0 10px;color:#c62828}p{font-size:14px;color:#555;margin:0;line-height:1.6}</style>
 </head>
 <body><div class="card"><h1>Google Photos 授权未完成</h1><p>%s</p></div></body>

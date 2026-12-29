@@ -1,4 +1,4 @@
-module github.com/zhoushoujianwork/homeroll/core
+module github.com/zhoushoujianwork/rollmori/core
 
 go 1.25.0
 

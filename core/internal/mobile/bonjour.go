@@ -23,7 +23,7 @@ const (
 	BonjourDomain = "local"
 )
 
-// BonjourConfig configures the LAN mDNS/Bonjour advertisement for HomeRoll Desktop.
+// BonjourConfig configures the LAN mDNS/Bonjour advertisement for RollMori Desktop.
 type BonjourConfig struct {
 	InstanceName string
 	Port         int
@@ -85,14 +85,14 @@ func sanitizeBonjourLabel(raw, fallback string, maxBytes int) string {
 
 // BuildBonjourArgs constructs the exact `dns-sd -R` argument list for cfg.
 func BuildBonjourArgs(cfg BonjourConfig) []string {
-	desktop := sanitizeBonjourLabel(cfg.DesktopName, "HomeRoll Desktop", 63)
+	desktop := sanitizeBonjourLabel(cfg.DesktopName, "RollMori Desktop", 63)
 	instance := strings.TrimSpace(cfg.InstanceName)
 	if instance == "" {
-		instance = fmt.Sprintf("HomeRoll (%s)", desktop)
+		instance = fmt.Sprintf("RollMori (%s)", desktop)
 	}
-	instance = sanitizeBonjourLabel(instance, "HomeRoll Desktop", 63)
+	instance = sanitizeBonjourLabel(instance, "RollMori Desktop", 63)
 	familyID := sanitizeBonjourLabel(cfg.FamilyID, "fam_default", 64)
-	familyName := sanitizeBonjourLabel(cfg.FamilyName, "HomeRoll", 128)
+	familyName := sanitizeBonjourLabel(cfg.FamilyName, "RollMori", 128)
 	portStr := strconv.Itoa(cfg.Port)
 
 	return []string{

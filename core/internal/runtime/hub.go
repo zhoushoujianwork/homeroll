@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhoushoujianwork/homeroll/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/internal/version"
 )
 
 type CaptureResult struct {
@@ -59,8 +59,8 @@ var AllowedAppActions = map[string]string{
 	"open_update_popover":  "Open the toolbar version badge and update popover",
 	"close_update_popover": "Close the toolbar version badge and update popover",
 	"set_update_preview":   "(Dev QA only) Apply or clear a deterministic updater UI preview state",
-	"restart_and_install":  "Stage a verified ready update and restart HomeRoll to install it",
-	"install_on_quit":      "Arm a verified ready update to install automatically when HomeRoll quits",
+	"restart_and_install":  "Stage a verified ready update and restart RollMori to install it",
+	"install_on_quit":      "Arm a verified ready update to install automatically when RollMori quits",
 }
 
 type Hub struct {
@@ -75,7 +75,7 @@ func NewHub() *Hub {
 	return &Hub{
 		state: UIState{
 			ActiveTab:   "timeline",
-			WindowTitle: "HomeRoll",
+			WindowTitle: "RollMori",
 			AppVersion:  version.Version,
 			AppBuild:    version.BuildNumber(),
 			AppChannel:  version.Channel,
@@ -91,7 +91,7 @@ func NewHub() *Hub {
 // in-process screenshot and awaits its POST /api/capture/result callback.
 func (h *Hub) RequestWindowCapture(ctx context.Context, tab string, width, height int) (CaptureResult, error) {
 	if h.State().ConnectedUI == 0 {
-		return CaptureResult{}, fmt.Errorf("no HomeRoll desktop window is currently connected; open HomeRoll Dev.app first")
+		return CaptureResult{}, fmt.Errorf("no RollMori desktop window is currently connected; open RollMori Dev.app first")
 	}
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)

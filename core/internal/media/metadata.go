@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"github.com/bep/imagemeta"
-	"github.com/zhoushoujianwork/homeroll/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 var exifFormats = map[string]imagemeta.ImageFormat{

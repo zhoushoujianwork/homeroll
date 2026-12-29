@@ -109,7 +109,7 @@ export function formatToolbarBadge(
         ariaLabel: tr("当前版本 {0}（{1}），正在检查更新", installedDetail, channelLabel),
         tone: "progress",
         showDot: false,
-        title: tr("HomeRoll {0} · 正在检查更新", installedDetail),
+        title: tr("RollMori {0} · 正在检查更新", installedDetail),
       };
     case "available": {
       const targetCore = stripLeadingV(state?.target_version);
@@ -170,10 +170,10 @@ export function formatToolbarBadge(
     default:
       return {
         label: baseLabel,
-        ariaLabel: tr("HomeRoll {0}（{1}），点击查看版本与软件更新", installedDetail, channelLabel),
+        ariaLabel: tr("RollMori {0}（{1}），点击查看版本与软件更新", installedDetail, channelLabel),
         tone: "neutral",
         showDot: false,
-        title: `HomeRoll ${installedDetail} · ${channelLabel}`,
+        title: `RollMori ${installedDetail} · ${channelLabel}`,
       };
   }
 }
