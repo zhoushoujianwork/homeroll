@@ -80,7 +80,7 @@ export function s3MatchMethodLabel(
     case "exact_md5":
       return { label: tr("精确 MD5/ETag"), tone: "ok" };
     case "homeroll_sha16":
-      return { label: tr("HomeRoll 归档键"), tone: "ok" };
+      return { label: tr("RollMori 归档键"), tone: "ok" };
     case "multipart_name_size":
       return { label: tr("分片同名同大小"), tone: "info" };
     case "cloud_only":

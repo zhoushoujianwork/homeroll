@@ -242,7 +242,7 @@ export function dedupeCategoryMeta(key: string): DedupeCategoryMeta {
         color: "#8e8e93",
         tone: "subtle",
         guidance:
-          "此分类当前为只读受保护状态，HomeRoll 不会自动改动原始文件；点击「位置与归档」可查看全部副本路径。",
+          "此分类当前为只读受保护状态，RollMori 不会自动改动原始文件；点击「位置与归档」可查看全部副本路径。",
       };
   }
 }

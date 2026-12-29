@@ -28,7 +28,7 @@ export const controls: Record<string, string> = {
   "Mac 苹果相册（系统图库）": "Apple Photos (System Library)",
   "检测到系统图库，通过原生 PhotoKit 只读接入": "Connect the system library via PhotoKit (read-only)",
   "本机未检测到该 Harness": "Not detected on this device",
-  "已检测到本机环境，可一键安装 HomeRoll MCP 插件": "Detected on this device · Install the HomeRoll MCP plugin",
+  "已检测到本机环境，可一键安装 RollMori MCP 插件": "Detected on this device · Install the RollMori MCP plugin",
   "配置中的 homeroll-core 路径不可执行，点击「重装」即可修复": "Cannot run homeroll-core at this path. Reinstall to repair it.",
   "通义千问 · 阿里云百炼": "Qwen · Alibaba Cloud",
   "智谱 GLM (BigModel)": "Zhipu GLM (BigModel)",

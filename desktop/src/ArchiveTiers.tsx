@@ -191,7 +191,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
       if (!controller.signal.aborted) setState(s);
     }).catch(err => {
       if (!controller.signal.aborted) setError(err instanceof SyntaxError
-        ? tr("分层存储不可用，请更新 HomeRoll 核心。") : tr(archiveMessage(err)));
+        ? tr("分层存储不可用，请更新 RollMori 核心。") : tr(archiveMessage(err)));
     });
     return () => controller.abort();
   }, [online, reload]);

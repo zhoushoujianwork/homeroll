@@ -198,7 +198,7 @@ function loadGlobalSettings(hidden: boolean): GlobalSettings {
     appleAutoConnectOptOut: false,
     applePhotosLimit: 5000,
     deviceName: "mac-studio",
-    defaultArchiveDir: "/Volumes/1TB/HomeRoll-Archive",
+    defaultArchiveDir: "/Volumes/1TB/RollMori-Archive",
     aiBaseUrl: LOCAL_OLLAMA_URL,
     aiApiKey: "",
     aiModel: "qwen2.5vl:7b",
@@ -255,7 +255,7 @@ const FALLBACK_AI_PROVIDERS: AIProviderPreset[] = [
     supports_vision: true,
     key_placeholder: "sk-...",
     console_url: "https://bailian.console.aliyun.com/?apiKey=1",
-    key_hint: "前往阿里云百炼网页登录并创建 API Key，回到此处粘贴即可使用（HomeRoll 仅在本地保存 Key，绝不经手账号密码）。",
+    key_hint: "前往阿里云百炼网页登录并创建 API Key，回到此处粘贴即可使用（RollMori 仅在本地保存 Key，绝不经手账号密码）。",
     models: [
       { id: "qwen-vl-max-latest", label: "Qwen-VL Max（视觉旗舰）", vision: true },
       { id: "qwen-vl-plus-latest", label: "Qwen-VL Plus（高性价比）", vision: true },
@@ -1048,7 +1048,7 @@ export function App() {
         setCoreBase(info.core_url);
         setNative(info);
       } catch (error) {
-        console.error("HomeRoll runtime metadata unavailable", error);
+        console.error("RollMori runtime metadata unavailable", error);
         if (!stopped) timer = window.setTimeout(connect, 800);
       }
     };
@@ -1083,7 +1083,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (native) return native;
     const dev = document.title.includes("Dev") || Boolean(import.meta.env.DEV);
     return {
-      name: dev ? "HomeRoll Dev" : "HomeRoll",
+      name: dev ? "RollMori Dev" : "RollMori",
       version: "0.9.0",
       build: 9,
       channel: dev ? "dev" : "release",
@@ -1623,7 +1623,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [inviteMember, setInviteMember] = useState<Member | null>(null);
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("member");
-  const [snapshotPath, setSnapshotPath] = useState("/tmp/homeroll-family-snapshot.json");
+  const [snapshotPath, setSnapshotPath] = useState("/tmp/rollmori-family-snapshot.json");
   const [cloudDevice, setCloudDevice] = useState(() => loadGlobalSettings(hidden).deviceName);
   function showToast(msg: string) {
     setToast(msg);
@@ -2044,7 +2044,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         }
         const st = await api.setInstallOnQuit(true);
         applyIncomingUpdateState(st);
-        showToast(tr("已预约退出 HomeRoll 时自动安装更新"));
+        showToast(tr("已预约退出 RollMori 时自动安装更新"));
       } else {
         if (isTauriRuntime()) {
           await invoke("cancel_install_on_quit").catch(() => {});
@@ -2227,10 +2227,10 @@ function Desktop({ native }: { native?: AppInfo }) {
     const multi = activeSheet === "local";
     const msg =
       activeSheet === "takeout"
-        ? tr("选择 Google Takeout 解压目录（HomeRoll 仅只读扫描）")
+        ? tr("选择 Google Takeout 解压目录（RollMori 仅只读扫描）")
         : activeSheet === "yike"
-        ? tr("选择一刻相册导出目录（HomeRoll 仅只读扫描）")
-        : tr("选择一个或多个照片目录 / 外接硬盘（HomeRoll 仅只读扫描）");
+        ? tr("选择一刻相册导出目录（RollMori 仅只读扫描）")
+        : tr("选择一个或多个照片目录 / 外接硬盘（RollMori 仅只读扫描）");
     const paths = await pickNativeFolders(multi, false, msg);
     if (paths.length === 0) return;
     if (multi && paths.length > 1) {
@@ -2704,7 +2704,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         const count = res.installed?.length ?? 0;
         showToast(
           count > 0
-            ? tr("已为 {0} 个本机 Harness 安装 HomeRoll 插件（{1} / {2} 运行正常）", count, res.report.healthy_count, res.report.detected_count)
+            ? tr("已为 {0} 个本机 Harness 安装 RollMori 插件（{1} / {2} 运行正常）", count, res.report.healthy_count, res.report.detected_count)
             : tr("已完成本机 Harness 插件安装校验（{0} / {1} 运行正常）", res.report.healthy_count, res.report.detected_count)
         );
       } else {
@@ -2728,10 +2728,10 @@ function Desktop({ native }: { native?: AppInfo }) {
     try {
       const res = await api.launchHarnessTerminal({ harness_id: harnessId });
       if (harnessId === "shell") {
-        showToast(tr("已在 {0}打开 HomeRoll 工作终端", res.terminal || tr("macOS 终端")));
+        showToast(tr("已在 {0}打开 RollMori 工作终端", res.terminal || tr("macOS 终端")));
       } else {
         showToast(
-          tr("已在 macOS 终端启动 {0}（HomeRoll {1} 个 MCP 工具已就绪）", name || harnessId, mcpToolCount)
+          tr("已在 macOS 终端启动 {0}（RollMori {1} 个 MCP 工具已就绪）", name || harnessId, mcpToolCount)
         );
       }
     } catch (err) {
@@ -2879,7 +2879,7 @@ function Desktop({ native }: { native?: AppInfo }) {
 
   async function handleRequestApplePhotosPermission() {
     if (!isTauriRuntime()) {
-      showToast(tr("请在 HomeRoll macOS 桌面端中发起系统照片授权"));
+      showToast(tr("请在 RollMori macOS 桌面端中发起系统照片授权"));
       return;
     }
     setBusy(true);
@@ -2904,7 +2904,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (!isTauriRuntime()) return;
     try {
       await invoke("open_privacy_settings", { pane });
-      showToast(tr("已打开 macOS 系统隐私设置，授权后切回 HomeRoll 会自动刷新状态"));
+      showToast(tr("已打开 macOS 系统隐私设置，授权后切回 RollMori 会自动刷新状态"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -3236,7 +3236,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               if (!isTauriRuntime()) {
                 await api.submitCaptureResult({
                   request_id: reqId,
-                  error: "capture_window requires running inside HomeRoll Tauri desktop app",
+                  error: "capture_window requires running inside RollMori Tauri desktop app",
                 });
                 return;
               }
@@ -4621,7 +4621,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     2
   );
   const aiOrganizePrompt =
-    tr("请用 HomeRoll MCP 只读检查家庭照片库。用 homeroll_get_summary 看统计，调用 homeroll_review_photos 预审最近 12 张本地照片，说明人物、截图、画质和旧标签冲突。用 homeroll_preview_cleanup 预览精确重复，列出建议保留和移走的路径。用 homeroll_list_similar 和 homeroll_list_bursts 查看相似照片与连拍，全部保留。用 homeroll_search_assets 核对证件和票据，用 homeroll_list_storage_volumes 和 homeroll_preview_plan（persist=false）估算归档空间。只给建议，等我确认后再更改标签、清理或归档。");
+    tr("请用 RollMori MCP 只读检查家庭照片库。用 homeroll_get_summary 看统计，调用 homeroll_review_photos 预审最近 12 张本地照片，说明人物、截图、画质和旧标签冲突。用 homeroll_preview_cleanup 预览精确重复，列出建议保留和移走的路径。用 homeroll_list_similar 和 homeroll_list_bursts 查看相似照片与连拍，全部保留。用 homeroll_search_assets 核对证件和票据，用 homeroll_list_storage_volumes 和 homeroll_preview_plan（persist=false）估算归档空间。只给建议，等我确认后再更改标签、清理或归档。");
 
   async function handleSubmitSource(e: React.FormEvent) {
     e.preventDefault();
@@ -4700,7 +4700,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             const msg = appleErr instanceof Error ? appleErr.message : String(appleErr);
             if (msg.includes("status:denied") || msg.includes("status:restricted")) {
               setAppleAuthStatus("denied");
-              setSheetError(tr("照片访问权限已被拒绝，请点击下方「打开系统照片设置」为 HomeRoll Dev 开启权限。"));
+              setSheetError(tr("照片访问权限已被拒绝，请点击下方「打开系统照片设置」为 {0} 开启权限。", appInfo.name));
             } else {
               setSheetError(tr("读取 Mac 苹果相册失败：{0}", msg));
             }
@@ -4730,7 +4730,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         } else {
           const st = await api.applePhotosStatus();
           if (st.authorizationStatus !== "authorized" && st.authorizationStatus !== "limited") {
-            setSheetError(tr("请在 HomeRoll 桌面端中发起系统照片授权（当前：{0}）", st.authorizationStatus));
+            setSheetError(tr("请在 RollMori 桌面端中发起系统照片授权（当前：{0}）", st.authorizationStatus));
             return;
           }
           const res = await api.scanApplePhotos({ source_name: "Mac 苹果相册", limit: 2000 });
@@ -5675,7 +5675,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           <BrandLogo size={32} className="sidebar-brand-logo" />
           <div className="sidebar-brand-info">
             <div className="sidebar-brand-title">
-              <span className="sidebar-brand-name">HomeRoll</span>
+              <span className="sidebar-brand-name">RollMori</span>
               {isDevBuild && <span className="sidebar-dev-badge">DEV</span>}
             </div>
             <div className="version-badge-anchor no-drag" {...windowNoDragProps} ref={versionPopoverWrapRef}>
@@ -5706,7 +5706,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                       <BrandLogo size={26} />
                       <div className="update-pop-identity">
                         <div className="update-pop-title-row">
-                          <span className="update-pop-appname">HomeRoll</span>
+                          <span className="update-pop-appname">RollMori</span>
                           <span
                             className={`pill ${
                               formatChannelLabel(effectiveInstalledChannel, appInfo.prerelease) === "Dev"
@@ -8013,7 +8013,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                                   type="button"
                                   onClick={() => void handleInstallHarness(h.id, h.name)}
                                   disabled={!h.can_install || harnessBusyId !== null || !coreOnline}
-                                  title={tr("重新同步 HomeRoll MCP 配置与 Skill")}
+                                  title={tr("重新同步 RollMori MCP 配置与 Skill")}
                                 >
                                   {tr("更新")}
                                 </button>
@@ -8050,7 +8050,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                       type="button"
                       onClick={() => void handleLaunchHarnessTerminal("shell")}
                       disabled={harnessBusyId !== null || !coreOnline}
-                      title={tr("在 macOS 终端中打开带 HomeRoll 环境的工作目录")}
+                      title={tr("在 macOS 终端中打开带 RollMori 环境的工作目录")}
                     >
                       <IconTerminal />
                       <span>{harnessBusyId === "launch:shell" ? tr("打开中...") : tr("打开系统终端")}</span>
@@ -8461,7 +8461,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 <div className="list-row">
                   <div className="row-main">
                     <div className="row-title">
-                      HomeRoll{" "}
+                      RollMori{" "}
                       {formatVersionDetail(
                         effectiveInstalledVersion,
                         effectiveInstalledBuild,
@@ -8798,7 +8798,7 @@ function Desktop({ native }: { native?: AppInfo }) {
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title">{tr("HomeRoll 本地核心引擎与 AI MCP 服务")}</div>
+                    <div className="row-title">{tr("RollMori 本地核心引擎与 AI MCP 服务")}</div>
                     <div className="row-sub mono">
                       {tr("http://127.0.0.1:47891 · ~/.homeroll/mcp/bridge.sock（{0} 个 MCP 工具）", mcpToolCount)}
                     </div>
@@ -9048,7 +9048,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 <div>
                   <h2>{tr("自动发现本机照片源")}</h2>
                   <div className="discover-modal-sub">
-                    {tr("仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 HomeRoll 台账。")}
+                    {tr("仅只读扫描并预览本机与外接硬盘目录，勾选确认后才会接入 RollMori 台账。")}
                   </div>
                 </div>
                 <div className="header-actions">
@@ -9274,7 +9274,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               {activeSheet === "apple" && (
                 <>
                   <div className="sheet-note">
-                    {tr("通过 HomeRoll 内置 macOS 原生")} <code>PhotoKit</code> {tr("只读索引你的系统图库，绝不触碰私有数据库文件。")}
+                    {tr("通过 RollMori 内置 macOS 原生")} <code>PhotoKit</code> {tr("只读索引你的系统图库，绝不触碰私有数据库文件。")}
                     {appleAuthStatus && (
                       <div style={{ marginTop: 8 }}>
                         {tr("当前权限状态：")}
@@ -9863,7 +9863,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             <div className="sheet-head">
               <div className="onboarding-title-wrap">
                 <span className="onboarding-badge"><BrandLogo size={32} /></span>
-                <h2>{tr("欢迎使用 HomeRoll · 权限检查与全局配置")}</h2>
+                <h2>{tr("欢迎使用 RollMori · 权限检查与全局配置")}</h2>
               </div>
               <button className="sheet-close" onClick={finishOnboarding}>
                 ✕
@@ -9871,7 +9871,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             </div>
 
             <div className="sheet-note">
-              {tr("HomeRoll 严格遵循")} <strong>{tr("源目录只读、绝不私自删原图")}</strong>{tr("。首次使用建议先完成系统权限检查与基础偏好设置，后续可随时在左下角「设置与权限 (⌘,)」补检授权。")}
+              {tr("RollMori 严格遵循")} <strong>{tr("源目录只读、绝不私自删原图")}</strong>{tr("。首次使用建议先完成系统权限检查与基础偏好设置，后续可随时在左下角「设置与权限 (⌘,)」补检授权。")}
             </div>
 
             <div className="inset-list">

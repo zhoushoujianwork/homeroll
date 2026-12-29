@@ -8,7 +8,7 @@ import {
 const drive = { name: "Backup", mount_path: "/Volumes/Backup", suggested_path: "/Volumes/Backup/HR", writable: true };
 const readOnly = { name: "Protected", suggested_path: "/Volumes/Protected/HR", writable: false };
 const drives = [readOnly, drive];
-const local = archiveDraft(null, "/HomeRoll", drives);
+const local = archiveDraft(null, "/RollMori", drives);
 assert.equal(local.target_location, drive.suggested_path);
 assert.equal(local.target_kind, "local");
 assert.equal(local.keep_one_source, true);

@@ -506,7 +506,7 @@ export function PhotoExplorer({ state, thumb, onOpen, onOpenDirectVideo, onCance
       </div>
       {dimension === "place" && <span className="explore-hint">{tr("根据 GPS 离线匹配附近城市 · GeoNames")}</span>}
       {state.jobError && <div role="alert" className="explore-error">{state.jobError}</div>}
-      {!online ? <div className="explore-empty">{tr("等待连接 HomeRoll 核心服务…")}</div> :
+      {!online ? <div className="explore-empty">{tr("等待连接 RollMori 核心服务…")}</div> :
         !summary && !error ? <div className="explore-empty" role="status">{tr("正在整理照片…")}</div> :
         summary && summary.total === 0 ? <div className="explore-empty">{tr("没有符合条件的照片")}</div> :
         summary && (album ? (

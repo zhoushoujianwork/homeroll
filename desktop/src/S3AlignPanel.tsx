@@ -224,7 +224,7 @@ export function S3AlignPanel({ cloud, keys, vaultReady = false, disabled, onAlig
           <div className="s3-align-grid">
             <div className="s3-metric">
               <span className="s3-metric-label">
-                {tr("已精确匹配本地（MD5/ETag + HomeRoll 归档键）")}
+                {tr("已精确匹配本地（MD5/ETag + RollMori 归档键）")}
               </span>
               <strong className="s3-metric-value">{exactCount.toLocaleString()}</strong>
               <span className="s3-metric-sub">{formatBytes(report.total_matched_bytes)}</span>

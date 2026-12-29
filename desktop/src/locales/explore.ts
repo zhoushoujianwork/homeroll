@@ -51,7 +51,7 @@ export const explore: Record<string, string> = {
   "正在准备补全拍摄信息…": "Preparing to index photo details…",
   "补全拍摄信息（{0} 项）": "Index photo details ({0} items)",
   "根据 GPS 离线匹配附近城市 · GeoNames": "Nearby cities matched offline using GPS · GeoNames",
-  "等待连接 HomeRoll 核心服务…": "Waiting for HomeRoll Core…",
+  "等待连接 RollMori 核心服务…": "Waiting for RollMori Core…",
   "正在整理照片…": "Organizing photos…",
   "没有符合条件的照片": "No matching photos",
   "正在载入…": "Loading…",

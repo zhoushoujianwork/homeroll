@@ -348,7 +348,7 @@ void homeroll_photos_video_path(const char *local_id_cstr, void *ctx, HomeRollSt
 void homeroll_pick_folders(int allow_multiple, int allow_create, const char *message_cstr, void *ctx, HomeRollStringCallback cb) {
     NSString *msg = (message_cstr != NULL && message_cstr[0] != '\0')
         ? [NSString stringWithUTF8String:message_cstr]
-        : @"选择包含照片或导出的文件夹（HomeRoll 仅只读扫描）";
+        : @"选择包含照片或导出的文件夹（RollMori 仅只读扫描）";
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             NSOpenPanel *panel = [NSOpenPanel openPanel];

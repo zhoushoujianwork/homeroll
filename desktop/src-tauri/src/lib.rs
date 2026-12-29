@@ -633,9 +633,9 @@ fn app_info(app: tauri::AppHandle) -> serde_json::Value {
     let prerelease = channel != "release" || version.contains('-');
     let name = plist_meta.display_name.unwrap_or_else(|| {
         if channel == "dev" {
-            "HomeRoll Dev".to_string()
+            "RollMori Dev".to_string()
         } else {
-            "HomeRoll".to_string()
+            "RollMori".to_string()
         }
     });
     let bundle_path_str = bundle_path
@@ -910,10 +910,10 @@ async fn capture_window(window: WebviewWindow) -> Result<CapturePayload, String>
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let out_path = if verify_hidden() {
-            std::env::var("HOME").map(|p| format!("{p}/homeroll-capture-{ts}.png"))
+            std::env::var("HOME").map(|p| format!("{p}/rollmori-capture-{ts}.png"))
                 .map_err(|e| e.to_string())?
         } else {
-            format!("/tmp/homeroll-capture-{ts}.png")
+            format!("/tmp/rollmori-capture-{ts}.png")
         };
         let path_clone = out_path.clone();
         let (width, height) = tauri::async_runtime::spawn_blocking(move || {
@@ -1203,7 +1203,7 @@ fn build_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<Menu<
         .config()
         .product_name
         .clone()
-        .unwrap_or_else(|| "HomeRoll".to_string());
+        .unwrap_or_else(|| "RollMori".to_string());
 
     let check_updates = MenuItem::with_id(
         app,
@@ -1378,7 +1378,7 @@ pub fn run() {
             pick_folders
         ])
     };
-    let app = builder.build(context).expect("error while building HomeRoll desktop shell");
+    let app = builder.build(context).expect("error while building RollMori desktop shell");
     #[cfg(target_os = "macos")]
     let app = {
         let mut app = app;
