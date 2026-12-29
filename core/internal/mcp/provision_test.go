@@ -84,7 +84,7 @@ func TestMCPProvisionAliyunOSSAndVaultAlign(t *testing.T) {
 	if err := json.Unmarshal([]byte(prevText), &prevRes); err != nil {
 		t.Fatalf("parse preview result: %v", err)
 	}
-	if prevRes.Applied || !prevRes.CanAutoProvision || prevRes.Region != "oss-cn-shanghai" {
+	if !prevRes.AllowRestore || !strings.Contains(prevRes.PolicyDocumentJSON, "oss:RestoreObject") || prevRes.Applied || !prevRes.CanAutoProvision || prevRes.Region != "oss-cn-shanghai" {
 		t.Fatalf("unexpected MCP preview result: %+v", prevRes)
 	}
 
@@ -118,7 +118,7 @@ func TestMCPProvisionAliyunOSSAndVaultAlign(t *testing.T) {
 	if err := json.Unmarshal([]byte(applyText), &applyRes); err != nil {
 		t.Fatalf("parse apply result: %v", err)
 	}
-	if !applyRes.Applied || !applyRes.SavedToVault || applyRes.ExportedBundlePath != bundlePath || applyRes.AccessKeyHint != "LTAI5t...5678" {
+	if !applyRes.AllowRestore || applyRes.PolicyDocumentJSON != prevRes.PolicyDocumentJSON || !applyRes.Applied || !applyRes.SavedToVault || applyRes.ExportedBundlePath != bundlePath || applyRes.AccessKeyHint != "LTAI5t...5678" {
 		t.Fatalf("unexpected MCP apply result: %+v", applyRes)
 	}
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { archiveRequest, emptyCloud, emptyKeys } from "./archive.ts";
 import { canPreviewS3Align } from "./s3Align.ts";
 import {
+  aliyunWizardPermissions,
   bundleFilename,
   hasSavedVaultForCloud,
   inferAliyunEndpointForRegion,
@@ -20,6 +21,11 @@ assert.equal(vaultBackendLabel("linux-secret-service"), "Linux 安全存储");
 assert.equal(vaultBackendLabel("file-0600"), "本机加密文件");
 assert.equal(vaultBackendLabel(""), "本机安全存储");
 assert.equal(vaultBackendLabel("custom-vault"), "custom-vault");
+
+// New OSS app accounts can restore by default. Read-only mode always suppresses restore.
+assert.deepEqual(aliyunWizardPermissions(), { mode: "backup_full", allow_restore: true });
+assert.deepEqual(aliyunWizardPermissions("backup_full", false), { mode: "backup_full", allow_restore: false });
+assert.deepEqual(aliyunWizardPermissions("readonly", true), { mode: "readonly", allow_restore: false });
 
 // Permission mode badges
 assert.deepEqual(permissionModeMeta("readonly"), { label: "只读", tone: "info" });
