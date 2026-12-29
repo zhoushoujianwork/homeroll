@@ -178,6 +178,15 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["记住", "清除选项", "remember", "reset", "forget"],
   },
   {
+    id: "general-original-library",
+    section: "general",
+    titleZh: "本机原片库",
+    titleEn: "Local originals library",
+    subZh: "查看取回原片的独立存储位置",
+    subEn: "Find where retrieved originals are kept",
+    keywords: ["OSS", "解冻", "下载", "取回", "路径", "download", "library", "path"],
+  },
+  {
     id: "general-restore",
     section: "general",
     titleZh: "解冻后保留天数与解冻优先级",
@@ -764,7 +773,7 @@ export function SettingsDialog({
   const jumpToHit = (hit: SettingsSearchEntry) => {
     onSection(hit.section);
     setSearchQuery("");
-    if (hit.id === "general-restore") {
+    if (hit.id === "general-restore" || hit.id === "general-original-library") {
       requestAnimationFrame(() => dialog.current?.querySelector("#restore-days")?.scrollIntoView({ block: "center" }));
     }
   };
