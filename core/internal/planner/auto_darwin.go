@@ -2,8 +2,12 @@ package planner
 
 import (
 	"bytes"
+	"fmt"
+	"unsafe"
+
 	"context"
 	"encoding/xml"
+	"golang.org/x/sys/unix"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -42,7 +46,7 @@ func autoVolume(base, target string) (string, error) {
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, "/usr/sbin/diskutil", "info", "-plist", path).Output()
 	if err != nil {
-		return "", ErrAutoOffline
+		return mountedVolumeUUID(path)
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(raw))
 	var key string
@@ -67,4 +71,24 @@ func autoVolume(base, target string) (string, error) {
 			return "", ErrAutoOffline
 		}
 	}
+}
+
+// DiskManagement may be unavailable to a headless Core. Ask the mounted
+// filesystem for the same UUID. Never fall back to a reusable device number.
+func mountedVolumeUUID(path string) (string, error) {
+	name, err := unix.BytePtrFromString(path)
+	if err != nil {
+		return "", ErrAutoOffline
+	}
+	attrs := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Volattr: unix.ATTR_VOL_INFO | unix.ATTR_VOL_UUID}
+	var reply struct {
+		Length uint32
+		UUID   [16]byte
+	}
+	_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&reply)), unsafe.Sizeof(reply), 0, 0)
+	id := reply.UUID
+	if errno != 0 || reply.Length != uint32(unsafe.Sizeof(reply)) || id == [16]byte{} {
+		return "", ErrAutoOffline
+	}
+	return fmt.Sprintf("%X-%X-%X-%X-%X", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
 }

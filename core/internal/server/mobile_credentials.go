@@ -29,7 +29,7 @@ func (s *Server) mobileCloudBinding(dev ledger.MobileDevice) (mobile.CredentialB
 
 func (s *Server) currentMobileCloud(binding mobile.CredentialBinding) (connector.CloudSyncConfig, bool) {
 	dev, err := s.db.GetMobileDeviceByID(binding.DeviceID)
-	if err != nil || dev.Revoked || !s.db.MobileDeviceCanWrite(dev) {
+	if err != nil || dev.MemberID != "" || s.family.origin != "" || dev.Revoked || !s.db.MobileDeviceCanWrite(dev) {
 		return connector.CloudSyncConfig{}, false
 	}
 	current, dest, ok := s.mobileCloudBinding(dev)
@@ -52,6 +52,10 @@ func (s *Server) resolveMobileCredentials(binding mobile.CredentialBinding) (*mo
 func (s *Server) handleMobileCredentialRequest(w http.ResponseWriter, r *http.Request) {
 	dev, ok := s.authorizeMobileWrite(w, r)
 	if !ok {
+		return
+	}
+	if dev.MemberID != "" || s.family.origin != "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "家庭设备仅支持独立授权，请使用家庭邀请重新配对。"})
 		return
 	}
 	var req struct {

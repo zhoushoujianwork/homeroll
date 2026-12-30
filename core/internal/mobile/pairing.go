@@ -108,8 +108,18 @@ type CloudCredentials struct {
 	SecretAccessKey string `json:"secret_access_key"`
 }
 
+type FamilyAccess struct {
+	URL       string `json:"url"`
+	Token     string `json:"token"`
+	MemberID  string `json:"member_id"`
+	DeviceID  string `json:"device_id"`
+	CanUpload bool   `json:"can_upload"`
+}
+
 // PairingGrant is the sensitive credential bundle encrypted inside the X25519+AES-256-GCM response.
 type PairingGrant struct {
+	MemberID         string            `json:"member_id,omitempty"`
+	FamilyAccess     *FamilyAccess     `json:"family_access,omitempty"`
 	CloudCredentials *CloudCredentials `json:"cloud_credentials,omitempty"`
 	DeviceID         string            `json:"device_id"`
 	DeviceName       string            `json:"device_name"`

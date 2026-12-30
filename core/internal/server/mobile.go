@@ -73,6 +73,7 @@ func (s *Server) SetMobileInboxDir(dir string) {
 
 // Close cleanly shuts down background listeners (including the isolated LAN mobile listener).
 func (s *Server) Close() error {
+	s.family.close()
 	s.mobilePreviews.close()
 	s.photoReviewTask.close()
 	s.photoIndexTask.close()
@@ -547,6 +548,8 @@ func desktopDisplayName() string {
 
 // mobileRoutes registers loopback-only desktop management endpoints on s.mux.
 func (s *Server) mobileRoutes() {
+	s.mux.HandleFunc("GET /api/mobile/family-inbox", s.handleFamilyInbox)
+	s.mux.HandleFunc("POST /api/mobile/family-inbox", s.handleFamilyInbox)
 	s.mux.HandleFunc("GET /api/mobile/status", s.handleMobileStatus)
 	s.mux.HandleFunc("POST /api/mobile/listener", s.handleMobileListenerSetting)
 	s.mux.HandleFunc("POST /api/mobile/pairing/start", s.handleMobilePairingStart)
@@ -678,6 +681,10 @@ func (s *Server) mobileRoutes() {
 		s.hub.RecordLedgerMutation("mobile_device_revoked", "ui", map[string]any{
 			"device_id": devID,
 		})
+		if !s.revokeFamily(r.Context(), devID) {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "本机已解绑，云端撤权尚未确认，请检查原网关连接，服务将重试。"})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":        true,
 			"device_id": devID,
@@ -840,15 +847,16 @@ func (s *Server) syncMobileDeviceHeaders(dev ledger.MobileDevice, r *http.Reques
 
 func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SessionID     string `json:"session_id"`
-		MobilePubKey  string `json:"mobile_pubkey"`
-		PreviousProof string `json:"previous_proof"`
-		DeviceName    string `json:"device_name"`
-		DeviceModel   string `json:"device_model"`
-		DeviceModelID string `json:"device_model_id"`
-		OSVersion     string `json:"os_version"`
-		Platform      string `json:"platform"`
-		AppVersion    string `json:"app_version"`
+		SessionID      string `json:"session_id"`
+		MobilePubKey   string `json:"mobile_pubkey"`
+		FamilyAccessV1 bool   `json:"family_access_v1"`
+		PreviousProof  string `json:"previous_proof"`
+		DeviceName     string `json:"device_name"`
+		DeviceModel    string `json:"device_model"`
+		DeviceModelID  string `json:"device_model_id"`
+		OSVersion      string `json:"os_version"`
+		Platform       string `json:"platform"`
+		AppVersion     string `json:"app_version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
@@ -882,6 +890,9 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 				return mobile.PairingGrant{}, err
 			}
 			deviceRoot = filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+			if req.FamilyAccessV1 && dev.MemberID != "" {
+				deviceRoot = familyInboxPath(inboxDir, dev)
+			}
 			if _, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); err != nil {
 				return mobile.PairingGrant{}, err
 			}
@@ -892,6 +903,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 			return mobile.PairingGrant{}, err
 		}
 		return mobile.PairingGrant{
+			MemberID: dev.MemberID, FamilyAccess: s.grantFamily(r.Context(), dev, req.FamilyAccessV1),
 			DeviceID:        dev.ID,
 			DeviceName:      dev.Name,
 			BearerToken:     rawToken,
@@ -1633,7 +1645,10 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dev = s.syncMobileDeviceHeaders(dev, r)
+	s.ingestFromDevice(w, r, dev)
+}
 
+func (s *Server) ingestFromDevice(w http.ResponseWriter, r *http.Request, dev ledger.MobileDevice) {
 	rawFilename := r.Header.Get("X-HomeRoll-Filename")
 	if unescaped, err := url.PathUnescape(rawFilename); err == nil {
 		rawFilename = unescaped

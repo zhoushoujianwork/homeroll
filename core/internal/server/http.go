@@ -61,6 +61,7 @@ func defaultOpenExternalFile(ctx context.Context, targetPath string) error {
 }
 
 type Server struct {
+	family               familyService
 	photoBeta            bool
 	photoReviewTask      photoTaskSlot
 	photoIndexTask       photoTaskSlot
@@ -187,6 +188,7 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 	s.routes()
 	s.maybeAutoStartMobileListener()
 	s.restoreAutoArchive()
+	s.startFamilyService()
 	return s
 }
 
