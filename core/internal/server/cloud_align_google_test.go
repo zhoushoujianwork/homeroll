@@ -65,6 +65,7 @@ func TestHTTPOriginGuardS3AndGoogleRoutes(t *testing.T) {
 		"/api/s3/align/preview",
 		"/api/s3/align/apply",
 		"/api/google-photos/config",
+		"/api/google-photos/config/default",
 		"/api/google-photos/oauth/start",
 		"/api/google-photos/archive/preview",
 		"/api/jobs/google-photos/archive",

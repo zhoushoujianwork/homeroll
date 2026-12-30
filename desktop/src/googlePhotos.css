@@ -401,3 +401,36 @@
 .source-dialog .gp-account-card > button {
   flex-shrink: 0;
 }
+
+.gp-client-settings {
+  margin-top: 12px;
+}
+
+.yike-session, .yike-session label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+}
+
+.yike-session {
+  justify-content: space-between;
+}
+
+.trace-dialog.source-confirm {
+  padding: 20px;
+  width: min(390px, 78vw);
+  font-size: 0.875rem;
+}
+
+.source-confirm p {
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.source-dialog .apple-btn {
+  white-space: normal;
+  min-height: 28px;
+  height: auto;
+}

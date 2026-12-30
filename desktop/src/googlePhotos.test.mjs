@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { sessionStatus } from "./yikeSession.ts";
 import {
   canConfirmGoogleArchive,
+  canRestoreGoogleClient,
   canImportGoogleSelection,
   canStartGoogleOAuth,
   googleDesktopClient,
@@ -50,6 +52,13 @@ assert.deepEqual(googleOAuthScopesSummary(readOnlyStatus.scopes), {
   hasPicker: true,
   hasAppendOnly: false,
 });
+
+const custom = { ...readOnlyStatus, client_source: "custom", app_client_available: true, connected: false };
+assert.equal(canRestoreGoogleClient(custom), true);
+assert.equal(canRestoreGoogleClient({ ...custom, connected: true }), false);
+assert.equal(canRestoreGoogleClient({ ...custom, app_client_available: false }), false);
+assert.equal(canRestoreGoogleClient({ ...custom, client_source: "app" }), false);
+assert.equal(canRestoreGoogleClient(null), false);
 
 const writeStatus = {
   ...readOnlyStatus,
@@ -125,4 +134,14 @@ assert.equal(canImportGoogleSelection(picked, 3000), true);
 assert.equal(canImportGoogleSelection(picked, 9000), false);
 assert.equal(canImportGoogleSelection({ ...picked, items_count: 0 }, 3000), false);
 assert.equal(canImportGoogleSelection({ ...picked, media_items_set: false }, 3000), false);
-console.log("Google Photos helpers passed");
+// Native sign-in preferences are optional, including on earlier macOS releases.
+const temporary = { supported: false, remember: false };
+assert.deepEqual(await sessionStatus(async () => { throw Error("fixture"); }), temporary);
+assert.deepEqual(await sessionStatus(async () => ({ supported: false, remember: true })), temporary);
+assert.deepEqual(await sessionStatus(async () => ({ supported: true, remember: "true" })),
+  { supported: true, remember: false });
+assert.deepEqual(await sessionStatus(async command => {
+  assert.equal(command, "yike_session_status");
+  return { supported: true, remember: true };
+}), { supported: true, remember: true });
+console.log("Google Photos and YiKe account helpers passed");

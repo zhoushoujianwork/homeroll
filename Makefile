@@ -20,13 +20,13 @@ build-core:
 	mkdir -p core/bin
 	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
 	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
-	cd core && go build -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core ./cmd/homeroll-core
+	python3 scripts/build_core.py -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core ./cmd/homeroll-core
 
 cross-win:
 	mkdir -p core/bin
 	@APP_VERSION=$$(python3 -c 'import json; print(json.load(open("version.json"))["version"])'); \
 	APP_BUILD=$$(python3 -c 'import json; print(json.load(open("version.json"))["build"])'); \
-	cd core && GOOS=windows GOARCH=amd64 go build -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core-windows-amd64.exe ./cmd/homeroll-core
+	GOOS=windows GOARCH=amd64 python3 scripts/build_core.py -ldflags "-X $(VERSION_PKG).Version=$$APP_VERSION -X $(VERSION_PKG).Build=$$APP_BUILD" -o bin/homeroll-core-windows-amd64.exe ./cmd/homeroll-core
 
 serve-core: build-core
 	./core/bin/homeroll-core serve --addr 127.0.0.1:47891

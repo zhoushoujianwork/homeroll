@@ -79,15 +79,17 @@ jobs:
           cache-dependency-path: core/go.sum
 
       - name: Cross-compile homeroll-core, macOS Swift helpers, and plugin tarball
+        env:
+          ROLLMORI_BUNDLE_GOOGLE_DESKTOP_JSON: ${{ secrets.ROLLMORI_GOOGLE_DESKTOP_JSON }}
         run: |
           VERSION="${{ needs.verify-and-version.outputs.version }}"
           BUILD="${{ needs.verify-and-version.outputs.build }}"
           LDFLAGS="-X github.com/zhoushoujianwork/rollmori/core/internal/version.Version=${VERSION} -X github.com/zhoushoujianwork/rollmori/core/internal/version.Build=${BUILD}"
           mkdir -p release-assets
-          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-darwin-arm64" ./cmd/homeroll-core)
-          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-darwin-amd64" ./cmd/homeroll-core)
-          (cd core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-windows-amd64.exe" ./cmd/homeroll-core)
-          (cd core && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-linux-amd64" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 python3 ../scripts/build_core.py -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-darwin-arm64" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 python3 ../scripts/build_core.py -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-darwin-amd64" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 python3 ../scripts/build_core.py -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-windows-amd64.exe" ./cmd/homeroll-core)
+          (cd core && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 python3 ../scripts/build_core.py -trimpath -ldflags "${LDFLAGS}" -o "../release-assets/homeroll-core-linux-amd64" ./cmd/homeroll-core)
           swiftc -O helpers/apple-photos/Sources/main.swift -o release-assets/homeroll-apple-photos-darwin-arm64
           swiftc -O helpers/vision-tagger/Sources/main.swift -o release-assets/homeroll-vision-tagger-darwin-arm64
           tar -czf "release-assets/homeroll-plugin-${{ needs.verify-and-version.outputs.tag }}.tar.gz" \

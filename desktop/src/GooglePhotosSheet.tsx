@@ -1,4 +1,4 @@
-import { SourceDialog } from "./SourceDialog";
+import { ConfirmSourceAction, SourceDialog } from "./SourceDialog";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   api,
@@ -8,6 +8,7 @@ import {
   type ScanJob,
 } from "./api";
 import {
+  canRestoreGoogleClient,
   canSaveGoogleConfig,
   canStartGoogleOAuth,
   canImportGoogleSelection,
@@ -44,6 +45,7 @@ export function GooglePhotosSheet({
 }: GooglePhotosSheetProps) {
   const [activeTab, setActiveTab] = useState<SheetTab>("online");
   const [status, setStatus] = useState<GooglePhotosStatus | null>(null);
+  const [reload, setReload] = useState(0);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -106,7 +108,7 @@ export function GooglePhotosSheet({
     return () => {
       cancelled = true;
     };
-  }, [online]);
+  }, [online, reload]);
 
   // Wait for each response before scheduling another. Parent SSE renders must
   // not restart polling, and a network failure must not discard the session.
@@ -213,6 +215,24 @@ export function GooglePhotosSheet({
       setClientSecret(client.secret);
     } catch {
       setError(tr("请选择 Google 桌面应用的 OAuth 客户端 JSON 文件。"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreClient() {
+    if (!online || busy || oauthSession || !canRestoreGoogleClient(status)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api.restoreGooglePhotosClient({ confirm: true });
+      setStatus(next);
+      setClientId("");
+      setClientSecret("");
+      onStatusChanged?.(next);
+      notify(tr("已恢复 RollMori 默认配置"));
+    } catch (err) {
+      setError(googlePhotosErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -358,6 +378,7 @@ export function GooglePhotosSheet({
       .catch(() => {});
   }
 
+  const editingClient = !!(clientId.trim() || clientSecret.trim());
   const permBadge = googlePhotosPermissionBadge(status);
   const scopesSummary = googleOAuthScopesSummary(status?.scopes);
 
@@ -409,67 +430,17 @@ export function GooglePhotosSheet({
                 </span>
                 <span>{tr("读取中…")}</span>
               </div>
-            ) : !status?.connected ? (
+            ) : !status ? (
+              <div className="gp-section-stack">
+                <div className="sheet-note">{tr("无法读取 Google 账号配置，请检查本机服务。")}</div>
+                <button type="button" className="apple-btn secondary" disabled={!online}
+                  onClick={() => setReload(n => n + 1)}>{tr("重试")}</button>
+              </div>
+            ) : !status.connected ? (
               <div className="gp-section-stack">
                 <div className="sheet-note">
                   {tr("默认只读授权（仅用于在线选图导入与对齐，不会向 Google Photos 写入）")}
                 </div>
-
-                <details className="gp-guide">
-                  <summary>{tr("如何获取 Google Desktop OAuth 凭据（3 步配置指南）")}</summary>
-                  <ol className="gp-guide-steps">
-                    <li>
-                      {tr(
-                        "在 Google Cloud Console 选择项目，启用 Google Photos Picker API。"
-                      )}
-                    </li>
-                    <li>
-                      {tr("在「OAuth 同意屏幕」中将你的 Google 账号加入测试用户（或发布应用）。")}
-                    </li>
-                    <li>
-                      {tr(
-                        "创建「桌面应用」OAuth 客户端，下载 JSON 或手动填写下方两项。"
-                      )}
-                    </li>
-                  </ol>
-                </details>
-
-                <input type="file" hidden accept=".json,application/json" ref={file}
-                  onChange={e => void loadClient(e.currentTarget)} />
-                <button type="button" className="apple-btn secondary" disabled={busy || !!oauthSession}
-                  onClick={() => file.current?.click()}>{tr("从 Google 客户端 JSON 填写凭据…")}</button>
-                <label className="field">
-                  <span>
-                    Client ID
-                    {status?.configured && status.client_id_hint && (
-                      <em className="gp-saved-hint">
-                        {" "}
-                        · {tr("已保存凭据：{0}", status.client_id_hint)}
-                      </em>
-                    )}
-                  </span>
-                  <input
-                    className="apple-input"
-                    spellCheck={false}
-                    value={clientId}
-                    disabled={busy || !!oauthSession}
-                    placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                    onChange={(e) => setClientId(e.target.value)}
-                  />
-                </label>
-
-                <label className="field">
-                  <span>Client Secret</span>
-                  <input
-                    className="apple-input"
-                    type="password"
-                    autoComplete="off"
-                    value={clientSecret}
-                    disabled={busy || !!oauthSession}
-                    placeholder="GOCSPX-..."
-                    onChange={(e) => setClientSecret(e.target.value)}
-                  />
-                </label>
 
                 {oauthSession ? (
                   <div className="gp-waiting-card">
@@ -510,28 +481,106 @@ export function GooglePhotosSheet({
                     </div>
                   </div>
                 ) : (
-                  <div className="gp-btn-row">
-                    <button
-                      type="button"
-                      className="apple-btn secondary"
-                      disabled={!online || busy || !canSaveGoogleConfig(clientId, clientSecret)}
-                      onClick={() => void handleSaveCredentials()}
-                    >
-                      {busy ? tr("保存中…") : tr("保存凭据")}
-                    </button>
-                    <button
-                      type="button"
-                      className="apple-btn primary"
-                      disabled={
-                        !online ||
-                        busy ||
-                        !canStartGoogleOAuth(!!status?.configured, clientId, clientSecret)
-                      }
-                      onClick={() => void handleStartOAuth()}
-                    >
-                      {busy ? tr("正在启动授权…") : tr("打开浏览器授权 Google 账号")}
-                    </button>
-                  </div>
+                  <>
+                    {status.configured ? (
+                      <button type="button" className="apple-btn primary"
+                        disabled={!online || busy || editingClient}
+                        onClick={() => void handleStartOAuth()}>
+                        {tr("连接 Google 账号")}
+                      </button>
+                    ) : (
+                      <div className="row-sub">
+                        {tr("此版本未预置 Google 登录配置。请先导入桌面 OAuth 客户端 JSON，或手动填写凭据。")}
+                      </div>
+                    )}
+                    <details className="gp-guide" key={status.client_source ?? String(status.configured)}
+                      open={!status.configured} onToggle={event => {
+                        if (!event.currentTarget.open && status.configured) {
+                          setClientId("");
+                          setClientSecret("");
+                        }
+                      }}>
+                      <summary>{status.configured
+                        ? tr("高级选项 · Google OAuth 客户端")
+                        : tr("配置 Google 登录")}</summary>
+                      <div className="gp-section-stack gp-client-settings">
+                        {status.configured && <div className="row-sub">{status.client_source === "app"
+                          ? tr("当前使用 RollMori 默认配置。")
+                          : tr("当前使用自定义客户端。")}</div>}
+                        {canRestoreGoogleClient(status) && <ConfirmSourceAction
+                          label={tr("恢复 RollMori 默认配置…")} confirmLabel={tr("确认恢复")}
+                          description={tr("将移除此 Mac 保存的自定义 Google 客户端凭据。下次登录会使用 RollMori 默认配置，已导入的照片和视频会保留。")}
+                          disabled={!online || busy} onConfirm={() => void restoreClient()} />}
+                        <details className="gp-guide">
+                          <summary>{tr("如何获取 Google Desktop OAuth 凭据（3 步配置指南）")}</summary>
+                          <ol className="gp-guide-steps">
+                            <li>
+                              {tr(
+                                "在 Google Cloud Console 选择项目，启用 Google Photos Picker API。"
+                              )}
+                            </li>
+                            <li>
+                              {tr("在「OAuth 同意屏幕」中将你的 Google 账号加入测试用户（或发布应用）。")}
+                            </li>
+                            <li>
+                              {tr(
+                                "创建「桌面应用」OAuth 客户端，下载 JSON 或手动填写下方两项。"
+                              )}
+                            </li>
+                          </ol>
+                        </details>
+
+                        <input type="file" hidden accept=".json,application/json" ref={file}
+                          onChange={e => void loadClient(e.currentTarget)} />
+                        <button type="button" className="apple-btn secondary" disabled={busy || !!oauthSession}
+                          onClick={() => file.current?.click()}>{tr("从 Google 客户端 JSON 填写凭据…")}</button>
+                        <label className="field">
+                          <span>
+                            Client ID
+                            {status.client_source === "custom" && status.client_id_hint && (
+                              <em className="gp-saved-hint">
+                                {" "}
+                                · {tr("已保存凭据：{0}", status.client_id_hint)}
+                              </em>
+                            )}
+                          </span>
+                          <input
+                            className="apple-input"
+                            spellCheck={false}
+                            value={clientId}
+                            disabled={busy || !!oauthSession}
+                            placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                            onChange={(e) => setClientId(e.target.value)}
+                          />
+                        </label>
+
+                        <label className="field">
+                          <span>Client Secret</span>
+                          <input
+                            className="apple-input"
+                            type="password"
+                            autoComplete="off"
+                            value={clientSecret}
+                            disabled={busy || !!oauthSession}
+                            placeholder="GOCSPX-..."
+                            onChange={(e) => setClientSecret(e.target.value)}
+                          />
+                        </label>
+                        <div className="gp-btn-row">
+                          <button type="button" className="apple-btn secondary"
+                            disabled={!online || busy || !canSaveGoogleConfig(clientId, clientSecret)}
+                            onClick={() => void handleSaveCredentials()}>
+                            {tr("保存凭据")}
+                          </button>
+                          <button type="button" className="apple-btn primary"
+                            disabled={!online || busy || !canSaveGoogleConfig(clientId, clientSecret)}
+                            onClick={() => void handleStartOAuth()}>
+                            {tr("保存并连接 Google 账号")}
+                          </button>
+                        </div>
+                      </div>
+                    </details>
+                  </>
                 )}
               </div>
             ) : (

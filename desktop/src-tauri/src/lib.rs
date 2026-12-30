@@ -142,7 +142,14 @@ mod macos_capture {
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
+        fn homeroll_yike_session_status() -> c_int;
+        fn homeroll_yike_forget_session(
+            confirm: c_int,
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
         fn homeroll_yike_picker(
+            remember: c_int,
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
@@ -232,10 +239,26 @@ mod macos_capture {
             .map_err(|_| "Apple Photos video fetch timed out".to_string())?
     }
 
-    pub fn yike_picker() -> Result<String, String> {
+    pub fn yike_session_status() -> super::YikeSessionStatus {
+        let state = unsafe { homeroll_yike_session_status() };
+        super::YikeSessionStatus {
+            supported: state > 0,
+            remember: state == 2,
+        }
+    }
+
+    pub fn yike_forget_session(confirm: bool) -> Result<(), String> {
         let (tx, rx) = mpsc::channel::<Result<String, String>>();
         let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
-        unsafe { homeroll_yike_picker(ctx, string_trampoline) };
+        unsafe { homeroll_yike_forget_session(confirm as c_int, ctx, string_trampoline) };
+        rx.recv().map_err(|_| "一刻相册会话清理已中断".to_string())??;
+        Ok(())
+    }
+
+    pub fn yike_picker(remember: bool) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_yike_picker(remember as c_int, ctx, string_trampoline) };
         // The user may leave the official site open during a long transfer.
         rx.recv().map_err(|_| "一刻相册窗口已断开".to_string())?
     }
@@ -1135,15 +1158,59 @@ async fn apple_photos_video_path(local_identifier: String) -> Result<String, Str
 }
 
 #[tauri::command]
-async fn yike_picker() -> Result<String, String> {
+fn yike_session_status() -> YikeSessionStatus {
+    // A hidden capture has no access to the real defaults or WebKit profiles.
+    if verify_hidden() {
+        let example = std::env::var("HOMEROLL_FIXTURE_YIKE").as_deref() == Ok("remembered");
+        return YikeSessionStatus { supported: example, remember: example };
+    }
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(macos_capture::yike_picker)
-            .await
-            .map_err(|e| format!("picker task join error: {e}"))?
+        macos_capture::yike_session_status()
     }
     #[cfg(not(target_os = "macos"))]
     {
+        YikeSessionStatus {
+            supported: false,
+            remember: false,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct YikeSessionStatus {
+    supported: bool,
+    remember: bool,
+}
+
+#[tauri::command]
+async fn yike_forget_session(confirm: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || macos_capture::yike_forget_session(confirm))
+            .await
+            .map_err(|e| format!("session task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = confirm;
+        Err("一刻相册登录仅支持 macOS".to_string())
+    }
+}
+
+#[tauri::command]
+async fn yike_picker(remember: Option<bool>) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            macos_capture::yike_picker(remember.unwrap_or(false))
+        })
+        .await
+        .map_err(|e| format!("picker task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = remember;
         Err("一刻相册在线选图暂仅支持 macOS".to_string())
     }
 }
@@ -1381,6 +1448,7 @@ pub fn run() {
             cancel_install_on_quit,
             ensure_core_running,
             resize_window,
+            yike_session_status,
             capture_window
         ])
     } else {
@@ -1405,6 +1473,8 @@ pub fn run() {
             apple_photos_authorize_and_list,
             apple_photos_thumbnail,
             apple_photos_video_path,
+            yike_session_status,
+            yike_forget_session,
             yike_picker,
             pick_folders
         ])

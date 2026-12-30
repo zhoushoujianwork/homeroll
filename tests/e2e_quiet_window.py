@@ -90,7 +90,8 @@ def run(tmp, out):
     db, sock = tmp / "test.db", tmp / "mcp.sock"
     env = isolated_env(dict(os.environ, HOMEROLL_CORE_URL=base, HOMEROLL_CORE_BIN=str(CORE),
                             HOMEROLL_DB=str(db), HOMEROLL_MCP_SOCKET=str(sock),
-                            HOMEROLL_CHANNEL="dev", HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused"),
+                            HOMEROLL_CHANNEL="dev", HOMEROLL_FIXTURE_YIKE="remembered",
+                            HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused"),
                        bundle)
     core = subprocess.Popen([str(CORE), "serve", "--addr", base[7:], "--db", str(db),
                              "--mcp-socket", str(sock)], env=env, stdout=subprocess.DEVNULL)
@@ -166,6 +167,12 @@ def run(tmp, out):
         if (code != 200 or results["total"] != 4 or results["covered"] != 2 or results["eligible"] != 3
                 or {i["path"] for i in results["items"]} != {t for i in plan["items"] for t in i["targets"]}):
             raise RuntimeError("Incorrect isolated archive coverage")
+        # Private HOME and Keychain bypass were established before launching Core.
+        # Exercise the configured button without creating a browser session.
+        code, status = http_json(base, "POST", "/api/google-photos/config",
+                                 {"client_id": "fixture.invalid", "client_secret": "synthetic"})
+        if code != 200 or status.get("client_source") != "custom" or status["connected"]:
+            raise RuntimeError("Isolated Google fixture configuration unavailable")
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)

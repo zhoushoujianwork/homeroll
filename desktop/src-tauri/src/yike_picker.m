@@ -1,5 +1,5 @@
 // Deliberately separate from the Tauri webview: no app bridge, scripts,
-// persistent website data, or access to the authenticated user's credentials.
+// shared website data, or access to the authenticated user's credentials.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 
@@ -57,6 +57,52 @@ static void discardPartial(NSURL *partial) {
 
 typedef void (*PickerCallback)(void *, int, const char *);
 
+// WebKit owns the entire session. RollMori stores only a preference, never
+// cookie contents or an inferred account identity. Each build has its own ID.
+static NSUUID *yikeIdentifier(NSString *bundle) {
+    if ([bundle isEqualToString:@"com.homeroll.app.dev"])
+        return [[NSUUID alloc] initWithUUIDString:@"2CD0F2A3-CF25-41D3-BDBA-59067FAE421A"];
+    if ([bundle isEqualToString:@"com.homeroll.app"])
+        return [[NSUUID alloc] initWithUUIDString:@"6D49204F-BA84-471B-B697-092EEFC4508D"];
+    return nil;
+}
+
+static NSUUID *currentYikeIdentifier(void) {
+    if (@available(macOS 14.0, *)) {
+        if (!getenv("HOMEROLL_VERIFY_HIDDEN"))
+            return yikeIdentifier(NSBundle.mainBundle.bundleIdentifier);
+    }
+    return nil;
+}
+
+static NSString *const rememberKey = @"RememberYiKeWebSession";
+
+static NSUserDefaults *yikePreferences(NSUUID *identifier) {
+    return [[NSUserDefaults alloc] initWithSuiteName:
+        [@"com.homeroll.yike." stringByAppendingString:identifier.UUIDString]];
+}
+
+// 0 unsupported, 1 available, 2 opted in. Reading this does not create a
+// WebKit store, which must be completely released before it can be removed.
+int homeroll_yike_session_status(void) {
+    NSUUID *identifier = currentYikeIdentifier();
+    if (!identifier) return 0;
+    return [yikePreferences(identifier) boolForKey:rememberKey] ? 2 : 1;
+}
+
+static WKWebsiteDataStore *yikeStore(BOOL remember, NSUUID *identifier) {
+    // Temporary sign-in must not forget a previously saved session.
+    if (!remember) return WKWebsiteDataStore.nonPersistentDataStore;
+    if (@available(macOS 14.0, *)) {
+        if (identifier) {
+            WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:identifier];
+            if (store) [yikePreferences(identifier) setBool:YES forKey:rememberKey];
+            return store;
+        }
+    }
+    return nil;
+}
+
 @interface RMYikeTransfer : NSObject
 @property(copy) NSString *name;
 @property(strong) NSURL *partial;
@@ -80,14 +126,14 @@ API_AVAILABLE(macos(11.3))
 static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 
 @implementation RMYikePicker
-- (void)show {
+- (void)showWithStore:(WKWebsiteDataStore *)store {
     self.transfers = NSMapTable.strongToStrongObjectsMapTable;
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1060,740)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window.releasedWhenClosed = NO;
     self.window.delegate = self;
-    self.window.title = @"一刻相册 · 临时登录";
+    self.window.title = store.persistent ? @"一刻相册 · 记住登录" : @"一刻相册 · 临时登录";
     self.window.contentMinSize = NSMakeSize(720,500);
     NSView *view = self.window.contentView;
     self.status = [NSTextField labelWithString:@"在一刻官网登录后选图下载。首次下载请选择保存位置，完成后关闭窗口返回 RollMori。"];
@@ -96,7 +142,7 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
     [view addSubview:self.status];
 
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.websiteDataStore = store;
     self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,44,1060,696) configuration:config];
     self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.web.navigationDelegate = self;
@@ -270,11 +316,13 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 - (void)windowWillClose:(NSNotification *)note {
     self.web.navigationDelegate = nil;
     [self.web stopLoading];
+    [self.web removeFromSuperview];
+    self.web = nil;
     for (WKDownload *item in self.transfers.keyEnumerator.allObjects) {
         item.delegate = nil;
         RMYikeTransfer *transfer = [self.transfers objectForKey:item];
         if (transfer.decision) transfer.decision(nil);
-        else [item cancel:^(NSData *data) { discardPartial(transfer.partial); }];
+        else [item cancel:^(NSData * __unused data) { discardPartial(transfer.partial); }];
     }
     [self.transfers removeAllObjects];
     self.finish(self.saved ? self.folder.path : @"");
@@ -283,17 +331,70 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 }
 @end
 
-void homeroll_yike_picker(void *ctx, PickerCallback cb) {
+// Picker and erase requests are serialized on the main queue. Do not open
+// another store until WebKit confirms that the previous one has been removed.
+static BOOL forgettingYike;
+
+static void finishYikeRemoval(NSUUID *identifier, NSError *error, void *ctx, PickerCallback cb) {
+    forgettingYike = NO;
+    if (error) {
+        cb(ctx, 0, "无法清除一刻相册登录资料，请关闭窗口后重试。");
+        return;
+    }
+    [yikePreferences(identifier) removeObjectForKey:rememberKey];
+    cb(ctx, 1, "");
+}
+
+API_AVAILABLE(macos(14.0))
+static void forgetYikeStore(NSUUID *identifier, void *ctx, PickerCallback cb) {
+    if (!identifier) {
+        cb(ctx, 0, "当前版本不支持记住登录。");
+        return;
+    }
+    if (activePicker || forgettingYike) {
+        cb(ctx, 0, "请先关闭一刻相册窗口，等待当前操作结束。");
+        return;
+    }
+    forgettingYike = YES;
+    [WKWebsiteDataStore removeDataStoreForIdentifier:identifier completionHandler:^(NSError *error) {
+        finishYikeRemoval(identifier, error, ctx, cb);
+    }];
+}
+
+void homeroll_yike_forget_session(int confirm, void *ctx, PickerCallback cb) {
+    if (!confirm) {
+        cb(ctx, 0, "请先确认清除一刻相册登录资料。");
+        return;
+    }
+    if (@available(macOS 14.0, *)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            forgetYikeStore(currentYikeIdentifier(), ctx, cb);
+        });
+    } else {
+        cb(ctx, 0, "记住登录需要 macOS 14 或更高版本。");
+    }
+}
+
+void homeroll_yike_picker(int remember, void *ctx, PickerCallback cb) {
     if (@available(macOS 11.3, *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (getenv("HOMEROLL_VERIFY_HIDDEN") || forgettingYike) {
+                cb(ctx, 0, "当前无法打开一刻相册窗口，请稍后再试。");
+                return;
+            }
             if (activePicker) {
                 [activePicker.window makeKeyAndOrderFront:nil];
                 cb(ctx, 0, "一刻相册窗口已打开");
                 return;
             }
+            WKWebsiteDataStore *store = yikeStore(remember != 0, currentYikeIdentifier());
+            if (!store) {
+                cb(ctx, 0, "当前版本不支持记住登录，请使用临时登录。");
+                return;
+            }
             activePicker = [RMYikePicker new];
             activePicker.finish = ^(NSString *path) { cb(ctx, 1, path.UTF8String); };
-            [activePicker show];
+            [activePicker showWithStore:store];
         });
     } else {
         cb(ctx, 0, "当前系统不支持一刻相册在线下载，请升级 macOS。");
