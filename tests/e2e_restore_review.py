@@ -82,7 +82,11 @@ def exercise(browser, root, base, width, height, locale, theme):
     assert body["confirm"] is True and body["preview_id"] and body["log_id"] == log["id"]
     assert source.read_bytes() == kept.read_bytes() == data and not trash.exists()
     assert (root / "occupant").read_bytes() == b"new occupant"
-    assert api("cleanup/logs")["logs"][0]["status"] == "restored"
+    # The trash endpoint lists pending files only. Read back the exact log separately.
+    assert api("cleanup/logs")["logs"] == []
+    restored = api("cleanup/restore/preview", {"log_id": log["id"]})
+    assert restored["log"]["status"] == restored["blocked"] == "restored"
+    assert not restored["preview_id"]
     assert not errors, errors
     page.close()
 
