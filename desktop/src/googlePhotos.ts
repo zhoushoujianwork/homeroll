@@ -8,6 +8,10 @@ import { tr } from "./i18n.ts";
 export const GOOGLE_PHOTOS_DEFAULT_ALBUM = "RollMori Family Archive";
 export const GOOGLE_PHOTOS_LIMIT_OPTIONS = [0, 10, 100] as const;
 
+export function canRestoreGoogleClient(status: GooglePhotosStatus | null): boolean {
+  return !!status && !status.connected && status.client_source === "custom" && status.app_client_available === true;
+}
+
 export function canSaveGoogleConfig(clientId: string, clientSecret: string): boolean {
   return Boolean(clientId.trim() && clientSecret.trim());
 }
