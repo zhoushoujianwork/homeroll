@@ -91,7 +91,7 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
     <div className="apple-sheet">
       <div className="sheet-head">
         <h2 id="repair-title">{tr("预览补备份")}</h2>
-        <button type="button" className="mini-btn" disabled={starting} onClick={close}>{tr("取消预览")}</button>
+        <button type="button" className="mini-btn" data-repair-cancel disabled={starting} onClick={close}>{tr("取消预览")}</button>
       </div>
       <strong>{name} · {tr(label)}</strong>
       <div className="row-sub">{tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>

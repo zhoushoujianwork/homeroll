@@ -1,6 +1,6 @@
 import { TimelineBrowser } from "./TimelineBrowser";
 import { allPhotos, captureDay, type TimeFrame } from "./timelineDates";
-import { validateFixture, waitForCapture } from "./quietCapture";
+import { dismissFixturePreview, fixturePreview, prepareFixturePreview, type PreviewTarget, validateFixture, waitForCapture } from "./quietCapture";
 import { SimilarCompare } from "./SimilarCompare";
 import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
 import { CommandPalette } from "./CommandPalette";
@@ -1305,6 +1305,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
+      if (target === "dedupe_batch") return hidden && tab === "dedupe" && dedupeSubView === "history";
       if (target === "dedupe_compare" || target === "dedupe_similar") {
         if (tab !== "dedupe" || dedupeSubView !== "similar") return false;
       } else if (target === "dedupe_cloud") {
@@ -3185,7 +3186,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | PreviewTarget | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3194,12 +3195,15 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              const previewTarget = fixturePreview(nextTab, hidden);
+              if (hidden) dismissFixturePreview();
               const timeView = nextTab === "timeline_year" ? "year" : nextTab === "timeline_month" ? "month" :
                 nextTab === "timeline_day" ? "day" : null;
               if (timeView && !hidden) throw new Error("Time view capture requires a hidden fixture");
               const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
-              const archiveCapture = nextTab === "plan_release" || !!resultView;
+              const archiveCapture = nextTab === "plan_release" || !!resultView ||
+                previewTarget === "plan_coverage" || previewTarget === "plan_repair";
               if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
@@ -3236,6 +3240,9 @@ function Desktop({ native }: { native?: AppInfo }) {
               if (nextTab === "explore" || nextTab === "explore_places") {
                 explorer.reset(nextTab === "explore_places" ? "place" : "year");
                 navigateTab("explore", true);
+              } else if (previewTarget === "dedupe_batch") {
+                handleDedupeSubViewChange("history");
+                navigateTab("dedupe", true);
               } else if (nextTab === "dedupe_similar" || nextTab === "dedupe_cloud" || nextTab === "dedupe_compare") {
                 setDedupeSourceId("");
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
@@ -3286,6 +3293,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 // Capture events can retain the initial offline state. Publish the
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
+                if (previewTarget) {
+                  await prepareFixturePreview(previewTarget, ready, deadline, ev.payload?.width, ev.payload?.height);
+                }
                 if (timeView) {
                   const selector = '[data-time-view="' + timeView + '"]';
                   await waitForCapture(() => ready() && !!document.querySelector(selector),
@@ -3350,6 +3360,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 bytes: number;
                 base64: string;
               }>("capture_window");
+              if (previewTarget && activeCapture.current === reqId) dismissFixturePreview();
               if (hidden && nextTab === "plan_quicklook") {
                 document.querySelector<HTMLButtonElement>(".archive-quicklook [data-quick-close]")?.click();
               }
@@ -3359,6 +3370,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               });
             } catch (err) {
               if (reqId) {
+                if (hidden && activeCapture.current === reqId) dismissFixturePreview();
                 await api.submitCaptureResult({
                   request_id: reqId,
                   error: err instanceof Error ? err.message : String(err),

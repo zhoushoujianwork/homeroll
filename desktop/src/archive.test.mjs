@@ -173,3 +173,22 @@ assert.equal(activeRoute({status:"running"}), undefined);
   assert.equal(repairRequest({ ...preview, preview_id: "" }, scope, destination), null);
   assert.equal(repairRequest({ ...preview, plans: [{ ...plan, copy_count: 0 }] }, scope, destination), null);
 }
+
+// Synthetic review targets must fail before navigation or a resize in a regular app.
+import { fixturePreview, dismissFixturePreview } from "./quietCapture.ts";
+for (const target of ["plan_coverage", "plan_repair", "dedupe_batch"]) {
+  assert.throws(() => fixturePreview(target, false), /hidden fixture/);
+  assert.equal(fixturePreview(target, true), target);
+}
+assert.equal(fixturePreview("plan", false), undefined);
+const actions = [];
+globalThis.document = { querySelector: selector => ({ click: () => actions.push(selector) }) };
+try {
+  dismissFixturePreview();
+} finally {
+  delete globalThis.document;
+}
+assert.deepEqual(actions, [
+  "dialog.archive-repair[open] [data-repair-cancel]",
+  "dialog.batch-restore[open] [data-batch-cancel]",
+]);
