@@ -44,6 +44,13 @@ func sample() {
     samples += 1
 }
 sample()
+// Do not start a hidden test app if WindowServer is unavailable.
+// A successful Swift launch alone says nothing about screen observation.
+guard errors == 0, samples > 0, last != nil else {
+    workspace.notificationCenter.removeObserver(observer)
+    print("unavailable")
+    exit(1)
+}
 print("ready")
 fflush(stdout)
 while !FileManager.default.fileExists(atPath: stop) && getppid() != 1 {
