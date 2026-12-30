@@ -70,17 +70,19 @@ The first launch uses Simplified Chinese and follows the system theme.
 
 可选择在目标盘预留 10 GB 或 50 GB。磁盘离线或可用空间不足时自动等待。更换磁盘、来源或归档规则后需要重新预览确认。停用会停止后续写入，已经归档的文件保留。试归档、云端和双备份仍需单次确认。
 
-**家庭空间** 共用归档同步中保存的云端设置。即使照片只归档到本地，也可以单独同步家庭台账。台账包含设备、照片和副本信息，不传原片。密钥仅在本次应用运行中使用。
+**家庭空间** 共用归档同步中保存的云端设置。即使照片只归档到本地，也可以单独同步家庭台账。台账包含设备、照片和副本信息，不传原片。家庭台账同步与向手机共享云端密钥是两项独立操作。
 
 **Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside RollMori does not invalidate that index.
 
 **Automatic local archiving** requires one full preview and approval. While RollMori is running it processes existing and newly indexed items from those sources, in small verified batches. It waits for the same disk to return or for enough space above the selected 10 GB or 50 GB reserve. Relaunch to resume after quitting. Changing the sources, destination or rules requires a new approval. No cleanup is scheduled. Trials, cloud transfers and dual backups remain manual.
 
-**Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Enter credentials once per app session. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
+**Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Sharing credentials with a phone requires a separate invitation. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
 
 ### Mobile Companion — RollMori Mobile（官方移动端伴侣与开放接入协议）
 
 在桌面端 **家庭空间** 添加成员后，会自动弹出这位成员的手机配对邀请。家人连接同一局域网后，在 RollMori Mobile 扫码、识别二维码截图或粘贴配对链接，核对后确认连接。也可以从已有成员旁的 **配对手机** 重新生成邀请。若已关闭局域网接收，请在弹窗内主动开启。
+
+需要在电脑关机时浏览和备份云端照片，可为有写入权限的家人选择「同时共享云端密钥…」。各设备共用同一套 AK/SK，解绑不会撤销已发出的密钥。详见[家庭共享架构、权限和设备撤权](docs/FAMILY_CLOUD.md)。
 
 每个码有效 10 分钟，只供一台设备使用。仅向受邀家人分享，配对后可查看家庭照片。新设备的照片来源归属所选成员，只读成员不能上传或修改照片标记。原有 **连接手机** 页面仍可生成通用配对码。
 
