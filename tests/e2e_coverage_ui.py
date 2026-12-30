@@ -11,19 +11,7 @@ from e2e_similar_review import DIST, mock_api
 from playwright.sync_api import expect, sync_playwright
 
 
-def exercise(browser, root, base, width, height, locale, theme):
-    api = partial(checked_api, base)
-    target = root / "Disk"
-    target.mkdir()
-    # Identical display names must remain distinguishable even when truncated.
-    names = ["A1B2C3D4 · 手机直传 · iPhone", "1234ABCD · 手机直传 · iPhone"]
-    for i, name in enumerate(("Camera", "Phone")):
-        make_scene_png(root / name / "example.png", 42, tint=i)
-        api("scan/local", dict(kind="local", path=str(root / name), source_name=names[i]))
-    api("archive/config", dict(target_kind="local", target_location=str(target),
-                               screenshot_mode="original", burst_mode="all"))
-    sources = api("archive/coverage")["sources"]
-    selected = next(s["source_id"] for s in sources if s["name"] == names[0])
+def open_fixture(browser, base, width, height, locale, theme, extra_routes=()):
     writes = []
     errors = []
     page = browser.new_page(locale=locale, viewport=dict(width=width, height=height),
@@ -44,7 +32,7 @@ def exercise(browser, root, base, width, height, locale, theme):
         status, data = 200, mock_api(url.path)
         if req.method == "POST" and url.path not in ("/api/ui/state", "/api/updater/config"):
             writes.append((url.path, req.post_data_json))
-        if req.method != "OPTIONS" and url.path in {
+        if req.method != "OPTIONS" and url.path in {*extra_routes,
                 "/api/archive/coverage", "/api/archive/config", "/api/archive/preview",
                 "/api/jobs/archive", "/api/jobs", "/api/archive/tiers", "/api/archive/results"}:
             status, data = http_json(base, req.method, url.path + "?" + url.query,
@@ -58,6 +46,23 @@ def exercise(browser, root, base, width, height, locale, theme):
                          "constructor() {super('" + base + "/api/events');}}")
     page.route("**/*", route_request)
     page.goto(base, wait_until="domcontentloaded")
+    return page, writes, errors
+
+
+def exercise(browser, root, base, width, height, locale, theme):
+    api = partial(checked_api, base)
+    target = root / "Disk"
+    target.mkdir()
+    # Identical display names must remain distinguishable even when truncated.
+    names = ["A1B2C3D4 · 手机直传 · iPhone", "1234ABCD · 手机直传 · iPhone"]
+    for i, name in enumerate(("Camera", "Phone")):
+        make_scene_png(root / name / "example.png", 42, tint=i)
+        api("scan/local", dict(kind="local", path=str(root / name), source_name=names[i]))
+    api("archive/config", dict(target_kind="local", target_location=str(target),
+                               screenshot_mode="original", burst_mode="all"))
+    sources = api("archive/coverage")["sources"]
+    selected = next(s["source_id"] for s in sources if s["name"] == names[0])
+    page, writes, errors = open_fixture(browser, base, width, height, locale, theme)
     page.locator(".nav-item").filter(has_text="归档同步" if locale == "zh-CN" else "Archive").first.click()
     card = page.locator(".archive-coverage")
     picker = card.locator("select")
