@@ -1287,6 +1287,11 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
+      if (target === "yike_login" || target === "google_login") {
+        const kind = target === "yike_login" ? "yike" : "takeout";
+        return hidden && tab === "overview" && activeSheet === kind &&
+          !!document.querySelector("dialog.source-dialog[open]");
+      }
       if (target === "sources_config" || target === "discover_sources") {
         if (!hidden || tab !== "overview") return false;
         const card = document.querySelector(".src-discover-card");
@@ -3190,7 +3195,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3211,11 +3216,13 @@ function Desktop({ native }: { native?: AppInfo }) {
               }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
-              const sourceConfig = nextTab === "sources_config" || nextTab === "discover_sources";
+              const loginSheet = nextTab === "yike_login" ? "yike" : nextTab === "google_login" ? "takeout" : null;
+              const sourceConfig = !!loginSheet || nextTab === "sources_config" || nextTab === "discover_sources";
               if (sourceConfig && !hidden) throw new Error("Source capture requires a hidden fixture");
               const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
               if (restoreTarget && !hidden) throw new Error("Restore capture requires a hidden fixture");
               if (hidden) {
+                setActiveSheet(loginSheet);
                 setCaptureOSS(nextTab === "oss_wizard");
                 setCaptureRestore(restoreTarget);
                 setSourcesView(sourceConfig ? "config" : "board");
