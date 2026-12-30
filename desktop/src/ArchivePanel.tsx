@@ -361,6 +361,7 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
 }
 
 interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions {
+  chooseExisting: () => Promise<string[]>;
   receiver: import("./api").MobileStatus | null;
   online: boolean;
   busy: boolean;
@@ -414,6 +415,7 @@ export function ArchivePanel({
   notify,
   cloudSources,
   onManageCloud,
+  chooseExisting,
   ...localProps
 }: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
@@ -475,7 +477,7 @@ export function ArchivePanel({
   return (
     <>
       <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
-      <ArchiveCoverage online={online} config={saved} current={current} busy={taskBusy || !!preview}
+      <ArchiveCoverage chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
         activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
         renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
       <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
