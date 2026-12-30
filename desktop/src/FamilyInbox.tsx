@@ -61,6 +61,7 @@ export function FamilyInbox() {
         if (e.key === "Escape" && !busy) { e.stopPropagation(); dismiss(); }
       }}>
         <strong>{tr("{0} 台设备 · 当前暂存 {1} 项 · {2}", preview.devices, preview.count, formatBytes(preview.bytes))}</strong>
+        {!!preview.shared_devices && <div>{tr("其中 {0} 台设备还会扫描云端暂存目录，并取回新上传的原片。", preview.shared_devices)}</div>}
         <div>{preview.target}</div>
         {preview.local && <div>{preview.local}</div>}
         <p>{tr("包括这些设备今后的上传。家庭索引会显示成员及设备名称。取回和归档可能产生费用，保留暂存文件。")}</p>

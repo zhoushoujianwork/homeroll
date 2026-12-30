@@ -18,7 +18,7 @@ function qrPNG(image: HTMLImageElement): Promise<Blob> {
 }
 
 type Invitation =
-  | { state: "loading" | "disabled" | "unsupported" | "failed" }
+  | { state: "loading" | "disabled" | "unsupported" | "failed" | "unavailable" }
   | { state: "ready"; session: MobilePairingSession }
   | { state: "paired"; name: string };
 
@@ -31,7 +31,11 @@ interface Props {
 export function MemberPairingDialog({ member, refresh, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const image = useRef<HTMLImageElement>(null);
-  const [request, setRequest] = useState({ enable: false });
+  const [request, setRequest] = useState({ enable: false, shareCloud: false });
+  const [review, setReview] = useState(false);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const canShare = member.role === "member" || member.role === "owner";
   const [invite, setInvite] = useState<Invitation>({ state: "loading" });
   const [copy, setCopy] = useState<{ id: string; ok: boolean }>();
   const [imageCopy, setImageCopy] = useState<{ id: string; ok: boolean }>();
@@ -46,6 +50,11 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
     return () => el.close();
   }, []);
 
+  useLayoutEffect(() => {
+    if (review) cancelButton.current?.focus();
+    else reviewButton.current?.focus();
+  }, [review]);
+
   useEffect(() => {
     let cancelled = false;
     async function start() {
@@ -55,16 +64,16 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
       try {
         if (request.enable) await api.setMobileListener(true);
         if (cancelled) return;
-        const next = await api.startMobilePairing(member.id);
+        const next = await api.startMobilePairing(member.id, request.shareCloud);
         if (cancelled) return;
         setNow(Date.now());
-        setInvite(matchesMemberInvitation(member.id, next)
+        setInvite(matchesMemberInvitation(member.id, next, request.shareCloud)
           ? { state: "ready", session: next } : { state: "unsupported" });
         void refresh();
       } catch (error) {
         if (cancelled) return;
-        const disabled = error instanceof Error && "status" in error && error.status === 409;
-        setInvite({ state: disabled ? "disabled" : "failed" });
+        const status = error instanceof Error && "status" in error ? error.status : undefined;
+        setInvite({ state: status === 409 ? "disabled" : status === 422 ? "unavailable" : "failed" });
       }
     }
     void start();
@@ -103,9 +112,10 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
     return () => { cancelled = true; clearTimeout(timeout); clearInterval(clock); };
   }, [session, refresh]);
 
-  function generate(enable = false) {
+  function generate(enable = false, shareCloud = false) {
+    setReview(false);
     setInvite({ state: "loading" });
-    setRequest({ enable });
+    setRequest({ enable, shareCloud });
   }
 
   async function copyImage() {
@@ -126,7 +136,7 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
 
   return (
     <dialog className="phone-prompt member-pairing" ref={dialog} aria-labelledby="invite-title"
-      onCancel={e => { e.preventDefault(); onClose(); }}>
+      onCancel={e => { e.preventDefault(); if (review) setReview(false); else onClose(); }}>
       <header>
         <div>
           <h2 id="invite-title">{tr("邀请「{0}」配对手机", member.name)}</h2>
@@ -134,10 +144,24 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         </div>
         <button className="apple-btn secondary" onClick={onClose}>{tr("关闭")}</button>
       </header>
-      {session && seconds > 0 ? (
+      {session && review && canShare && !session.share_cloud ? (
         <section className="member-pairing-body">
-          {qr && <img ref={image} width="244" height="244" src={qr} alt={tr("手机局域网配对二维码")} />}
-          <span className="pill info">{tr("单次有效 · 剩余 {0}", formatCountdown(seconds))}</span>
+          <strong>{tr("与「{0}」共享云端密钥？", member.name)}</strong>
+          <p>{tr("任何拿到本次邀请并完成配对的人都能获得同一套 AK/SK。请只发给信任的家人。")}</p>
+          <p>{tr("手机 App 不提供删除操作，但持有密钥的人可以在其他工具中使用它的全部云端权限。")}</p>
+          <p>{tr("解除配对无法撤销密钥。要停止访问，需在云服务商处轮换密钥并更新其他设备。")}</p>
+          <footer>
+            <button ref={cancelButton} className="apple-btn secondary" onClick={() => setReview(false)}>{tr("取消")}</button>
+            <button className="apple-btn primary" onClick={() => generate(false, true)}>{tr("生成共享密钥邀请")}</button>
+          </footer>
+        </section>
+      ) : session && seconds > 0 ? (
+        <section className="member-pairing-body">
+          {qr && <img ref={image} width="244" height="244" src={qr} alt={session.share_cloud ? tr("共享云端密钥配对二维码") : tr("手机局域网配对二维码")} />}
+          <span className={session.share_cloud ? "pill warn" : "pill info"}>
+            {session.share_cloud ? tr("共享云端密钥 · 单次有效 · 剩余 {0}", formatCountdown(seconds))
+              : tr("仅局域网 · 单次有效 · 剩余 {0}", formatCountdown(seconds))}
+          </span>
           <p>{tr("请只分享给这位家人。连接同一 Wi-Fi，复制链接后打开 RollMori Mobile，或直接扫码。")}</p>
           <footer>
             {qr && <button className="apple-btn primary" onClick={() => void copyImage()}>
@@ -146,8 +170,12 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
             <button className="apple-btn secondary" onClick={() => void copyLink()}>
               {copy?.id === session.session_id && copy.ok ? tr("已复制链接") : tr("复制配对链接")}
             </button>
-            <button className="apple-btn secondary" onClick={() => generate()}>{tr("刷新二维码")}</button>
+            <button className="apple-btn secondary" onClick={() => generate()}>
+              {session.share_cloud ? tr("改为仅局域网") : tr("刷新二维码")}
+            </button>
           </footer>
+          {canShare && !session.share_cloud &&
+            <button className="mini-btn" ref={reviewButton} onClick={() => setReview(true)}>{tr("同时共享云端密钥…")}</button>}
           {imageCopy?.id === session.session_id && !imageCopy.ok &&
             <p role="status">{tr("无法复制图片，请改用配对链接。")}</p>}
           {copy?.id === session.session_id && !copy.ok &&
@@ -158,13 +186,16 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         <section className="member-pairing-body" role="status">
           {invite.state === "loading" ? tr("生成中…")
             : invite.state === "paired" ? tr("已配对「{0}」", invite.name)
+            : invite.state === "unavailable" ? tr("无法共享密钥。请检查成员是否有写入权限，并在电脑保存当前 HTTPS 云归档目标的密钥。")
             : invite.state === "unsupported" ? tr("当前核心服务未返回成员专属配对码，请更新 RollMori。")
             : invite.state === "disabled" ? tr("局域网接收已关闭。开启后即可为这位家人生成配对码。")
             : invite.state === "failed" ? tr("暂时无法生成配对码，请检查电脑的局域网连接并重试。")
             : tr("二维码已过期")}
           {invite.state === "disabled" &&
             <button className="apple-btn primary" onClick={() => generate(true)}>{tr("开启接收并生成二维码")}</button>}
-          {(invite.state === "failed" || session) &&
+          {request.shareCloud && (invite.state === "unavailable" || invite.state === "failed" || invite.state === "unsupported" || session) &&
+            <button className="apple-btn secondary" onClick={() => generate()}>{tr("改为仅局域网")}</button>}
+          {!request.shareCloud && (invite.state === "failed" || session) &&
             <button className="apple-btn primary" onClick={() => generate()}>{session ? tr("刷新二维码") : tr("重试")}</button>}
         </section>
       )}
