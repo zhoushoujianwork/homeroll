@@ -28,7 +28,6 @@
   margin-left: auto;
 }
 
-.tier-toggle,
 .tier-between button {
   color: var(--accent);
   background: none;
@@ -38,13 +37,12 @@
   font: inherit;
 }
 
-.tier-toggle {
+.tier-heading {
   font-size: 1.0625rem;
   font-weight: 650;
   color: var(--text);
 }
 
-.tier-toggle span,
 .tier-icon,
 .tier-menu {
   color: var(--accent);

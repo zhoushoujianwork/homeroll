@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import type { ArchivePane } from "./ArchivePanel";
 import { ArchiveResults } from "./ArchiveResults";
 import { api, type ArchiveResultsPage } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
@@ -8,6 +9,8 @@ import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type
 import "./archiveTiers.css";
 
 interface Props {
+  pane: ArchivePane;
+  onPane: (pane: ArchivePane) => void;
   online: boolean;
   busy: boolean;
   onRefresh?: () => void;
@@ -56,7 +59,7 @@ function LayoutEditor({ layout, nodes, disks, onEdit }: {
     const movable = levels.some((_, j) => j !== i && accepts(node, j, count));
     const bottom = i === count - 1;
     // An input folder's scan count does not describe managed final copies.
-    const archive = bottom && node.kind === "local" && disks.find(d => d.path === node.location);
+    const archive = bottom && node.kind === "local" && disks.find(d => d.path === node.location && d.count > 0);
     return <div key={id} className="tier-card" data-moving={moving === id}
       data-movable={movable} title={node.location}
       onPointerDown={e => {
@@ -189,7 +192,7 @@ function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] 
   </>;
 }
 
-export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
+export function ArchiveTiers({ pane, onPane, online, busy, onRefresh, onOpenTrash }: Props) {
   const [disks, setDisks] = useState<ArchiveResultsPage["disks"]>([]);
   const [released, setReleased] = useState(false);
   const [state, setState] = useState<TierState>();
@@ -199,7 +202,11 @@ export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
   const [result, setResult] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
   const [reload, setReload] = useState(0);
-  const [expanded, setExpanded] = useState(true);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    // Returning to a review requires a new preview and fresh cloud consent.
+    if (pane !== "tiers" && review) setReview(undefined);
+  }, [pane, review]);
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -255,6 +262,7 @@ export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
     try {
       if (review.action === "save") {
         setReleased(false);
+        setCopied(false);
         setState(await api.applyTiers(review.plan.preview_id));
         setDraft(undefined);
         setReload(n => n + 1);
@@ -262,6 +270,7 @@ export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
       } else {
         if (!confirmation) return;
         const run = await api.applyTierBatch(confirmation);
+        setCopied(review.action === "copy" && run.completed > 0);
         setReleased(review.action === "release" && run.completed > 0);
         setResult([review.action === "release" ? tr("已移入废纸篓 {0} 项", run.completed) :
           tr("已完成分层归档 {0} 项", run.completed), ...(run.warnings ?? []).map(w => tr(w))]);
@@ -283,26 +292,25 @@ export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
   const canConfirm = review?.action === "save" || !!confirmation;
   const runReady = review?.action === "save" || review?.plan.items?.length;
   return <>
-    {!review && <ArchiveResults onDisks={setDisks} online={online} refreshKey={reload}
+    <div className="archive-pane" hidden={pane !== "overview"}>
+    <ArchiveResults onConfigure={() => onPane("tiers")} onDisks={setDisks} online={online} refreshKey={reload}
       releaseDisabled={busy || working || !state || !!draft}
-      onRelease={() => { setExpanded(true); void preview("release"); }} />}
+      onRelease={() => { onPane("tiers"); void preview("release"); }} />
+    </div>
+    <div className="archive-pane" hidden={pane !== "tiers"}>
     <section className="group-section archive-tiers" data-ready={!!state} data-tauri-drag-region="false">
     <div className="tier-line">
-      <button className="tier-toggle" type="button" aria-expanded={expanded} onClick={() => {
-        if (expanded && batch?.consent) setReview({ ...batch, consent: false });
-        setExpanded(!expanded);
-      }}>
-        <span aria-hidden>{expanded ? "⌄" : "›"}</span> {tr("分层存储")}</button>
+      <strong className="tier-heading">{tr("分层存储")}</strong>
       {draft && <small>{tr("未保存")}</small>}
       {online && !review && (draft ?
         <button type="button" disabled={working} className="mini-btn" onClick={() => edit()}>{tr("撤销更改")}</button> :
         <button type="button" disabled={working} className="mini-btn" onClick={() => { edit(); setReload(n => n + 1); }}>{tr("刷新")}</button>)}
     </div>
-    {expanded && <>
       <div className="tier-info" ref={panel}>
         {error && <div role="alert" className="tier-notice">{error}</div>}
         {result.length > 0 && <div className="tier-receipt" role="status">
           <div>{result.map((s, i) => <div key={i}>{s}</div>)}</div>
+          {copied && <button type="button" className="mini-btn" data-tier-results onClick={() => onPane("overview")}>{tr("查看归档成果")}</button>}
           {released && onOpenTrash && <button type="button" className="mini-btn" data-tier-trash onClick={onOpenTrash}>{tr("前往回收站")}</button>}
         </div>}
         {!online ? tr("等待连接") : !state && !error ? tr("读取中…") : working ? tr("处理中…") : null}
@@ -342,6 +350,7 @@ export function ArchiveTiers({ online, busy, onRefresh, onOpenTrash }: Props) {
             </>}
         </div>
       </fieldset>}
-    </>}
-  </section></>;
+  </section>
+    </div>
+  </>;
 }

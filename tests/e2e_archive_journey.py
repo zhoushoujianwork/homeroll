@@ -116,8 +116,7 @@ def journey(browser, base, root, peer, width, height, out):
                 dialog.locator("[data-existing-close]").first.click()
         assert not list(home.iterdir()) and not list(peer.iterdir())
         tiers = page.locator(".archive-tiers[data-ready=true]")
-        if tiers.locator(".tier-toggle").get_attribute("aria-expanded") == "false":
-            tiers.locator(".tier-toggle").click()
+        button(page, "设置分层存储").click()
         bottom = tiers.locator('[data-bottom="true"]')
         card = tiers.locator(".tier-card").filter(has_text="移动硬盘")
         shot("08-layout", tiers)
@@ -138,6 +137,7 @@ def journey(browser, base, root, peer, width, height, out):
         verify_peers()
         expect(bottom.locator(".tier-caption").filter(has_text="4 份副本")).to_have_count(2)
         assert all(digest(p) == h for p, h in originals.items())
+        tiers.locator("[data-tier-results]").click()
         results = page.locator(".archive-results[data-ready=true]")
         results.locator("[data-results-disks]").click()
         expect(results.locator(".results-disks section")).to_have_count(2)

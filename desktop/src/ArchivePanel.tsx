@@ -360,7 +360,10 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   );
 }
 
+export type ArchivePane = "overview" | "tiers" | "regular";
 interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions {
+  pane: ArchivePane;
+  onPane: (pane: ArchivePane) => void;
   chooseExisting: () => Promise<string[]>;
   receiver: import("./api").MobileStatus | null;
   online: boolean;
@@ -392,6 +395,7 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions
 }
 
 export function ArchivePanel({
+  pane, onPane,
   library,
   onViewLibrary,
   onManageLibrary,
@@ -421,6 +425,7 @@ export function ArchivePanel({
   ...localProps
 }: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
+  const sections = useRef<HTMLDivElement>(null);
   const [tierRevision, setTierRevision] = useState(0);
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
@@ -454,6 +459,12 @@ export function ArchivePanel({
       title={tr("最多 10 张，原文件合计不超过 100 MiB")}
       onClick={() => void state.previewTrial()}>{tr("预览试归档 · 最多 10 张")}</button>
   );
+  useEffect(() => {
+    if (manualId || preview) onPane("regular");
+  }, [manualId, preview?.preview_id, onPane]);
+  useEffect(() => {
+    sections.current?.closest(".mac-scroll")?.scrollTo({ top: 0, behavior: "instant" });
+  }, [pane]);
   const alert = useRef<HTMLDivElement>(null);
   const sameLocal = saved?.target_location === draft.target_location;
   const sameCloud = cloudKey(saved?.cloud) === cloudKey(draft.cloud);
@@ -479,12 +490,22 @@ export function ArchivePanel({
 
   return (
     <>
-      <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
+      <div className="archive-switch" role="group" aria-label={tr("归档同步")} ref={sections}>
+        {([["overview", "概览"], ["tiers", "分层存储"], ["regular", "常规归档"]] as const).map(([id, label]) =>
+          <button type="button" key={id} data-archive-pane={id} aria-pressed={pane === id}
+            onClick={() => onPane(id)}>{tr(label)}{id === "regular" && activeId && <span aria-label={tr("正在归档")} />}</button>)}
+      </div>
+      <div className="archive-pane" hidden={pane !== "overview"}>
       <ArchiveCoverage tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
         activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
         renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
-      <ArchiveTiers online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
+      </div>
+      <ArchiveTiers pane={pane} onPane={onPane} online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
         onRefresh={() => { setTierRevision(n => n + 1); onAligned?.(); }} />
+      <div className="archive-pane" hidden={pane !== "overview"}>
+        <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
+      </div>
+      <div className="archive-pane" hidden={pane !== "regular"}>
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (
@@ -649,6 +670,7 @@ export function ArchivePanel({
         onStatusChanged={onGoogleStatusChanged}
         notify={notify}
       />
+      </div>
     </>
   );
 }

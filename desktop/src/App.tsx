@@ -1,3 +1,4 @@
+import { version, build, min_macos } from "../../version.json";
 import { TimelineBrowser } from "./TimelineBrowser";
 import { allPhotos, captureDay, type TimeFrame } from "./timelineDates";
 import { dismissFixturePreview, fixturePreview, prepareFixturePreview, type PreviewTarget, validateFixture, waitForCapture } from "./quietCapture";
@@ -11,7 +12,7 @@ import { LivePhotoBadge, LivePhotoControls } from "./LivePhoto";
 import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
-import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { ArchivePanel, FamilyCloud, type ArchivePane } from "./ArchivePanel";
 import { OriginalLibrarySetting, RestoreOriginalBar } from "./RestoreOriginalBar";
 import { CloudPreviewBar } from "./CloudPreviewBar";
 import { YikeSheet } from "./YikeSheet";
@@ -1089,15 +1090,15 @@ function Desktop({ native }: { native?: AppInfo }) {
     const dev = document.title.includes("Dev") || Boolean(import.meta.env.DEV);
     return {
       name: dev ? "RollMori Dev" : "RollMori",
-      version: "0.9.0",
-      build: 9,
+      version,
+      build,
       channel: dev ? "dev" : "release",
       prerelease: dev,
       bundle_id: dev ? "com.homeroll.app.dev" : "com.homeroll.app",
       bundle_path: "",
       os_version: "",
       platform: "darwin-aarch64",
-      min_macos: "13.0",
+      min_macos,
       core_url: getCoreBase(),
       core_reachable: false,
     };
@@ -1596,6 +1597,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [googlePhotosStatus, setGooglePhotosStatus] = useState<GooglePhotosStatus | null>(null);
   const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
   const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
+  const [archivePane, setArchivePane] = useState<ArchivePane>("overview");
   const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
   const { restoreTier, restoreDays } = globalSettings;
   const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
@@ -3206,6 +3208,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 nextTab === "plan_history" ? "history" : null;
               const archiveCapture = nextTab === "plan_release" || !!resultView ||
                 previewTarget === "plan_coverage" || previewTarget === "plan_repair" || previewTarget === "plan_existing";
+              if (hidden && (archiveCapture || nextTab === "plan")) {
+                setArchivePane(nextTab === "plan_release" ? "tiers" : "overview");
+              }
               if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
@@ -6239,7 +6244,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         <div className="sidebar-footer">
           <div className="sidebar-activities">
             {runningAlignJobs.length > 0 && (
-              <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
+              <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => { setArchivePane("regular"); navigateTab("plan"); }} />
             )}
             {runningCleanupJobs.length > 0 && (
               <button className="footer-job-pill" type="button" onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
@@ -7033,6 +7038,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                         onOpenSettings={() => {
                           archive.setShowCloud(true);
                           setOpenLifecyclePanel(true);
+                          setArchivePane("regular");
                           navigateTab("plan", true);
                         }}
                       />
@@ -7227,7 +7233,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                   if(matches.length!==1) {openSourceConfig("s3");return;}
                   archive.edit({cloud:matches[0]});
                 }
-                if (openCloud) { setOpenLifecyclePanel(false); archive.setShowCloud(true); }
+                if (openCloud) { setArchivePane("regular"); setOpenLifecyclePanel(false); archive.setShowCloud(true); }
                 navigateTab("plan", true);
               }}
               scanning={runningScanJobs.some(job => job.kind !== "photo_metadata" && !isWarmupPreviewJob(job))}
@@ -7700,6 +7706,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                pane={archivePane} onPane={setArchivePane}
                 library={summary?.library}
                 onViewLibrary={viewLibrary}
                 onManageLibrary={() => openSettings("general")}
@@ -7737,7 +7744,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 notify={showToast}
               />
 
-              {archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
+              {archivePane === "regular" && archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
                 <div className="group-section archive-options">
                   <div className="group-header-row">
                     <span className="group-header">{tr("对齐后源清理 · 可逆废纸篓")}</span>
@@ -7877,7 +7884,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 </div>
               )}
 
-              {!aiBeta && renderCleanupHistory()}
+              {archivePane === "regular" && !aiBeta && renderCleanupHistory()}
             </div>
           )}
 
@@ -7936,6 +7943,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 }}
                 configure={() => {
                   archive.setShowCloud(true);
+                  setArchivePane("regular");
                   navigateTab("plan", true);
                 }}
                 sync={action => void handleCloudSync(action)}
