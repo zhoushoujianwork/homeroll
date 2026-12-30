@@ -2,9 +2,72 @@
 #import "../src/yike_picker.m"
 #include <assert.h>
 
+static void recordResult(void *ctx, int ok, const char *message) {
+    assert(message);
+    *(int *)ctx = ok;
+}
+
+static void testSessions(void) {
+    NSUUID *dev = yikeIdentifier(@"com.homeroll.app.dev");
+    NSUUID *release = yikeIdentifier(@"com.homeroll.app");
+    assert(dev && release && ![dev isEqual:release]);
+    assert([dev isEqual:yikeIdentifier(@"com.homeroll.app.dev")]);
+    assert(!yikeIdentifier(@"com.homeroll.app.dev.verify.fixture"));
+    assert(!yikeStore(YES, nil));
+    int result = -1;
+    homeroll_yike_forget_session(0, &result, recordResult);
+    assert(result == 0 && !forgettingYike);
+
+    // Never instantiate a real profile or write to either application suite.
+    NSUUID *isolated = NSUUID.UUID;
+    NSUserDefaults *prefs = yikePreferences(isolated);
+    [prefs setBool:YES forKey:rememberKey];
+    if (@available(macOS 14.0, *)) {
+        activePicker = [RMYikePicker new];
+        result = -1;
+        forgetYikeStore(isolated, &result, recordResult);
+        assert(result == 0 && [prefs boolForKey:rememberKey]);
+        activePicker = nil;
+        forgettingYike = YES;
+        result = -1;
+        forgetYikeStore(isolated, &result, recordResult);
+        assert(result == 0 && forgettingYike);
+    }
+    NSError *error = [NSError errorWithDomain:@"test" code:1 userInfo:nil];
+    finishYikeRemoval(isolated, error, &result, recordResult);
+    assert(!forgettingYike && result == 0 && [prefs boolForKey:rememberKey]);
+    finishYikeRemoval(isolated, nil, &result, recordResult);
+    assert(result == 1 && ![prefs boolForKey:rememberKey]);
+}
+
+// Optional real WebKit round trip with a random ID. No window or network.
+API_AVAILABLE(macos(14.0))
+static void testWebKit(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    NSUUID *isolated = NSUUID.UUID;
+    @autoreleasepool {
+        WKWebsiteDataStore *persistent = yikeStore(YES, isolated);
+        assert(persistent.persistent && [persistent.identifier isEqual:isolated]);
+        WKWebsiteDataStore *temporary = yikeStore(NO, isolated);
+        assert(temporary && !temporary.persistent && !temporary.identifier);
+        assert([yikePreferences(isolated) boolForKey:rememberKey]);
+    }
+    int result = -1;
+    forgetYikeStore(isolated, &result, recordResult);
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (result < 0 && limit.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(result == 1 && !forgettingYike && ![yikePreferences(isolated) boolForKey:rememberKey]);
+}
+
 // Headless: exercise policy and delegate completion without loading a web page.
 int main(void) {
     @autoreleasepool {
+        testSessions();
+        if (@available(macOS 14.0, *)) {
+            if (getenv("ROLLMORI_TEST_YIKE_WEBKIT")) testWebKit();
+        }
         assert(trustedDownload([NSURL URLWithString:@"https://photo.baidu.com/"]));
         assert(trustedDownload([NSURL URLWithString:@"blob:https://photo.baidu.com/uuid"]));
         assert(trustedDownload([NSURL URLWithString:@"https://d.pcs.baidu.com/download"]));
