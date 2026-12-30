@@ -48,3 +48,5 @@ Repair previews echo repair_source_id and repair_group. The desktop must reject 
 
 ### Live archive coverage
 The existing bearer-authenticated GET /api/v1/mobile/events can send an SSE event named archive_coverage_changed with data {} when an archive_align job ends, including partial failure or cancellation. This invalidation contains no paths, IDs, counts or job metadata. A paired client coalesces notifications and re-reads its own manifest using the existing authenticated request. It must not initiate transfers, cleanup, remote reads or a gallery refresh for this event. Manual refresh and reconnect remain available. No new HTTP endpoint, MCP action or changes to the manifest schema.
+
+Mobile input names in the desktop-only coverage response include the final eight uppercase characters of the assigned mobile device ID. The paired phone shows the same suffix in its archive view for visual matching. This is display text only. Authorization still uses the complete grant and repairs use the complete source ID. No additional wire fields.
