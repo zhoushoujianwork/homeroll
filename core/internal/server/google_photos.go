@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
@@ -79,6 +81,7 @@ func (s *Server) googlePhotosRoutes() {
 	s.mux.HandleFunc("POST /api/google-photos/config", s.handleGooglePhotosConfig)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/start", s.handleGoogleOAuthStart)
 	s.mux.HandleFunc("GET /api/google-photos/oauth/status", s.handleGoogleOAuthStatus)
+	s.mux.HandleFunc("POST /api/google-photos/oauth/cancel", s.handleGoogleOAuthCancel)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/disconnect", s.handleGoogleOAuthDisconnect)
 	s.mux.HandleFunc("POST /api/google-photos/picker/sessions", s.handleGooglePickerCreate)
 	s.mux.HandleFunc("GET /api/google-photos/picker/sessions/{id}", s.handleGooglePickerGet)
@@ -211,6 +214,24 @@ func (s *Server) handleGoogleOAuthStatus(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (s *Server) handleGoogleOAuthCancel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "session_id is required"})
+		return
+	}
+	s.googleOAuthMu.Lock()
+	sess := s.googleOAuthSessions[req.SessionID]
+	delete(s.googleOAuthSessions, req.SessionID)
+	s.googleOAuthMu.Unlock()
+	if sess != nil {
+		sess.Close()
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
+}
+
 func (s *Server) handleGoogleOAuthDisconnect(w http.ResponseWriter, r *http.Request) {
 	s.googleOAuthMu.Lock()
 	for id, sess := range s.googleOAuthSessions {
@@ -226,6 +247,15 @@ func (s *Server) handleGoogleOAuthDisconnect(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, s.buildGoogleStatus())
+}
+
+func pickerPollingMillis(config *connector.PickerPollingConfig) (int64, int64) {
+	if config == nil {
+		return 0, 0
+	}
+	interval, _ := time.ParseDuration(config.PollInterval)
+	timeout, _ := time.ParseDuration(config.TimeoutIn)
+	return max(0, interval.Milliseconds()), max(0, timeout.Milliseconds())
 }
 
 func (s *Server) handleGooglePickerCreate(w http.ResponseWriter, r *http.Request) {
@@ -254,11 +284,14 @@ func (s *Server) handleGooglePickerCreate(w http.ResponseWriter, r *http.Request
 	if req.OpenBrowser && sess.PickerURI != "" {
 		_ = openExternalFileFn(r.Context(), sess.PickerURI)
 	}
+	interval, timeout := pickerPollingMillis(sess.PollingConfig)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":              sess.ID,
-		"picker_uri":      sess.PickerURI,
-		"media_items_set": sess.MediaItemsSet,
-		"expire_time":     sess.ExpireTime,
+		"poll_interval_ms": interval,
+		"timeout_in_ms":    timeout,
+		"id":               sess.ID,
+		"picker_uri":       sess.PickerURI,
+		"media_items_set":  sess.MediaItemsSet,
+		"expire_time":      sess.ExpireTime,
 	})
 }
 
@@ -331,15 +364,18 @@ func (s *Server) handleGooglePickerGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.setGoogleLastError("")
+	interval, timeout := pickerPollingMillis(sess.PollingConfig)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":              sess.ID,
-		"picker_uri":      sess.PickerURI,
-		"media_items_set": sess.MediaItemsSet,
-		"expire_time":     sess.ExpireTime,
-		"items_count":     itemsCount,
-		"photo_count":     photoCount,
-		"video_count":     videoCount,
-		"sample_items":    samples,
+		"poll_interval_ms": interval,
+		"timeout_in_ms":    timeout,
+		"id":               sess.ID,
+		"picker_uri":       sess.PickerURI,
+		"media_items_set":  sess.MediaItemsSet,
+		"expire_time":      sess.ExpireTime,
+		"items_count":      itemsCount,
+		"photo_count":      photoCount,
+		"video_count":      videoCount,
+		"sample_items":     samples,
 	})
 }
 
@@ -406,14 +442,14 @@ func (s *Server) handleGooglePickerImportJob(w http.ResponseWriter, r *http.Requ
 			finalStatus = hruntime.JobFailed
 			errMsg = importErr.Error()
 			s.setGoogleLastError(errMsg)
-		} else if len(res.Errors) > 0 && res.Downloaded == 0 {
+		} else if len(res.Errors) > 0 {
 			finalStatus = hruntime.JobFailed
-			errMsg = strings.Join(res.Errors, "; ")
+			errMsg = fmt.Sprintf("Google Photos 已导入 %d/%d 项，%d 项失败：%s", res.Downloaded, res.TotalItems, len(res.Errors), res.Errors[0])
 			s.setGoogleLastError(errMsg)
 		}
 		s.hub.FinishJob(job.ID, finalStatus, errMsg, func(j *hruntime.ScanJob) {
 			j.TotalItems = res.TotalItems
-			j.ProcessedItems = res.TotalItems
+			j.ProcessedItems = res.Downloaded + len(res.Errors)
 			j.MediaIndexed = res.Downloaded
 			j.NewAssets = res.NewAssets
 			j.DuplicateHits = res.DuplicateHits
