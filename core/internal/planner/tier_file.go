@@ -20,6 +20,7 @@ import (
 // TierFile is assembled by Core from a confirmed layout. Copy includes transit
 // targets in order. Release includes only the final peer destinations.
 type TierFile struct {
+	BatchID                                       string `json:"-"`
 	Action, ReplicaID, Source, SourceRoot, SHA256 string
 	Size                                          int64
 	Targets, Roots                                []string
@@ -302,7 +303,7 @@ func ApplyTierFile(ctx context.Context, db *ledger.DB, op TierFile, confirm bool
 	if !stillVerified(trash, source) {
 		err = media.ErrCopyChanged
 	} else {
-		_, err = db.MarkReplicaTrashed(rep, trash, "分层归档已逐份核对原件，释放上层副本")
+		_, err = db.MarkReplicaTrashedInBatch(rep, trash, "分层归档已逐份核对原件，释放上层副本", op.BatchID)
 	}
 	if err != nil {
 		if undoErr := moveChecked(trash, op.Source); undoErr != nil {

@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS sync_plans (
 );
 
 CREATE TABLE IF NOT EXISTS cleanup_logs (
+	batch_id TEXT NOT NULL DEFAULT '',
 	id TEXT PRIMARY KEY,
 	replica_id TEXT NOT NULL,
 	asset_id TEXT NOT NULL,
@@ -296,6 +297,12 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 	}
 	// Idempotent column migrations for existing SQLite ledgers
 	if err := db.migrateMobileDeletionMarks(); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("cleanup_logs", "batch_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := db.sql.Exec("CREATE INDEX IF NOT EXISTS idx_cleanup_batch ON cleanup_logs(batch_id,status)"); err != nil {
 		return err
 	}
 	if err := db.ensureColumn("assets", "burst_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -1330,6 +1337,7 @@ func parseDHash(value string) (uint64, bool) {
 }
 
 type CleanupLog struct {
+	BatchID        string    `json:"batch_id,omitempty"`
 	ArchiveTrashed bool      `json:"archive_trashed,omitempty"`
 	DeletionScope  string    `json:"deletion_scope"`
 	LocalState     string    `json:"local_state,omitempty"`
@@ -1375,9 +1383,9 @@ func (db *DB) recordLocationChange(entry CleanupLog, restore bool) error {
 		_, err = tx.Exec("UPDATE cleanup_logs SET status = 'restored' WHERE id = ?", entry.ID)
 	} else {
 		_, err = tx.Exec(`
-			INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)
-		`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, entry.CreatedAt.Format(time.RFC3339))
+			INSERT INTO cleanup_logs(id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at, batch_id)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?, ?)
+		`, entry.ID, entry.ReplicaID, entry.AssetID, entry.OriginalName, entry.OriginalURI, entry.TrashedURI, entry.SizeBytes, entry.Reason, entry.CreatedAt.Format(time.RFC3339), entry.BatchID)
 	}
 	if err != nil {
 		return err
@@ -1395,8 +1403,18 @@ func (db *DB) recordLocationChange(entry CleanupLog, restore bool) error {
 
 // MarkReplicaTrashed records a reversible Trash move in cleanup_logs and marks the replica status='trashed'.
 func (db *DB) MarkReplicaTrashed(rep domain.Replica, trashedURI, reason string) (CleanupLog, error) {
+	return db.MarkReplicaTrashedInBatch(rep, trashedURI, reason, NewCleanupBatchID())
+}
+
+func NewCleanupBatchID() string { return newID("batch") }
+
+func (db *DB) MarkReplicaTrashedInBatch(rep domain.Replica, trashedURI, reason, batchID string) (CleanupLog, error) {
+	if batchID == "" {
+		batchID = NewCleanupBatchID()
+	}
 	now := time.Now().UTC()
 	entry := CleanupLog{
+		BatchID:       batchID,
 		DeletionScope: "replica",
 		ID:            newID("cln"),
 		ReplicaID:     rep.ID,
@@ -1420,11 +1438,11 @@ func (db *DB) GetCleanupLogByID(logID string) (CleanupLog, error) {
 	entry.DeletionScope = "replica"
 	var createdStr string
 	err := db.sql.QueryRow(`
-		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
+		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at, batch_id
 		FROM cleanup_logs WHERE id = ?
 	`, logID).Scan(
 		&entry.ID, &entry.ReplicaID, &entry.AssetID, &entry.OriginalName, &entry.OriginalURI,
-		&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr,
+		&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr, &entry.BatchID,
 	)
 	if err == nil {
 		entry.CreatedAt, _ = time.Parse(time.RFC3339, createdStr)
@@ -1452,7 +1470,7 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 		limit = 50
 	}
 	rows, err := db.sql.Query(`
-		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at
+		SELECT id, replica_id, asset_id, original_name, original_uri, trashed_uri, size_bytes, reason, status, created_at, batch_id
 		FROM cleanup_logs
 		WHERE status = 'trashed'
         ORDER BY COALESCE((SELECT e.scope <> 'replica' FROM archive_deletion_events e
@@ -1471,7 +1489,7 @@ func (db *DB) ListCleanupLogs(limit int) ([]CleanupLog, error) {
 		var createdStr string
 		if err := rows.Scan(
 			&entry.ID, &entry.ReplicaID, &entry.AssetID, &entry.OriginalName, &entry.OriginalURI,
-			&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr,
+			&entry.TrashedURI, &entry.SizeBytes, &entry.Reason, &entry.Status, &createdStr, &entry.BatchID,
 		); err != nil {
 			return nil, err
 		}
