@@ -238,6 +238,16 @@ CREATE TABLE IF NOT EXISTS asset_tags (
 	PRIMARY KEY (asset_id, tag)
 );
 
+CREATE TABLE IF NOT EXISTS existing_backup_progress (
+	source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+	root TEXT NOT NULL,
+	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+	backup_key TEXT NOT NULL,
+	source_key TEXT NOT NULL,
+	sha256 TEXT NOT NULL,
+	PRIMARY KEY(source_id, root, backup_key)
+);
+
 CREATE TABLE IF NOT EXISTS existing_backup_evidence (
 	source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
 	asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
