@@ -141,6 +141,7 @@ type archivePreview struct {
 }
 
 func (s *Server) archiveRoutes() {
+	s.existingBackupRoutes()
 	s.mux.HandleFunc("GET /api/archive/coverage", func(w http.ResponseWriter, r *http.Request) {
 		if !localAutoRequest(r) {
 			writeJSON(w, 403, map[string]string{"error": "local request required"})
