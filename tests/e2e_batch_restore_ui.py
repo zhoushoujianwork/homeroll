@@ -40,6 +40,11 @@ def exercise(browser, root, base, width, height, locale, theme):
     expect(dialog.locator("[data-batch-item]")).to_have_count(4)
     expect(dialog.locator('[data-batch-blocked="occupied"]')).to_have_count(1)
     inspect("preview")
+    skipped = dialog.get_by_role("checkbox")
+    skipped.check()
+    expect(dialog.locator("[data-batch-item]")).to_have_count(1)
+    skipped.uncheck()
+    expect(dialog.locator("[data-batch-item]")).to_have_count(4)
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(button).to_be_focused()
@@ -64,7 +69,21 @@ def exercise(browser, root, base, width, height, locale, theme):
     button.click()
     expect(dialog.locator('[data-batch-blocked="occupied"]')).to_have_count(2)
     assert not confirm.count() or confirm.is_disabled()
-    dialog.locator("[data-batch-cancel]").click()
+    before.rename(root / "saved-before")
+    after.rename(root / "saved-after")
+    dialog.locator("[data-batch-retry]").click()
+    expect(confirm).to_be_enabled()
+    expect(dialog.locator("[data-batch-blocked]")).to_have_count(0)
+    confirm.click()
+    expect(dialog.locator('[data-batch-result="2"]')).to_be_visible()
+    dialog.locator("[data-batch-done]").click()
+    expect(button).to_have_count(0)
+    expect(page.locator("[data-restore-preview]")).to_have_count(2)
+    assert pending(api) == {other: 2}
+    assert before.read_bytes() == after.read_bytes() == original
+    assert (root / "saved-before").read_bytes() == b"new file"
+    assert (root / "saved-after").read_bytes() == b"late conflict"
+    assert all(Path(log["trashed_uri"]).is_file() for log in untouched)
     assert not errors, errors
     page.close()
 
