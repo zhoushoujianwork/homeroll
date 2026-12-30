@@ -12,6 +12,9 @@ import (
 )
 
 type AssetQuery struct {
+	FamilyID string
+	// Non-nil restricts the gallery to the union of these device sources.
+	MobileSourceIDs []string
 	CollapseLive    bool
 	MediaType       string
 	Category        string
@@ -445,6 +448,10 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 
 	conds = append(conds, `EXISTS (SELECT 1 FROM replicas ra WHERE ra.asset_id = a.id AND ra.status = 'active')`)
 
+	if opts.FamilyID != "" {
+		conds = append(conds, "a.family_id = ?")
+		args = append(args, opts.FamilyID)
+	}
 	if opts.CollapseLive {
 		conds = append(conds, "a.id NOT IN (SELECT video_id FROM live_pairs)")
 	}
@@ -472,7 +479,7 @@ func assetFilter(opts AssetQuery) (string, []any, error) {
 		conds = append(conds, `EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)`)
 		args = append(args, tag)
 	}
-	if sid := strings.TrimSpace(opts.SourceID); catalogScope(sid) != "" {
+	if sid := strings.TrimSpace(opts.SourceID); catalogScope(sid) != "" || opts.MobileSourceIDs != nil {
 		conds = append(conds, `a.id IN (SELECT asset_id FROM scope_replicas)`)
 	} else if sid != "" {
 		conds = append(conds, `(EXISTS (SELECT 1 FROM replicas rs WHERE rs.asset_id = a.id AND rs.status = 'active' AND rs.source_id = ?) OR EXISTS (SELECT 1 FROM asset_origins ao WHERE ao.asset_id = a.id AND ao.source_id = ?))`)
