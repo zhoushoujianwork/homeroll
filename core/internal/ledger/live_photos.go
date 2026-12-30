@@ -1,6 +1,9 @@
 package ledger
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Require explicit mobile identities or verified Apple metadata. Determine uniqueness across
 // active assets in the family before applying gallery filters or pagination.
@@ -43,10 +46,22 @@ const livePhotoPairs = liveCandidates + `,
 
 func (opts AssetQuery) galleryCTE(args []any, grouping bool) (string, []any) {
 	sid := strings.TrimSpace(opts.SourceID)
-	if scope := catalogScope(sid); scope != "" {
-		q := `WITH scope_replicas AS MATERIALIZED (
-			SELECT r.asset_id,r.source_id FROM replicas r JOIN sources s ON s.id=r.source_id
-			WHERE r.status='active' AND ` + scope + `)`
+	if scope := catalogScope(sid); scope != "" || opts.MobileSourceIDs != nil {
+		var q string
+		if opts.MobileSourceIDs != nil {
+			// The second phone may have reported the same asset without sending
+			// another copy. Include historical origins in Live Photo pairing too.
+			ids, _ := json.Marshal(opts.MobileSourceIDs)
+			args = append([]any{string(ids)}, args...)
+			q = `WITH mobile_sources AS (SELECT value FROM json_each(?)),
+				scope_replicas AS MATERIALIZED (
+					SELECT asset_id,source_id FROM replicas WHERE status='active' AND source_id IN mobile_sources
+					UNION SELECT asset_id,source_id FROM asset_origins WHERE source_id IN mobile_sources)`
+		} else {
+			q = `WITH scope_replicas AS MATERIALIZED (
+				SELECT r.asset_id,r.source_id FROM replicas r JOIN sources s ON s.id=r.source_id
+				WHERE r.status='active' AND ` + scope + `)`
+		}
 		if opts.CollapseLive {
 			// Never hide a companion if its still is outside this collection.
 			q += ", " + liveCandidates + `, live_pairs AS MATERIALIZED (

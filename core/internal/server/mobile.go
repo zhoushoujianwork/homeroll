@@ -435,9 +435,13 @@ type MobileManifestResponse struct {
 	SyncConfig          *mobile.MobileSyncConfig   `json:"sync_config,omitempty"`
 }
 
-// Use only a single folder component from the ledger, never an absolute
-// destination from a synced snapshot or an old inbox configuration.
+// Allow only the trusted ID pair or a legacy single directory name.
+// Never reuse absolute paths after an inbox has moved.
 func mobileDeviceSubdir(dev ledger.MobileDevice, location string) string {
+	expected := familyInboxPath("", dev)
+	if filepath.IsLocal(expected) && filepath.Join(filepath.Base(filepath.Dir(location)), filepath.Base(location)) == expected {
+		return expected
+	}
 	if base := filepath.Base(location); filepath.IsLocal(base) && base != "." {
 		return base
 	}
@@ -755,6 +759,7 @@ func (s *Server) MobileHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mobile/discovery/status", s.handleMobileDiscoveryStatus)
 	mux.HandleFunc("GET /api/v1/mobile/manifest", s.handleMobileManifest)
 	mux.HandleFunc("POST /api/v1/mobile/ingest", s.handleMobileIngest)
+	mux.HandleFunc("POST /api/v1/mobile/origins", s.handleMobileOrigins)
 	mux.HandleFunc("GET /api/v1/mobile/photos", s.handleMobilePhotos)
 	mux.HandleFunc("GET /api/v1/mobile/similar", s.handleMobileSimilar)
 	mux.HandleFunc("POST /api/v1/mobile/photos/{asset_id}/triage", s.handleMobilePhotoTriage)
@@ -1034,6 +1039,8 @@ func (s *Server) handleMobileManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 type mobilePhotoEntry struct {
+	Origins []ledger.MobileOrigin `json:"origins"`
+
 	ID              string   `json:"id"`
 	OriginalName    string   `json:"original_name"`
 	MediaType       string   `json:"media_type"`
@@ -1089,7 +1096,36 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		offset = 0
 	}
+	choices, err := s.db.MobileOrigins(dev.FamilyID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot load device origins"})
+		return
+	}
+	memberID, deviceID := strings.TrimSpace(q.Get("member_id")), strings.TrimSpace(q.Get("device_id"))
+	if memberID == "me" {
+		memberID = dev.MemberID
+		if memberID == "" {
+			_, memberID, err = s.db.EnsureDefaultFamily()
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot resolve paired member"})
+				return
+			}
+		}
+	}
+	bySource := make(map[string]ledger.MobileOrigin, len(choices))
+	var sourceIDs []string
+	if memberID != "" || deviceID != "" {
+		sourceIDs = []string{}
+	}
+	for _, origin := range choices {
+		bySource[origin.SourceID] = origin
+		if sourceIDs != nil && (memberID == "" || memberID == origin.MemberID) && (deviceID == "" || deviceID == origin.DeviceID) {
+			sourceIDs = append(sourceIDs, origin.SourceID)
+		}
+	}
 	opts := ledger.AssetQuery{
+		FamilyID:        dev.FamilyID,
+		MobileSourceIDs: sourceIDs,
 		CollapseLive:    true,
 		Query:           strings.TrimSpace(q.Get("q")),
 		Limit:           limit,
@@ -1162,7 +1198,16 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		if sourceName == "" {
 			sourceName = sourceNames[a.ID]
 		}
+		origins := []ledger.MobileOrigin{}
+		seen := make(map[string]bool)
+		for _, source := range a.Origins {
+			if origin, ok := bySource[source.SourceID]; ok && !seen[origin.DeviceID] {
+				origins = append(origins, origin)
+				seen[origin.DeviceID] = true
+			}
+		}
 		items = append(items, mobilePhotoEntry{
+			Origins:       origins,
 			ID:            a.ID,
 			OriginalName:  a.OriginalName,
 			MediaType:     string(a.MediaType),
@@ -1189,10 +1234,11 @@ func (s *Server) handleMobilePhotos(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total":  total,
-		"limit":  limit,
-		"offset": offset,
-		"photos": items,
+		"total":   total,
+		"limit":   limit,
+		"offset":  offset,
+		"photos":  items,
+		"origins": choices,
 	})
 }
 
@@ -1763,8 +1809,10 @@ func (s *Server) handleMobileIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if found {
 		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
-		if src, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); srcErr == nil {
-			_ = s.db.RecordAssetOrigin(existingAssetID, src.ID, originDir, sanitizedName)
+		src, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
+		if srcErr != nil || s.db.RecordAssetOrigin(existingAssetID, src.ID, originDir, sanitizedName) != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot record duplicate origin"})
+			return
 		}
 		resp := map[string]any{
 			"status":      "duplicate_skipped",
