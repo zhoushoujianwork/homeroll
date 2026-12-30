@@ -68,6 +68,7 @@ type Server struct {
 	autoArchive          archiveScheduler
 	library              libraryWorker
 	archivePreview       atomic.Pointer[archivePreview]
+	restorePreview       atomic.Pointer[restorePreview]
 	archiveScope         sync.RWMutex
 	mobilePreviews       mobilePreviewJob
 	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
@@ -1996,33 +1997,7 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
 	})
 
-	s.mux.HandleFunc("POST /api/cleanup/restore", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			LogID string `json:"log_id"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LogID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "log_id is required"})
-			return
-		}
-		if !s.archiveScope.TryLock() {
-			writeJSON(w, 409, map[string]string{"error": "归档任务进行中，请稍后再试"})
-			return
-		}
-		defer s.archiveScope.Unlock()
-		if !s.canChangeMark(w, req.LogID) {
-			return
-		}
-		entry, err := planner.RestoreTrashedItem(s.db, req.LogID)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		s.hub.RecordLedgerMutation("cleanup_restored", "ui", map[string]any{
-			"log_id":       entry.ID,
-			"original_uri": entry.OriginalURI,
-		})
-		writeJSON(w, http.StatusOK, entry)
-	})
+	s.restoreRoutes()
 
 	// Mode B Extension: Built-in BYOK AI Providers, Persistent Config, Model Discovery & Photo Advisor
 	s.ollamaRoutes()
