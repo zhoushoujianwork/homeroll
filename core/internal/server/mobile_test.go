@@ -1272,7 +1272,7 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 	if f := <-frames; f.Event != "ready" {
 		t.Fatalf("expected ready, got %q", f.Event)
 	}
-	waitCoverage := func() {
+	waitPrivateEvent := func(expected string) {
 		t.Helper()
 		timeout := time.After(3 * time.Second)
 		for {
@@ -1281,12 +1281,12 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 				if ok && (f.Event == "mobile_ingested" || f.Event == "scan_completed") {
 					continue
 				}
-				if !ok || f.Event != "archive_coverage_changed" || f.Data != "{}" {
-					t.Fatalf("expected empty archive notification, got event %q (%d data bytes)", f.Event, len(f.Data))
+				if !ok || f.Event != expected || f.Data != "{}" {
+					t.Fatalf("expected empty %q notification, got event %q (%d data bytes)", expected, f.Event, len(f.Data))
 				}
 				return
 			case <-timeout:
-				t.Fatal("missing archive coverage notification")
+				t.Fatalf("missing %q notification", expected)
 			}
 		}
 	}
@@ -1304,7 +1304,10 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 	}
 	ingResp.Body.Close()
 
-	waitCoverage()
+	// Ingest invalidates the gallery. A successful archive refreshes both views.
+	waitPrivateEvent(familyLibraryChanged)
+	waitPrivateEvent("archive_coverage_changed")
+	waitPrivateEvent(familyLibraryChanged)
 	// The invalidation must follow the database commit.
 	coverage, err := db.DeviceArchiveCoverage(cfg, grant.DeviceID, inboxDir)
 	if err != nil || coverage.LocalOnly.Count != 1 || coverage.LocalOnly.Bytes != int64(len(photoBytes)) {
@@ -1357,10 +1360,10 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		j.CopiedCount = 1
 		j.ArchiveRepairSourceID = "private-source"
 	})
-	waitCoverage()
+	waitPrivateEvent("archive_coverage_changed")
 	job, _, _ = srv.hub.StartJob("archive_align", "private", archiveDir)
 	srv.hub.FinishJob(job.ID, hruntime.JobCancelled, "private error "+archiveDir, nil)
-	waitCoverage()
+	waitPrivateEvent("archive_coverage_changed")
 }
 
 type testSSEFrame struct {
