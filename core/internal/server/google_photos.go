@@ -79,6 +79,7 @@ func (s *Server) buildGoogleStatus() connector.GooglePhotosStatus {
 func (s *Server) googlePhotosRoutes() {
 	s.mux.HandleFunc("GET /api/google-photos/status", s.handleGooglePhotosStatus)
 	s.mux.HandleFunc("POST /api/google-photos/config", s.handleGooglePhotosConfig)
+	s.mux.HandleFunc("POST /api/google-photos/config/default", s.handleGoogleAppClient)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/start", s.handleGoogleOAuthStart)
 	s.mux.HandleFunc("GET /api/google-photos/oauth/status", s.handleGoogleOAuthStatus)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/cancel", s.handleGoogleOAuthCancel)
@@ -110,27 +111,24 @@ func (s *Server) handleGooglePhotosConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	store := s.googleStore()
-	existing, ok, _ := store.Load()
-	updated := connector.GoogleCredentials{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
+	if err := s.googleStore().UseCustomClient(clientID, clientSecret); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
 	}
-	// Preserve active tokens when updating client_secret for the same client_id; reset tokens if client_id changed.
-	if ok && existing.ClientID == clientID {
-		updated.AccessToken = existing.AccessToken
-		updated.RefreshToken = existing.RefreshToken
-		updated.Expiry = existing.Expiry
-		updated.Scopes = existing.Scopes
-		updated.AccountEmail = existing.AccountEmail
-		updated.AccountName = existing.AccountName
-		if updated.ClientSecret == "" {
-			updated.ClientSecret = existing.ClientSecret
-		}
+	s.setGoogleLastError("")
+	writeJSON(w, http.StatusOK, s.buildGoogleStatus())
+}
+
+func (s *Server) handleGoogleAppClient(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm bool `json:"confirm"`
 	}
-	if err := store.Save(updated); err != nil {
-		s.setGoogleLastError(err.Error())
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "confirm=true is required"})
+		return
+	}
+	if err := s.googleStore().UseAppClient(); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	s.setGoogleLastError("")
