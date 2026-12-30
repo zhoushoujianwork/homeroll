@@ -96,7 +96,7 @@ export async function prepareFixturePreview(
     const open = '.archive-coverage [data-existing-open]:enabled';
     await wait(open);
     document.querySelector<HTMLButtonElement>(open)!.click();
-    const field = "dialog.existing-backup[open] [data-existing-root]";
+    const field = "dialog.existing-backup[open] [data-existing-root]:enabled";
     await wait(field);
     const input = document.querySelector<HTMLInputElement>(field)!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, root);

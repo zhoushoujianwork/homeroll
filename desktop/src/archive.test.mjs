@@ -201,7 +201,7 @@ assert.equal(existingFixtureDirectory("/private/tmp/hr-hidden-123/Archive"), "/p
 for (const root of ["/Volumes/Backup/Archive", "/tmp/hr-hidden-a/../Archive", "", "/tmp/Archive"]) {
   assert.throws(() => existingFixtureDirectory(root));
 }
-import { existingPreviewMatches } from "./existingBackup.ts";
+import { existingPreviewMatches, existingTaskMatches } from "./existingBackup.ts";
 {
   const file = { asset_id: "item", source_path: "/input/a", backup_path: "/old/b", bytes: 1024 };
   const data = { source_id: "input", root: "/old", checked: 2, unmatched: 1, deferred: 3, skipped: 0,
@@ -212,4 +212,20 @@ import { existingPreviewMatches } from "./existingBackup.ts";
   for (const changes of [{ source_id: "other" }, { root: "/else" }, { checked: 3 }, { deferred: -1 },
     { items: [file, file], checked: 3 }, { preview_id: "" }, { items: [{ ...file, bytes: -5 }] },
     { items: [{ ...file, backup_path: file.source_path }] }]) assert.equal(valid(changes), false);
+}
+
+// Restoring a paused check must never expose a mismatched approval token.
+{
+  const task = { task_id: "review", source_id: "camera", root: "/old", state: "paused",
+    matched: 1, total: 3, read_bytes: 12345, reused: 1 };
+  const preview = { source_id: "camera", root: "/old", checked: 3, unmatched: 2, deferred: 1, skipped: 0,
+    preview_id: "token", items: [{ asset_id: "a", source_path: "/input/a", backup_path: "/old/a", bytes: 55000000 }] };
+  const valid = changes => existingTaskMatches({ ...task, ...changes }, "camera", "review");
+  assert.ok(existingTaskMatches({ state: "idle" }, "camera"));
+  assert.ok(valid({}));
+  assert.ok(valid({ state: "completed", preview }));
+  for (const changes of [{ source_id: "phone" }, { task_id: "other" }, { state: "other" },
+    { read_bytes: -1 }, { preview }, { state: "completed" }, { state: "completed", preview, matched: 0 },
+    { state: "completed", preview: { ...preview, root: "/other" } },
+    { state: "completed", preview: { ...preview, preview_id: "" } }]) assert.equal(valid(changes), false);
 }

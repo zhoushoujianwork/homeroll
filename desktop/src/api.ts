@@ -378,6 +378,21 @@ export interface ExistingPreview {
   deferred: number;
   items: ExistingBackup[];
 }
+export type ExistingTask = { state: "idle" } | {
+  state: "running" | "paused" | "completed" | "failed";
+  task_id: string;
+  source_id: string;
+  root: string;
+  total: number;
+  matched: number;
+  reused: number;
+  read_bytes: number;
+  preview?: ExistingPreview;
+};
+export type ExistingCommand =
+  | { action: "start"; source_id: string; root: string }
+  | { action: "pause" | "resume" | "cancel"; task_id: string };
+
 export interface ArchivePreview extends Partial<ArchiveRepair> {
   pull?: ArchivePull;
   trial?: boolean;
@@ -1945,9 +1960,13 @@ export const api = {
   archiveCoverage: () => request<{ sources: ArchiveCoverageSource[] }>("/api/archive/coverage"),
   existingBackups: (source_id: string, signal: AbortSignal) =>
     request<{ items: ExistingRecord[] }>("/api/archive/existing?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),
-  previewExisting: (source_id: string, root: string, include_large: boolean, signal: AbortSignal) =>
+  existingTask: (source_id: string, signal: AbortSignal) =>
+    request<ExistingTask>("/api/archive/existing/task?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),
+  controlExistingTask: (command: ExistingCommand) =>
+    request<ExistingTask>("/api/archive/existing/task", { method: "POST", body: JSON.stringify(command) }),
+  previewExisting: (source_id: string, root: string, signal: AbortSignal) =>
     request<ExistingPreview>("/api/archive/existing/preview", {
-      method: "POST", signal, body: JSON.stringify({ source_id, root, include_large }),
+      method: "POST", signal, body: JSON.stringify({ source_id, root, include_large: false }),
     }),
   registerExisting: (preview_id: string) =>
     request<{ registered: number; bytes: number }>("/api/archive/existing/apply", {
