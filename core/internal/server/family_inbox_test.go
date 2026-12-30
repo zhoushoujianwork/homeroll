@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
@@ -193,7 +194,10 @@ func familyArchiveRoundTrip(t *testing.T, dual bool, transport string) {
 		json.Unmarshal(w.Body.Bytes(), &data)
 		return data
 	}
+	const check = `{"action":"check","confirm":true}`
 	if transport == "shared" {
+		s.family.inbox.wake = make(chan struct{}, 1)
+		control(check, 409)
 		// B uploads via OSS, A uses LAN. Neither an unshared writer's remote
 		// folder nor a reader's folder belongs to this approval.
 		for _, g := range []mobile.PairingGrant{a, b, v} {
@@ -252,11 +256,52 @@ func familyArchiveRoundTrip(t *testing.T, dual bool, transport string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.importFamilyInbox(ctx, p, dest); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.archiveFamilyInbox(ctx, p, dest); err != nil {
-		t.Fatal(err)
+	if transport == "shared" {
+		// Exercise the actual worker. Enabled and manual requests both go through
+		// the same approved scope. An already queued request can't run twice.
+		control(check, 409)
+		worker, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); s.runFamilyInbox(worker) }()
+		defer func() { stop(); <-done }()
+		waitCheck := func(previous string) string {
+			t.Helper()
+			for limit := time.Now().Add(10 * time.Second); time.Now().Before(limit); {
+				var status struct {
+					Running, Failed bool
+					Last            string `json:"last_success_at"`
+				}
+				mobileControlRequest(t, s, "GET", "/api/mobile/family-inbox", "", 200, &status)
+				if status.Failed {
+					t.Fatal("approved check failed")
+				}
+				if !status.Running && status.Last != "" && status.Last != previous {
+					if _, err := time.Parse(time.RFC3339Nano, status.Last); err != nil {
+						t.Fatal(err)
+					}
+					return status.Last
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatal("family archive worker did not complete")
+			return ""
+		}
+		first := waitCheck("")
+		control(`{"action":"check"}`, 409)
+		s.ioSem <- struct{}{}
+		control(check, 409)
+		<-s.ioSem
+		if control(check, 202)["queued"] != true {
+			t.Fatal("not queued")
+		}
+		waitCheck(first)
+	} else {
+		if err = s.importFamilyInbox(ctx, p, dest); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.archiveFamilyInbox(ctx, p, dest); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err = s.importFamilyInbox(ctx, p, dest); err != nil {
 		t.Fatal(err)
@@ -295,7 +340,19 @@ func familyArchiveRoundTrip(t *testing.T, dual bool, transport string) {
 	if archived != 1 {
 		t.Fatalf("expected one verified archive, got %d", archived)
 	}
+	if transport == "shared" {
+		invite("C", "member")
+		control(check, 409)
+	}
 	control(`{"action":"disable","confirm":true}`, 200)
+	if transport == "shared" {
+		control(check, 409)
+		var status map[string]any
+		mobileControlRequest(t, s, "GET", "/api/mobile/family-inbox", "", 200, &status)
+		if status["enabled"] != false || status["running"] != false || status["last_success_at"] != nil {
+			t.Fatal(status)
+		}
+	}
 	if local {
 		mobileControlRequest(t, s, "POST", "/api/mobile/devices/revoke", fmt.Sprintf(`{"device_id":%q}`, a.DeviceID), 200, nil)
 		put(a, 401)

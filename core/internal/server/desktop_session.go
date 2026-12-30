@@ -50,6 +50,9 @@ func (s *Server) detachDesktop() {
 	s.family.wg.Wait()
 	s.family.inbox.mu.Lock()
 	s.family.inbox.ticket = ""
+	s.family.inbox.queued = false
+	s.family.inbox.lastSuccess = time.Time{}
+	s.family.inbox.failed = false
 	s.family.inbox.mu.Unlock()
 	s.publishMobileListenerChanged("desktop")
 }
