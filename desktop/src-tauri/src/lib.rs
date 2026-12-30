@@ -1159,6 +1159,11 @@ async fn apple_photos_video_path(local_identifier: String) -> Result<String, Str
 
 #[tauri::command]
 fn yike_session_status() -> YikeSessionStatus {
+    // A hidden capture has no access to the real defaults or WebKit profiles.
+    if verify_hidden() {
+        let example = std::env::var("HOMEROLL_FIXTURE_YIKE").as_deref() == Ok("remembered");
+        return YikeSessionStatus { supported: example, remember: example };
+    }
     #[cfg(target_os = "macos")]
     {
         macos_capture::yike_session_status()
@@ -1443,6 +1448,7 @@ pub fn run() {
             cancel_install_on_quit,
             ensure_core_running,
             resize_window,
+            yike_session_status,
             capture_window
         ])
     } else {
