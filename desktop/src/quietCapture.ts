@@ -43,3 +43,50 @@ export async function waitForCapture(
   }
   throw new Error("Timed out waiting for a fresh RollMori view at the requested size");
 }
+
+export type PreviewTarget = "plan_coverage" | "plan_repair" | "dedupe_batch";
+
+export function fixturePreview(target: string | undefined, hidden: boolean): PreviewTarget | undefined {
+  if (target !== "plan_coverage" && target !== "plan_repair" && target !== "dedupe_batch") return;
+  if (!hidden) throw new Error("Preview capture requires a hidden fixture");
+  return target;
+}
+
+// Only the synthetic fixture may open these dialogs. Never use a generic
+// primary or default action to dismiss them, even on a failed snapshot.
+export function dismissFixturePreview() {
+  document.querySelector<HTMLButtonElement>("dialog.archive-repair[open] [data-repair-cancel]")?.click();
+  document.querySelector<HTMLButtonElement>("dialog.batch-restore[open] [data-batch-cancel]")?.click();
+}
+
+export async function prepareFixturePreview(
+  target: PreviewTarget, ready: () => boolean, deadline: number, width?: number, height?: number,
+) {
+  const wait = (selector: string) => waitForCapture(
+    () => ready() && !!document.querySelector(selector), deadline, width, height,
+  );
+  if (target === "dedupe_batch") {
+    const first = ".dd-batches button[data-batch-preview]:enabled";
+    await wait(first);
+    document.querySelector<HTMLButtonElement>(first)!.click();
+    await wait("dialog.batch-restore[open] [data-batch-item]");
+    return;
+  }
+  await wait(".archive-coverage select option");
+  const select = document.querySelector<HTMLSelectElement>(".archive-coverage select")!;
+  const examples = [...select.options].filter(option => option.text === "Examples");
+  if (examples.length !== 1) throw new Error("Expected a unique Examples source in the isolated fixture");
+  if (select.value !== examples[0].value) {
+    select.value = examples[0].value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const missing = '.archive-coverage:has(select[title="Examples"]) button[data-repair-group=missing]:enabled';
+  await wait(missing);
+  select.closest(".archive-coverage")!.scrollIntoView({ block: "center", behavior: "instant" });
+  if (target === "plan_repair") {
+    document.querySelector<HTMLButtonElement>(missing)!.click();
+    await wait("dialog.archive-repair[open] .archive-actions button:enabled");
+  } else {
+    await wait(missing);
+  }
+}
