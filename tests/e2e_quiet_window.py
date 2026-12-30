@@ -1,4 +1,5 @@
 """Verify an isolated macOS WebView without activating or resizing installed apps."""
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import time
 import uuid
 
 from PIL import Image, ImageStat
+from e2e_archive_destinations import checked_api
+from e2e_batch_restore import create_batch, pending
 from e2e_functional import make_scene_png
 from quiet_fixture import QuietGuard, isolated_env, supports_hidden
 from test_updater_upgrade import (find_macos_signing_identity, http_json, mcp_unix_call,
@@ -51,11 +54,12 @@ def capture(sock, profile, bundle_id, out, tabs):
             expected = "dedupe" if tab.startswith("dedupe_") else tab
             if tab in ("timeline_year", "timeline_month", "timeline_day"):
                 expected = "timeline"
-            if tab in ("plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release"):
+            if tab.startswith("plan_"):
                 expected = "plan"
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
-            if expected not in ("explore", "mobile"):  # capture_window navigates to Explore directly
+            # Let the hidden-only actions dismiss the previous preview before navigating.
+            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             started = time.time_ns()
@@ -73,6 +77,37 @@ def capture(sock, profile, bundle_id, out, tabs):
                 if ImageStat.Stat(body.convert("L")).stddev[0] < 3:
                     raise RuntimeError(f"Blank {tab} capture")
             path.replace(out / f"{tab}-{width}.png")
+
+
+def review_previews(tmp, base, capture_views):
+    """Run after existing captures, keeping the archive and trash samples independent."""
+    api = partial(checked_api, base)
+
+    def originals():
+        return {p: p.read_bytes() for folder in ("Examples", "Archive", "Peer")
+                for p in (tmp / folder).rglob("*.png")}
+
+    files = originals()
+    source, = [s for s in api("archive/coverage")["sources"] if s["name"] == "Examples"]
+    if source["coverage"]["missing"] != {"count": 1, "bytes": len(files[tmp / "Examples/Pending.png"])}:
+        raise RuntimeError("Expected just one unarchived original in Examples")
+    capture_views(["plan_coverage", "plan_repair"])
+
+    # Use only new synthetic files in the disposable Core profile. Introduce one
+    # collision after cleanup so the read-only review has both possible outcomes.
+    batch, logs, data = create_batch(tmp, api, "Camera", 3, 7)
+    occupied = Path(logs[0]["original_uri"])
+    with occupied.open("xb") as f:
+        f.write(b"new occupant")
+    camera = {p: p.read_bytes() for p in (tmp / "Camera").glob("*.png")}
+    capture_views(["dedupe_batch"])
+    if pending(api) != {batch: len(logs)} or any(p.read_bytes() != before for p, before in camera.items()):
+        raise RuntimeError("Batch review modified the pending batch, kept copy or occupied path")
+    if (any(Path(log["trashed_uri"]).read_bytes() != data for log in logs)
+            or any(Path(log["original_uri"]).exists() for log in logs[1:])):
+        raise RuntimeError("Batch review moved or changed a file")
+    if files != originals() or source not in api("archive/coverage")["sources"]:
+        raise RuntimeError("Preview changed the archived files or pending source")
 
 
 def run(tmp, out):
@@ -174,6 +209,7 @@ def run(tmp, out):
                 capture(sock, Path(env["HOME"]), bid, out,
                         ["mobile", "overview", "sources_config", "yike_login", "google_login", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
+                review_previews(tmp, base, partial(capture, sock, Path(env["HOME"]), bid, out))
             finally:
                 stop(proc)
         print(json.dumps({"snapshots": str(out), "guard": guard.report}))
