@@ -1,12 +1,14 @@
 # RollMori 独立发布与 macOS 签名公证指南
 
-本指南用于把 RollMori 从本地研发版推进为**独立公开发布的桌面应用**（Apple 签名公证 + 跨平台 GitHub Releases + 自建 Homebrew Tap + 应用内加密更新）。
+本指南用于把 RollMori 从本地研发版推进为**独立公开发布的桌面应用**（Apple 签名公证 + 跨平台 GitHub Releases + 自建 Homebrew Tap + 应用内签名更新）。
 
 ---
 
 ## 一、macOS Developer ID 签名与 Apple 公证（一次性配置）
 
-由于 Tauri 2 在 `pnpm tauri build` 阶段原生读取标准 Apple 签名与公证环境变量，只需完成以下 4 步并填入 GitHub Repository Secrets，以后每次合入 `main` 发版都会自动签名、公证、装订（staple）并生成可信 DMG：
+仅维护者在明确发布时使用。普通开发和文档贡献无需证书。先核对[发布工作流](../.github/workflows/release.yml)、已推送的 `main` 提交和 [version.json](../version.json)。工作流由推送到 `main` 或手动触发，已有同版本 Release 时跳过发布。手动触发前核对选择的分支和版本。
+
+Tauri 在 macOS 构建时读取以下签名与公证配置。导出的证书和私钥放在仓库外，Base64 编码不提供加密保护。禁止上传到工单、日志或公开构建产物。
 
 1. **申请证书**：在 [Apple Developer Portal](https://developer.apple.com/account/resources/certificates/list) 创建一张 **`Developer ID Application`** 证书，双击导入本机「钥匙串访问」。
 2. **导出 `.p12` 并转 Base64**：
@@ -19,25 +21,25 @@
 | --- | --- |
 | `APPLE_CERTIFICATE` | `rollmori-dev-id.p12` 的 Base64 字符串 |
 | `APPLE_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码 |
-| `APPLE_SIGNING_IDENTITY` | 证书全名，例如 `Developer ID Application: Your Name (895A6BPW8H)` |
+| `APPLE_SIGNING_IDENTITY` | 证书全名，例如 `Developer ID Application: Your Name (XXXXXXXXXX)` |
 | `APPLE_ID` | Apple Developer 登录邮箱 |
 | `APPLE_PASSWORD` | 第 3 步生成的 App 专用密码 |
-| `APPLE_TEAM_ID` | 10 位团队 ID（例如 `895A6BPW8H`） |
+| `APPLE_TEAM_ID` | 10 位团队 ID（例如 `XXXXXXXXXX`） |
 
-> 注：未配置上述 Secret 前，`release.yml` 仍可正常构建未签名安装包；配置齐全后，macOS 构建步骤会自动启用签名与公证，无需修改工作流逻辑。
+> 不能仅凭构建成功判断签名、公证或装订完成。发布前逐项核对签名身份、公证结果和对应产物的验证记录。未配置证书的构建不能作为已签名版本交付。
 
 ---
 
 ## 二、应用内更新 Ed25519 签名密钥
 
 `release.yml` 已支持自动生成并签名 `latest.json`：
-- 配置 GitHub Secret `HOMEROLL_UPDATE_SIGNING_KEY`（Ed25519 私钥）即可在发版时自动签发加密更新清单，桌面端默认检查 `https://github.com/zhoushoujianwork/rollmori/releases/latest/download/latest.json`。
+- 发布安装包后，工作流会验证更新归档的 URL、大小和 SHA-256。配置 GitHub Secret `HOMEROLL_UPDATE_SIGNING_KEY`（Ed25519 私钥）后才会签名并上传更新清单。缺少密钥时跳过清单发布。签名用于验证来源和完整性。桌面端默认检查 `https://github.com/zhoushoujianwork/rollmori/releases/latest/download/latest.json`。
 
 ---
 
 ## 三、自建 Homebrew Tap（`zhoushoujianwork/homebrew-rollmori`）
 
-新建公开仓库 `zhoushoujianwork/homebrew-rollmori`，添加 `Casks/rollmori.rb`（首个正式 Release 发布后替换 `<VERSION>` 与实际 `sha256`）：
+可选示例。先核对自己的组织名、下载地址、最低系统版本及校验和。新建公开仓库 `zhoushoujianwork/homebrew-rollmori`，添加 `Casks/rollmori.rb`（首个正式 Release 发布后替换 `<VERSION>` 与实际 `sha256`）：
 
 ```ruby
 cask "rollmori" do
@@ -61,7 +63,7 @@ cask "rollmori" do
 end
 ```
 
-用户即可一行安装：
+以下命令仅适用于已自行创建并验证上述 Tap 和 Cask 的维护者。此示例不代表当前已有公开 Tap。
 ```bash
 brew install --cask zhoushoujianwork/rollmori/rollmori
 ```

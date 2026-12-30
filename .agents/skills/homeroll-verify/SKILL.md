@@ -12,7 +12,7 @@ Run these verification stages in order before merging any task branch into `dev`
 ## 1. Single-Source Version Alignment (`version.json`)
 
 ```bash
-make check-version
+make check-version check-docs
 ```
 
 Verify that all 8 targets (`desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Info.plist`, 3 `plugins/homeroll/**` manifests, and `core/internal/version/version.go`) match `version.json`. Run `make sync-version` to propagate updates from `version.json`.
@@ -20,10 +20,9 @@ Verify that all 8 targets (`desktop/package.json`, `desktop/src-tauri/tauri.conf
 ## 2. Go Core Headless Tests & Cross-Platform Check
 
 ```bash
-cd core
-go test -v -race ./...
-GOOS=windows GOARCH=amd64 go build ./cmd/homeroll-core
-rm -f homeroll-core.exe
+(cd core && go test -v -race ./...)
+make cross-win
+python3 -B tests/test_source_module.py
 ```
 
 ## 3. Desktop Frontend Tests, Typecheck & Production Build
@@ -32,13 +31,14 @@ rm -f homeroll-core.exe
 make test-desktop
 ```
 
-Runs `src/shortcuts.test.mjs`, `src/updater.test.mjs`, `pnpm typecheck`, and `pnpm build`.
+Run from the repository root after `(cd desktop && pnpm install --frozen-lockfile)`. Tests include shortcuts and updates, followed by typechecking and a production build.
 
 ## 4. Tauri Rust Shell & macOS Swift Helpers
 
 ```bash
 make build-swift
-make check-tauri
+make check-tauri test-yike-picker
+python3 -B tests/test_google_client_build.py
 make validate-plugin
 ```
 
@@ -49,7 +49,7 @@ make e2e-functional
 make e2e-updater UPDATER_E2E_ARGS=--feed-only
 ```
 
-- `make e2e-functional` executes the 8-stage isolated functional test suite (scans, thumbnails, exact+dHash dedupe, Plan/Apply, family snapshot, and 34-tool live MCP).
+- `make e2e-functional` executes the isolated functional test suite (scans, thumbnails, exact+dHash dedupe, Plan/Apply, family snapshot, and live MCP).
 - `make e2e-updater` runs `tests/test_updater_upgrade.py` and **reports `feed_checks` and `completed_upgrades` separately**:
   - `feed_checks` (always runs, or `--feed-only` in headless CI): exercises controlled local HTTP feeds with Ed25519 signatures for current, newer, same-version higher-build, older, wrong-channel, incompatible-OS, invalid-signature, offline retry, disabled auto-check/auto-download, duplicate concurrent check coalescing, deferred install, and typed UI/MCP state exposure.
   - `completed_upgrades` (`--signed-upgrade` or auto-enabled on macOS with `/Applications/RollMori Dev.app` + local signing identity): clones the Dev bundle into `/tmp` under an isolated bundle ID, tests both **Restart and Install** and **Install on Quit** from an older signed build, verifies upgraded `Info.plist` + live `app_info`/UI state readback, confirms user data & preferences survived, confirms the same update is no longer offered, and cleans up `/tmp`.

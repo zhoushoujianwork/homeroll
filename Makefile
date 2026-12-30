@@ -3,6 +3,11 @@
 CARGO_ENV := RUSTUP_HOME=$${RUSTUP_HOME:-/Volumes/1TB/dev-tools/rustup} CARGO_HOME=$${CARGO_HOME:-/Volumes/1TB/dev-tools/cargo} PATH="$$HOME/.cargo/bin:/Volumes/1TB/dev-tools/cargo/bin:$$PATH"
 VERSION_PKG := github.com/zhoushoujianwork/rollmori/core/internal/version
 
+.PHONY: check-docs
+check-docs:
+	python3 -B tests/test_check_docs.py
+	python3 -B scripts/check_docs.py
+
 check-version:
 	python3 scripts/sync_version.py --check
 
@@ -119,7 +124,7 @@ install-dev-app: build-dev-app
 	fi
 	@echo "installed /Applications/RollMori Dev.app"
 
-verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri test-yike-picker
+verify: check-version check-docs test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri test-yike-picker
 
 .PHONY: verify-hidden
 verify-hidden:

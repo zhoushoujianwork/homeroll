@@ -41,6 +41,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check public documentation and agent symlinks
+        run: make check-docs
+
       - name: Check single-source version alignment
         run: make check-version
 

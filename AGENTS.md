@@ -1,25 +1,38 @@
 # AGENTS.md — RollMori Engineering & Multi-Agent Development Guide
 
-This file is the single source of truth for all AI agents (Antigravity, Claude Code, Codex, Gemini CLI) working in `homeroll`. `CLAUDE.md` is a committed relative symlink to `AGENTS.md`; `.claude/skills` is a committed relative symlink to `.agents/skills`.
+This guide applies to agents working in the RollMori desktop and Core repository. Start with the [documentation index](docs/README.md) and [contributor guide](CONTRIBUTING.md). Keep `CLAUDE.md` and `.claude/skills` as the relative symlinks specified below. Preserve the existing `homeroll-core`, `homeroll_*`, `homeroll-pair://` and `~/.homeroll` compatibility identifiers.
 
-## 1. Architecture & Safety Guardrails
+Before editing, inspect `git status --short --branch`, `git worktree list` and the latest local `dev` commit. Record the base revision and scope. Preserve unrelated work, installed applications, profiles, active jobs and real media. Never publish a branch, release, credential or user artifact as part of a local check.
 
-RollMori follows **DeskLoop Track 3 (Cross-Platform Thin Shell + Thick Core)**:
+## 1. Architecture and safety
 
-- **`core/` (Go, pure cross-platform, CGO-free)**:
-  - Owns all domain state, SQLite migrations (`families`, `members`, `sources`, `assets`, `replicas`, `sync_plans`, `cleanup_logs`, `archive_configs`, `asset_tags`), storage connectors (`local`, `apple-photos`, `s3-oss`, `google-photos`, `yike-import`), media fingerprinting (`SHA-256`, 64-bit `dHash`, burst stacks), App-Level smart tagging + OCR full-text search, pure-Go screenshot compression on archive write, mounted external disk detection, background scan/alignment/tag-indexing job queue + SSE progress, reversible Trash cleanup + Undo, Mode B BYOK AI advisor, signed in-app updater (Ed25519 + SHA-256 verification, coalesced checks, restart/on-quit staging), and the 34-tool native MCP server (`homeroll-core mcp` + `~/.homeroll/mcp/bridge.sock`).
-  - Must remain 100% buildable and headless-testable on macOS, Windows, and Linux (`go test ./...` + `GOOS=windows GOARCH=amd64 go build`).
-  - **Safety invariant**: Scanning any source is strictly **read-only**. Destructive or mutating operations require Dry-Run preview + explicit user confirmation (`confirm: true`), and cleanup MUST move redundant local files to reversible Trash / `.HomeRoll-Trash` (never permanent `os.Remove`) after verifying the kept master exists on disk.
-- **`desktop/` (Tauri 2 + React + TypeScript + macOS Objective-C Bridge)**:
-  - Thin Apple-HIG UI shell communicating with `homeroll-core` over local HTTP + SSE.
-  - Owns native macOS adapters in `desktop/src-tauri/src/` (`PhotoKit` read-only indexing & Retina thumbnails, `NSOpenPanel` folder picker, zero-permission `WKWebView.takeSnapshot` window capture).
-  - Must never embed domain business rules or open SQLite files directly.
-- **`helpers/apple-photos/` & `helpers/vision-tagger/` (macOS Swift)**:
-  - Standalone macOS CLI helpers: `PhotoKit` read-only indexing without touching `.photoslibrary` private databases, and on-device Apple `Vision` (`VNClassifyImageRequest` + `VNRecognizeTextRequest` zh-Hans/en-US OCR) for private App-Level photo tagging.
+RollMori follows DeskLoop Track 3. See the [architecture](docs/ARCHITECTURE.md) for the data flow.
+
+| Area | Responsibility |
+| --- | --- |
+| [Go Core](core/) | Own SQLite migrations, domain state, indexing, fingerprints, metadata, previews, archive plans, reversible cleanup, jobs, HTTP/SSE, MCP and updates. Keep Core CGO-free and headless-testable on macOS, Windows and Linux. |
+| [Source packages](core/pkg/source/) | Provide typed public scanners and the capabilities reported by the application. Keep low-level integrations in [internal adapters](core/internal/connector/). |
+| [Desktop](desktop/) | Tauri 2, React and TypeScript render Core state over local HTTP/SSE. Native adapters handle PhotoKit, file pickers and window capture. Never open SQLite or duplicate domain rules in the shell. |
+| [Helpers](helpers/) | Keep platform-specific photo access, Vision classification and OCR behind explicit interfaces. Use PhotoKit and respect system permissions. Never access private Photos databases. |
+
+### Source integration
+
+1. Read [the SDK guide](docs/SOURCE_PACKAGES.md) and [working example](core/examples/source/main.go). Add each provider under `core/pkg/source/<provider>`. Implement `source.Scanner` with a stable kind, context cancellation and optional progress. Keep secrets out of JSON, examples and logs.
+2. Register the kind and capabilities in [spec.go](core/pkg/source/spec.go). Add directory dispatch only for filesystem inputs. Route HTTP, CLI and MCP scans through the public packages. Inside Core borrow the live catalog via `scancatalog.Borrow(db)`. External examples use `source.Open` with a separate catalog and import only public packages.
+3. Keep source scans read-only. They may update the local catalog. Downloads, uploads, restores, archive writes, credential sharing and cleanup need a separate preview and explicit approval (`confirm: true` where supported). Revalidate approved targets and device scope before automatic work. Stop if authorization no longer matches.
+4. Verify the kept master on disk before cleanup. Move redundant local files only to reversible Trash or `.HomeRoll-Trash`. Never permanently remove originals. Visual similarity, a cover preference, a placeholder or an ETag alone cannot justify removal.
+5. Extend [public consumer tests](core/pkg/source/source_test.go) with synthetic inputs, cancellation, read-only behavior and failure cases. Test downloads independently, including refusal without confirmation.
+
+### Family access and private data
+
+- Follow [family sharing](docs/FAMILY_CLOUD.md), [object storage](docs/OBJECT_STORAGE.md) and the [mobile protocol](docs/MOBILE_PROTOCOL.md). LAN discovery must never launch the mobile app. Keep reception, Bonjour and family archive tied to the desktop session. Never start the legacy gateway for normal use.
+- Ordinary invitations are LAN-only, single-use and valid for ten minutes. Sharing a household AK/SK requires an explicit targeted invitation to a writer or a separately confirmed credential transfer. Never include credentials in a pairing URI. Do not enable public uploads implicitly.
+- Keep deletion and policy management in DeskApp. Mobile clients may read and upload only within their documented scope. Shared keys grant the same provider permissions to every holder. Prefixes do not isolate family members. Revoke pairing locally and rotate the key at the provider to withdraw shared cloud access. Preserve the default cloud ban on direct deletion.
+- Use temporary profiles, fake credentials, loopback services and synthetic media. Never publish real QR codes, links, tokens, private paths, signed URLs, photos, database dumps or account files. Never use production storage for automated tests.
 
 ## 2. Multi-Agent Development Requirements (Mandatory)
 
-RollMori is developed with a **multi-agent collaborative workflow**. For any non-trivial feature, refactor, or cross-layer task (touching 2+ layers such as `core/` + `desktop/` + `tests/`/`plugins/`), agents MUST decompose and execute work via multi-agent delegation rather than doing everything serially in one monolithic context:
+For any non-trivial feature, refactor or cross-layer task, delegate independent scopes to multiple agents. Assign one coordinator and explicit file ownership before work begins.
 
 ### 2.1 Role Split & Disjoint File Ownership
 
@@ -27,22 +40,19 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 | Role | Owned Paths | Responsibilities |
 | --- | --- | --- |
-| **Coordinator / Integrator** (Main Agent) | Contract design, `dev` integration, final build & handoff | Freeze API/JSON/MCP contracts before parallel coding; dispatch parallel workers; integrate verified branches into `dev`; build/sign isolated Dev fixtures; run final visual inspection and report to the user. |
+| **Coordinator / Integrator** (Main Agent) | Contract design, `dev` integration, final build & handoff | Freeze API/JSON/MCP contracts before parallel coding. Dispatch workers, integrate verified branches into `dev`, build and sign isolated Dev fixtures for UI changes, inspect results and report to the user. |
 | **Core Engine Agent** | `core/**` | Go domain models, SQLite migrations, connectors, dedupe/burst/cleanup/BYOK logic, HTTP/SSE handlers, MCP tools, and headless unit + Windows cross-compile tests. |
 | **Desktop & Native Agent** | `desktop/**`, `helpers/**` | React/TypeScript UI, Apple HIG CSS, Chrome shortcuts, Tauri 2 Rust commands (`src-tauri/src/lib.rs`), and macOS Objective-C/Swift bridges. |
-| **Verification & QA Agent** | `tests/**`, `plugins/**`, `deskloop.reward.json` | Run `deskloop_reward.py`, `e2e_functional.py`, `agy plugin validate --strict`, and dual-size `homeroll_capture_window` visual checks (`880×620` & `1040×680`), reporting concrete evidence before merge. |
+| **Verification & QA Agent** | `tests/**`, `plugins/**`, `deskloop.reward.json` | Run the relevant checks below. Report the revision, fixtures, results and missing evidence. Inspect both window sizes for UI changes. |
 | **Research / Review Agent** (Read-Only) | Read-only across repo & docs | Codebase survey, upstream API/SDK verification (PhotoKit, S3 SigV4, Google Photos), and independent security/regression review prior to merge. |
 
 ### 2.2 Multi-Agent Execution Rules
 
 1. **Contract-first before parallel fan-out**: Before Core and Desktop agents start editing in parallel, the Coordinator defines exact HTTP endpoints, JSON payloads, SSE event names, and MCP tool schemas in each worker's brief.
 2. **Isolated workspaces for parallel writers**:
-   - Each writing agent MUST work in its own isolated Git worktree (`git worktree add -b <type>/<task> ../homeroll-wt-<task> origin/dev`) or isolated subagent workspace (`share` / `branch`).
-   - Never have two agents write to the same worktree or same file simultaneously; never edit the main checkout directly while workers are active.
-3. **Use the right orchestration primitive**:
-   - Single scoped delegation -> `invoke_subagent` (with distinct `Role` and clear completion criteria).
-   - Multi-file / multi-angle fan-out or staged pipelines -> `run_workflow` or `/teamwork` / `/swarm` (only when explicitly invoked by the user).
-   - Pure codebase exploration -> `research` subagent so the coordinator's context stays clean.
+   - Each writing agent MUST work in its own isolated Git worktree based on the agreed `dev` revision (for example, `git worktree add -b docs/source-guide ../rollmori-wt-source-guide dev`) or isolated subagent workspace (`share` / `branch`).
+   - Never have two agents write to the same worktree or same file simultaneously. Never edit the main checkout directly while workers are active.
+3. **Coordinate with the available tools**. Use a scoped worker for one assignment and a read-only reviewer for research. Use a workflow or swarm only when explicitly requested. Record each worker's commit, tests and outstanding risks. Recheck the integration tip before merging and rerun affected checks if it changed.
 4. **Shared builds & installs come ONLY from clean `dev`**:
    - Never package or install `/Applications/RollMori Dev.app` or `~/.local/bin/homeroll-core` from a worker worktree.
    - Merge verified worker branches into `dev` first, verify all gates on the integrated tip, then build a hidden fixture from clean `dev`. Reserve `make install-dev-app` for a requested installation. It stops the installed desktop and must never be a verification step.
@@ -54,21 +64,33 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 - `main`: released code only. Never develop directly on `main`. Release builds come only from a verified, pushed `main` commit when explicitly requested by the user.
 - `dev`: integration branch (default branch). Every change lands on `dev` first.
 - `<type>/<task>` (`feat/`, `fix/`, `docs/`, `chore/`): one task = one branch = one worktree.
-- Stage named files explicitly; never `git add -A` or `git add .`.
+- Stage named files explicitly. Never `git add -A` or `git add .`.
 - Keep `CLAUDE.md -> AGENTS.md` and `.claude/skills -> ../.agents/skills` as committed relative symlinks.
 
-## 4. Verification & DeskLoop Hygiene
+## 4. Verification and handoff
 
-- For desktop interaction changes, use `.agents/skills/rollmori-macos-interaction/SKILL.md` to review keyboard, pointer, focus and accessibility behavior. Cover the affected user path in tests before hidden-window verification.
+Run commands from the repository root. Follow the [verification checklist](.agents/skills/homeroll-verify/SKILL.md) and [CI workflow](.github/workflows/ci.yml). Use [desktop interaction guidance](.agents/skills/rollmori-macos-interaction/SKILL.md) for keyboard, pointer, focus and accessibility changes.
 
-- **Single-source version truth (`version.json`)**: `version.json` defines `version`, `build`, `min_macos`, and `release_notes` for all 8 targets (`desktop/package.json`, `tauri.conf.json`, `Cargo.toml`, `Info.plist`, 3 plugin manifests, `core/internal/version/version.go`). Always verify alignment via `make check-version` (or sync via `make sync-version`); `make build-core` and `make install-dev-app` stamp version/build/channel metadata directly from `version.json`.
-- Strict two-slot macOS install hygiene: `/Applications/RollMori.app` (Release, `com.homeroll.app`) and `/Applications/RollMori Dev.app` (Dev, `com.homeroll.app.dev`). Never leave scratch `.app` bundles outside `/tmp`.
-- **Persistent macOS Dev Signing**: `make install-dev-app` stamps `CFBundleShortVersionString`, `CFBundleVersion`, and `HomeRollChannel=dev` from `version.json` before signing `/Applications/RollMori Dev.app` with the newest local `Developer ID Application` or `Apple Development` identity (`--identifier com.homeroll.app.dev`) so macOS TCC preserves Photos/Files permissions across rebuilds.
-- Always run headless verification before UI launch (or via `python3 /Volumes/1TB/github/DeskLoop/harness/deskloop_reward.py --spec deskloop.reward.json`):
-  1. `make check-version`
-  2. `cd core && go test -v ./...` & `make cross-win`
-  3. `make test-desktop` (Chrome shortcut & updater tests + `pnpm typecheck` + `pnpm build`)
-  4. `make e2e-functional` and `make e2e-updater` (reports controlled `feed_checks` and isolated signed `completed_upgrades` separately; `--feed-only` in headless CI)
-  5. `make build-swift && make check-tauri && make validate-plugin`
-  6. **Mandatory dual-size visual screenshot verification for ANY UI change**: use `make verify-hidden` in a disposable clean dev checkout under /tmp. Invoke `homeroll_capture_window` via MCP at both standard width (`1040×680`) and minimum narrow width (`880×620`) across modified tabs, and visually inspect the resulting PNGs before claiming UI work is done. For version badge & in-app updater changes, also inspect the toolbar badge and open update popover at both sizes across long version, download progress, ready actions (Restart and Install / Install on Quit), and error states. Follow DeskLoop 0.5.1. Hide fixtures before their first frame, including retries and updater restarts. Use a private profile, Core, database and verified MCP socket. Monitor visibility and focus through teardown. Do not show, resize, close or replace user windows or restart existing services during verification. Never inject system input. If isolation fails, report the missing check and continue headless tests. Showing a window requires an explicit user request.
-- See `.agents/skills/homeroll-verify/SKILL.md` for the project-local verification procedure.
+- Keep [version.json](version.json) authoritative. Use `make sync-version` only for an intended version change. Verify with `make check-version`.
+- Check documentation with `make check-docs` and `git diff --check`. Keep the [documentation index](docs/README.md) current. Document changes to interfaces, permissions, defaults and failure recovery alongside the implementation.
+- Complete headless checks before launching a UI. The [DeskLoop spec](deskloop.reward.json) also lists individual commands. From the repository root, use the following sequence with desktop dependencies installed.
+
+```sh
+make check-version check-docs
+(cd core && go test -race ./...)
+make cross-win
+python3 -B tests/test_source_module.py
+make test-desktop
+make build-swift check-tauri validate-plugin
+python3 -B tests/test_google_client_build.py
+make test-yike-picker e2e-functional
+make e2e-updater UPDATER_E2E_ARGS=--feed-only
+```
+
+### Native UI and installation
+
+- Every UI change requires hidden-window verification on integrated, clean `dev`. Use `make verify-hidden` in a disposable clone under `/tmp`. Cover every affected tab with `homeroll_capture_window` at **1040×680** and **880×620** and visually inspect both PNGs. For updater changes include the toolbar badge, long versions, download progress, both ready actions and error recovery.
+- Follow DeskLoop 0.5.1. Hide fixtures before the first frame, including retries and restarts. Require a private profile, Core, database, verified MCP socket, disabled LAN and verified visibility and focus through teardown. Never inject system input, manipulate user windows or restart existing services. Showing a window requires an explicit request. If isolation fails, report the missing check and continue headless tests.
+- Report controlled feed checks separately from signed upgrades. Use the isolated fixture for restart and upgrade checks as described in the verification checklist.
+- Preserve the two macOS slots, `/Applications/RollMori.app` (`com.homeroll.app`) and `/Applications/RollMori Dev.app` (`com.homeroll.app.dev`). Keep scratch bundles under `/tmp`. For an explicitly requested Dev installation, verify version, build, channel and persistent signing identity. Check the signing identity before replacement because the installer can fall back to ad hoc signing and disrupt Photos or Files access.
+- Hand off the revision, checks actually run, any skipped or blocked checks and user-visible limitations. Distinguish simulated and physical results, local integration, remote publication and installation.

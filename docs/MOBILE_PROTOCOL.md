@@ -6,7 +6,7 @@
 
 ---
 
-See [家庭共享设计与权限](FAMILY_CLOUD.md) for LAN and direct OSS behavior.
+See [家庭共享设计与权限](FAMILY_CLOUD.md) for LAN and direct OSS behavior. An ordinary invitation grants LAN access only. A shared key remains usable until disabled at the storage provider, even after LAN pairing is revoked.
 
 ## 1. Design Principles & Security Architecture
 
@@ -18,8 +18,9 @@ See [家庭共享设计与权限](FAMILY_CLOUD.md) for LAN and direct OSS behavi
 3. **Anti-Leak Single-Use X25519 Pairing**:
    - Pairing QR codes use the private scheme `homeroll-pair://v1/lan?d=...` (never `https://`).
    - Each pairing session has a **600-second (10-minute) TTL** and is **single-use** — the session is invalidated immediately upon the first `POST /api/v1/mobile/pairing/complete` attempt, blocking replay attacks.
-   - Permanent bearer tokens are **never** embedded in the QR code and are **never** transmitted in plaintext: they are encrypted end-to-end with an ephemeral X25519 + HKDF-SHA256 + AES-256-GCM channel.
-   - Desktop SQLite stores only `SHA-256(bearer_token)` in `mobile_devices.token_hash`; raw tokens are never written to disk or logs.
+   - The QR code contains no permanent bearer token. The pairing response delivers the token inside the encrypted grant described below.
+   - **Transport after pairing** uses HTTP on the LAN listener. Subsequent requests send the bearer in the Authorization header. Anyone able to observe this traffic may see the token and media. Use a trusted private network, never forward port 47892 to the internet, and redact headers from logs. Use the [HTTPS object storage flow](FAMILY_CLOUD.md) for remote backups.
+   - Desktop SQLite stores `SHA-256(bearer_token)` in `mobile_devices.token_hash`. Clients must keep the raw token in secure device storage.
 4. **Append-Only, Read-Only Source Guarantee**:
    - Mobile clients read from their photo library without mutating or deleting originals.
    - Desktop ingest streams uploads directly to `<inbox>/.tmp/`, verifies exact SHA-256 integrity, skips family-wide duplicates, and atomically moves new files into `<inbox>/<safe_device_name>/<YYYY-MM>/<collision_safe_name>`. The default inbox is `~/Pictures/RollMori Mobile Inbox`. Upgrades reuse an existing `~/Pictures/HomeRoll Mobile Inbox` directory. The `HOMEROLL_MOBILE_INBOX` override always takes precedence.
@@ -93,7 +94,7 @@ Decoded JSON payload (`PairingQRPayload`):
     "archive_target_label": "/Volumes/FamilySSD/RollMori + s3://family-archive/photos",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
-    "inbox_dir": "/Users/alex/Pictures/RollMori Mobile Inbox",
+    "inbox_dir": "/example/Pictures/RollMori Mobile Inbox",
     "cloud_configured": true,
     "cloud_endpoint": "https://oss-cn-hangzhou.aliyuncs.com",
     "cloud_region": "oss-cn-hangzhou",
@@ -180,7 +181,7 @@ Returns the set of active SHA-256 digests already indexed across the entire fami
     "archive_target_label": "/Volumes/FamilySSD/RollMori",
     "screenshot_mode": "compress",
     "burst_mode": "best_only",
-    "inbox_dir": "/Users/alex/Pictures/RollMori Mobile Inbox",
+    "inbox_dir": "/example/Pictures/RollMori Mobile Inbox",
     "cloud_configured": false
   }
 }
@@ -217,7 +218,7 @@ Streams a single raw media file (photo, RAW, Live Photo still/video companion, o
     "asset_id": "ast_...",
     "replica_id": "rep_...",
     "stored_name": "IMG_1234.HEIC",
-    "stored_path": "/Users/.../Pictures/RollMori Mobile Inbox/Alex's iPhone 16 Pro/2026-12/IMG_1234.HEIC",
+    "stored_path": "/example/Pictures/RollMori Mobile Inbox/Alex's iPhone 16 Pro/2026-12/IMG_1234.HEIC",
     "pair_group": "live_1234"
   }
   ```
