@@ -21,6 +21,14 @@ type CaptureResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// YikePickerProgress describes native transfers only. It conveys no account state.
+type YikePickerProgress struct {
+	Open    bool `json:"open"`
+	Saved   int  `json:"saved"`
+	Pending int  `json:"pending"`
+	Failed  int  `json:"failed"`
+}
+
 type UIState struct {
 	ActiveTab         string    `json:"active_tab"`
 	SelectedAssetID   string    `json:"selected_asset_id,omitempty"`
@@ -36,6 +44,8 @@ type UIState struct {
 	UpdatePopoverOpen bool      `json:"update_popover_open"`
 	Updater           any       `json:"updater,omitempty"`
 	UpdatedAt         time.Time `json:"updated_at"`
+
+	YikePicker *YikePickerProgress `json:"yike_picker,omitempty"`
 }
 
 type Event struct {
@@ -64,11 +74,12 @@ var AllowedAppActions = map[string]string{
 }
 
 type Hub struct {
-	mu              sync.RWMutex
-	state           UIState
-	subs            map[chan Event]struct{}
-	pendingCaptures map[string]chan CaptureResult
-	jobs            map[string]*managedJob
+	mu               sync.RWMutex
+	state            UIState
+	pickerReportedAt time.Time
+	subs             map[chan Event]struct{}
+	pendingCaptures  map[string]chan CaptureResult
+	jobs             map[string]*managedJob
 }
 
 func NewHub() *Hub {
@@ -150,9 +161,34 @@ func (h *Hub) CompleteWindowCapture(res CaptureResult) bool {
 func (h *Hub) State() UIState {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	return h.snapshotLocked()
+}
+
+func (h *Hub) snapshotLocked() UIState {
 	st := h.state
 	st.ConnectedUI = len(h.subs)
+	if p := st.YikePicker; p != nil {
+		// Other SSE clients can outlive the desktop. Require a recent heartbeat
+		// while the picker is open, even when the transfer counts are unchanged.
+		if p.Open && time.Since(h.pickerReportedAt) >= 10*time.Second {
+			st.YikePicker = nil
+		} else {
+			progress := *p
+			st.YikePicker = &progress
+		}
+	}
 	return st
+}
+
+func (h *Hub) ReportYikePicker(progress YikePickerProgress) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.subs) == 0 {
+		return // Ignore late reports after disconnect.
+	}
+	h.state.YikePicker = &progress
+	h.pickerReportedAt = time.Now()
+	h.state.UpdatedAt = h.pickerReportedAt.UTC()
 }
 
 func (h *Hub) Subscribe() (chan Event, func()) {
@@ -163,6 +199,9 @@ func (h *Hub) Subscribe() (chan Event, func()) {
 	return ch, func() {
 		h.mu.Lock()
 		delete(h.subs, ch)
+		if len(h.subs) == 0 {
+			h.state.YikePicker = nil
+		}
 		close(ch)
 		h.mu.Unlock()
 	}
@@ -192,8 +231,7 @@ func (h *Hub) UpdateUIState(activeTab, selectedAssetID, actor string) UIState {
 	}
 	h.state.LastActionBy = actor
 	h.state.UpdatedAt = time.Now().UTC()
-	st := h.state
-	st.ConnectedUI = len(h.subs)
+	st := h.snapshotLocked()
 	h.mu.Unlock()
 	return st
 }
@@ -213,8 +251,7 @@ func (h *Hub) SetAppMetadata(ver string, build int, channel, bundleID string) UI
 		h.state.BundleID = bundleID
 	}
 	h.state.UpdatedAt = time.Now().UTC()
-	st := h.state
-	st.ConnectedUI = len(h.subs)
+	st := h.snapshotLocked()
 	h.mu.Unlock()
 	return st
 }
@@ -223,8 +260,7 @@ func (h *Hub) SetUpdatePopoverOpen(open bool) UIState {
 	h.mu.Lock()
 	h.state.UpdatePopoverOpen = open
 	h.state.UpdatedAt = time.Now().UTC()
-	st := h.state
-	st.ConnectedUI = len(h.subs)
+	st := h.snapshotLocked()
 	h.mu.Unlock()
 	return st
 }
@@ -233,8 +269,7 @@ func (h *Hub) SetUpdaterState(st any) UIState {
 	h.mu.Lock()
 	h.state.Updater = st
 	h.state.UpdatedAt = time.Now().UTC()
-	snap := h.state
-	snap.ConnectedUI = len(h.subs)
+	snap := h.snapshotLocked()
 	h.mu.Unlock()
 	h.Broadcast(Event{
 		Type:    "update_state",
@@ -302,8 +337,7 @@ func (h *Hub) TriggerAppAction(action, actor string, params map[string]any) (UIS
 	h.state.LastAction = action
 	h.state.LastActionBy = actor
 	h.state.UpdatedAt = time.Now().UTC()
-	st := h.state
-	st.ConnectedUI = len(h.subs)
+	st := h.snapshotLocked()
 	h.mu.Unlock()
 
 	payload := map[string]any{"action": action, "active_tab": st.ActiveTab}
