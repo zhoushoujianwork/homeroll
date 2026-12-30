@@ -6,6 +6,8 @@
 
 ---
 
+See [家庭共享设计与权限](FAMILY_CLOUD.md) for LAN and direct OSS behavior.
+
 ## 1. Design Principles & Security Architecture
 
 1. **Zero-Server / Zero-Account Default**: Pairing and media backup happen directly over the family's local Wi-Fi / LAN between mobile devices and the desktop `homeroll-core` daemon. No central login server or developer cloud relay is required.
@@ -359,7 +361,7 @@ on the existing event stream. No QR or credential format changes.
 LAN pairing and manifest now include cloud_prefix even for the empty root.
 An absent legacy prefix preserves the current phone setting. Only a phone with explicitly enabled
 public sync and its own Keychain credentials can use this route. Keep Wi-Fi
-and backup date restrictions. Never transfer desktop credentials. On LAN
+and backup date restrictions. Manifest refresh never transfers desktop credentials. Only a separate, explicitly approved credential exchange can deliver them. On LAN
 return refresh the LAN manifest independently, including local coverage.
 
 All keys below are relative to the configured bucket and normalized prefix.
@@ -455,7 +457,7 @@ Gateway POST /v1/grant with Authorization: Bearer <admin> and JSON {family_id,me
 Gateway Authorization: Bearer <phone token> with GET/HEAD/PUT /v1/object?key=<percent encoded full key including prefix>, GET /v1/list?list-type=2&prefix=...&max-keys=...&continuation-token=... (XML ListObjectsV2). GET/HEAD managed homeroll-archive/, homeroll-thumbs/, own mobile-inbox/{member_id}/{device_id}/, .homeroll/sync-v1/{sha256(family_id)}/desktop.json and own receipts at .homeroll/sync-v1/{sha256(family_id)}/receipts/{member_id}/{device_id}/{sha256}.json. List only those three media directories, never root. PUT only own receipts and own inbox YYYY/MM/{64 lowercase sha256}_{safe filename}, create-only, require X-Content-SHA256 lowercase hex matching body, repeated identical content accepted 200, conflict 409. No shared mobile manifest writes. Viewer reads only. No redirects. Reject other methods/paths. Admin and gateway provisioning are desktop/operator only.
 LAN GET /api/v1/mobile/photos adds optional member_id or device_id filters (member_id=me resolves current member) and top-level origins:[{member_id,member_name,device_id,device_name}] choices, each item includes origins of same shape. POST /api/v1/mobile/origins {hashes:[sha256,...]} authenticated writer only (max 500), records provenance of already-known assets for this device without creating replicas; 200 {recorded:number}. No change to original ownership.
 
-Desktop loopback only: GET /api/mobile/family-inbox returns {ready,enabled,running,failed,pending_revocations}. POST same route {action:"preview"} returns {preview_id,devices,count,bytes,target}, no downloads or writes. POST {action:"enable",preview_id,confirm:true} authorizes periodic verified import and configured archive writes for the previewed devices only. POST {action:"disable",confirm:true} stops the policy. Re-preview after membership or destination changes. No SSE or MCP changes.
+Desktop loopback only: GET /api/mobile/family-inbox returns {ready,enabled,running,failed,pending_revocations}. POST same route {action:"preview"} returns {preview_id,devices,shared_devices,count,bytes,target,local}, no downloads or writes. POST {action:"enable",preview_id,confirm:true} authorizes periodic verified import and configured archive writes for the previewed devices only. POST {action:"disable",confirm:true} stops the policy. Re-preview after membership or destination changes. No SSE or MCP changes.
 
 An approved family archive may add an optional top-level `origins` map to desktop.json, keyed by full lowercase SHA-256. Values use the LAN origins array shape. Only verified archive objects have entries. Consumers match full keys and byte size, never filenames. Older snapshots without the map remain readable.
 
