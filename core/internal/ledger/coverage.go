@@ -15,8 +15,16 @@ import (
 // and repair candidates. EXISTS avoids multiplying an input by duplicate
 // records. When no target of a kind is selected, show historical records.
 func (db *DB) visitCoverage(ctx context.Context, cfg domain.ArchiveConfig, sourceID, deviceID, inboxDir string, visit func(domain.Asset, bool, bool)) error {
+	// Only the desktop selector needs to distinguish identically named phones.
+	// Keep the original name for repair plans and authenticated device queries.
+	name := "s.name"
+	if sourceID == "" && deviceID == "" {
+		name = `CASE WHEN s.kind='local' AND json_valid(s.config_json)
+			THEN COALESCE(upper(substr(nullif(json_extract(s.config_json,'$.mobile_device_id'),''),-8)) || ' · ', '') || s.name
+			ELSE s.name END`
+	}
 	query := `
-		SELECT r.source_id,s.name,r.id,r.uri,r.original_name,r.size_bytes,
+		SELECT r.source_id,` + name + `,r.id,r.uri,r.original_name,r.size_bytes,
 		a.id,a.family_id,a.category,a.primary_sha256,COALESCE(a.capture_time,''),
 		EXISTS(SELECT 1 FROM archived_records l WHERE l.asset_id=a.id AND l.target_kind='local' AND (?1='' OR l.target_location=?1)),
 		EXISTS(SELECT 1 FROM archived_records c WHERE c.asset_id=a.id AND c.target_kind='s3-oss' AND (?2='' OR c.target_location=?2))

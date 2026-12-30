@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,8 +148,9 @@ func TestArchiveCoverageDeviceIsolation(t *testing.T) {
 	if f.buildMobileSyncConfig(nil).ArchiveCoverage != nil {
 		t.Fatal("unscoped coverage")
 	}
+	expected := map[string]string{}
 	for _, name := range []string{"Alice", "Bob"} {
-		dev, err := f.db.CreateMobileDevice(name, "phone", "", "", "ios", "1", name)
+		dev, err := f.db.CreateMobileDevice("iPhone", "phone", "", "", "ios", "1", name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,6 +159,7 @@ func TestArchiveCoverageDeviceIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		expected[src.ID] = strings.ToUpper(dev.ID[len(dev.ID)-8:]) + " · " + src.Name
 		for _, path := range []string{filepath.Join(dir, "photo.jpg"), filepath.Join(t.TempDir(), "outside.jpg")} {
 			if _, _, _, err := f.db.UpsertAssetReplica(ledger.IngestItem{SourceID: src.ID, URI: path, OriginalName: "photo.jpg", SHA256: sha256Hex([]byte(path)), MediaType: domain.MediaPhoto, SizeBytes: int64(len(name))}); err != nil {
 				t.Fatal(err)
@@ -167,6 +170,29 @@ func TestArchiveCoverageDeviceIsolation(t *testing.T) {
 			t.Fatal(cfg.ArchiveCoverage)
 		}
 	}
+	sources := f.coverage()
+	if len(sources) != 3 || len(expected) != 2 {
+		t.Fatal("expected two phones and an ordinary folder", sources)
+	}
+	for _, src := range sources {
+		want, phone := expected[src.SourceID]
+		if !phone {
+			want = "Photos"
+		}
+		if src.Name != want {
+			t.Fatalf("coverage label %q, want %q", src.Name, want)
+		}
+	}
+	stored, err := f.db.ListSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range stored {
+		if _, phone := expected[src.ID]; phone && src.Name != ledger.FormatMobileSourceName("iPhone", "phone") {
+			t.Fatalf("coverage changed persisted name %q", src.Name)
+		}
+	}
+
 	req := httptest.NewRequest("GET", "/api/archive/coverage", nil)
 	req.RemoteAddr = "192.0.2.1:1234"
 	w := httptest.NewRecorder()
