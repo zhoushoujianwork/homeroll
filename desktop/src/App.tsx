@@ -28,7 +28,7 @@ import {SourceConnection, providers} from "./SourceConnection";
 import { S3CredentialsBar } from "./S3CredentialsBar";
 import { hasSavedVaultForCloud } from "./s3Credentials";
 import type {ArchiveCloud} from "./api";
-import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, hasCloud, hasKeys, matchingVolume } from "./archive";
+import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, formatBudgetBytes, hasCloud, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -5455,7 +5455,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setCloudPreviewRevision((v) => v + 1);
     showToast(
       st.enabled
-        ? tr("已开启云端按需缩略预览（本次上限 {0}）", formatBytes(st.budget_bytes))
+        ? tr("已开启云端按需缩略预览（本次上限 {0}）", formatBudgetBytes(st.budget_bytes))
         : tr("已关闭云端按需预览（恢复 0 流量模式）")
     );
     return st;

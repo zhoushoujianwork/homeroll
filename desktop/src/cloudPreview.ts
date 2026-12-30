@@ -1,6 +1,6 @@
 import { isVideoAsset } from "./mediaKind.ts";
 import type { ArchiveCloud, Asset, CloudPreviewStatus, LibraryOriginal, MobilePreviewStatus, S3RestoreApplyResult, S3RestorePreviewResult, ScanJob } from "./api";
-import { formatBytes } from "./archive.ts";
+import { formatBudgetBytes } from "./archive.ts";
 import { tr } from "./i18n.ts";
 import { isColdStorageClass } from "./s3Align.ts";
 
@@ -284,8 +284,8 @@ export function formatCloudPreviewSummary(status: CloudPreviewStatus | null): st
   }
   return tr(
     "已开启 · 本次流量 {0} / {1} · 本地缓存 {2} 张",
-    formatBytes(status.bytes_downloaded || 0),
-    formatBytes(status.budget_bytes || 50 * 1024 * 1024),
+    formatBudgetBytes(status.bytes_downloaded || 0),
+    formatBudgetBytes(status.budget_bytes || 50 * 1024 * 1024),
     status.local_cache_count || 0
   );
 }
@@ -330,7 +330,7 @@ export function restoreSummary(preview: S3RestorePreviewResult, fallbackBytes = 
     preview.count > 1 ? tr("{0} 项", preview.count) : "",
     preview.library_only ? tr("仅取回原片") : tr("解冻后保留 {0}", preview.days === 1 ? tr("1 天") : tr("{0} 天", preview.days)),
     !preview.library_only && preview.estimated_hours ? tr("预计等待 {0}", preview.estimated_hours) : "",
-    formatBytes(preview.total_bytes || fallbackBytes),
+    formatBudgetBytes(preview.total_bytes || fallbackBytes),
     save ? (preview.library_only ? tr("取回和流量可能收费") : tr("解冻、取回和流量可能收费")) : tr("可能收费"),
   ];
   return parts.filter(Boolean).join(" · ");

@@ -88,6 +88,12 @@ def exercise(browser, root, base, width, height, locale, theme):
     expect(confirm).to_be_enabled()
     expect(dialog).to_contain_text(names[0])
     expect(dialog).not_to_contain_text(names[1])
+    # No compression in this fixture. Finder, source coverage and write preview agree.
+    size = (root / "Camera/example.png").stat().st_size
+    assert 1000 <= size < 1000000
+    displayed = f"{size / 1000:.2f} KB"
+    expect(card.locator(".list-row").first).to_contain_text(displayed)
+    expect(dialog).to_contain_text(displayed)
     inspect(dialog, "preview")
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)

@@ -10,7 +10,7 @@ import {
   type S3LifecyclePreviewResult,
   type ScanJob,
 } from "./api";
-import { cloudKey, formatBytes, hasCloud, hasKeys, normalizedCloud } from "./archive";
+import { cloudKey, formatBytes, formatBudgetBytes, hasCloud, hasKeys, normalizedCloud } from "./archive";
 import type { ArchiveState } from "./useArchive";
 import { tr } from "./i18n";
 import { IconRefresh } from "./icons";
@@ -907,8 +907,8 @@ export function S3LifecyclePanel({
                   <div className="row-sub">
                     {tr(
                       "本次已用 {0} / {1} · 本地缓存 {2} 张",
-                      formatBytes(cloudPreviewStatus?.bytes_downloaded ?? 0),
-                      formatBytes(cloudPreviewStatus?.budget_bytes ?? budgetMb * 1024 * 1024),
+                      formatBudgetBytes(cloudPreviewStatus?.bytes_downloaded ?? 0),
+                      formatBudgetBytes(cloudPreviewStatus?.budget_bytes ?? budgetMb * 1024 * 1024),
                       cloudPreviewStatus?.local_cache_count ?? 0
                     )}
                   </div>

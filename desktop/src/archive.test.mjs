@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import {
-  matchesRepair, repairRequest, formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
+  matchesRepair, repairRequest, formatBytes, formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
   archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePacingLabel, archivePacingReasonLabel, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
 
+assert.equal(formatBytes(29310), "29.31 KB");
+assert.equal(formatBytes(999), "999 B");
+assert.equal(formatBytes(1000), "1.00 KB");
 assert.equal(formatDiskBytes(13067014642), "13.07 GB");
 assert.equal(formatDiskBytes(1000000000000), "1.00 TB");
 const drive = { name: "Backup", mount_path: "/Volumes/Backup", suggested_path: "/Volumes/Backup/HR", writable: true };

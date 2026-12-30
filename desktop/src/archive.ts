@@ -233,7 +233,11 @@ export function formatDiskBytes(bytes: number): string {
   return scaledBytes(bytes, 1000, 2);
 }
 
-export function formatBytes(bytes: number): string {
+// Keep Finder units across source listings, previews, progress and recovery.
+export const formatBytes = formatDiskBytes;
+
+// The existing cloud transfer limit is configured in 1024-based units.
+export function formatBudgetBytes(bytes: number): string {
   return scaledBytes(bytes, 1024, 1);
 }
 

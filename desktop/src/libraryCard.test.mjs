@@ -20,7 +20,7 @@ try {
   const card = (view, data) => renderToStaticMarkup(createElement(LibraryCard, { view, library: data, ...actions }));
   const settings = card("settings", library);
   assert.match(settings, /2 张照片 · 1 个视频/);
-  assert.match(settings, /1.0 KB.*4.0 KB/);
+  assert.match(settings, /1\.02 KB.*4\.10 KB/);
   assert.match(settings, /\/originals/);
   assert.doesNotMatch(settings, /library-manage/);
   const compact = card("archive", library);
