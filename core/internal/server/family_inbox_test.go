@@ -21,14 +21,19 @@ import (
 )
 
 func TestFamilyArchiveRoundTrip(t *testing.T) {
-	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, false) })
-	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, false) })
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, "gateway") })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, "gateway") })
 }
 func TestLANArchiveRoundTrip(t *testing.T) {
-	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, true) })
-	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, true) })
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, "lan") })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, "lan") })
 }
-func familyArchiveRoundTrip(t *testing.T, dual, local bool) {
+func TestSharedCloudArchiveRoundTrip(t *testing.T) {
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, "shared") })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, "shared") })
+}
+func familyArchiveRoundTrip(t *testing.T, dual bool, transport string) {
+	local := transport != "gateway"
 	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
 	t.Setenv("ROLLMORI_GATEWAY_URL", "")
 	dir := t.TempDir()
@@ -171,7 +176,9 @@ func familyArchiveRoundTrip(t *testing.T, dual, local bool) {
 		}
 	}
 	put(a, 200)
-	put(b, 200)
+	if transport != "shared" {
+		put(b, 200)
+	}
 	put(v, 403)
 	control := func(body string, code int) map[string]any {
 		req := httptest.NewRequest("POST", "/api/mobile/family-inbox", strings.NewReader(body))
@@ -186,12 +193,45 @@ func familyArchiveRoundTrip(t *testing.T, dual, local bool) {
 		json.Unmarshal(w.Body.Bytes(), &data)
 		return data
 	}
+	if transport == "shared" {
+		// B uploads via OSS, A uses LAN. Neither an unshared writer's remote
+		// folder nor a reader's folder belongs to this approval.
+		for _, g := range []mobile.PairingGrant{a, b, v} {
+			key := "ours/mobile-inbox/" + g.MemberID + "/" + g.DeviceID + "/2026/12/" + digest + "_test.jpg"
+			mu.Lock()
+			objects[key] = photo
+			mu.Unlock()
+		}
+		old := control(`{"action":"preview"}`, 200)
+		if old["count"] != float64(1) || old["shared_devices"] != float64(0) {
+			t.Fatal(old)
+		}
+		viewer, _ := db.GetMobileDeviceByID(v.DeviceID)
+		if s.recordSharedCloud(viewer, cfg) == nil {
+			t.Fatal("viewer shared")
+		}
+		writer, _ := db.GetMobileDeviceByID(b.DeviceID)
+		if err := s.recordSharedCloud(writer, cfg); err != nil {
+			t.Fatal(err)
+		}
+		raw, _, _ := db.GetSetting(sharedInboxPrefix + writer.ID)
+		if strings.Contains(raw, cfg.AccessKeyID) || strings.Contains(raw, cfg.SecretAccessKey) {
+			t.Fatal("credential metadata persisted")
+		}
+		control(fmt.Sprintf(`{"action":"enable","confirm":true,"preview_id":%q}`, old["preview_id"]), 409)
+	}
 	result := control(`{"action":"preview"}`, 200)
 	wantCount := 2
 	wantAssets := 0
 	if local {
 		wantCount = 1
 		wantAssets = 1
+		if transport == "shared" {
+			wantCount = 2
+			if result["shared_devices"] != float64(1) {
+				t.Fatal(result)
+			}
+		}
 	}
 	if result["count"] != float64(wantCount) || result["devices"] != float64(2) {
 		t.Fatal(result)

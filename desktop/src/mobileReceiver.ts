@@ -3,7 +3,8 @@ import { tr } from "./i18n.ts";
 
 // Older Core versions accept a body but issue a generic code. Never show
 // one as a member invitation, even when it has a valid URI and QR image.
-export function matchesMemberInvitation(id: string, session: MobilePairingSession): boolean {
+export function matchesMemberInvitation(id: string, session: MobilePairingSession, shareCloud = false): boolean {
+  if (shareCloud ? session.share_cloud !== true : session.share_cloud !== undefined && session.share_cloud !== false) return false;
   return Boolean(id && session.member_id === id && session.session_id &&
     session.uri?.startsWith("homeroll-pair://v1/lan?d=") && Number.isFinite(session.expires_at));
 }
