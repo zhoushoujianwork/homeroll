@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -118,6 +119,7 @@ type FamilyAccess struct {
 
 // PairingGrant is the sensitive credential bundle encrypted inside the X25519+AES-256-GCM response.
 type PairingGrant struct {
+	SharedCloudV1    bool              `json:"shared_cloud_v1,omitempty"`
 	MemberID         string            `json:"member_id,omitempty"`
 	FamilyAccess     *FamilyAccess     `json:"family_access,omitempty"`
 	CloudCredentials *CloudCredentials `json:"cloud_credentials,omitempty"`
@@ -143,6 +145,7 @@ type EncryptedPairingResponse struct {
 
 // StartPairingResult contains the public QR session data returned to the loopback desktop UI.
 type StartPairingResult struct {
+	ShareCloud bool   `json:"share_cloud,omitempty"`
 	MemberID   string `json:"member_id,omitempty"`
 	SessionID  string `json:"session_id"`
 	URI        string `json:"uri"`
@@ -203,13 +206,14 @@ type DiscoveryStatusResponse struct {
 }
 
 type pairingSession struct {
-	memberID    string
-	id          string
-	host        string
-	port        int
-	desktopPriv *ecdh.PrivateKey
-	nonce       []byte // 16-byte raw HKDF salt
-	expiresAt   time.Time
+	sharedDigest *[sha256.Size]byte
+	memberID     string
+	id           string
+	host         string
+	port         int
+	desktopPriv  *ecdh.PrivateKey
+	nonce        []byte // 16-byte raw HKDF salt
+	expiresAt    time.Time
 }
 
 type discoveryEntry struct {
@@ -315,6 +319,14 @@ func (m *PairingManager) StartSession(host string, port int) (StartPairingResult
 // StartMemberSession keeps attribution on Desktop only. The phone cannot select
 // a member by editing the public QR payload or the completion request.
 func (m *PairingManager) StartMemberSession(host string, port int, memberID string) (StartPairingResult, error) {
+	return m.StartInvitation(host, port, memberID, nil)
+}
+
+// StartInvitation keeps the credential fingerprint in the short-lived session only.
+func (m *PairingManager) StartInvitation(host string, port int, memberID string, digest *[sha256.Size]byte) (StartPairingResult, error) {
+	if digest != nil && strings.TrimSpace(memberID) == "" {
+		return StartPairingResult{}, errors.New("shared invitations require a member")
+	}
 	host = strings.TrimSpace(host)
 	if host == "" {
 		host = DetectLANIP()
@@ -342,20 +354,21 @@ func (m *PairingManager) StartMemberSession(host string, port int, memberID stri
 	now := m.nowFn().UTC()
 	ttl := m.ttl
 	expiresAt := now.Add(ttl)
-	// Opportunistically prune expired sessions.
+	// Reissuing an invitation also invalidates any old shared link for this member.
 	for id, s := range m.sessions {
-		if !now.Before(s.expiresAt) {
+		if !now.Before(s.expiresAt) || (s.sharedDigest != nil && s.memberID == memberID) {
 			delete(m.sessions, id)
 		}
 	}
 	m.sessions[sessionID] = &pairingSession{
-		memberID:    memberID,
-		id:          sessionID,
-		host:        host,
-		port:        port,
-		desktopPriv: priv,
-		nonce:       nonce,
-		expiresAt:   expiresAt,
+		sharedDigest: digest,
+		memberID:     memberID,
+		id:           sessionID,
+		host:         host,
+		port:         port,
+		desktopPriv:  priv,
+		nonce:        nonce,
+		expiresAt:    expiresAt,
 	}
 	m.mu.Unlock()
 
@@ -377,6 +390,7 @@ func (m *PairingManager) StartMemberSession(host string, port int, memberID stri
 	}
 
 	return StartPairingResult{
+		ShareCloud: digest != nil,
 		MemberID:   memberID,
 		SessionID:  sessionID,
 		URI:        uri,
@@ -394,6 +408,16 @@ func (m *PairingManager) CompletePairing(
 	sessionID string,
 	mobilePubKeyB64 string,
 	buildGrant func(host string, port int, memberID string) (PairingGrant, error),
+) (EncryptedPairingResponse, error) {
+	return m.CompleteInvitation(sessionID, mobilePubKeyB64, "", func(host string, port int, member string, _ *[sha256.Size]byte) (PairingGrant, error) {
+		return buildGrant(host, port, member)
+	})
+}
+
+// CompleteInvitation only passes a shared fingerprint to the issuer when
+// the phone proved possession of the invitation nonce for its own public key.
+func (m *PairingManager) CompleteInvitation(sessionID, mobilePubKeyB64, proof string,
+	buildGrant func(host string, port int, memberID string, digest *[sha256.Size]byte) (PairingGrant, error),
 ) (EncryptedPairingResponse, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -430,7 +454,15 @@ func (m *PairingManager) CompletePairing(
 		return EncryptedPairingResponse{}, err
 	}
 
-	grant, err := buildGrant(sess.host, sess.port, sess.memberID)
+	var digest *[sha256.Size]byte
+	if sess.sharedDigest != nil {
+		mac := hmac.New(sha256.New, sess.nonce)
+		fmt.Fprintf(mac, "rollmori-shared-cloud-v1\n%s\n%s", sess.id, mobilePubKeyB64)
+		if hmac.Equal([]byte(proof), []byte(hex.EncodeToString(mac.Sum(nil)))) {
+			digest = sess.sharedDigest
+		}
+	}
+	grant, err := buildGrant(sess.host, sess.port, sess.memberID, digest)
 	if err != nil {
 		return EncryptedPairingResponse{}, err
 	}
