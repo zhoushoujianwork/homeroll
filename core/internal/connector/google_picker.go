@@ -37,6 +37,9 @@ type PickerSession struct {
 }
 
 type PickedMediaFileMetadata struct {
+	VideoMetadata *struct {
+		ProcessingStatus string `json:"processingStatus"`
+	} `json:"videoMetadata,omitempty"`
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
 }
@@ -188,6 +191,7 @@ func ListPickedMediaItems(ctx context.Context, client *http.Client, baseURL, acc
 
 	var all []PickedMediaItem
 	pageToken := ""
+	seen := make(map[string]bool)
 	for {
 		if err := ctx.Err(); err != nil {
 			return all, err
@@ -228,6 +232,10 @@ func ListPickedMediaItems(ctx context.Context, client *http.Client, baseURL, acc
 			break
 		}
 		pageToken = page.NextPageToken
+		if seen[pageToken] {
+			return nil, errors.New("Google Photos Picker repeated a page token")
+		}
+		seen[pageToken] = true
 	}
 	return all, nil
 }
@@ -237,14 +245,15 @@ func safePickedFilename(item PickedMediaItem) string {
 	name = strings.ReplaceAll(name, "\\", "/")
 	name = filepath.Base(name)
 	name = strings.ReplaceAll(name, "\x00", "")
-	if name == "" || name == "." || name == "/" || name == ".." {
+	name = strings.ReplaceAll(name, ":", "_")
+	if !filepath.IsLocal(name) || strings.HasPrefix(name, ".") {
 		ext := extForGoogleMime(item.MediaFile.MimeType, item.Type)
 		idPart := strings.TrimSpace(item.ID)
 		if idPart == "" {
 			idPart = "media"
 		}
-		name = "GP_" + idPart + ext
-	} else if filepath.Ext(name) == "" {
+		name = fmt.Sprintf("GP_%x%s", sha256.Sum256([]byte(idPart)), ext)
+	} else if _, ok := media.ClassifyMedia(name); !ok {
 		name += extForGoogleMime(item.MediaFile.MimeType, item.Type)
 	}
 	return name
@@ -282,7 +291,7 @@ func isPickedVideo(item PickedMediaItem) bool {
 }
 
 // ImportPickedMediaItems downloads every user-selected item from a Google Photos Picker session
-// into downloadDir/<YYYY>/<MM>/<safeFilename> atomically without overwriting different files,
+// into downloadDir/<YYYY>/<MM>/<safeFilename> without overwriting different files,
 // computes real SHA-256 + dHash + EXIF/QuickTime metadata, and ingests into the RollMori ledger.
 func ImportPickedMediaItems(
 	ctx context.Context,
@@ -305,8 +314,21 @@ func ImportPickedMediaItems(
 	if err != nil {
 		return PickerImportResult{}, err
 	}
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
-		return PickerImportResult{}, fmt.Errorf("create download dir: %w", err)
+	if _, err := scanExclusions(db, absDir); err != nil {
+		return PickerImportResult{}, err
+	}
+	// Check the nearest existing ancestor too, including symlink aliases.
+	for parent := absDir; ; parent = filepath.Dir(parent) {
+		resolved, resolveErr := filepath.EvalSymlinks(parent)
+		if media.IsPhotoLibraryPath(absDir) || media.IsPhotoLibraryPath(resolved) {
+			return PickerImportResult{}, errors.New("cannot import into an Apple Photos library")
+		}
+		if resolveErr == nil {
+			break
+		}
+		if !errors.Is(resolveErr, os.ErrNotExist) || filepath.Dir(parent) == parent {
+			return PickerImportResult{}, resolveErr
+		}
 	}
 	if strings.TrimSpace(sourceName) == "" {
 		sourceName = "Google Photos (在线导入)"
@@ -318,6 +340,22 @@ func ImportPickedMediaItems(
 		return PickerImportResult{}, err
 	}
 
+	if len(items) == 0 {
+		return PickerImportResult{}, errors.New("Google Photos Picker returned no selected items")
+	}
+	if err := os.MkdirAll(absDir, 0o755); err != nil {
+		return PickerImportResult{}, fmt.Errorf("create download dir: %w", err)
+	}
+	root, err := os.OpenRoot(absDir)
+	if err != nil {
+		return PickerImportResult{}, err
+	}
+	defer root.Close()
+	// Media transfers (especially videos) can exceed the API request timeout.
+	downloadClient := *c
+	if client == nil {
+		downloadClient.Timeout = 60 * time.Minute
+	}
 	src, err := db.UpsertSource(sourceName, domain.SourceGooglePhotos, absDir, 42)
 	if err != nil {
 		return PickerImportResult{}, err
@@ -358,10 +396,23 @@ func ImportPickedMediaItems(
 		}
 		dlURL := item.MediaFile.BaseURL + "=d"
 		if isPickedVideo(item) {
+			if md := item.MediaFile.MediaFileMetadata; md != nil && md.VideoMetadata != nil && md.VideoMetadata.ProcessingStatus != "READY" {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: Google video not ready (%s)", safeName, md.VideoMetadata.ProcessingStatus))
+				emit(i+1, safeName)
+				continue
+			}
 			dlURL = item.MediaFile.BaseURL + "=dv"
 		}
 
-		tmpPath, fileSHA, fileSize, dlErr := downloadPickedFileToTemp(ctx, c, dlURL, accessToken, absDir)
+		if base == DefaultGooglePickerBaseURL {
+			u, err := url.Parse(dlURL)
+			if err != nil || u.Scheme != "https" || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".googleusercontent.com") {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: untrusted Google Photos download URL", safeName))
+				emit(i+1, safeName)
+				continue
+			}
+		}
+		tmpPath, fileSHA, fileSize, dlErr := downloadPickedFileToTemp(ctx, &downloadClient, dlURL, accessToken, absDir, filepath.Ext(safeName))
 		if dlErr != nil {
 			if errors.Is(dlErr, context.Canceled) {
 				return res, dlErr
@@ -371,25 +422,31 @@ func ImportPickedMediaItems(
 			continue
 		}
 
-		meta, captureTime, dateSource, reliable := fileMetadata(tmpPath, domain.SourceGooglePhotos, time.Now().UTC())
+		// Parse embedded metadata using the original extension. Never infer
+		// capture dates from a random staging name or the download time.
+		embedded, captureTime, dateSource, _ := media.ReadPhotoMetadata(tmpPath)
+		meta := &embedded
+		reliable := !captureTime.IsZero()
+		localize(meta, captureTime, dateSource == domain.DateSourceQuickTime && meta.Offset == "" && meta.LocalTime == "")
 		if !reliable && strings.TrimSpace(item.CreateTime) != "" {
 			if ct, parseErr := time.Parse(time.RFC3339, item.CreateTime); parseErr == nil && !ct.IsZero() {
 				captureTime = ct.UTC()
 				dateSource = domain.DateSourceTakeout
 				reliable = true
-				if meta == nil {
-					meta = &domain.PhotoMetadata{}
-				}
 				localize(meta, captureTime, true)
 			}
 		}
 
+		if !reliable {
+			captureTime, dateSource, reliable = media.ExtractCaptureDate(safeName, time.Time{})
+			localize(meta, captureTime, false)
+		}
 		folder := "UnknownDate"
 		if !captureTime.IsZero() {
 			folder = fmt.Sprintf("%04d/%02d", captureTime.Year(), captureTime.Month())
 		}
 
-		finalPath, placeErr := placeDownloadedFile(tmpPath, filepath.Join(absDir, filepath.FromSlash(folder)), safeName, fileSHA)
+		finalPath, placeErr := placeDownloadedFile(root, filepath.Base(tmpPath), filepath.FromSlash(folder), safeName, fileSHA)
 		if placeErr != nil {
 			_ = os.Remove(tmpPath)
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", safeName, placeErr))
@@ -462,7 +519,16 @@ func ImportPickedMediaItems(
 		emit(i+1, filepath.Base(finalPath))
 	}
 
-	_ = db.MarkSourceScanned(src.ID)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	if len(res.Errors) > 0 {
+		// Preserve the session for retry until it expires.
+		return res, nil
+	}
+	if err := db.MarkSourceScanned(src.ID); err != nil {
+		return res, err
+	}
 	// Best-effort cleanup of the Picker session after import completes.
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	_ = DeletePickerSession(cleanupCtx, c, base, accessToken, sessionID)
@@ -471,7 +537,7 @@ func ImportPickedMediaItems(
 	return res, nil
 }
 
-func downloadPickedFileToTemp(ctx context.Context, client *http.Client, dlURL, accessToken, stagingRoot string) (tmpPath, shaHex string, written int64, err error) {
+func downloadPickedFileToTemp(ctx context.Context, client *http.Client, dlURL, accessToken, stagingRoot, extension string) (tmpPath, shaHex string, written int64, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
 	if err != nil {
 		return "", "", 0, err
@@ -480,14 +546,19 @@ func downloadPickedFileToTemp(ctx context.Context, client *http.Client, dlURL, a
 
 	resp, err := client.Do(req)
 	if err != nil {
+		// Keep short-lived media URLs out of job errors and SSE payloads.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
 		return "", "", 0, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusOK {
 		return "", "", 0, fmt.Errorf("download failed (HTTP %d)", resp.StatusCode)
 	}
 
-	tmp, err := os.CreateTemp(stagingRoot, ".homeroll-gp-*.tmp")
+	tmp, err := os.CreateTemp(stagingRoot, ".homeroll-gp-*"+extension)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -510,31 +581,75 @@ func downloadPickedFileToTemp(ctx context.Context, client *http.Client, dlURL, a
 	return tmpPath, hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-func placeDownloadedFile(tmpPath, destDir, safeName, wantSHA string) (string, error) {
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+// Publish without replacing an existing file, even when two jobs race.
+// Every collision candidate must be checked, including hash-suffixed names.
+func placeDownloadedFile(root *os.Root, tmp, folder, name, wantSHA string) (string, error) {
+	if err := root.MkdirAll(folder, 0755); err != nil {
 		return "", err
 	}
-	target := filepath.Join(destDir, safeName)
-	if _, err := os.Lstat(target); err == nil {
-		existingSHA, hErr := media.HashFileSHA256(target)
-		if hErr == nil && existingSHA == wantSHA {
-			_ = os.Remove(tmpPath)
-			return target, nil
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for _, n := range []int{0, 8, 16, 32, 64} {
+		candidate := name
+		if n > 0 {
+			candidate = stem + "_" + wantSHA[:n] + ext
 		}
-		ext := filepath.Ext(safeName)
-		stem := strings.TrimSuffix(safeName, ext)
-		target = filepath.Join(destDir, fmt.Sprintf("%s_%s%s", stem, wantSHA[:8], ext))
-		if _, err2 := os.Lstat(target); err2 == nil {
-			existingSHA2, hErr2 := media.HashFileSHA256(target)
-			if hErr2 == nil && existingSHA2 == wantSHA {
-				_ = os.Remove(tmpPath)
-				return target, nil
+		target := filepath.Join(folder, candidate)
+		path := filepath.Join(root.Name(), target)
+		err := root.Link(tmp, target)
+		if err == nil {
+			_ = root.Remove(tmp)
+			return path, nil
+		}
+		info, statErr := root.Lstat(target)
+		if errors.Is(statErr, os.ErrNotExist) {
+			// exFAT and some network drives have no hard links.
+			if err := copyPickedExclusive(root, tmp, target); err != nil {
+				return "", err
 			}
-			target = filepath.Join(destDir, fmt.Sprintf("%s_%s%s", stem, wantSHA[:16], ext))
+			_ = root.Remove(tmp)
+			return path, nil
+		}
+		if statErr != nil {
+			return "", statErr
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		existing, err := root.Open(target)
+		if err != nil {
+			return "", err
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, existing)
+		existing.Close()
+		if err != nil {
+			return "", err
+		}
+		if hex.EncodeToString(h.Sum(nil)) == wantSHA {
+			_ = root.Remove(tmp)
+			return path, nil
 		}
 	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		return "", err
+	return "", errors.New("all download names are occupied")
+}
+
+func copyPickedExclusive(root *os.Root, tmp, target string) error {
+	in, err := root.Open(tmp)
+	if err != nil {
+		return err
 	}
-	return target, nil
+	defer in.Close()
+	out, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = root.Remove(target)
+	}
+	return err
 }

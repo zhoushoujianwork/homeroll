@@ -105,16 +105,16 @@ const CONNECTOR_METAS: ConnectorMeta[] = [
     id: "takeout",
     group: "cloud",
     title: "Google Photos",
-    subtitle: "OAuth 在线选图导入、相册归档上传与 Takeout 全量导入",
-    tag: "双向接入",
+    subtitle: "登录 Google 账号选图导入，或扫描 Takeout 目录",
+    tag: "选图导入",
     accent: "#30d158",
   },
   {
     id: "yike",
     group: "cloud",
     title: "一刻相册",
-    subtitle: "导入一刻导出目录，自动降权压缩版并补全拍摄日期",
-    tag: "导出导入",
+    subtitle: "Mac 可登录官网选图下载，也可扫描已有目录",
+    tag: "选图导入",
     accent: "#bf5af2",
   },
 ];
@@ -279,7 +279,7 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
     } else if (card.id === "yike" && agg.count > 0) {
       connected = true;
       statusBadge = tr("已接入 {0} 个", agg.count);
-      cta = tr("导入更多目录");
+      cta = tr("继续导入");
     }
 
     return (

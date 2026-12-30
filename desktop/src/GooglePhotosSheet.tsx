@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { SourceDialog } from "./SourceDialog";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   api,
   type GoogleOAuthStartResult,
@@ -8,6 +9,10 @@ import {
 } from "./api";
 import {
   canSaveGoogleConfig,
+  canStartGoogleOAuth,
+  canImportGoogleSelection,
+  googlePickerDeadline,
+  googleDesktopClient,
   googleOAuthScopesSummary,
   googlePhotosAccountLabel,
   googlePhotosErrorMessage,
@@ -56,11 +61,20 @@ export function GooglePhotosSheet({
   const [takeoutName, setTakeoutName] = useState("");
   const [takeoutPath, setTakeoutPath] = useState("");
 
+  const [pollError, setPollError] = useState("");
+  const deadline = useRef(0);
+  const file = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
+  const pendingOAuth = useRef("");
+  const connected = useEffectEvent((next: GooglePhotosStatus) => {
+    onStatusChanged?.(next);
+    notify(tr("已连接 Google Photos：{0}", googlePhotosAccountLabel(next)));
+  });
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (pendingOAuth.current) void api.cancelGooglePhotosOAuth(pendingOAuth.current).catch(() => {});
     };
   }, []);
 
@@ -94,60 +108,115 @@ export function GooglePhotosSheet({
     };
   }, [online]);
 
-  // Poll OAuth status while waiting for browser callback
+  // Wait for each response before scheduling another. Parent SSE renders must
+  // not restart polling, and a network failure must not discard the session.
   useEffect(() => {
-    if (!oauthSession || !online) return;
+    if (!oauthSession || !online || busy || pollError) return;
     let active = true;
+    let timer: number;
     const poll = async () => {
       try {
         const res = await api.getGooglePhotosOAuthStatus(oauthSession.session_id);
-        if (!active || !mountedRef.current) return;
+        if (!active) return;
+        if (res.state === "pending") {
+          timer = window.setTimeout(poll, 1500);
+          return;
+        }
         if (res.state === "connected") {
-          setOauthSession(null);
-          const nextStatus = res.status ?? (await api.getGooglePhotosStatus());
-          if (!active || !mountedRef.current) return;
-          setStatus(nextStatus);
-          setDownloadDir((prev) => prev || nextStatus.default_download_dir || "");
-          onStatusChanged?.(nextStatus);
-          notify(tr("已连接 Google Photos：{0}", googlePhotosAccountLabel(nextStatus)));
-        } else if (res.state === "error") {
-          setOauthSession(null);
+          const next = res.status ?? (await api.getGooglePhotosStatus());
+          if (!active) return;
+          setStatus(next);
+          setDownloadDir(prev => prev || next.default_download_dir || "");
+          connected(next);
+        } else {
           setError(googlePhotosErrorMessage(res.error || tr("未知错误")));
         }
-      } catch (err) {
-        if (!active || !mountedRef.current) return;
+        pendingOAuth.current = "";
         setOauthSession(null);
-        setError(googlePhotosErrorMessage(err));
+      } catch (err) {
+        if (active) setPollError(googlePhotosErrorMessage(err));
       }
     };
-    const timer = window.setInterval(() => void poll(), 1500);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [oauthSession, online, notify, onStatusChanged]);
+    timer = window.setTimeout(poll, 1500);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [oauthSession, online, busy, pollError]);
 
-  // Poll Picker session while user picks photos in browser
   useEffect(() => {
-    if (!pickerSession || pickerSession.media_items_set || !online) return;
+    if (!pickerSession || busy) return;
+    const ready = pickerSession.media_items_set;
+    const expires = ready ? Date.parse(pickerSession.expire_time ?? "") : deadline.current;
+    const expire = () => {
+      setPickerSession(null);
+      setPollError("");
+      setError(tr("选图会话已过期，请重新选择照片。"));
+    };
+    const remaining = expires - Date.now();
+    if (remaining <= 0) { expire(); return; }
     let active = true;
+    const timeout = Number.isFinite(remaining) ? window.setTimeout(() => {
+      active = false;
+      expire();
+    }, remaining) : undefined;
     const poll = async () => {
       try {
-        const updated = await api.getGooglePickerSession(pickerSession.id);
-        if (!active || !mountedRef.current) return;
-        setPickerSession(updated);
+        const next = await api.getGooglePickerSession(pickerSession.id);
+        if (!active) return;
+        deadline.current = Math.min(deadline.current, googlePickerDeadline(next, Date.now()));
+        setPickerSession({ ...next, picker_uri: next.picker_uri || pickerSession.picker_uri });
       } catch (err) {
-        if (!active || !mountedRef.current) return;
-        setPickerSession(null);
-        setError(googlePhotosErrorMessage(err));
+        if (active) setPollError(googlePhotosErrorMessage(err));
       }
     };
-    const timer = window.setInterval(() => void poll(), 2000);
+    const timer = !ready && online && !pollError
+      ? window.setTimeout(poll, Math.max(1000, pickerSession.poll_interval_ms || 2000))
+      : undefined;
     return () => {
       active = false;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      window.clearTimeout(timeout);
     };
-  }, [pickerSession?.id, pickerSession?.media_items_set, online]);
+  }, [pickerSession, busy, online, pollError]);
+
+  async function cancelOAuth() {
+    if (!oauthSession || busy) return;
+    setBusy(true);
+    setError("");
+    setPollError("");
+    try {
+      const result = await api.cancelGooglePhotosOAuth(oauthSession.session_id);
+      if (!result.cancelled) {
+        const next = await api.getGooglePhotosStatus();
+        setStatus(next);
+        onStatusChanged?.(next);
+      }
+      pendingOAuth.current = "";
+      setOauthSession(null);
+    } catch (err) {
+      setError(googlePhotosErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadClient(input: HTMLInputElement) {
+    const selected = input.files?.[0];
+    input.value = "";
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    setClientId("");
+    setClientSecret("");
+    try {
+      const client = selected.size <= 65536 && googleDesktopClient(await selected.text());
+      if (!client) throw new Error();
+      setClientId(client.id);
+      setClientSecret(client.secret);
+    } catch {
+      setError(tr("请选择 Google 桌面应用的 OAuth 客户端 JSON 文件。"));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleSaveCredentials() {
     if (!canSaveGoogleConfig(clientId, clientSecret) || busy) return;
@@ -160,6 +229,7 @@ export function GooglePhotosSheet({
       });
       setStatus(next);
       setClientSecret("");
+      setClientId("");
       onStatusChanged?.(next);
       notify(tr("已保存 Google OAuth 凭据"));
     } catch (err) {
@@ -170,7 +240,7 @@ export function GooglePhotosSheet({
   }
 
   async function handleStartOAuth() {
-    if (busy) return;
+    if (busy || !online || !canStartGoogleOAuth(!!status?.configured, clientId, clientSecret)) return;
     setBusy(true);
     setError("");
     try {
@@ -181,17 +251,20 @@ export function GooglePhotosSheet({
         });
         setStatus(saved);
         setClientSecret("");
+        setClientId("");
         onStatusChanged?.(saved);
-      } else if (!status?.configured) {
-        setError(tr("请先保存 Google OAuth 凭据"));
-        setBusy(false);
-        return;
       }
+      if (!mountedRef.current) return;
       // Read-only by default for Sources; write access is requested explicitly in Archive Sync.
       const session = await api.startGooglePhotosOAuth({
         open_browser: true,
         allow_write: false,
       });
+      if (!mountedRef.current) {
+        await api.cancelGooglePhotosOAuth(session.session_id);
+        return;
+      }
+      pendingOAuth.current = session.session_id;
       setOauthSession(session);
     } catch (err) {
       setError(googlePhotosErrorMessage(err));
@@ -209,6 +282,7 @@ export function GooglePhotosSheet({
       setStatus(next);
       setOauthSession(null);
       setPickerSession(null);
+      setPollError("");
       onStatusChanged?.(next);
       notify(tr("已断开 Google Photos 连接"));
     } catch (err) {
@@ -224,12 +298,9 @@ export function GooglePhotosSheet({
     setError("");
     try {
       const created = await api.createGooglePickerSession({ open_browser: true });
-      setPickerSession({
-        id: created.id,
-        picker_uri: created.picker_uri,
-        media_items_set: created.media_items_set,
-        expire_time: created.expire_time,
-      });
+      deadline.current = googlePickerDeadline(created, Date.now());
+      // Creation never returns a selection summary, even for a ready session.
+      setPickerSession({ ...created, media_items_set: false });
     } catch (err) {
       setError(googlePhotosErrorMessage(err));
     } finally {
@@ -238,7 +309,7 @@ export function GooglePhotosSheet({
   }
 
   async function handleConfirmPickerImport() {
-    if (!pickerSession?.media_items_set || busy) return;
+    if (!pickerSession || !online || !canImportGoogleSelection(pickerSession, Date.now()) || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -252,7 +323,7 @@ export function GooglePhotosSheet({
         pickerSession.items_count ??
         ((pickerSession.photo_count ?? 0) + (pickerSession.video_count ?? 0));
       notify(tr("已将 Google Photos 选中的 {0} 项加入后台下载与去重导入", count));
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
       setError(googlePhotosErrorMessage(err));
     } finally {
@@ -272,7 +343,7 @@ export function GooglePhotosSheet({
       });
       onJob(job);
       notify(tr("已将 Google Takeout 加入后台扫描"));
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
       setError(googlePhotosErrorMessage(err));
     } finally {
@@ -291,46 +362,39 @@ export function GooglePhotosSheet({
   const scopesSummary = googleOAuthScopesSummary(status?.scopes);
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="apple-sheet gp-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <div className="gp-sheet-title">
-            <h2>{tr("接入 ·")} Google Photos</h2>
-            {!loadingStatus && <span className={`pill ${permBadge.tone}`}>{permBadge.label}</span>}
-          </div>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label={tr("关闭")}>
-            ✕
-          </button>
-        </div>
-
-        <div className="segmented full" role="tablist" aria-label="Google Photos">
+    <SourceDialog title="Google Photos" onClose={onClose}
+      badge={!loadingStatus && <span className={`pill ${permBadge.tone}`}>{permBadge.label}</span>}>
+        <div className="segmented full" role="group" aria-label="Google Photos">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "online"}
+            aria-pressed={activeTab === "online"}
             className={activeTab === "online" ? "active" : ""}
             onClick={() => {
               setActiveTab("online");
               setError("");
             }}
           >
-            {tr("在线授权与选图导入 (Picker API)")}
+            {tr("登录选图")}
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "takeout"}
+            aria-pressed={activeTab === "takeout"}
+            disabled={busy || !!oauthSession || !!pickerSession}
             className={activeTab === "takeout" ? "active" : ""}
             onClick={() => {
               setActiveTab("takeout");
               setError("");
             }}
           >
-            {tr("Google Takeout 离线全量导入")}
+            {tr("Google Takeout")}
           </button>
         </div>
 
         <div className="gp-sheet-body">
+          {pollError && <div className="sheet-error" role="alert">
+            {pollError} <button type="button" className="mini-btn" disabled={!online || busy}
+              onClick={() => setPollError("")}>{tr("重试")}</button>
+          </div>}
           {error && (
             <div role="alert" className="sheet-error">
               {error}
@@ -356,20 +420,24 @@ export function GooglePhotosSheet({
                   <ol className="gp-guide-steps">
                     <li>
                       {tr(
-                        "1. 打开 Google Cloud Console 创建或选择一个项目，启用 Google Photos Picker API（选图导入）与 Photos Library API（追加归档上传）。"
+                        "在 Google Cloud Console 选择项目，启用 Google Photos Picker API。"
                       )}
                     </li>
                     <li>
-                      {tr("2. 在「OAuth 同意屏幕」中将你的 Google 账号加入测试用户（或发布应用）。")}
+                      {tr("在「OAuth 同意屏幕」中将你的 Google 账号加入测试用户（或发布应用）。")}
                     </li>
                     <li>
                       {tr(
-                        "3. 在「凭据 → 创建凭据 → OAuth 客户端 ID」中选择「桌面应用 (Desktop app)」，将 Client ID 与 Client Secret 粘贴到下方（仅保存在本机）。"
+                        "创建「桌面应用」OAuth 客户端，下载 JSON 或手动填写下方两项。"
                       )}
                     </li>
                   </ol>
                 </details>
 
+                <input type="file" hidden accept=".json,application/json" ref={file}
+                  onChange={e => void loadClient(e.currentTarget)} />
+                <button type="button" className="apple-btn secondary" disabled={busy || !!oauthSession}
+                  onClick={() => file.current?.click()}>{tr("从 Google 客户端 JSON 填写凭据…")}</button>
                 <label className="field">
                   <span>
                     Client ID
@@ -434,7 +502,8 @@ export function GooglePhotosSheet({
                       <button
                         type="button"
                         className="mini-btn"
-                        onClick={() => setOauthSession(null)}
+                        disabled={busy}
+                        onClick={() => void cancelOAuth()}
                       >
                         {tr("取消授权")}
                       </button>
@@ -456,7 +525,7 @@ export function GooglePhotosSheet({
                       disabled={
                         !online ||
                         busy ||
-                        (!status?.configured && !canSaveGoogleConfig(clientId, clientSecret))
+                        !canStartGoogleOAuth(!!status?.configured, clientId, clientSecret)
                       }
                       onClick={() => void handleStartOAuth()}
                     >
@@ -480,6 +549,9 @@ export function GooglePhotosSheet({
                         status.uploaded_count
                       )}
                     </div>
+                    {!scopesSummary.hasPicker && <div className="sheet-error" role="alert">
+                      {tr("缺少选图权限，请断开后重新登录并允许访问所选照片。")}
+                    </div>}
                     <div className="gp-scope-pills">
                       {scopesSummary.hasPicker && (
                         <span className="pill subtle">{tr("已支持选图导入")}</span>
@@ -530,7 +602,7 @@ export function GooglePhotosSheet({
                   <>
                     <div className="sheet-note">
                       {tr(
-                        "Google Photos Picker API 允许你在浏览器中精准勾选要导入的照片或视频（无需授予全库读取权限）。RollMori 会将原片下载到上方目录并自动入库去重。"
+                        "只下载你在浏览器中选定的照片和视频，不自动同步全库。Google 可能移除位置信息或转码视频，完整导出请使用 Takeout。"
                       )}
                     </div>
                     <div className="sheet-actions">
@@ -540,7 +612,7 @@ export function GooglePhotosSheet({
                       <button
                         type="button"
                         className="apple-btn primary"
-                        disabled={!online || busy}
+                        disabled={!online || busy || !scopesSummary.hasPicker}
                         onClick={() => void handleCreatePickerSession()}
                       >
                         {busy ? tr("正在创建选图会话…") : tr("打开 Google Photos 选择照片")}
@@ -575,7 +647,7 @@ export function GooglePhotosSheet({
                       <button
                         type="button"
                         className="mini-btn"
-                        onClick={() => setPickerSession(null)}
+                        onClick={() => { setPickerSession(null); setPollError(""); setError(""); }}
                       >
                         {tr("取消选图")}
                       </button>
@@ -589,7 +661,7 @@ export function GooglePhotosSheet({
                         type="button"
                         className="mini-btn"
                         disabled={busy}
-                        onClick={() => setPickerSession(null)}
+                        onClick={() => { setPickerSession(null); setPollError(""); setError(""); }}
                       >
                         {tr("重新选择")}
                       </button>
@@ -613,14 +685,14 @@ export function GooglePhotosSheet({
                         type="button"
                         className="apple-btn secondary"
                         disabled={busy}
-                        onClick={() => setPickerSession(null)}
+                        onClick={() => { setPickerSession(null); setPollError(""); setError(""); }}
                       >
                         {tr("取消")}
                       </button>
                       <button
                         type="button"
                         className="apple-btn primary"
-                        disabled={!online || busy}
+                        disabled={!online || busy || !canImportGoogleSelection(pickerSession, Date.now())}
                         onClick={() => void handleConfirmPickerImport()}
                       >
                         {busy ? tr("正在启动导入…") : tr("确认导入并去重")}
@@ -682,7 +754,6 @@ export function GooglePhotosSheet({
             </form>
           )}
         </div>
-      </div>
-    </div>
+    </SourceDialog>
   );
 }

@@ -14,6 +14,7 @@ import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplic
 import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
 import { OriginalLibrarySetting, RestoreOriginalBar } from "./RestoreOriginalBar";
 import { CloudPreviewBar } from "./CloudPreviewBar";
+import { YikeSheet } from "./YikeSheet";
 import { GooglePhotosSheet } from "./GooglePhotosSheet";
 import "./cloudPreview.css";
 import { ArchivePill } from "./ArchiveActivity";
@@ -1287,6 +1288,11 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
+      if (target === "yike_login" || target === "google_login") {
+        const kind = target === "yike_login" ? "yike" : "takeout";
+        return hidden && tab === "overview" && activeSheet === kind &&
+          !!document.querySelector("dialog.source-dialog[open]");
+      }
       if (target === "sources_config" || target === "discover_sources") {
         if (!hidden || tab !== "overview") return false;
         const card = document.querySelector(".src-discover-card");
@@ -2272,16 +2278,9 @@ function Desktop({ native }: { native?: AppInfo }) {
   }
 
   async function handlePickSourceFolders() {
-    const multi = activeSheet === "local";
-    const msg =
-      activeSheet === "takeout"
-        ? tr("选择 Google Takeout 解压目录（RollMori 仅只读扫描）")
-        : activeSheet === "yike"
-        ? tr("选择一刻相册导出目录（RollMori 仅只读扫描）")
-        : tr("选择一个或多个照片目录 / 外接硬盘（RollMori 仅只读扫描）");
-    const paths = await pickNativeFolders(multi, false, msg);
+    const paths = await pickNativeFolders(true, false, tr("选择一个或多个照片目录 / 外接硬盘（RollMori 仅只读扫描）"));
     if (paths.length === 0) return;
-    if (multi && paths.length > 1) {
+    if (paths.length > 1) {
       setPickedPaths(paths);
       setScanPath(paths[0]);
     } else {
@@ -3184,7 +3183,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3205,11 +3204,13 @@ function Desktop({ native }: { native?: AppInfo }) {
               }
               if (nextTab === "dedupe_compare" && !hidden) throw new Error("Comparison capture requires a hidden fixture");
               if (nextTab === "oss_wizard" && !hidden) throw new Error("Wizard capture requires a hidden fixture");
-              const sourceConfig = nextTab === "sources_config" || nextTab === "discover_sources";
+              const loginSheet = nextTab === "yike_login" ? "yike" : nextTab === "google_login" ? "takeout" : null;
+              const sourceConfig = !!loginSheet || nextTab === "sources_config" || nextTab === "discover_sources";
               if (sourceConfig && !hidden) throw new Error("Source capture requires a hidden fixture");
               const restoreTarget = nextTab === "restore_settings" || nextTab === "restore_preview" ? nextTab : null;
               if (restoreTarget && !hidden) throw new Error("Restore capture requires a hidden fixture");
               if (hidden) {
+                setActiveSheet(loginSheet);
                 setCaptureOSS(nextTab === "oss_wizard");
                 setCaptureRestore(restoreTarget);
                 setSourcesView(sourceConfig ? "config" : "board");
@@ -3510,7 +3511,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 showToast(tr("标签识别失败：{0}", job.error || tr("未知错误")));
               }
             } else if (job.status === "completed") {
-              if (job.kind === "google_photos_picker") {
+              if (job.kind === "google_photos_import") {
                 setGoogleStatusVersion((v) => v + 1);
               }
               showToast(
@@ -4533,7 +4534,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4542,7 +4543,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4561,7 +4562,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -4750,23 +4751,20 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (!activeSheet) return;
     setBusy(true);
     try {
-      if (activeSheet === "local" || activeSheet === "yike") {
+      if (activeSheet === "local") {
         const pathsToScan =
-          activeSheet === "local" && pickedPaths.length > 0
+          pickedPaths.length > 0
             ? pickedPaths
             : scanPath.trim()
             ? [scanPath.trim()]
             : [];
         if (pathsToScan.length === 0) return;
-        const kind = activeSheet === "yike" ? "yike-import" : "local";
         for (const p of pathsToScan) {
           const fallbackName =
-            activeSheet === "yike"
-              ? "一刻相册导出"
-              : p.split("/").filter(Boolean).pop() || "本地文件夹";
+            p.split("/").filter(Boolean).pop() || "本地文件夹";
           const job = await api.startLocalScanJob({
             source_name: pathsToScan.length === 1 && scanName.trim() ? scanName.trim() : fallbackName,
-            kind,
+            kind: "local",
             path: p,
           });
           upsertJobState(job);
@@ -4777,15 +4775,6 @@ function Desktop({ native }: { native?: AppInfo }) {
             : tr("已加入后台独立扫描，可继续浏览照片或接入其他源")
         );
         setPickedPaths([]);
-        setActiveSheet(null);
-      } else if (activeSheet === "takeout") {
-        if (!scanPath.trim()) return;
-        const job = await api.startTakeoutScanJob({
-          source_name: scanName.trim() || "Google Takeout",
-          path: scanPath.trim(),
-        });
-        upsertJobState(job);
-        showToast(tr("已将 Google Takeout 加入后台扫描"));
         setActiveSheet(null);
       } else if (activeSheet === "s3") {
         const cloud=normalizedCloud(connection);
@@ -9309,7 +9298,19 @@ function Desktop({ native }: { native?: AppInfo }) {
       )}
 
       {/* 点击内置数据源卡片弹出的极简配置 Sheet */}
-      {activeSheet && activeSheet !== "takeout" && activeCardMeta && (
+      {activeSheet === "yike" && (
+        <YikeSheet
+          nativePicker={isTauriRuntime() && (permissions?.platform === "macos" || /Mac/.test(navigator.platform))}
+          online={coreOnline}
+          onClose={() => setActiveSheet(current => current === "yike" ? null : current)}
+          onJob={job => {
+            upsertJobState(job);
+            showToast(tr("已加入后台独立扫描，可继续浏览照片或接入其他源"));
+          }}
+          onPickFolder={() => pickNativeFolders(false, false, tr("选择一刻相册导出目录（RollMori 仅只读扫描）"))}
+        />
+      )}
+      {activeSheet && activeSheet !== "takeout" && activeSheet !== "yike" && activeCardMeta && (
         <div className="sheet-backdrop" onClick={() => setActiveSheet(null)}>
           <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
@@ -9320,7 +9321,7 @@ function Desktop({ native }: { native?: AppInfo }) {
             </div>
 
             <form className="sheet-form" onSubmit={handleSubmitSource}>
-              {(activeSheet === "local" || activeSheet === "yike") && (
+              {activeSheet === "local" && (
                 <>
                   <label className="field">
                     <span>{tr("名称（可选）")}</span>
@@ -9328,7 +9329,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                       className="apple-input"
                       value={scanName}
                       onChange={(e) => setScanName(e.target.value)}
-                      placeholder={activeSheet === "yike" ? tr("例如：妈妈的一刻导出") : tr("例如：1TB 媒体库")}
+                      placeholder={tr("例如：1TB 媒体库")}
                     />
                   </label>
                   <label className="field">
@@ -9341,7 +9342,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                           setPickedPaths([]);
                           setScanPath(e.target.value);
                         }}
-                        placeholder={activeSheet === "yike" ? tr("/Volumes/1TB/一刻导出") : tr("/Volumes/1TB/媒体库")}
+                        placeholder={tr("/Volumes/1TB/媒体库")}
                         required={pickedPaths.length === 0}
                       />
                       <button

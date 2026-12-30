@@ -156,6 +156,10 @@ func (s *GoogleSecretStore) explicitFilePath() string {
 	googleSecretPathOverrideMu.RLock()
 	ov := strings.TrimSpace(googleSecretPathOverride)
 	googleSecretPathOverrideMu.RUnlock()
+	if ov == "" && os.Getenv("HOMEROLL_VERIFY_HIDDEN") == "1" {
+		// Fixture HOME is private, but macOS Keychain is shared with the installed app.
+		return defaultGoogleSecretFilePath()
+	}
 	return ov
 }
 
@@ -227,6 +231,10 @@ func (s *GoogleSecretStore) Load() (GoogleCredentials, bool, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 	}
+	return s.loadLocked()
+}
+
+func (s *GoogleSecretStore) loadLocked() (GoogleCredentials, bool, error) {
 	var (
 		raw []byte
 		ok  bool
@@ -253,6 +261,25 @@ func (s *GoogleSecretStore) Save(creds GoogleCredentials) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 	}
+	return s.saveLocked(creds)
+}
+
+// A late OAuth response must not reconnect a disconnected account or replace a newer login.
+func (s *GoogleSecretStore) saveIfCurrent(before, after GoogleCredentials) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if !ok || current.ClientID != before.ClientID || current.ClientSecret != before.ClientSecret ||
+		current.RefreshToken != before.RefreshToken || current.AccessToken != before.AccessToken {
+		return errors.New("Google account changed during authorization; please reconnect")
+	}
+	return s.saveLocked(after)
+}
+
+func (s *GoogleSecretStore) saveLocked(creds GoogleCredentials) error {
 	raw, err := json.Marshal(creds)
 	if err != nil {
 		return err

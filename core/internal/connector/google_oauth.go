@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,12 +25,12 @@ const (
 	DefaultGoogleTokenURL    = "https://oauth2.googleapis.com/token"
 	DefaultGoogleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
 
-	GoogleScopePickerReadOnly      = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
-	GoogleScopePhotosAppendOnly    = "https://www.googleapis.com/auth/photoslibrary.appendonly"
-	GoogleScopePhotosAppCreated    = "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata"
-	GoogleScopeOpenID              = "openid"
-	GoogleScopeEmail               = "email"
-	GoogleScopeProfile             = "profile"
+	GoogleScopePickerReadOnly   = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+	GoogleScopePhotosAppendOnly = "https://www.googleapis.com/auth/photoslibrary.appendonly"
+	GoogleScopePhotosAppCreated = "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata"
+	GoogleScopeOpenID           = "openid"
+	GoogleScopeEmail            = "email"
+	GoogleScopeProfile          = "profile"
 )
 
 // GooglePhotosReadOnlyScopes are requested by default when connecting Google Photos as a read-only source.
@@ -84,6 +85,8 @@ type GoogleOAuthSession struct {
 	AllowWrite  bool
 
 	codeVerifier string
+	initial      GoogleCredentials
+	exchanging   bool
 	scopes       []string
 	store        *GoogleSecretStore
 	endpoints    GoogleOAuthEndpoints
@@ -94,6 +97,7 @@ type GoogleOAuthSession struct {
 	state  string // "pending" | "connected" | "error"
 	errMsg string
 	closed bool
+	done   chan struct{}
 }
 
 // Status returns the current state ("pending", "connected", or "error") and optional error message.
@@ -111,6 +115,11 @@ func (s *GoogleOAuthSession) Close() {
 		return
 	}
 	s.closed = true
+	close(s.done)
+	s.initial = GoogleCredentials{}
+	if s.state == "pending" {
+		s.state, s.errMsg = "error", "OAuth authorization cancelled"
+	}
 	srv := s.server
 	ln := s.listener
 	s.mu.Unlock()
@@ -127,8 +136,10 @@ func (s *GoogleOAuthSession) Close() {
 
 func (s *GoogleOAuthSession) finish(st, errMsg string) {
 	s.mu.Lock()
-	s.state = st
-	s.errMsg = errMsg
+	if s.state == "pending" {
+		s.state = st
+		s.errMsg = errMsg
+	}
 	s.mu.Unlock()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
@@ -225,6 +236,8 @@ func StartGoogleOAuthFlow(store *GoogleSecretStore, endpoints GoogleOAuthEndpoin
 		State:        stateTok,
 		AllowWrite:   allowWrite,
 		codeVerifier: verifier,
+		initial:      creds,
+		done:         make(chan struct{}),
 		scopes:       append([]string(nil), scopes...),
 		store:        store,
 		endpoints:    ep,
@@ -247,7 +260,11 @@ func StartGoogleOAuthFlow(store *GoogleSecretStore, endpoints GoogleOAuthEndpoin
 	go func() {
 		timer := time.NewTimer(10 * time.Minute)
 		defer timer.Stop()
-		<-timer.C
+		select {
+		case <-timer.C:
+		case <-sess.done:
+			return
+		}
 		sess.mu.Lock()
 		if sess.state == "pending" {
 			sess.state = "error"
@@ -263,19 +280,25 @@ func StartGoogleOAuthFlow(store *GoogleSecretStore, endpoints GoogleOAuthEndpoin
 func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	q := r.URL.Query()
+	if q.Get("state") != s.State {
+		http.Error(w, "OAuth state mismatch", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	if s.closed || s.exchanging || s.state != "pending" {
+		s.mu.Unlock()
+		http.Error(w, "Authorization is no longer pending", http.StatusConflict)
+		return
+	}
+	s.exchanging = true
+	initial := s.initial
+	s.mu.Unlock()
 	if errParam := strings.TrimSpace(q.Get("error")); errParam != "" {
 		desc := strings.TrimSpace(q.Get("error_description"))
 		msg := errParam
 		if desc != "" {
 			msg += ": " + desc
 		}
-		s.finish("error", msg)
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprintf(w, oauthErrorHTML, html.EscapeString(msg))
-		return
-	}
-	if q.Get("state") != s.State {
-		msg := "OAuth state mismatch"
 		s.finish("error", msg)
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = fmt.Fprintf(w, oauthErrorHTML, html.EscapeString(msg))
@@ -290,14 +313,9 @@ func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	creds, _, err := s.store.Load()
-	if err != nil {
-		s.finish("error", err.Error())
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = fmt.Fprintf(w, oauthErrorHTML, html.EscapeString(err.Error()))
-		return
-	}
-
+	// Only carry the application configuration across logins. A different
+	// Google account may grant a token without a new refresh token.
+	creds := GoogleCredentials{ClientID: initial.ClientID, ClientSecret: initial.ClientSecret}
 	tokRes, err := exchangeGoogleAuthCode(r.Context(), s.endpoints, creds, code, s.RedirectURI, s.codeVerifier)
 	if err != nil {
 		s.finish("error", err.Error())
@@ -319,6 +337,12 @@ func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Reque
 		creds.Scopes = append([]string(nil), s.scopes...)
 	}
 
+	if !slices.Contains(creds.Scopes, GoogleScopePickerReadOnly) {
+		msg := "Google Photos Picker permission was not granted"
+		s.finish("error", msg)
+		http.Error(w, msg, http.StatusForbidden)
+		return
+	}
 	if email, name, uErr := fetchGoogleUserInfo(r.Context(), s.endpoints, creds.AccessToken); uErr == nil {
 		if email != "" {
 			creds.AccountEmail = email
@@ -328,7 +352,18 @@ func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if err := s.store.Save(creds); err != nil {
+	s.mu.Lock()
+	if s.closed || s.state != "pending" {
+		s.mu.Unlock()
+		http.Error(w, "Authorization cancelled or expired", http.StatusConflict)
+		return
+	}
+	err = s.store.saveIfCurrent(initial, creds)
+	if err == nil {
+		s.state = "connected"
+	}
+	s.mu.Unlock()
+	if err != nil {
 		s.finish("error", err.Error())
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = fmt.Fprintf(w, oauthErrorHTML, html.EscapeString(err.Error()))
@@ -465,6 +500,7 @@ func EnsureValidGoogleToken(ctx context.Context, store *GoogleSecretStore, endpo
 	}
 	ep = ep.withDefaults()
 
+	before := creds
 	tokRes, err := refreshGoogleAccessToken(ctx, ep, creds)
 	if err != nil {
 		return GoogleCredentials{}, err
@@ -479,7 +515,7 @@ func EnsureValidGoogleToken(ctx context.Context, store *GoogleSecretStore, endpo
 	if strings.TrimSpace(tokRes.Scope) != "" {
 		creds.Scopes = strings.Fields(tokRes.Scope)
 	}
-	if err := store.Save(creds); err != nil {
+	if err := store.saveIfCurrent(before, creds); err != nil {
 		return GoogleCredentials{}, err
 	}
 	return creds, nil

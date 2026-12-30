@@ -50,10 +50,12 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     {
+        println!("cargo:rerun-if-changed=src/yike_picker.m");
         println!("cargo:rerun-if-changed=src/capture_macos.m");
         println!("cargo:rerun-if-changed=src/apple_photos_macos.m");
         println!("cargo:rerun-if-changed=src/s3_keychain.m");
         cc::Build::new()
+            .file("src/yike_picker.m")
             .file("src/capture_macos.m")
             .file("src/s3_keychain.m")
             .file("src/apple_photos_macos.m")
