@@ -2350,6 +2350,27 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusOK, s.hub.State())
 	})
 
+	s.mux.HandleFunc("POST /api/ui/yike-picker", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Open    *bool `json:"open"`
+			Saved   *int  `json:"saved"`
+			Pending *int  `json:"pending"`
+			Failed  *int  `json:"failed"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF ||
+			req.Open == nil || req.Saved == nil || req.Pending == nil || req.Failed == nil ||
+			*req.Saved < 0 || *req.Pending < 0 || *req.Failed < 0 || (!*req.Open && *req.Pending != 0) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid picker progress"})
+			return
+		}
+		s.hub.ReportYikePicker(hruntime.YikePickerProgress{
+			Open: *req.Open, Saved: *req.Saved, Pending: *req.Pending, Failed: *req.Failed,
+		})
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
 	s.mux.HandleFunc("POST /api/ui/state", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ActiveTab         string `json:"active_tab"`
