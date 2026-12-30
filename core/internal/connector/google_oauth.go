@@ -294,11 +294,7 @@ func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Reque
 	initial := s.initial
 	s.mu.Unlock()
 	if errParam := strings.TrimSpace(q.Get("error")); errParam != "" {
-		desc := strings.TrimSpace(q.Get("error_description"))
-		msg := errParam
-		if desc != "" {
-			msg += ": " + desc
-		}
+		msg := googleOAuthFailure(errParam, http.StatusBadRequest)
 		s.finish("error", msg)
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = fmt.Fprintf(w, oauthErrorHTML, html.EscapeString(msg))
@@ -315,7 +311,7 @@ func (s *GoogleOAuthSession) handleCallback(w http.ResponseWriter, r *http.Reque
 
 	// Only carry the application configuration across logins. A different
 	// Google account may grant a token without a new refresh token.
-	creds := GoogleCredentials{ClientID: initial.ClientID, ClientSecret: initial.ClientSecret}
+	creds := GoogleCredentials{ClientID: initial.ClientID, ClientSecret: initial.ClientSecret, appBinding: initial.appBinding}
 	tokRes, err := exchangeGoogleAuthCode(r.Context(), s.endpoints, creds, code, s.RedirectURI, s.codeVerifier)
 	if err != nil {
 		s.finish("error", err.Error())
@@ -382,7 +378,6 @@ type googleTokenResponse struct {
 	Scope        string `json:"scope"`
 	TokenType    string `json:"token_type"`
 	Error        string `json:"error"`
-	ErrorDesc    string `json:"error_description"`
 }
 
 func exchangeGoogleAuthCode(ctx context.Context, ep GoogleOAuthEndpoints, creds GoogleCredentials, code, redirectURI, codeVerifier string) (googleTokenResponse, error) {
@@ -411,6 +406,16 @@ func refreshGoogleAccessToken(ctx context.Context, ep GoogleOAuthEndpoints, cred
 	return postGoogleTokenForm(ctx, ep, form)
 }
 
+// Provider descriptions and callback parameters are untrusted. Only return
+// known codes through the browser, HTTP status, and MCP error surfaces.
+func googleOAuthFailure(code string, status int) string {
+	switch code {
+	case "access_denied", "invalid_client", "invalid_grant", "invalid_request", "invalid_scope", "redirect_uri_mismatch", "unauthorized_client", "unsupported_grant_type", "temporarily_unavailable", "server_error":
+		return code
+	}
+	return fmt.Sprintf("HTTP %d", status)
+}
+
 func postGoogleTokenForm(ctx context.Context, ep GoogleOAuthEndpoints, form url.Values) (googleTokenResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -427,13 +432,7 @@ func postGoogleTokenForm(ctx context.Context, ep GoogleOAuthEndpoints, form url.
 	var out googleTokenResponse
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := out.Error
-		if out.ErrorDesc != "" {
-			msg += ": " + out.ErrorDesc
-		}
-		if msg == "" {
-			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
+		msg := googleOAuthFailure(out.Error, resp.StatusCode)
 		return googleTokenResponse{}, fmt.Errorf("google token exchange failed: %s", msg)
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {

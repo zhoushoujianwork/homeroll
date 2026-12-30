@@ -22,14 +22,22 @@ const (
 // GoogleCredentials holds local Google OAuth client configuration and tokens.
 // Secrets must NEVER be logged or exposed in HTTP/MCP/SSE payloads.
 type GoogleCredentials struct {
-	ClientID     string    `json:"client_id"`
-	ClientSecret string    `json:"client_secret"`
+	appBinding   string
+	ClientID     string    `json:"client_id,omitempty"`
+	ClientSecret string    `json:"client_secret,omitempty"`
 	AccessToken  string    `json:"access_token,omitempty"`
 	RefreshToken string    `json:"refresh_token,omitempty"`
 	Expiry       time.Time `json:"expiry,omitempty"`
 	Scopes       []string  `json:"scopes,omitempty"`
 	AccountEmail string    `json:"account_email,omitempty"`
 	AccountName  string    `json:"account_name,omitempty"`
+}
+
+// App tokens on disk are tied to the public client ID digest. Changing
+// the app client must never send an old account token to its replacement.
+type storedGoogleCredentials struct {
+	GoogleCredentials
+	AppBinding string `json:"app_client_binding,omitempty"`
 }
 
 // HasWriteScope reports whether the granted OAuth scopes include photoslibrary.appendonly
@@ -55,6 +63,8 @@ func (c GoogleCredentials) IsConnected() bool {
 
 // GooglePhotosStatus is the safe, secret-free status view returned by HTTP and MCP endpoints.
 type GooglePhotosStatus struct {
+	ClientSource       string   `json:"client_source"`
+	AppClientAvailable bool     `json:"app_client_available"`
 	Configured         bool     `json:"configured"`
 	Connected          bool     `json:"connected"`
 	WriteEnabled       bool     `json:"write_enabled"`
@@ -94,7 +104,10 @@ func BuildGooglePhotosStatus(db *ledger.DB, store *GoogleSecretStore, lastErr st
 	if store == nil {
 		store = &GoogleSecretStore{}
 	}
+	app, _ := store.appClient()
 	status := GooglePhotosStatus{
+		ClientSource:       "none",
+		AppClientAvailable: app.IsConfigured(),
 		Scopes:             []string{},
 		DefaultDownloadDir: DefaultGooglePhotosDownloadDir(),
 		LastError:          strings.TrimSpace(lastErr),
@@ -103,7 +116,12 @@ func BuildGooglePhotosStatus(db *ledger.DB, store *GoogleSecretStore, lastErr st
 		status.Configured = creds.IsConfigured()
 		status.Connected = creds.IsConnected()
 		status.WriteEnabled = creds.IsConnected() && creds.HasWriteScope()
-		status.ClientIDHint = ClientIDHint(creds.ClientID)
+		if creds.UsesAppClient() {
+			status.ClientSource = "app"
+		} else if status.Configured {
+			status.ClientSource = "custom"
+			status.ClientIDHint = ClientIDHint(creds.ClientID)
+		}
 		status.AccountEmail = creds.AccountEmail
 		status.AccountName = creds.AccountName
 		if len(creds.Scopes) > 0 {
@@ -128,6 +146,9 @@ func BuildGooglePhotosStatus(db *ledger.DB, store *GoogleSecretStore, lastErr st
 type GoogleSecretStore struct {
 	StorePath string // Explicit file path; when non-empty, bypasses OS Keychain.
 	mu        sync.Mutex
+	appOnce   sync.Once
+	app       GoogleCredentials
+	appErr    error
 }
 
 var (
@@ -234,7 +255,7 @@ func (s *GoogleSecretStore) Load() (GoogleCredentials, bool, error) {
 	return s.loadLocked()
 }
 
-func (s *GoogleSecretStore) loadLocked() (GoogleCredentials, bool, error) {
+func (s *GoogleSecretStore) readStoredLocked() (storedGoogleCredentials, error) {
 	var (
 		raw []byte
 		ok  bool
@@ -245,14 +266,34 @@ func (s *GoogleSecretStore) loadLocked() (GoogleCredentials, bool, error) {
 	} else {
 		raw, ok, err = loadPlatformGoogleSecret()
 	}
-	if err != nil || !ok {
-		return GoogleCredentials{}, ok, err
+	if err != nil {
+		return storedGoogleCredentials{}, err
 	}
-	var creds GoogleCredentials
-	if err := json.Unmarshal(raw, &creds); err != nil {
+	var stored storedGoogleCredentials
+	if ok && json.Unmarshal(raw, &stored) != nil {
+		return storedGoogleCredentials{}, errors.New("cannot decode saved Google Photos credentials")
+	}
+	return stored, nil
+}
+
+func (s *GoogleSecretStore) loadLocked() (GoogleCredentials, bool, error) {
+	stored, err := s.readStoredLocked()
+	if err != nil {
 		return GoogleCredentials{}, false, err
 	}
-	return creds, true, nil
+	if stored.IsConfigured() && stored.AppBinding == "" {
+		return stored.GoogleCredentials, true, nil
+	}
+	app, err := s.appClient()
+	if err != nil || !app.IsConfigured() {
+		return GoogleCredentials{}, false, err
+	}
+	if stored.AppBinding == app.appBinding {
+		creds := stored.GoogleCredentials
+		creds.ClientID, creds.ClientSecret, creds.appBinding = app.ClientID, app.ClientSecret, app.appBinding
+		return creds, true, nil
+	}
+	return app, true, nil
 }
 
 // Save stores Google credentials securely.
@@ -272,7 +313,7 @@ func (s *GoogleSecretStore) saveIfCurrent(before, after GoogleCredentials) error
 	if err != nil {
 		return err
 	}
-	if !ok || current.ClientID != before.ClientID || current.ClientSecret != before.ClientSecret ||
+	if !ok || current.appBinding != before.appBinding || current.ClientID != before.ClientID || current.ClientSecret != before.ClientSecret ||
 		current.RefreshToken != before.RefreshToken || current.AccessToken != before.AccessToken {
 		return errors.New("Google account changed during authorization; please reconnect")
 	}
@@ -280,7 +321,10 @@ func (s *GoogleSecretStore) saveIfCurrent(before, after GoogleCredentials) error
 }
 
 func (s *GoogleSecretStore) saveLocked(creds GoogleCredentials) error {
-	raw, err := json.Marshal(creds)
+	if creds.UsesAppClient() {
+		creds.ClientID, creds.ClientSecret = "", ""
+	}
+	raw, err := json.Marshal(storedGoogleCredentials{GoogleCredentials: creds, AppBinding: creds.appBinding})
 	if err != nil {
 		return err
 	}
@@ -292,17 +336,34 @@ func (s *GoogleSecretStore) saveLocked(creds GoogleCredentials) error {
 
 // ClearTokens removes OAuth tokens and account identity while preserving client_id and client_secret.
 func (s *GoogleSecretStore) ClearTokens() (GoogleCredentials, error) {
-	creds, ok, err := s.Load()
-	if err != nil || !ok {
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	stored, err := s.readStoredLocked()
+	if err != nil {
 		return GoogleCredentials{}, err
 	}
+	// Always erase saved app tokens, even if this build has no default
+	// client. Otherwise reinstalling the earlier build would reconnect.
+	if stored.AppBinding != "" {
+		app, _ := s.appClient()
+		if err := s.saveLocked(app); err != nil {
+			return GoogleCredentials{}, err
+		}
+		return app, nil
+	}
+	if !stored.IsConfigured() {
+		return s.appClient()
+	}
+	creds := stored.GoogleCredentials
 	creds.AccessToken = ""
 	creds.RefreshToken = ""
 	creds.Expiry = time.Time{}
 	creds.Scopes = nil
 	creds.AccountEmail = ""
 	creds.AccountName = ""
-	if err := s.Save(creds); err != nil {
+	if err := s.saveLocked(creds); err != nil {
 		return GoogleCredentials{}, err
 	}
 	return creds, nil
