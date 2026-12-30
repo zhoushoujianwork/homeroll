@@ -1223,3 +1223,9 @@
 .member-pairing-body p { margin: 0; max-width: 25em; }
 .member-pairing-body footer { flex-wrap: wrap; justify-content: center; }
 .member-pairing-body input { width: 100%; }
+
+.family-inbox .row-main { min-width: 0; overflow-wrap: anywhere; }
+.family-inbox .mini-btn { flex-shrink: 0; }
+.family-offer { margin-top: 10px; line-height: 1.55; }
+.family-offer p { margin: 6px 0; }
+.family-offer button + button { margin-left: 8px; }

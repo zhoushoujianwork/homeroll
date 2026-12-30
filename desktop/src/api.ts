@@ -828,6 +828,15 @@ export interface PendingMobileRequest {
   expires_at: number;
 }
 
+export interface FamilyInboxPreview {
+  preview_id: string;
+  count: number;
+  bytes: number;
+  devices: number;
+  target: string;
+  local: string;
+}
+
 export interface MobileStatus {
   online_count?: number;
   running: boolean;
@@ -2001,6 +2010,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  familyInboxStatus: () => request<{ready:boolean; enabled:boolean; running:boolean; failed:boolean; pending_revocations:number}>("/api/mobile/family-inbox"),
+  familyInboxAction: (body: object) => request<FamilyInboxPreview | {enabled:boolean; preview_id?:never}>("/api/mobile/family-inbox", {
+    method: "POST", body: JSON.stringify(body),
+  }),
   getMobileStatus: (sessionId?: string) =>
     request<MobileStatus>(sessionId ? "/api/mobile/status?pairing_session_id=" + encodeURIComponent(sessionId) : "/api/mobile/status"),
   setMobileListener: (enabled: boolean) =>

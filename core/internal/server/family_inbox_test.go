@@ -1,0 +1,235 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
+)
+
+func TestFamilyArchiveRoundTrip(t *testing.T) {
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false) })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true) })
+}
+func familyArchiveRoundTrip(t *testing.T, dual bool) {
+	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
+	t.Setenv("ROLLMORI_GATEWAY_URL", "")
+	dir := t.TempDir()
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if prefix := r.URL.Query().Get("prefix"); prefix != "" {
+			fmt.Fprint(w, "<ListBucketResult>")
+			for key, b := range objects {
+				if strings.HasPrefix(key, prefix) {
+					fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", key, len(b))
+				}
+			}
+			fmt.Fprint(w, "</ListBucketResult>")
+			return
+		}
+		key := strings.TrimPrefix(r.URL.Path, "/photos/")
+		if r.Method == "PUT" {
+			objects[key], _ = io.ReadAll(r.Body)
+			return
+		}
+		data, ok := objects[key]
+		if !ok {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		if r.Method == "GET" {
+			w.Write(data)
+		}
+	}))
+	defer store.Close()
+	db, err := ledger.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fam, _, err := db.EnsureDefaultFamily()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := &domain.ArchiveCloud{Endpoint: store.URL, Bucket: "photos", Region: "test", Prefix: "ours", PathStyle: true}
+	cfg := cloudConnection(cloud, "test-key", "test-secret")
+	loc, err := connector.ArchiveS3Location(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := domain.ArchiveConfig{TargetKind: domain.SourceS3OSS, Cloud: cloud, CloudLocation: loc}
+	if dual {
+		settings.TargetKind = domain.ArchiveBoth
+		settings.TargetLocation = t.TempDir()
+	}
+	if _, err := db.SaveArchiveConfig(settings); err != nil {
+		t.Fatal(err)
+	}
+	admin := strings.Repeat("a", 48)
+	gw, err := connector.NewFamilyGateway(cfg, fam, admin, filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+	tls := httptest.NewTLSServer(gw)
+	defer tls.Close()
+	s := New(db, nil)
+	defer s.Close()
+	s.SetMobileListenAddr("127.0.0.1:0")
+	s.SetMobileInboxDir(filepath.Join(dir, "inbox"))
+	s.family.origin = tls.URL
+	s.family.client = tls.Client()
+	s.family.admin = admin
+	vault := &connector.S3SecretStore{StorePath: filepath.Join(dir, "fake.json")}
+	s.SetS3SecretStoreForTest(vault)
+	if _, err := vault.Save(connector.S3StoredCredential{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: true, AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey}); err != nil {
+		t.Fatal(err)
+	}
+	invite := func(name, role string) mobile.PairingGrant {
+		m, err := db.AddMember(name, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var qr mobile.StartPairingResult
+		mobileControlRequest(t, s, "POST", "/api/mobile/pairing/start", fmt.Sprintf(`{"member_id":%q}`, m.ID), 200, &qr)
+		lan := s.MobileHandler()
+		wrapper := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var fields map[string]any
+			json.NewDecoder(r.Body).Decode(&fields)
+			fields["family_access_v1"] = true
+			b, _ := json.Marshal(fields)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			lan.ServeHTTP(w, r)
+		})
+		g := completeMobileInvite(t, wrapper, qr, "")
+		if g.MemberID != m.ID || g.FamilyAccess == nil || g.FamilyAccess.CanUpload != (role == "member") || g.CloudCredentials != nil || g.FamilyAccess.Token == g.BearerToken {
+			t.Fatal("bad device scope")
+		}
+		req := httptest.NewRequest("POST", "/api/v1/mobile/credentials/request", nil)
+		req.Header.Set("Authorization", "Bearer "+g.BearerToken)
+		res := httptest.NewRecorder()
+		lan.ServeHTTP(res, req)
+		if res.Code != 403 {
+			t.Fatal("family accepted long-lived credentials")
+		}
+		return g
+	}
+	a, b, v := invite("A", "member"), invite("B", "member"), invite("visitor", "viewer")
+	photo := makeTestJPEG(t, 81)
+	digest := sha256Hex(photo)
+	put := func(g mobile.PairingGrant, want int) {
+		key := "ours/mobile-inbox/" + g.MemberID + "/" + g.DeviceID + "/2026/12/" + digest + "_test.jpg"
+		req := httptest.NewRequest("PUT", "/v1/object?key="+url.QueryEscape(key), bytes.NewReader(photo))
+		req.Header.Set("Authorization", "Bearer "+g.FamilyAccess.Token)
+		req.Header.Set("X-Content-SHA256", digest)
+		w := httptest.NewRecorder()
+		gw.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("upload got %d want %d", w.Code, want)
+		}
+	}
+	put(a, 200)
+	put(b, 200)
+	put(v, 403)
+	control := func(body string, code int) map[string]any {
+		req := httptest.NewRequest("POST", "/api/mobile/family-inbox", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:41001"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatalf("control: %d %s", w.Code, w.Body.String())
+		}
+		var data map[string]any
+		json.Unmarshal(w.Body.Bytes(), &data)
+		return data
+	}
+	result := control(`{"action":"preview"}`, 200)
+	if result["count"] != float64(2) || result["devices"] != float64(2) {
+		t.Fatal(result)
+	}
+	control(`{"action":"enable","confirm":true,"preview_id":"stale"}`, 409)
+	if assets, _ := db.ListAssets(10); len(assets) != 0 {
+		t.Fatal("preview imported media")
+	}
+	enable := fmt.Sprintf(`{"action":"enable","confirm":true,"preview_id":%q}`, result["preview_id"])
+	control(enable, 200)
+	control(enable, 409)
+	ctx := context.Background()
+	p, err := s.inboxPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, err := s.inboxDestination(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.importFamilyInbox(ctx, p, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.archiveFamilyInbox(ctx, p, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.importFamilyInbox(ctx, p, dest); err != nil {
+		t.Fatal(err)
+	}
+	if dual {
+		stats, err := db.GetArchiveConfig()
+		if err != nil || stats.BothArchivedCount != 1 {
+			t.Fatalf("dual archive: %d %v", stats.BothArchivedCount, err)
+		}
+	}
+	origins, err := db.MobileOrigins(fam)
+	if err != nil || len(origins) != 2 {
+		t.Fatalf("origins: %v %v", origins, err)
+	}
+	assets, _ := db.ListAssets(10)
+	if len(assets) != 1 {
+		t.Fatal("expected one asset")
+	}
+	mu.Lock()
+	archived := 0
+	var index struct {
+		Origins map[string][]ledger.MobileOrigin `json:"origins"`
+	}
+	for key, body := range objects {
+		if strings.HasSuffix(key, "/desktop.json") {
+			json.Unmarshal(body, &index)
+		}
+		if strings.HasPrefix(key, "ours/homeroll-archive/") && bytes.Equal(body, photo) {
+			archived++
+		}
+	}
+	mu.Unlock()
+	if len(index.Origins[digest]) != 2 {
+		t.Fatalf("cloud provenance missing: %+v", index)
+	}
+	if archived != 1 {
+		t.Fatalf("expected one verified archive, got %d", archived)
+	}
+	control(`{"action":"disable","confirm":true}`, 200)
+	old := s.family.client
+	s.family.client = nil
+	mobileControlRequest(t, s, "POST", "/api/mobile/devices/revoke", fmt.Sprintf(`{"device_id":%q}`, a.DeviceID), 502, nil)
+	s.family.client = old
+	s.reconcileFamily(ctx)
+	put(a, 401)
+	put(b, 200)
+}

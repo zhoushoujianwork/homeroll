@@ -286,3 +286,9 @@ for (const patch of [
   assert.equal(pick("", [], 42000), undefined);
   assert.equal(nextPhonePrompt([{...pair,purpose:"other"}],"",new Set(),40000), undefined);
 }
+
+import { familyInboxAction } from "./mobileReceiver.ts";
+assert.deepEqual(familyInboxAction("preview"), {action: "preview"});
+assert.equal(familyInboxAction("enable", ""), null);
+assert.deepEqual(familyInboxAction("enable","fixture"), {action:"enable",preview_id:"fixture",confirm:true});
+assert.deepEqual(familyInboxAction("disable","stale"), {action:"disable",confirm:true});

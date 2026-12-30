@@ -2,17 +2,17 @@ package planner
 
 import (
 	"bytes"
-	"fmt"
-	"unsafe"
-
 	"context"
 	"encoding/xml"
-	"golang.org/x/sys/unix"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // Device numbers can change after reconnecting a USB drive. diskutil exposes

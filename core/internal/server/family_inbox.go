@@ -291,20 +291,26 @@ func (s *Server) archiveFamilyInbox(ctx context.Context, p inboxPolicy, c connec
 		return errors.New("family scope changed")
 	}
 	reps, err := s.familyReplicas(p)
-	if err != nil || len(reps) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(reps) == 0 {
+		c.FamilyDevices = p.Devices
+		return connector.RefreshFamilyIndex(ctx, s.db, c)
 	}
 	plans, err := planner.BuildArchiveTargets(s.db, p.Settings)
 	if err != nil {
 		return err
 	}
+	c.FamilyDevices = p.Devices
 	var selected []domain.SyncPlan
 	var targets []hruntime.ArchiveTarget
 	for _, plan := range plans {
 		var items []domain.SyncPlanItem
 		for _, it := range plan.Items {
 			rep, ok := reps[it.ReplicaID]
-			if !ok || rep.URI != it.SourceURI || rep.AssetID != it.AssetID || it.TargetRelPath == "" {
+			backfill := plan.TargetKind == domain.SourceS3OSS && it.Reason == "local_archive_backfill" && ledger.ArchiveOriginalPath(p.Settings.TargetLocation, it.SourceURI)
+			if !ok || (!backfill && rep.URI != it.SourceURI) || rep.AssetID != it.AssetID || it.TargetRelPath == "" {
 				continue
 			}
 			switch it.Action {
@@ -321,7 +327,7 @@ func (s *Server) archiveFamilyInbox(ctx context.Context, p inboxPolicy, c connec
 		targets = append(targets, hruntime.ArchiveTarget{TargetKind: string(plan.TargetKind), TargetLocation: plan.TargetLocation, TotalItems: len(items), Status: "pending"})
 	}
 	if len(selected) == 0 {
-		return nil
+		return connector.RefreshFamilyIndex(ctx, s.db, c)
 	}
 	preview := &archivePreview{ID: selected[0].ID, Plans: selected, settings: p.Settings}
 	job, jctx, busy := s.hub.StartJobWithProgress("archive_align", "家庭手机归档", "archive-targets", func(j *hruntime.ScanJob) { j.PlanID = preview.ID; updateTargets(j, targets) })

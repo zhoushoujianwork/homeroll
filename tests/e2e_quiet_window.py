@@ -55,7 +55,7 @@ def capture(sock, profile, bundle_id, out, tabs):
                 expected = "plan"
             if tab in ("sources_config", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
-            if expected != "explore":  # capture_window navigates to Explore directly
+            if expected not in ("explore", "mobile"):  # capture_window navigates to Explore directly
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             started = time.time_ns()
@@ -172,7 +172,7 @@ def run(tmp, out):
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture(sock, Path(env["HOME"]), bid, out,
-                        ["overview", "sources_config", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
+                        ["mobile", "overview", "sources_config", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
             finally:
                 stop(proc)

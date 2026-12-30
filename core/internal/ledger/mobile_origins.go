@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -72,4 +73,41 @@ func (db *DB) RecordMobileOrigins(dev MobileDevice, hashes []string) (int, error
 	}
 	count, err := res.RowsAffected()
 	return int(count), err
+}
+
+// ArchiveOrigins limits the public cloud index to verified originals and
+// devices included in the current desktop approval. Never publish local paths.
+func (db *DB) ArchiveOrigins(ctx context.Context, family string, objects map[string]MobileArchiveObject, approved map[string]string) (map[string][]MobileOrigin, error) {
+	choices, err := db.MobileOrigins(family)
+	if err != nil {
+		return nil, err
+	}
+	selected := map[string]MobileOrigin{}
+	for _, o := range choices {
+		if approved[o.DeviceID] == o.MemberID && o.MemberID != "" {
+			selected[o.SourceID] = o
+		}
+	}
+	if len(selected) == 0 {
+		return nil, nil
+	}
+	rows, err := db.sql.QueryContext(ctx, `
+ SELECT a.primary_sha256,o.source_id FROM asset_origins o JOIN assets a ON o.asset_id=a.id WHERE a.family_id=?
+ UNION SELECT a.primary_sha256,r.source_id FROM replicas r JOIN assets a ON a.id=r.asset_id WHERE a.family_id=? AND r.status='active'
+ ORDER BY 1,2`, family, family)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string][]MobileOrigin{}
+	for rows.Next() {
+		var hash, src string
+		if err := rows.Scan(&hash, &src); err != nil {
+			return nil, err
+		}
+		if o, ok := selected[src]; ok && objects[hash].Key != "" {
+			result[hash] = append(result[hash], o)
+		}
+	}
+	return result, rows.Err()
 }

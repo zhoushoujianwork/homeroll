@@ -190,3 +190,9 @@ export function nextPhonePrompt(requests: readonly PendingMobileRequest[], curre
       !r.purpose && /^\d{3}-?\d{3}$/.test(r.sas_code)));
   return valid.find(r => r.request_id === current) ?? valid[0];
 }
+
+export function familyInboxAction(action: "preview" | "enable" | "disable", ticket?: string) {
+  if (action === "preview") return { action };
+  if (action === "disable") return { action, confirm: true };
+  return ticket ? { action, preview_id: ticket, confirm: true } : null;
+}

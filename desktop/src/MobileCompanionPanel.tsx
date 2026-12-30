@@ -1,3 +1,4 @@
+import { FamilyInbox } from "./FamilyInbox";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -612,6 +613,8 @@ export function MobileCompanionPanel({
               <span aria-hidden="true" />
             </button>
           </div>
+
+          {online && <FamilyInbox />}
 
           {receiverNotice && (
             <div className="mobile-error-row" role="alert">

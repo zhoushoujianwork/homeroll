@@ -15,11 +15,25 @@ import (
 )
 
 type desktopHandoff struct {
+	Origins      map[string][]ledger.MobileOrigin      `json:"origins,omitempty"`
 	Version      int                                   `json:"version"`
 	Family       string                                `json:"family"`
 	UpdatedAt    string                                `json:"updated_at"`
 	CloudDeleted []string                              `json:"cloud_deleted"`
 	Objects      map[string]ledger.MobileArchiveObject `json:"objects"`
+}
+
+// RefreshFamilyIndex also handles provenance-only changes without re-uploading photos.
+func RefreshFamilyIndex(ctx context.Context, db *ledger.DB, cfg CloudSyncConfig) error {
+	if len(cfg.FamilyDevices) == 0 {
+		return errors.New("family approval required")
+	}
+	target, err := ArchiveS3Location(cfg)
+	if err != nil {
+		return err
+	}
+	cfg.HTTPClient = familyReader(cfg)
+	return publishDesktopHandoff(ctx, db, cfg, target)
 }
 
 // Only called at the end of a confirmed archive. Keep the timestamp before
@@ -42,7 +56,25 @@ func publishDesktopHandoff(ctx context.Context, db *ledger.DB, cfg CloudSyncConf
 		return errors.New("cannot read mobile deletion snapshot")
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(family)))
-	body, err := json.Marshal(desktopHandoff{Version: 1, Family: id, UpdatedAt: stamp, CloudDeleted: marks.Cloud, Objects: objects})
+	doc := desktopHandoff{Version: 1, Family: id, CloudDeleted: marks.Cloud, Objects: objects}
+	marker := fmt.Sprintf("family.index.%x", sha256.Sum256([]byte(family+"\n"+target)))
+	var revision string
+	if len(cfg.FamilyDevices) > 0 {
+		doc.Origins, err = db.ArchiveOrigins(ctx, family, objects, cfg.FamilyDevices)
+		if err != nil {
+			return err
+		}
+		content, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		revision = fmt.Sprintf("%x", sha256.Sum256(content))
+		if prev, ok, err := db.GetSetting(marker); err == nil && ok && prev == revision {
+			return nil
+		}
+	}
+	doc.UpdatedAt = stamp
+	body, err := json.Marshal(doc)
 	if err != nil {
 		return errors.New("cannot encode desktop index")
 	}
@@ -70,5 +102,5 @@ func publishDesktopHandoff(ctx context.Context, db *ledger.DB, cfg CloudSyncConf
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("desktop index upload failed (HTTP %d)", resp.StatusCode)
 	}
-	return nil
+	return db.SetSetting(marker, revision)
 }

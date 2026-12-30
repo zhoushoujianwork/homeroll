@@ -20,6 +20,7 @@ import (
 // CloudSyncConfig configures a BYOS S3-compatible bucket (Aliyun OSS, Tencent COS,
 // Cloudflare R2, AWS S3, MinIO) as a serverless multi-device family ledger sync backend.
 type CloudSyncConfig struct {
+	FamilyDevices           map[string]string      `json:"-"`
 	Endpoint                string                 `json:"endpoint"`
 	Region                  string                 `json:"region"`
 	Bucket                  string                 `json:"bucket"`
