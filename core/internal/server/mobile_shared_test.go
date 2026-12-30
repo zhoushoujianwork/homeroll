@@ -175,8 +175,21 @@ func TestMobileSharedInvitation(t *testing.T) {
 			t.Fatal("incorrect shared inbox registry")
 		}
 		w = httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/mobile/status?pairing_session_id="+payload.SessionID, nil))
+		check(w, 200)
+		var outcome struct {
+			Name   string `json:"paired_device_name"`
+			Shared *bool  `json:"paired_shared_cloud"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &outcome) != nil || outcome.Name != grant.DeviceName || outcome.Shared == nil || *outcome.Shared != shared {
+			t.Fatalf("status did not match encrypted grant for %s", mode)
+		}
+		w = httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/mobile/status", nil))
 		check(w, 200)
+		if strings.Contains(w.Body.String(), "paired_shared_cloud") {
+			t.Fatal("general status exposed a pairing result")
+		}
 	}
 	redeem(start(writer.ID, true, 200), "valid", 200, true)
 	redeem(start(writer.ID, false, 200), "regular", 200, false)

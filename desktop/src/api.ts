@@ -845,6 +845,7 @@ export interface MobileStatus {
   available: boolean;
   last_error?: string;
   paired_device_name?: string;
+  paired_shared_cloud?: boolean;
   host: string;
   port: number;
   listen_addr: string;
@@ -2021,8 +2022,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  familyInboxStatus: () => request<{ready:boolean; enabled:boolean; running:boolean; failed:boolean; pending_revocations:number}>("/api/mobile/family-inbox"),
-  familyInboxAction: (body: object) => request<FamilyInboxPreview | {enabled:boolean; preview_id?:never}>("/api/mobile/family-inbox", {
+  familyInboxStatus: () => request<{ready:boolean; enabled:boolean; running:boolean; failed:boolean; pending_revocations:number; last_success_at?:string}>("/api/mobile/family-inbox"),
+  familyInboxAction: (body: object) => request<FamilyInboxPreview | {enabled:boolean; preview_id?:never} | {queued:true; preview_id?:never}>("/api/mobile/family-inbox", {
     method: "POST", body: JSON.stringify(body),
   }),
   getMobileStatus: (sessionId?: string) =>

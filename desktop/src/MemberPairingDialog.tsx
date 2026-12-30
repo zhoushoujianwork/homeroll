@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Member, type MobilePairingSession } from "./api";
 import { tr } from "./i18n";
 import { copyText, formatCountdown, qrSvgToDataUrl } from "./MobileCompanionPanel";
-import { matchesMemberInvitation } from "./mobileReceiver";
+import { matchesMemberInvitation, pairingCloudFeedback } from "./mobileReceiver";
 
 // WebKit requires clipboard.write in the original user gesture. Supply the
 // PNG promise directly, without waiting for canvas encoding first.
@@ -20,7 +20,7 @@ function qrPNG(image: HTMLImageElement): Promise<Blob> {
 type Invitation =
   | { state: "loading" | "disabled" | "unsupported" | "failed" | "unavailable" }
   | { state: "ready"; session: MobilePairingSession }
-  | { state: "paired"; name: string };
+  | { state: "paired"; name: string; shared?: boolean };
 
 interface Props {
   member: Member;
@@ -95,7 +95,7 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
         const status = await api.getMobileStatus(session.session_id);
         if (cancelled) return;
         if (status.paired_device_name) {
-          setInvite({ state: "paired", name: status.paired_device_name });
+          setInvite({ state: "paired", name: status.paired_device_name, shared: status.paired_shared_cloud });
           void refresh();
           return;
         }
@@ -185,7 +185,10 @@ export function MemberPairingDialog({ member, refresh, onClose }: Props) {
       ) : (
         <section className="member-pairing-body" role="status">
           {invite.state === "loading" ? tr("生成中…")
-            : invite.state === "paired" ? tr("已配对「{0}」", invite.name)
+            : invite.state === "paired" ? <>
+              <strong>{tr("已配对「{0}」", invite.name)}</strong>
+              <p>{pairingCloudFeedback(request.shareCloud, invite.shared)}</p>
+            </>
             : invite.state === "unavailable" ? tr("无法共享密钥。请检查成员是否有写入权限，并在电脑保存当前 HTTPS 云归档目标的密钥。")
             : invite.state === "unsupported" ? tr("当前核心服务未返回成员专属配对码，请更新 RollMori。")
             : invite.state === "disabled" ? tr("局域网接收已关闭。开启后即可为这位家人生成配对码。")

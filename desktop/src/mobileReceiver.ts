@@ -192,7 +192,14 @@ export function nextPhonePrompt(requests: readonly PendingMobileRequest[], curre
   return valid.find(r => r.request_id === current) ?? valid[0];
 }
 
-export function familyInboxAction(action: "preview" | "enable" | "disable", ticket?: string) {
+export function pairingCloudFeedback(requested: boolean, included?: boolean) {
+  if (included === true) return tr("电脑已在加密的配对回复中加入云端密钥。请在手机上核对并按需开启公网同步。");
+  if (requested) return tr("本次仅连接局域网。请检查电脑的云端凭证，更新两端 App 后重新邀请。");
+  return tr("本次仅连接局域网。");
+}
+
+export function familyInboxAction(action: "preview" | "enable" | "disable" | "check", ticket?: string) {
+  if (action === "check") return { action, confirm: true };
   if (action === "preview") return { action };
   if (action === "disable") return { action, confirm: true };
   return ticket ? { action, preview_id: ticket, confirm: true } : null;

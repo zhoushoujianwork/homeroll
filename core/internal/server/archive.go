@@ -468,6 +468,7 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 	}
 	s.hub.FinishJob(id, final, strings.Join(failures, "; "), func(j *hruntime.ScanJob) { updateTargets(j, targets) })
 	if final == hruntime.JobCompleted {
+		s.notifyFamilyLibraryChanged()
 		s.hub.RecordLedgerMutation("plan_applied", "ui", map[string]any{"job_id": id, "plan_id": preview.ID, "status": final, "archive_targets": targets})
 	}
 	return final, cause
