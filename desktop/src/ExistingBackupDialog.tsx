@@ -29,6 +29,8 @@ interface Props {
 export function ExistingBackupDialog({ source, opener, disabled, choose, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const historySummary = useRef<HTMLElement>(null);
   const scan = useRef<AbortController | null>(null);
   const submitted = useRef(false);
   const [root, setRoot] = useState("");
@@ -56,6 +58,14 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       opener.focus({ preventScroll: true });
     };
   }, [opener]);
+
+  // Scanning replaces the preview button and registration removes the
+  // confirmation button. Keep keyboard focus inside the modal in both cases.
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!idle || !node?.open || node.contains(document.activeElement)) return;
+    (result ? historySummary : reviewButton).current?.focus();
+  }, [idle, result]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -173,7 +183,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       </>}
       <div className="existing-actions">
         {scanning ? <button type="button" data-existing-cancel className="apple-btn" onClick={cancel}>{tr("取消核验")}</button>
-          : <button type="button" data-existing-preview className={preview?.items.length ? "apple-btn" : "apple-btn primary"}
+          : <button type="button" ref={reviewButton} data-existing-preview className={preview?.items.length ? "apple-btn" : "apple-btn primary"}
             disabled={!path || disabled || saving} onClick={() => void review()}>{preview || error ? tr("重新核验") : tr("核验备份")}</button>}
         {!!preview?.items.length && <button type="button" className="apple-btn primary" data-existing-apply
           disabled={disabled || saving} onClick={() => void apply()}>
@@ -181,7 +191,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
         </button>}
       </div>
       <details data-existing-history>
-        <summary>{tr("历史登记")} {records && "(" + records.length + ")"}</summary>
+        <summary ref={historySummary}>{tr("历史登记")} {records && "(" + records.length + ")"}</summary>
         {historyError ? <button type="button" className="mini-btn" onClick={() => setHistoryVersion(n => n + 1)}>
           {tr("无法读取历史，点按重试")}</button> : !records ? tr("读取中…") :
           records.length ? <Files items={records} /> : tr("此来源还没有登记记录。")}
