@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"sync"
@@ -24,8 +25,11 @@ const inboxPolicyKey = "mobile.family.policy.v1"
 type inboxPolicy struct {
 	Gateway, Inbox string
 	Devices        map[string]string
-	Settings       domain.ArchiveConfig
-	Scope          planner.AutoScope
+	// Only devices that actually received a direct share are eligible for
+	// cloud import. LAN-only approvals must never expand implicitly.
+	Shared   map[string]string `json:",omitempty"`
+	Settings domain.ArchiveConfig
+	Scope    planner.AutoScope
 }
 type familyInbox struct {
 	mu      sync.Mutex
@@ -63,9 +67,17 @@ func (s *Server) inboxPolicy() (inboxPolicy, error) {
 		if err != nil {
 			return policy, err
 		}
+		policy.Shared = make(map[string]string)
 		for _, d := range devices {
 			if !d.Revoked && d.MemberID != "" && s.db.MobileDeviceCanWrite(d) {
 				policy.Devices[d.ID] = d.MemberID
+				shared, err := s.hasSharedInbox(d, cfg.CloudLocation, cfg.Cloud.Region)
+				if err != nil {
+					return policy, err
+				}
+				if shared {
+					policy.Shared[d.ID] = d.MemberID
+				}
 			}
 		}
 		if len(policy.Devices) == 0 {
@@ -92,7 +104,7 @@ func (s *Server) inboxPolicy() (inboxPolicy, error) {
 }
 
 func (p inboxPolicy) matches(q inboxPolicy) bool {
-	if p.Gateway != q.Gateway || p.Inbox != q.Inbox || p.Scope != q.Scope || p.Settings.VolumeName != q.Settings.VolumeName || !sameArchiveSettings(p.Settings, q.Settings) || len(p.Devices) != len(q.Devices) {
+	if !maps.Equal(p.Shared, q.Shared) || p.Gateway != q.Gateway || p.Inbox != q.Inbox || p.Scope != q.Scope || p.Settings.VolumeName != q.Settings.VolumeName || !sameArchiveSettings(p.Settings, q.Settings) || len(p.Devices) != len(q.Devices) {
 		return false
 	}
 	for id, m := range p.Devices {
@@ -204,7 +216,7 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		a.offer = p
 		a.ticket = rand.Text()
 		a.expires = time.Now().Add(10 * time.Minute)
-		writeJSON(w, 200, map[string]any{"preview_id": a.ticket, "devices": len(p.Devices), "count": count, "bytes": bytes, "target": p.Settings.CloudLocation, "local": p.Settings.TargetLocation})
+		writeJSON(w, 200, map[string]any{"preview_id": a.ticket, "devices": len(p.Devices), "shared_devices": len(p.Shared), "count": count, "bytes": bytes, "target": p.Settings.CloudLocation, "local": p.Settings.TargetLocation})
 	case "enable":
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -230,12 +242,14 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) visitFamilyInbox(ctx context.Context, p inboxPolicy, c connector.CloudSyncConfig, visit func(ledger.MobileDevice, connector.FamilyObject, string) error) error {
-	// LAN originals are already verified by ingest. Never pull remote staging
-	// objects into a desktop-only approval.
+	remote := p.Devices
 	if p.Gateway == "" {
-		return nil
+		remote = p.Shared
 	}
-	for id, member := range p.Devices {
+	for id, member := range remote {
+		if member == "" || p.Devices[id] != member {
+			return errors.New("invalid family inbox scope")
+		}
 		dev, err := s.db.GetMobileDeviceByID(id)
 		if err != nil || dev.Revoked || dev.MemberID != member || !s.db.MobileDeviceCanWrite(dev) {
 			return errors.New("device changed")
