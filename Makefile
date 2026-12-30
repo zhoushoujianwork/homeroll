@@ -75,6 +75,12 @@ build-swift:
 	swiftc -O helpers/apple-photos/Sources/main.swift -o helpers/apple-photos/.build/homeroll-apple-photos
 	swiftc -O helpers/vision-tagger/Sources/main.swift -o helpers/vision-tagger/.build/homeroll-vision-tagger
 
+.PHONY: test-yike-picker
+test-yike-picker:
+	@set -e; bin=$$(mktemp /tmp/rollmori-yike-test.XXXXXX); trap 'rm -f "$$bin"' EXIT; \
+	clang -fobjc-arc -Wall -Werror desktop/src-tauri/tests/yike_picker_test.m -framework AppKit -framework WebKit -framework Foundation -o "$$bin"; \
+	"$$bin"
+
 check-tauri:
 	cd desktop/src-tauri && $(CARGO_ENV) cargo check
 
@@ -111,7 +117,7 @@ install-dev-app: build-dev-app
 	fi
 	@echo "installed /Applications/RollMori Dev.app"
 
-verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri
+verify: check-version test-core cross-win smoke-core smoke-mcp validate-plugin test-desktop build-swift check-tauri test-yike-picker
 
 .PHONY: verify-hidden
 verify-hidden:

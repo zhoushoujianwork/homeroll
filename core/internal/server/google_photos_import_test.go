@@ -3,10 +3,6 @@ package server_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
-	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
-	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
-	"github.com/zhoushoujianwork/rollmori/core/internal/server"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +10,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/server"
 )
 
 func TestGooglePickerPartialFailureAndSessionControl(t *testing.T) {

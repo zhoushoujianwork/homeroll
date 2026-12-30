@@ -226,10 +226,15 @@ func (s *Server) handleGoogleOAuthCancel(w http.ResponseWriter, r *http.Request)
 	sess := s.googleOAuthSessions[req.SessionID]
 	delete(s.googleOAuthSessions, req.SessionID)
 	s.googleOAuthMu.Unlock()
+	cancelled := false
 	if sess != nil {
 		sess.Close()
+		// If the browser finished while the sheet was closing, the client
+		// must refresh account status instead of showing a cancelled login.
+		state, _ := sess.Status()
+		cancelled = state != "connected"
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": cancelled})
 }
 
 func (s *Server) handleGoogleOAuthDisconnect(w http.ResponseWriter, r *http.Request) {
