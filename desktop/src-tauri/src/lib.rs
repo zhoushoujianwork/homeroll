@@ -1,4 +1,5 @@
 mod background_process;
+mod desktop_session;
 #[cfg(target_os = "macos")]
 mod hidden_fixture;
 
@@ -1328,6 +1329,9 @@ pub fn run() {
                 return Ok(());
             }
             let _ = start_core_if_needed(app.handle(), &app.state::<ManagedCore>());
+            if core_url().starts_with("http://") {
+                desktop_session::start(&core_addr());
+            }
             Ok(())
         })
         .on_menu_event(|app_handle, event| {

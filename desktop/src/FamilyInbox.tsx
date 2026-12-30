@@ -27,7 +27,7 @@ export function FamilyInbox() {
     const timer = window.setInterval(refresh, 15000);
     return () => { current = false; window.clearInterval(timer); };
   }, [busy, preview]);
-  if (!state) return null;
+  if (!state?.ready) return null;
 
   const run = async (action: "preview" | "enable" | "disable") => {
     const payload = familyInboxAction(action, preview?.preview_id);
@@ -51,12 +51,11 @@ export function FamilyInbox() {
   return <section className="list-row family-inbox" aria-label={tr("家庭云归档")}>
     <div className="row-main">
       <div className="row-title">{tr("家庭云归档")}</div>
-      <div className="row-sub" role="status">{!state.ready ? tr("未配置家庭网关，家人仍可在局域网内同步。")
-        : state.failed ? tr("同步暂停，请检查网关、归档目标和设备范围。")
+      <div className="row-sub" role="status">{state.failed ? tr("同步暂停，请检查归档目标和设备范围。")
         : state.running ? tr("正在核对家庭暂存和归档…")
         : state.enabled ? tr("每 5 分钟检查已授权设备的暂存原片。")
         : tr("可自动接收手机上传的原片，按电脑的设置归档。")}</div>
-      {state.pending_revocations > 0 && <div role="alert">{tr("有 {0} 台设备等待云端撤权，请检查原网关。", state.pending_revocations)}</div>}
+      {state.pending_revocations > 0 && <div role="alert">{tr("有 {0} 台设备等待撤销云端访问权限。", state.pending_revocations)}</div>}
       {error && <div role="alert">{tr("请检查成员授权及归档凭证，重新预览后再试。")}</div>}
       {preview && <div className="family-offer" onKeyDown={e => {
         if (e.key === "Escape" && !busy) { e.stopPropagation(); dismiss(); }
@@ -69,7 +68,7 @@ export function FamilyInbox() {
         <button type="button" className="mini-btn" disabled={busy} onClick={() => void run("enable")}>{tr("确认自动归档")}</button>
       </div>}
     </div>
-    {!preview && (state.ready || state.enabled) && <button type="button" className="mini-btn" ref={trigger}
+    {!preview && <button type="button" className="mini-btn" ref={trigger}
       disabled={busy} onClick={() => void run(state.enabled ? "disable" : "preview")}>
       {busy ? tr("处理中…") : state.enabled ? tr("停止自动归档") : tr("预览范围")}
     </button>}
