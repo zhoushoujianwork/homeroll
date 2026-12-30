@@ -16,6 +16,7 @@ export const archive: Record<string, string> = {
   "大文件核验完成": "Large file check complete",
   "候选 {0} 份 · 匹配 {1} 份 · 复用 {2} 份 · 本次读取 {3}": "Candidates {0} · Matches {1} · Reused {2} · Read this run {3}",
   "已核验 {0} · 未匹配 {1} · 暂缓小文件 {2} · 跳过 {3}": "Checked {0} · Unmatched {1} · Small files deferred {2} · Skipped {3}",
+  "上次匹配 {0} 份，共 {1} 份候选。继续时会重新检查文件是否有变化。": "Previously matched {0} of {1} candidates. Files are checked for changes when you resume.",
   "暂停核验": "Pause Check",
   "继续核验": "Resume Check",
   "清除任务": "Clear Task",

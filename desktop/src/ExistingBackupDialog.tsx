@@ -217,7 +217,8 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
           task.state === "running" ? tr("正在核验，关闭此窗口后仍会继续。") :
           task.state === "completed" ? tr("大文件核验完成") :
           tr("核验失败。请检查目录权限，确保备份目录与来源互不包含，再重试。")}</strong>
-        {active && <div className="archive-count">{tr("候选 {0} 份 · 匹配 {1} 份 · 复用 {2} 份 · 本次读取 {3}",
+        {task.restored ? <div className="archive-count">{tr("上次匹配 {0} 份，共 {1} 份候选。继续时会重新检查文件是否有变化。", task.matched, task.total)}</div> :
+        active && <div className="archive-count">{tr("候选 {0} 份 · 匹配 {1} 份 · 复用 {2} 份 · 本次读取 {3}",
           task.total, task.matched, task.reused, formatDiskBytes(task.read_bytes))}</div>}
       </div>}
       {scanning && <div role="status">{tr("正在读取文件并核对完整内容…")}</div>}
@@ -235,7 +236,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
             onClick={() => void control("cancel")}>{active ? tr("取消核验") : tr("清除任务")}</button>
           {task.state === "running" && <button type="button" data-existing-pause className="apple-btn"
             disabled={pending} onClick={() => void control("pause")}>{tr("暂停核验")}</button>}
-          {task.state === "paused" && <button type="button" data-existing-resume className="apple-btn primary"
+          {(task.state === "paused" || task.state === "failed") && <button type="button" data-existing-resume className="apple-btn primary"
             disabled={pending || disabled} onClick={() => void control("resume")}>{tr("继续核验")}</button>}
         </> : scanning ? <button type="button" data-existing-cancel className="apple-btn" onClick={cancel}>{tr("取消核验")}</button>
           : <button type="button" ref={reviewButton} data-existing-preview className={preview?.items.length ? "apple-btn" : "apple-btn primary"}

@@ -387,6 +387,7 @@ export type ExistingTask = { state: "idle" } | {
   matched: number;
   reused: number;
   read_bytes: number;
+  restored?: boolean;
   preview?: ExistingPreview;
 };
 export type ExistingCommand =

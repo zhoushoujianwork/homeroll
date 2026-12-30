@@ -24,6 +24,22 @@ type largeSelection struct {
 	Root   string `json:"root"`
 }
 
+// Display counts survive a restart, independently of the file identities
+// the planner must check again. Never serialize the preview or its token.
+type largeBookmark struct {
+	largeSelection
+	Total   int `json:"total"`
+	Matched int `json:"matched"`
+}
+
+func (b largeBookmark) save(db *ledger.DB) error {
+	data, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	return db.SetSetting(largeTaskKey, string(data))
+}
+
 type largePreview struct {
 	*planner.ExistingPlan
 	Token string `json:"preview_id"`
@@ -36,6 +52,7 @@ type largeStatus struct {
 	Matched   int           `json:"matched"`
 	Reused    int           `json:"reused"`
 	ReadBytes int64         `json:"read_bytes"`
+	Restored  bool          `json:"restored,omitempty"`
 	Preview   *largePreview `json:"preview,omitempty"`
 }
 
@@ -55,13 +72,13 @@ type largeBackupTask struct {
 func (t *largeBackupTask) routes(s *Server) {
 	db := s.db
 	t.status.State = "idle"
-	// Only restore the selection. No automatic disk access, no persisted
+	// Only restore the selection and last reported counts. No automatic disk access, no persisted
 	// approval token and no assumption that a re-mounted volume is the same.
 	if raw, ok, err := db.GetSetting(largeTaskKey); err == nil && ok {
-		var sel largeSelection
+		var sel largeBookmark
 		if json.Unmarshal([]byte(raw), &sel) == nil && sel.ID != "" && filepath.IsAbs(sel.Root) {
 			if _, err := db.GetSourceByID(sel.Source); err == nil {
-				t.status = largeStatus{largeSelection: sel, State: "paused"}
+				t.status = largeStatus{largeSelection: sel.largeSelection, State: "paused", Total: sel.Total, Matched: sel.Matched, Restored: true}
 			}
 		}
 	}
@@ -151,8 +168,7 @@ func (t *largeBackupTask) command(db *ledger.DB, action string, sel largeSelecti
 			}
 		}
 		sel.ID = newPrefixedPreviewID("verify")
-		data, _ := json.Marshal(sel)
-		if db.SetSetting(largeTaskKey, string(data)) != nil {
+		if (largeBookmark{largeSelection: sel}).save(db) != nil {
 			return largeStatus{}, 500
 		}
 		*st = largeStatus{largeSelection: sel, State: "running"}
@@ -164,7 +180,7 @@ func (t *largeBackupTask) command(db *ledger.DB, action string, sel largeSelecti
 		st.State = "paused"
 		t.wake = make(chan struct{})
 	case "resume":
-		if st.State != "paused" {
+		if st.State != "paused" && st.State != "failed" {
 			return largeStatus{}, 409
 		}
 		st.State = "running"
@@ -174,6 +190,7 @@ func (t *largeBackupTask) command(db *ledger.DB, action string, sel largeSelecti
 		} else {
 			t.join()
 			st.Total, st.Matched, st.Reused, st.ReadBytes = 0, 0, 0, 0
+			st.Restored = false
 			t.launch(db)
 		}
 	case "cancel":
@@ -248,7 +265,14 @@ func (t *largeBackupTask) launch(db *ledger.DB) {
 				}
 			}
 		}
+		last := largeBookmark{largeSelection: sel, Total: -1}
 		plan, err := planner.PreviewExistingLarge(ctx, db, sel.Source, sel.Root, func(p planner.ExistingProgress) error {
+			if p.Total != last.Total || p.Matched != last.Matched {
+				last.Total, last.Matched = p.Total, p.Matched
+				if err := last.save(db); err != nil {
+					return err
+				}
+			}
 			return update(func(st *largeStatus) {
 				st.Total, st.Matched, st.Reused, st.ReadBytes = p.Total, p.Matched, p.Reused, p.ReadBytes
 			})
@@ -274,6 +298,7 @@ func (t *largeBackupTask) launch(db *ledger.DB) {
 func (t *largeBackupTask) expire() {
 	if p := t.status.Preview; !t.applying && p != nil && p.Token != "" && !time.Now().Before(t.expires) {
 		t.status.State = "paused"
+		t.status.Restored = true
 		t.status.Preview = nil
 	}
 }

@@ -13,7 +13,17 @@ from e2e_existing_archive import APPLY, ENDPOINT, PREVIEW, fixture, history, sna
 def exercise(browser, root, base, width, height, locale, theme):
     api = partial(checked_api, base)
     ids, legacy = fixture(root, api)
+    # Sparse, distinct files with the same content. Keep them out of the
+    # in-memory snapshot and check their identity and timestamps separately.
     before = snapshot(root)
+    movies = (root / "Camera" / "video.mp4", legacy / "old.mp4")
+    for item in movies:
+        with item.open("wb") as stream:
+            stream.truncate(256_000_000)
+    api("scan/local", dict(kind="local", path=str(root / "Camera"), source_name="Camera"))
+    def unchanged():
+        return [(p.stat().st_ino, p.stat().st_size, p.stat().st_mtime_ns) for p in movies]
+    original = unchanged()
     page, writes, errors = open_fixture(browser, base, width, height, locale, theme,
                                         ["/api/" + path for path in (ENDPOINT, PREVIEW, APPLY, ENDPOINT + "/task")])
     page.locator(".nav-item").filter(has_text="归档同步" if locale == "zh-CN" else "Archive").first.click()
@@ -46,7 +56,7 @@ def exercise(browser, root, base, width, height, locale, theme):
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(opener).to_be_focused()
-    assert before == snapshot(root)
+    assert original == unchanged()
     preview()
     apply.click()
     expect(dialog.locator("[data-existing-result]")).to_be_visible()
@@ -63,6 +73,36 @@ def exercise(browser, root, base, width, height, locale, theme):
     dialog.locator("[data-existing-history]").click()
     expect(dialog).to_contain_text("Renamed.png")
     assert not errors, errors
+    assert original == unchanged()
+    page.keyboard.press("Escape")
+    opener.click()
+    dialog.locator("[data-existing-root]").fill(str(legacy))
+    dialog.locator("[data-existing-large]").check()
+    dialog.locator("[data-existing-preview]").click()
+    dialog.locator("[data-existing-pause]").click()
+    resume = dialog.locator("[data-existing-resume]")
+    expect(resume).to_be_enabled()
+    inspect("paused")
+    page.keyboard.press("Escape")
+    opener.click()
+    expect(resume).to_be_enabled()
+    expect(dialog.locator("[data-existing-root]")).to_have_value(str(legacy))
+    resume.click()
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    opener.click()
+    expect(apply).to_be_enabled(timeout=15000)
+    expect(dialog).to_contain_text("old.mp4")
+    expect(dialog.locator("[data-existing-task]")).to_have_attribute("data-existing-task","completed")
+    inspect("large")
+    assert len(history(api, ids["Camera"])) == 2
+    apply.click()
+    expect(dialog.locator("[data-existing-result]")).to_be_visible(timeout=15000)
+    assert len(history(api, ids["Camera"])) == 3
+    assert [body["action"] for path, body in writes if path.endswith("/task")] == ["start","pause","resume"]
+    assert original == unchanged() and not errors, errors
+    for p in movies:
+        p.unlink()
     assert before == snapshot(root)
     page.close()
 

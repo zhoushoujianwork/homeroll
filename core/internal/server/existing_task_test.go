@@ -83,7 +83,15 @@ func TestLargeBackupTask(t *testing.T) {
 	if second.Preview == nil || second.Preview.Token == first.Preview.Token {
 		t.Fatal(second)
 	}
+	f.restart()
+	if st := status(); !st.Restored || st.Total != 1 || st.Matched != 1 || st.Preview != nil || st.State != "paused" {
+		t.Fatal(st)
+	}
 	apply["preview_id"] = second.Preview.Token
+	f.call(existingRoute+"/apply", apply, 409, nil)
+	f.call(path, resume, 200, nil)
+	third := completed()
+	apply["preview_id"] = third.Preview.Token
 	f.call(existingRoute+"/apply", apply, 200, nil)
 	f.call(existingRoute+"/apply", apply, 409, nil)
 	f.restart()
@@ -95,5 +103,33 @@ func TestLargeBackupTask(t *testing.T) {
 	f.restart()
 	if s := status(); s.State != "idle" {
 		t.Fatal(s)
+	}
+}
+
+func TestLargeBackupReconnect(t *testing.T) {
+	f, id, root := existingFixture(t)
+	const path = "archive/existing/task"
+	drive := filepath.Join(root, "reconnect")
+	var st largeStatus
+	f.call(path, autoBody{"action": "start", "source_id": id, "root": drive}, 200, &st)
+	wait := func(state string) {
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			f.call(path+"?source_id="+id, nil, 200, &st)
+			if st.State == state {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("want %s got %+v", state, st)
+	}
+	wait("failed")
+	if err := os.Mkdir(drive, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.call(path, autoBody{"action": "resume", "task_id": st.ID}, 200, nil)
+	wait("completed")
+	if st.Preview == nil || st.Preview.Token != "" || st.Matched != 0 {
+		t.Fatal(st)
 	}
 }
