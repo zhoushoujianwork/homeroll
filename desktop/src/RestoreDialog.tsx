@@ -4,7 +4,7 @@ import { formatBytes } from "./archive";
 import { restoreRequest } from "./duplicateReview";
 import { tr } from "./i18n";
 
-function blockedMessage(reason: RestorePreview["blocked"]) {
+export function blockedMessage(reason: RestorePreview["blocked"]) {
   switch (reason) {
     case "occupied": return tr("原位置已有同名文件。请先移开该文件，再重新核验。");
     case "missing": return tr("找不到回收的文件。请检查原磁盘是否已连接，以及废纸篓是否已清空。");

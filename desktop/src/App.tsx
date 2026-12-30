@@ -7307,6 +7307,12 @@ function Desktop({ native }: { native?: AppInfo }) {
               cleanupLogs={cleanupLogs}
               onCleanupMarked={handleCleanupMarked}
               onRestoreCleanup={handleRestoreCleanup}
+              onBatchRestore={ids => {
+                const done = new Set(ids);
+                setCleanupLogs(previous => previous.filter(log => !done.has(log.id)));
+                archive.closePreview();
+                void refreshAll();
+              }}
               runningCleanupJobs={runningCleanupJobs}
               onCancelJob={(jobId) => void handleCancelJob(jobId)}
               advisorJobs={advisorJobsFor("duplicates")}

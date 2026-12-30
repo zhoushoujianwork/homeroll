@@ -1,4 +1,5 @@
 import "./dedupe.css";
+import { CleanupBatches } from "./CleanupBatches";
 import { CleanupHistoryRow } from "./CleanupHistoryRow";
 import { useMemo, useState, type ReactNode } from "react";
 import type {
@@ -64,6 +65,7 @@ export interface DedupeWorkspaceProps {
   onResetSkippedAssets: () => void;
   cleanupLogs: CleanupLog[];
   onCleanupMarked: (log: CleanupLog) => void;
+  onBatchRestore: (ids: string[]) => void;
   onRestoreCleanup: (log: CleanupLog) => void;
   runningCleanupJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
@@ -146,6 +148,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     cleanupLogs,
     onCleanupMarked,
     onRestoreCleanup,
+    onBatchRestore,
     runningCleanupJobs,
     onCancelJob,
     advisorJobs,
@@ -356,7 +359,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
           >
             <span>{tr("回收站")}</span>
             {cleanupLogs.length > 0 && (
-              <span className="dd-trash-count">{cleanupLogs.length}</span>
+              <span className="dd-trash-count">{cleanupLogs.length}{cleanupLogs.length === 60 ? '+' : ''}</span>
             )}
           </button>
         </div>}
@@ -862,7 +865,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 ← {tr("返回")}
               </button>
               <strong>
-                {tr("清理历史 ({0})", cleanupLogs.length)}
+                {tr("清理历史")}
               </strong>
             </div>
             <span className="dd-subpage-hint">
@@ -870,12 +873,15 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </span>
           </div>
 
+          <CleanupBatches logs={cleanupLogs} disabled={busy || runningCleanupJobs.length > 0}
+            online={coreOnline} onRestore={onBatchRestore} />
           {cleanupLogs.length === 0 ? (
             <div className="dd-list-empty">
               {tr("暂无清理记录。移入废纸篓的文件会显示在这里，核验后可放回原处。")}
             </div>
           ) : (
             <div className="dd-history-list">
+              <strong className="dd-batch-heading">{tr("最近的单项记录（{0}）", cleanupLogs.length)}</strong>
               {cleanupLogs.map((log) => (
                 <CleanupHistoryRow key={log.id} log={log} size={formatBytes(log.size_bytes)}
                   disabled={busy || !coreOnline} onRestore={onRestoreCleanup} onMarked={onCleanupMarked} />
