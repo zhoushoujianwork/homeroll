@@ -59,7 +59,7 @@ def capture(sock, profile, bundle_id, out, tabs):
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             # Let the hidden-only actions dismiss the previous preview before navigating.
-            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "dedupe_batch"):
+            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             started = time.time_ns()
@@ -91,7 +91,15 @@ def review_previews(tmp, base, capture_views):
     source, = [s for s in api("archive/coverage")["sources"] if s["name"] == "Examples"]
     if source["coverage"]["missing"] != {"count": 1, "bytes": len(files[tmp / "Examples/Pending.png"])}:
         raise RuntimeError("Expected just one unarchived original in Examples")
-    capture_views(["plan_coverage", "plan_repair"])
+    existing = tmp / "Existing"
+    existing.mkdir()
+    original = files[tmp / "Examples/Pending.png"]
+    renamed = existing / "Old copy.png"
+    renamed.write_bytes(original)
+    capture_views(["plan_coverage", "plan_repair", "plan_existing"])
+    if (api("archive/existing?source_id=" + source["source_id"])["items"] or
+            list(existing.iterdir()) != [renamed] or renamed.read_bytes() != original):
+        raise RuntimeError("Existing backup preview unexpectedly changed the library")
 
     # Use only new synthetic files in the disposable Core profile. Introduce one
     # collision after cleanup so the read-only review has both possible outcomes.

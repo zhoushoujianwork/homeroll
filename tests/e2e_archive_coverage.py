@@ -46,6 +46,17 @@ def exercise(root, base, bucket):
     assert rows["Camera"]["coverage"]["cloud_only"] == dict(count=1, bytes=len(cloud[1]))
     assert rows["Camera"]["coverage"]["missing"] == dict(count=1, bytes=len(fresh[1]))
     assert rows["Phone"]["coverage"]["missing"]["count"] == 1
+    # Compare both groups locally even when the app is configured for a cloud target.
+    existing = root / "Legacy"
+    existing.mkdir()
+    for name, (_, data) in (("Vacation", cloud), ("Summer", fresh), ("Private", other)):
+        (existing / (name + ".png")).write_bytes(data)
+    found = api("archive/existing/preview", dict(source_id=src, root=str(existing), include_large=False))
+    assert {Path(i["source_path"]).name for i in found["items"]} == {"old.png", "new.png"}
+    result = api("archive/existing/apply", dict(preview_id=found["preview_id"], confirm=True))
+    assert result["registered"] == 2 and not requests
+    assert coverage() == rows
+    # Recording the two matches may not silently alter either repair plan.
     stored = []
     for group, item, result in (("missing", fresh, "local_only"), ("cloud_only", cloud, "both")):
         scope = dict(repair_source_id=src, repair_group=group)
