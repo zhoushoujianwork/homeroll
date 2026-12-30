@@ -48,19 +48,19 @@ func BuiltinSpecs() []ConnectorSpec {
 		},
 		{
 			Kind:         domain.SourceGooglePhotos,
-			DisplayName:  "Google Photos（官方合规双通道）",
+			DisplayName:  "Google Photos",
 			Status:       "ready",
 			Platforms:    []string{"macos", "windows", "linux"},
 			Capabilities: []Capability{CapReadOnlyScan, CapArchiveWrite, CapCloudSync},
-			Description:  "存量对齐走 Google Takeout sidecar 索引导入；归档推送走官方 photoslibrary.appendonly + 建相册 API（自动防重传）。",
+			Description:  "通过 Google OAuth 登录，在 Picker 选择照片和视频后确认下载。归档上传需要另行授权。",
 		},
 		{
 			Kind:         domain.SourceYiKeImport,
-			DisplayName:  "一刻相册（导出包导入对齐）",
+			DisplayName:  "一刻相册",
 			Status:       "ready",
 			Platforms:    []string{"macos", "windows", "linux"},
 			Capabilities: []Capability{CapReadOnlyScan, CapEXIFRecovery},
-			Description:  "按低优先级导入一刻导出目录，自动识别压缩副本并从文件名补全缺失拍摄日期。",
+			Description:  "Mac 上可在临时窗口登录一刻官网并选图下载。确认后只读扫描下载目录，不自动同步全库。",
 		},
 	}
 }
