@@ -1,5 +1,9 @@
 export const cloud: Record<string, string> = {
   "其中 {0} 台设备还会扫描云端暂存目录，并取回新上传的原片。": "For {0} of these devices, the desktop also scans cloud inboxes and downloads new originals.",
+  "立即检查": "Check Now",
+  "已安排检查授权范围内的暂存原片。": "Queued a check of approved inboxes.",
+  "上次检查成功：{0}": "Last successful check: {0}",
+  "检查未启动。请稍后重试，若授权范围有变，请停止自动归档后重新预览。": "Check could not start. Try again later. If the scope changed, stop auto archive and preview it again.",
   "家庭云归档": "Family cloud archive",
   "同步暂停，请检查归档目标和设备范围。": "Sync paused. Check the destination and approved devices.",
   "正在核对家庭暂存和归档…": "Checking family inbox and archive…",

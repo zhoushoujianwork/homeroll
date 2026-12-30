@@ -296,7 +296,11 @@ for (const patch of [
   assert.equal(nextPhonePrompt([{...pair,purpose:"other"}],"",new Set(),40000), undefined);
 }
 
-import { familyInboxAction } from "./mobileReceiver.ts";
+import { familyInboxAction, pairingCloudFeedback } from "./mobileReceiver.ts";
+assert.notEqual(pairingCloudFeedback(true, true), pairingCloudFeedback(true, false));
+assert.equal(pairingCloudFeedback(true), pairingCloudFeedback(true, false));
+assert.notEqual(pairingCloudFeedback(false), pairingCloudFeedback(true, false));
+assert.deepEqual(familyInboxAction("check", "unused"), {action:"check",confirm:true});
 assert.deepEqual(familyInboxAction("preview"), {action: "preview"});
 assert.equal(familyInboxAction("enable", ""), null);
 assert.deepEqual(familyInboxAction("enable","fixture"), {action:"enable",preview_id:"fixture",confirm:true});

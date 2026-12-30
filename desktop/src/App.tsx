@@ -3072,11 +3072,13 @@ function Desktop({ native }: { native?: AppInfo }) {
           "mobile_device_revoked",
           "mobile_device_removed",
           "mobile_ingest_completed",
+          "family_library_changed",
           "mobile_inbox_released",
           "archive_applied",
         ]) {
           es.addEventListener(name, () => {
-            if (name === "mobile_ingest_completed" || name === "archive_applied") {
+            // Share the same timers when a single ingest emits both notifications.
+            if (name === "mobile_ingest_completed" || name === "family_library_changed" || name === "archive_applied") {
               scheduleMobileRefresh(600);
               scheduleRefresh(1200);
             } else {
