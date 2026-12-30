@@ -2,6 +2,19 @@
 #import "../src/yike_picker.m"
 #include <assert.h>
 
+// Exercise target/action and enabled state without creating a visible window.
+@interface TestControls : NSObject
+@property BOOL enabled, closed;
+@end
+@implementation TestControls
+- (void)performClose:(id)sender { self.closed = YES; }
+@end
+
+static void assertProgress(BOOL open, uint64_t saved, uint64_t pending, uint64_t failed) {
+    RMYikeProgress value = homeroll_yike_picker_progress();
+    assert(value.open == open && value.saved == saved && value.pending == pending && value.failed == failed);
+}
+
 static void recordResult(void *ctx, int ok, const char *message) {
     assert(message);
     *(int *)ctx = ok;
@@ -83,6 +96,16 @@ int main(void) {
         NSURL *folder = [fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
         assert([fm createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:nil]);
         RMYikePicker *picker = [RMYikePicker new];
+        assertProgress(NO, 0, 0, 0);
+        TestControls *controls = [TestControls new];
+        picker.done = (NSButton *)controls;
+        picker.window = (NSWindow *)controls;
+        __block NSString *returnedPath;
+        picker.finish = ^(NSString *path) { returnedPath = path; };
+        [picker report:@"start"];
+        assertProgress(YES, 0, 0, 0);
+        [picker finishSelection:nil];
+        assert(!controls.enabled && !controls.closed);
         picker.folder = folder;
         picker.transfers = NSMapTable.strongToStrongObjectsMapTable;
         NSURL *original = [folder URLByAppendingPathComponent:@"test.jpg"];
@@ -99,6 +122,30 @@ int main(void) {
         assert([[NSData dataWithBytes:"\xff\xd8\xff............." length:16] writeToURL:partial atomically:YES]);
         [picker downloadDidFinish:key];
         assert(picker.saved == 1 && picker.transfers.count == 0 && !mediaHeader(original));
+        assertProgress(YES, 1, 0, 0);
+        assert(controls.enabled);
+        [picker.transfers setObject:[RMYikeTransfer new] forKey:key];
+        [picker report:@"next"];
+        assertProgress(YES, 1, 1, 0);
+        [picker finishSelection:nil];
+        assert(!controls.enabled && !controls.closed);
+        [picker download:key decideDestinationUsingResponse:response suggestedFilename:@"album.zip"
+            completionHandler:^(NSURL *url) { assert(!url); }];
+        assertProgress(YES, 1, 0, 1);
+        assert(controls.enabled);
+        [picker finishSelection:nil];
+        assert(controls.closed);
+        [picker windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:nil]];
+        assert([returnedPath isEqualToString:folder.path]);
+        [picker report:@"late event"];
+        assertProgress(NO, 1, 0, 1);
+        RMYikePicker *next = [RMYikePicker new];
+        next.finish = ^(NSString *path) { returnedPath = path; };
+        [next report:@"start"];
+        assertProgress(YES, 0, 0, 0);
+        [next windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:nil]];
+        assert([returnedPath isEqualToString:@""]);
+        assertProgress(NO, 0, 0, 0);
         assert([fm contentsOfDirectoryAtPath:folder.path error:nil].count == 2);
         assert([fm removeItemAtURL:folder error:nil]);
     }

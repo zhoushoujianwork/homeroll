@@ -111,11 +111,24 @@ static WKWebsiteDataStore *yikeStore(BOOL remember, NSUUID *identifier) {
 @implementation RMYikeTransfer
 @end
 
+// Only publish counters. No access to the website, account or destination.
+// Native delegates run on the main thread, but Tauri may read from any thread.
+typedef struct {
+    _Bool open;
+    uint64_t saved, pending, failed;
+} RMYikeProgress;
+static RMYikeProgress lastProgress;
+
+RMYikeProgress homeroll_yike_picker_progress(void) {
+    @synchronized (RMYikeTransfer.class) { return lastProgress; }
+}
+
 API_AVAILABLE(macos(11.3))
 @interface RMYikePicker : NSObject <NSWindowDelegate, WKNavigationDelegate, WKDownloadDelegate>
 @property(strong) NSWindow *window;
 @property(strong) WKWebView *web;
 @property(strong) NSTextField *status;
+@property(strong) NSButton *done;
 @property(strong) NSURL *folder;
 @property(strong) NSMapTable<WKDownload *, RMYikeTransfer *> *transfers;
 @property NSInteger saved, failed;
@@ -126,6 +139,19 @@ API_AVAILABLE(macos(11.3))
 static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 
 @implementation RMYikePicker
+- (void)publishProgress:(BOOL)open {
+    RMYikeProgress progress = { open, self.saved, self.transfers.count, self.failed };
+    @synchronized (RMYikeTransfer.class) { lastProgress = progress; }
+}
+
+- (BOOL)canFinish {
+    return self.saved > 0 && !self.transfers.count && !self.choosing;
+}
+
+- (void)finishSelection:(id)sender {
+    if ([self canFinish]) [self.window performClose:sender];
+}
+
 - (void)showWithStore:(WKWebsiteDataStore *)store {
     self.transfers = NSMapTable.strongToStrongObjectsMapTable;
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1060,740)
@@ -136,14 +162,23 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
     self.window.title = store.persistent ? @"一刻相册 · 记住登录" : @"一刻相册 · 临时登录";
     self.window.contentMinSize = NSMakeSize(720,500);
     NSView *view = self.window.contentView;
-    self.status = [NSTextField labelWithString:@"在一刻官网登录后选图下载。首次下载请选择保存位置，完成后关闭窗口返回 RollMori。"];
-    self.status.frame = NSMakeRect(16,10,1028,24);
+    self.done = [NSButton buttonWithTitle:@"完成并返回" target:self action:@selector(finishSelection:)];
+    self.done.frame = NSMakeRect(916,13,132,32);
+    self.done.autoresizingMask = NSViewMinXMargin;
+    self.done.keyEquivalent = @"\r";
+    self.done.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    self.done.toolTip = @"返回 RollMori 确认入库（⌘↩）";
+    [view addSubview:self.done];
+
+    self.status = [NSTextField wrappingLabelWithString:@""];
+    self.status.frame = NSMakeRect(16,9,888,40);
     self.status.autoresizingMask = NSViewWidthSizable;
     [view addSubview:self.status];
+    [self report:@"登录后选一张照片或一个视频，点「下载」并选择保存位置。不支持压缩包。"];
 
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = store;
-    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,44,1060,696) configuration:config];
+    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,58,1060,682) configuration:config];
     self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.web.navigationDelegate = self;
     self.web.allowsBackForwardNavigationGestures = YES;
@@ -154,7 +189,10 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 }
 
 - (void)report:(NSString *)message {
-    self.status.stringValue = [NSString stringWithFormat:@"已保存 %ld · 下载中 %ld · 失败 %ld    %@",
+    if (!self.finish) return;
+    [self publishProgress:YES];
+    self.done.enabled = [self canFinish];
+    self.status.stringValue = [NSString stringWithFormat:@"已保存 %ld · 下载中 %ld · 失败 %ld\n%@",
         (long)self.saved, (long)self.transfers.count, (long)self.failed, message];
 }
 
@@ -201,7 +239,7 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 - (void)track:(WKDownload *)download {
     [self.transfers setObject:[RMYikeTransfer new] forKey:download];
     download.delegate = self;
-    [self report:@"下载完成后关闭窗口即可返回。"];
+    [self report:@"请等待下载完成，再点「完成并返回」。"];
 }
 
 - (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
@@ -252,15 +290,16 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
     panel.prompt = @"确认下载";
     panel.message = @"将在所选位置新建独立文件夹，保存本次一刻相册窗口下载的照片和视频。";
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (!self.finish) return;
         self.choosing = NO;
         NSString *message = @"已取消下载。";
-        if (result == NSModalResponseOK && self.finish) {
+        if (result == NSModalResponseOK) {
             NSString *leaf = [@"一刻相册-" stringByAppendingString:NSUUID.UUID.UUIDString];
             NSURL *folder = [panel.URL URLByAppendingPathComponent:leaf isDirectory:YES];
             if (safeParent(panel.URL) && [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:NO
                     attributes:@{NSFilePosixPermissions:@0700} error:nil]) {
                 self.folder = folder;
-                message = @"下载完成后关闭窗口即可返回。";
+                message = @"请等待下载完成，再点「完成并返回」。";
             } else {
                 self.failed++;
                 message = @"无法创建下载文件夹，请重试并选择其他位置。";
@@ -282,7 +321,7 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
             transfer.name.stringByDeletingPathExtension,[NSUUID.UUID.UUIDString substringToIndex:8],transfer.name.pathExtension]];
     if (mediaHeader(transfer.partial) && [fm moveItemAtURL:transfer.partial toURL:target error:nil]) {
         self.saved++;
-        [self report:@"可继续选图，或关闭窗口返回并扫描已保存的文件。"];
+        [self report:@"可继续选图，或点「完成并返回」到 RollMori 确认入库。"];
     } else {
         self.failed++;
         discardPartial(transfer.partial);
@@ -325,6 +364,7 @@ static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
         else [item cancel:^(NSData * __unused data) { discardPartial(transfer.partial); }];
     }
     [self.transfers removeAllObjects];
+    [self publishProgress:NO];
     self.finish(self.saved ? self.folder.path : @"");
     self.finish = nil;
     activePicker = nil;

@@ -2049,6 +2049,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  reportYikePicker: (value: import("./yikeSession").YikeProgress) =>
+    request<{ ok: boolean }>("/api/ui/yike-picker", {
+      method: "POST", body: JSON.stringify(value), signal: AbortSignal.timeout(2000),
+    }),
   syncUIState: (payload: {
     active_tab: string;
     selected_asset_id?: string;

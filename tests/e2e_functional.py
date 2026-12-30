@@ -401,6 +401,20 @@ def main() -> int:
             })
             assert "error" not in r_disc, r_disc
 
+            # A desktop SSE connection keeps picker progress live. Only counts cross MCP.
+            with urllib.request.urlopen(base + "/api/events", timeout=5) as events:
+                assert events.readline().strip() == b"event: state"
+                for pending in (1, 0):
+                    progress = {"open": bool(pending), "saved": 2 - pending, "pending": pending, "failed": 1}
+                    code, result = http_json(base, "POST", "/api/ui/yike-picker", progress)
+                    assert code == 200 and result["ok"], result
+                    reply = mcp_unix_call(sock_path, {
+                        "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+                        "params": {"name": "homeroll_get_ui_state", "arguments": {}},
+                    })
+                    state = json.loads(reply["result"]["content"][0]["text"])
+                    assert state["yike_picker"] == progress, state.get("yike_picker")
+
             r_nav = mcp_unix_call(sock_path, {
                 "jsonrpc": "2.0",
                 "id": 2,

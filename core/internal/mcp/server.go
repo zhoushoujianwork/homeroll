@@ -326,7 +326,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 
 	r.register(Tool{
 		Name:        "homeroll_get_ui_state",
-		Description: "Inspect the live RollMori desktop UI state (active tab, connected UI count, last AI action, latest plan ID).",
+		Description: "Inspect the live RollMori desktop UI state (active tab, connected UI count, last AI action, latest plan ID, optional yike_picker download counts). Picker activity does not establish login status.",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
 			return r.hub.State(), nil

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { sessionStatus } from "./yikeSession.ts";
+import { pickYike, sessionStatus } from "./yikeSession.ts";
 import {
   canConfirmGoogleArchive,
   canRestoreGoogleClient,
@@ -145,3 +145,13 @@ assert.deepEqual(await sessionStatus(async command => {
   return { supported: true, remember: true };
 }), { supported: true, remember: true });
 console.log("Google Photos and YiKe account helpers passed");
+
+const closed = { open: false, saved: 2, pending: 0, failed: 1 };
+const reports = [];
+assert.equal(await pickYike(async () => "/selected", async () => ({ ...closed, cookie: "private" }),
+  state => reports.push(state), async state => reports.push(state)), "/selected");
+assert.deepEqual(reports, [closed, closed]);
+assert.equal(await pickYike(async () => "", async () => ({ ...closed, saved: 0 }),
+  () => {}, async () => { throw Error("offline"); }), "");
+await assert.rejects(pickYike(async () => { throw Error("picker failed"); },
+  async () => closed, () => {}, async () => {}), /picker failed/);
