@@ -1118,7 +1118,11 @@ func TestMobileStagedInboxArchiveReleaseAndContinuity(t *testing.T) {
 	}
 
 	// 10. Undo restores released staging file back to original inbox path.
-	if _, err := planner.RestoreTrashedItem(db, releaseRes.Logs[0].ID); err != nil {
+	restore, err := planner.PreviewRestore(t.Context(), db, releaseRes.Logs[0].ID)
+	if err != nil || restore.Blocked != "" {
+		t.Fatal(restore.Blocked, err)
+	}
+	if _, err := planner.ApplyRestore(t.Context(), db, restore, true); err != nil {
 		t.Fatalf("RestoreTrashedItem: %v", err)
 	}
 	if _, err := os.Stat(releaseRes.Logs[0].OriginalURI); err != nil {
@@ -1515,6 +1519,28 @@ func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
 	}
 	waitReady("Device A", framesA)
 	waitReady("Device B", framesB)
+
+	// Device-specific releases invalidate only that device. A subsequent
+	// restore is an ordered barrier and must never forward desktop paths.
+	hub.RecordLedgerMutation("mobile_inbox_released", "ui", map[string]any{"device_id": grantA.DeviceID, "logs": "private"})
+	hub.RecordLedgerMutation("cleanup_restored", "ui", map[string]any{"original_uri": "/private/photos", "log_id": "private"})
+	hub.RecordLedgerMutation("mobile_inbox_released", "ui", map[string]any{"logs": "private"})
+	checkSignal := func(ch <-chan testSSEFrame, want string) {
+		t.Helper()
+		select {
+		case frame := <-ch:
+			if frame.Event != want || frame.Data != "{}" {
+				t.Fatalf("expected %s without payload, got %+v", want, frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing %s", want)
+		}
+	}
+	checkSignal(framesA, "archive_coverage_changed")
+	for _, frames := range []<-chan testSSEFrame{framesA, framesB} {
+		checkSignal(frames, "cleanup_restored")
+		checkSignal(frames, "archive_coverage_changed")
+	}
 
 	// Revoke Device A via desktop loopback endpoint.
 	revokeBody, _ := json.Marshal(map[string]string{"device_id": grantA.DeviceID})

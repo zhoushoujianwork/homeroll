@@ -1610,6 +1610,24 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
+			if ev.Type == "mobile_inbox_released" {
+				target, _ := ev.Payload["device_id"].(string)
+				if target == "" || target == dev.ID {
+					if _, err := io.WriteString(w, "event: archive_coverage_changed\ndata: {}\n\n"); err != nil {
+						return
+					}
+					flusher.Flush()
+				}
+				continue
+			}
+			if ev.Type == "cleanup_restored" {
+				// The phone refreshes its manifest. Desktop paths and log IDs stay local.
+				if _, err := io.WriteString(w, "event: cleanup_restored\ndata: {}\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+				continue
+			}
 			if !isMobileSyncEventType(ev.Type) {
 				continue
 			}
