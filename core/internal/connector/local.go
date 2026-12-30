@@ -12,30 +12,11 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
 )
 
-type ScanProgress struct {
-	ScannedFiles     int    `json:"scanned_files"`
-	MediaIndexed     int    `json:"media_indexed"`
-	NewAssets        int    `json:"new_assets"`
-	DuplicateHits    int    `json:"duplicate_hits"`
-	SkippedUnchanged int    `json:"skipped_unchanged"`
-	BytesHashed      int64  `json:"bytes_hashed"`
-	CurrentFile      string `json:"current_file"`
-}
-
-type ScanStats struct {
-	SourceID         string `json:"source_id"`
-	SourceName       string `json:"source_name"`
-	Kind             string `json:"kind"`
-	ScannedFiles     int    `json:"scanned_files"`
-	MediaIndexed     int    `json:"media_indexed"`
-	NewAssets        int    `json:"new_assets"`
-	DuplicateHits    int    `json:"duplicate_hits"`
-	SkippedUnchanged int    `json:"skipped_unchanged"`
-	SkippedNonMedia  int    `json:"skipped_non_media"`
-	TotalBytesHashed int64  `json:"total_bytes_hashed"`
-}
+type ScanProgress = source.Progress
+type ScanStats = source.Stats
 
 // nestedChildSourceRoots returns cleaned absolute paths of any other connected
 // filesystem sources that live strictly underneath absRoot. Skipping them during
@@ -294,6 +275,6 @@ func ScanLocalDirectoryWithProgress(
 
 	_, _, _ = db.PruneExcludedSourceReplicas(src.ID, excludedChildRoots, skipPhotoLibraries)
 	_ = db.MarkSourceScanned(src.ID)
-	IndexLiveExports(ctx,db,src.ID)
+	IndexLiveExports(ctx, db, src.ID)
 	return stats, nil
 }

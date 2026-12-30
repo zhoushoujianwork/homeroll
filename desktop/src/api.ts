@@ -1178,6 +1178,8 @@ export interface MobilePreviewStatus {
 }
 
 export interface GooglePhotosStatus {
+  client_source: "app" | "custom" | "none";
+  app_client_available: boolean;
   configured: boolean;
   connected: boolean;
   write_enabled: boolean;
@@ -1848,6 +1850,11 @@ export const api = {
     }),
   getGooglePhotosStatus: () =>
     request<GooglePhotosStatus>("/api/google-photos/status", { cache: "no-store" }),
+  restoreGooglePhotosClient: (payload: { confirm: true }) =>
+    request<GooglePhotosStatus>("/api/google-photos/config/default", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   saveGooglePhotosConfig: (payload: { client_id: string; client_secret: string }) =>
     request<GooglePhotosStatus>("/api/google-photos/config", {
       method: "POST",

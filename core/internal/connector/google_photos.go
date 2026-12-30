@@ -27,6 +27,11 @@ const DefaultGooglePhotosBaseURL = "https://photoslibrary.googleapis.com"
 // ScanGoogleTakeoutDirectory indexes an extracted Google Photos Takeout archive read-only,
 // recovering reliable capture timestamps from Google's sidecar JSON files and computing SHA-256 + dHash.
 func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath string) (ScanStats, error) {
+	return ScanTakeout(context.Background(), db, sourceName, rootPath)
+}
+
+// ScanTakeout checks cancellation between files, including skipped entries.
+func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string) (ScanStats, error) {
 	absRoot, err := filepath.Abs(rootPath)
 	if err != nil {
 		return ScanStats{}, err
@@ -56,6 +61,9 @@ func ScanGoogleTakeoutDirectory(db *ledger.DB, sourceName string, rootPath strin
 	}
 
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return nil
 		}

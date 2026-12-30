@@ -32,6 +32,7 @@ helpers/vision-tagger/.build/
 
 # Local test fixtures & runtime data
 .homeroll/
+.wrangler/
 tmp/
 
 # Local exports and promotional media

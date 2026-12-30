@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, type ScanJob } from "./api";
-import { SourceDialog } from "./SourceDialog";
+import { ConfirmSourceAction, SourceDialog } from "./SourceDialog";
 import { tr } from "./i18n";
+import { sessionStatus, type YikeSession } from "./yikeSession";
 
 export function YikeSheet({ nativePicker, online, onClose, onJob, onPickFolder }: {
   nativePicker: boolean; online: boolean; onClose: () => void;
@@ -12,18 +13,55 @@ export function YikeSheet({ nativePicker, online, onClose, onJob, onPickFolder }
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [phase, setPhase] = useState<"login" | "folder" | "scan" | null>(null);
+  const [phase, setPhase] = useState<"login" | "folder" | "scan" | "forget" | null>(null);
+  const [session, setSession] = useState<YikeSession | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (!nativePicker) return;
+    let active = true;
+    void sessionStatus(invoke).then(next => {
+      if (!active) return;
+      setSession(next);
+      setRemember(next.remember);
+    });
+    return () => { active = false; };
+  }, [nativePicker]);
+
+  async function forget() {
+    if (phase || !session?.remember) return;
+    setPhase("forget");
+    setError("");
+    try {
+      await invoke("yike_forget_session", { confirm: true });
+      setSession({ supported: true, remember: false });
+      setRemember(false);
+      setCleared(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPhase(null);
+    }
+  }
 
   async function choose(kind: "login" | "folder") {
     if (phase) return;
     setPhase(kind);
     setError("");
     try {
-      const selected = kind === "login" ? await invoke<string>("yike_picker") : (await onPickFolder())[0];
+      setCleared(false);
+      const selected = kind === "login"
+        ? await invoke<string>("yike_picker", { remember: session?.supported === true && remember })
+        : (await onPickFolder())[0];
       if (selected) setPath(selected);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      if (kind === "login" && session?.supported && remember) {
+        const next = await sessionStatus(invoke);
+        setSession(next);
+        setRemember(next.remember);
+      }
       setPhase(null);
     }
   }
@@ -49,10 +87,28 @@ export function YikeSheet({ nativePicker, online, onClose, onJob, onPickFolder }
     <SourceDialog title={tr("一刻相册")} onClose={onClose}>
       <form className="sheet-form gp-sheet-body" onSubmit={scan}>
         {nativePicker && <>
-          <button className="apple-btn primary" type="button" disabled={!!phase} onClick={() => void choose("login")}>
+          <button className="apple-btn primary" type="button" disabled={!!phase || !session} onClick={() => void choose("login")}>
             {phase === "login" ? tr("等待一刻相册下载完成…") : tr("登录一刻相册并选图")}
           </button>
-          <div className="sheet-note">{tr("在临时窗口登录一刻官网，选择原图下载。下载完成后关闭窗口，回到这里确认入库。不支持全库自动同步或压缩包。")}</div>
+          {session?.supported && <div className="yike-session">
+            <label>
+              <input type="checkbox" checked={remember} disabled={!!phase}
+                onChange={event => { setRemember(event.target.checked); setCleared(false); }} />
+              {tr("在此 Mac 上记住一刻登录")}
+            </label>
+            {session.remember && <ConfirmSourceAction
+              label={tr("清除登录资料…")} confirmLabel={tr("确认清除")}
+              description={tr("将清除此 Mac 上 RollMori 专用窗口保存的一刻网站数据。下次需要重新登录，已下载的照片和视频会保留。")}
+              disabled={!!phase} onConfirm={() => void forget()} />}
+          </div>}
+          {cleared && <div role="status" className="row-sub">{tr("已清除此 Mac 上的一刻登录资料。")}</div>}
+          <div className="sheet-note">
+            {session && !remember && (session.remember
+              ? tr("本次使用临时窗口，保留之前的登录资料。")
+              : tr("本次使用临时窗口，关闭后不保留登录资料。"))}
+            {session && remember && tr("登录资料仅保存在此 Mac 的独立窗口中，网站可能要求重新登录。")}
+            {" "}{tr("在一刻官网选图下载，完成后关闭窗口并确认入库。不支持全库自动同步或压缩包。")}
+          </div>
         </>}
         <div className="field">
           <span><label htmlFor="yike-path">{tr("下载目录（也可选择已有目录）")}</label></span>

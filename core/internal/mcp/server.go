@@ -21,8 +21,14 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/scancatalog"
 	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 	"github.com/zhoushoujianwork/rollmori/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/applephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/builtin"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/googlephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/s3oss"
 )
 
 var ServerVersion = version.Version
@@ -171,7 +177,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		Description: "List RollMori's supported storage connectors (Local, Apple Photos, Aliyun OSS/S3, Google Photos, YiKe) and their status.",
 		ReadOnly:    true,
 		Handler: func(_ map[string]any) (any, error) {
-			return map[string]any{"connectors": connector.BuiltinSpecs()}, nil
+			return map[string]any{"connectors": source.BuiltinSpecs()}, nil
 		},
 	})
 
@@ -236,7 +242,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			if kindStr != "" {
 				kind = domain.SourceKind(kindStr)
 			}
-			stats, err := connector.ScanLocalDirectory(r.db, name, kind, path)
+			stats, err := builtin.ScanDirectory(context.Background(), scancatalog.Borrow(r.db), name, kind, path, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -400,7 +406,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		Required: []string{"endpoint", "bucket"},
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
-			cfg := connector.S3ScanConfig{
+			cfg := s3oss.Bucket{
 				SourceName:      strArg(args, "source_name"),
 				Endpoint:        strArg(args, "endpoint"),
 				Region:          strArg(args, "region"),
@@ -427,7 +433,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			if mk, ok := args["max_keys"].(float64); ok && mk > 0 {
 				cfg.MaxKeys = int(mk)
 			}
-			stats, err := connector.ScanS3CompatibleBucket(context.Background(), r.db, cfg)
+			stats, err := cfg.Scan(context.Background(), scancatalog.Borrow(r.db), nil)
 			if err != nil {
 				return nil, err
 			}
@@ -477,7 +483,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		Handler: func(args map[string]any) (any, error) {
 			path := strArg(args, "path")
 			name := strArg(args, "source_name")
-			stats, err := connector.ScanGoogleTakeoutDirectory(r.db, name, path)
+			stats, err := googlephotos.Takeout{Name: name, Path: path}.Scan(context.Background(), scancatalog.Borrow(r.db), nil)
 			if err != nil {
 				return nil, err
 			}
@@ -504,7 +510,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			if v, ok := args["limit"].(float64); ok && v > 0 {
 				limit = int(v)
 			}
-			stats, err := connector.ScanApplePhotosViaHelper(context.Background(), r.db, name, "", limit)
+			stats, err := applephotos.Library{Name: name, Limit: limit}.Scan(context.Background(), scancatalog.Borrow(r.db), nil)
 			if err != nil {
 				return nil, err
 			}
@@ -764,7 +770,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 					}
 				}
 			}
-			candidates, err := connector.DiscoverLocalCandidates(r.db, roots)
+			candidates, err := builtin.Discover(context.Background(), scancatalog.Borrow(r.db), roots)
 			if err != nil {
 				return nil, err
 			}
@@ -780,7 +786,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		},
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
-			report, err := connector.RescanLocalSources(r.db, strArg(args, "source_id"))
+			report, err := builtin.RescanLocalSources(context.Background(), scancatalog.Borrow(r.db), strArg(args, "source_id"))
 			if err != nil {
 				return nil, err
 			}

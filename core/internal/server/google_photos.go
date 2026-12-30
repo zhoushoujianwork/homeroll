@@ -13,6 +13,8 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/scancatalog"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/googlephotos"
 )
 
 const googlePhotosWriteNotEnabledMsg = "google photos write permission not enabled; authorize backup destination first"
@@ -79,6 +81,7 @@ func (s *Server) buildGoogleStatus() connector.GooglePhotosStatus {
 func (s *Server) googlePhotosRoutes() {
 	s.mux.HandleFunc("GET /api/google-photos/status", s.handleGooglePhotosStatus)
 	s.mux.HandleFunc("POST /api/google-photos/config", s.handleGooglePhotosConfig)
+	s.mux.HandleFunc("POST /api/google-photos/config/default", s.handleGoogleAppClient)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/start", s.handleGoogleOAuthStart)
 	s.mux.HandleFunc("GET /api/google-photos/oauth/status", s.handleGoogleOAuthStatus)
 	s.mux.HandleFunc("POST /api/google-photos/oauth/cancel", s.handleGoogleOAuthCancel)
@@ -110,27 +113,24 @@ func (s *Server) handleGooglePhotosConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	store := s.googleStore()
-	existing, ok, _ := store.Load()
-	updated := connector.GoogleCredentials{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
+	if err := s.googleStore().UseCustomClient(clientID, clientSecret); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
 	}
-	// Preserve active tokens when updating client_secret for the same client_id; reset tokens if client_id changed.
-	if ok && existing.ClientID == clientID {
-		updated.AccessToken = existing.AccessToken
-		updated.RefreshToken = existing.RefreshToken
-		updated.Expiry = existing.Expiry
-		updated.Scopes = existing.Scopes
-		updated.AccountEmail = existing.AccountEmail
-		updated.AccountName = existing.AccountName
-		if updated.ClientSecret == "" {
-			updated.ClientSecret = existing.ClientSecret
-		}
+	s.setGoogleLastError("")
+	writeJSON(w, http.StatusOK, s.buildGoogleStatus())
+}
+
+func (s *Server) handleGoogleAppClient(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm bool `json:"confirm"`
 	}
-	if err := store.Save(updated); err != nil {
-		s.setGoogleLastError(err.Error())
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "confirm=true is required"})
+		return
+	}
+	if err := s.googleStore().UseAppClient(); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	s.setGoogleLastError("")
@@ -254,7 +254,7 @@ func (s *Server) handleGoogleOAuthDisconnect(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, s.buildGoogleStatus())
 }
 
-func pickerPollingMillis(config *connector.PickerPollingConfig) (int64, int64) {
+func pickerPollingMillis(config *googlephotos.PollingConfig) (int64, int64) {
 	if config == nil {
 		return 0, 0
 	}
@@ -279,7 +279,7 @@ func (s *Server) handleGooglePickerCreate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
-	sess, err := connector.CreatePickerSession(r.Context(), client, pickerBase, creds.AccessToken)
+	sess, err := googlephotos.Picker{Client: client, BaseURL: pickerBase, AccessToken: creds.AccessToken}.Create(r.Context())
 	if err != nil {
 		s.setGoogleLastError(err.Error())
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -313,7 +313,8 @@ func (s *Server) handleGooglePickerGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
-	sess, err := connector.GetPickerSession(r.Context(), client, pickerBase, creds.AccessToken, sessionID)
+	picker := googlephotos.Picker{Client: client, BaseURL: pickerBase, AccessToken: creds.AccessToken}
+	sess, err := picker.Session(r.Context(), sessionID)
 	if err != nil {
 		s.setGoogleLastError(err.Error())
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -336,7 +337,7 @@ func (s *Server) handleGooglePickerGet(w http.ResponseWriter, r *http.Request) {
 	samples := []sampleItem{}
 
 	if sess.MediaItemsSet {
-		items, listErr := connector.ListPickedMediaItems(r.Context(), client, pickerBase, creds.AccessToken, sessionID)
+		items, listErr := picker.Items(r.Context(), sessionID)
 		if listErr != nil {
 			s.setGoogleLastError(listErr.Error())
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": listErr.Error()})
@@ -418,16 +419,10 @@ func (s *Server) handleGooglePickerImportJob(w http.ResponseWriter, r *http.Requ
 	}
 
 	go func() {
-		res, importErr := connector.ImportPickedMediaItems(
-			ctx,
-			s.db,
-			client,
-			pickerBase,
-			creds.AccessToken,
-			req.SessionID,
-			downloadDir,
-			sourceName,
-			func(p connector.PickerImportProgress) {
+		selection := googlephotos.Selection{Picker: googlephotos.Picker{Client: client, BaseURL: pickerBase, AccessToken: creds.AccessToken},
+			SessionID: req.SessionID, DownloadDir: downloadDir, Name: sourceName}
+		res, importErr := selection.Import(ctx, scancatalog.Borrow(s.db), req.Confirm,
+			func(p googlephotos.ImportProgress) {
 				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
 					j.TotalItems = p.TotalItems
 					j.ProcessedItems = p.ProcessedItems

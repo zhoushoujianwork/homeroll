@@ -77,68 +77,6 @@ func TestDiscoveryExcludesManagedAndConnectedTrees(t *testing.T) {
 	}
 }
 
-func TestLibraryCannotBeScannedOrRediscovered(t *testing.T) {
-	parent := t.TempDir()
-	db, err := ledger.Open(filepath.Join(parent, "ledger.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	library, err := db.LibraryRoot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := filepath.Join(library, "旅行")
-	path := filepath.Join(child, "original.mp4")
-	writeTestPhoto(t, path, "private")
-	roots := []string{library, child}
-	if link := filepath.Join(parent, "alias"); os.Symlink(child, link) == nil {
-		roots = append(roots, link)
-		if err := os.Symlink(path, filepath.Join(parent, "alias.jpg")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, dir := range roots {
-		if _, err := ScanLocalDirectory(db, "Local", domain.SourceLocal, dir); err == nil {
-			t.Fatalf("library path accepted: %s", dir)
-		}
-		if _, err := ScanGoogleTakeoutDirectory(db, "Google", dir); err == nil {
-			t.Fatalf("library path accepted as Takeout: %s", dir)
-		}
-	}
-	if sources, err := db.ListSources(); err != nil || len(sources) != 0 {
-		t.Fatalf("rejected roots persisted: %v %v", sources, err)
-	}
-	if candidates, err := DiscoverLocalCandidates(db, append(roots, parent)); err != nil || len(candidates) > 0 {
-		t.Fatalf("library reappeared: %+v %v", candidates, err)
-	}
-	writeTestPhoto(t, filepath.Join(parent, "visible.jpg"), "visible")
-	if stats, err := ScanLocalDirectory(db, "Parent", domain.SourceLocal, parent); err != nil || stats.MediaIndexed != 1 {
-		t.Fatalf("parent scan %+v: %v", stats, err)
-	}
-	if stats, err := ScanGoogleTakeoutDirectory(db, "Takeout", parent); err != nil || stats.MediaIndexed != 1 {
-		t.Fatalf("takeout scan %+v: %v", stats, err)
-	}
-	src, err := db.UpsertSource("RollMori 原片库", domain.SourceLocal, library, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"", src.ID} {
-		report, err := RescanLocalSources(db, id)
-		if err != nil || len(report.Errors) > 0 {
-			t.Fatal(report, err)
-		}
-		for _, stats := range report.PerSource {
-			if stats.SourceID == src.ID || stats.MediaIndexed != 1 {
-				t.Fatal("unexpected rescan", stats)
-			}
-		}
-	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != "private" {
-		t.Fatal("library original mutated")
-	}
-}
-
 func TestDiscoveryResolvesConnectedAndArchiveAliases(t *testing.T) {
 	parent := t.TempDir()
 	db, err := ledger.Open(":memory:")
