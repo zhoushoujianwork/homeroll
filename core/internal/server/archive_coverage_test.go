@@ -1,0 +1,177 @@
+package server
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+)
+
+func (f *autoFixture) coverage() []domain.SourceCoverage {
+	f.t.Helper()
+	var response struct {
+		Sources []domain.SourceCoverage `json:"sources"`
+	}
+	f.call("archive/coverage", nil, 200, &response)
+	return response.Sources
+}
+
+func (f *autoFixture) repair(id, group string) archivePreview {
+	f.t.Helper()
+	var p archivePreview
+	f.call("archive/preview", autoBody{"config": f.cfg, "repair_source_id": id, "repair_group": group}, 200, &p)
+	if p.RepairSourceID != id || p.RepairGroup != group || p.AutoID != "" || p.Trial || p.Pull != nil || len(p.Plans) != 1 || p.Plans[0].TargetKind != domain.SourceLocal || p.Plans[0].TargetLocation != f.cfg.TargetLocation {
+		f.t.Fatal(p)
+	}
+	return p
+}
+
+func TestArchiveCoverageRepairDual(t *testing.T) {
+	f := dualFixture(t, 4)
+	assets, err := f.db.ListAssets(100)
+	if err != nil || len(assets) != 4 {
+		t.Fatal(err, len(assets))
+	}
+	record := func(n int, kind domain.SourceKind, location string) {
+		t.Helper()
+		a := assets[n]
+		if err := f.db.UpsertArchivedRecord(domain.ArchivedRecord{AssetID: a.ID, ReplicaID: a.CanonicalReplicaID, PrimarySHA256: a.PrimarySHA256, TargetKind: kind, TargetLocation: location}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(0, domain.SourceLocal, "other")
+	record(1, domain.SourceS3OSS, f.cfg.CloudLocation)
+	record(2, domain.SourceLocal, f.cfg.TargetLocation)
+	record(3, domain.SourceLocal, f.cfg.TargetLocation)
+	record(3, domain.SourceS3OSS, f.cfg.CloudLocation)
+	sources := f.coverage()
+	if len(sources) != 1 {
+		t.Fatal(sources)
+	}
+	src := sources[0]
+	c := src.Coverage
+	if c.Missing.Count != 1 || c.CloudOnly.Count != 1 || c.LocalOnly.Count != 1 || c.Both.Count != 1 || c.CloudOnly.Bytes != assets[1].SizeBytes {
+		t.Fatal(c)
+	}
+	for _, b := range []autoBody{{"repair_source_id": src.SourceID}, {"repair_group": "missing"}, {"repair_source_id": nil, "repair_group": nil}, {"repair_source_id": src.SourceID, "repair_group": "both"}, {"repair_source_id": src.SourceID, "repair_group": "missing", "trial": true}} {
+		b["config"] = f.cfg
+		f.call("archive/preview", b, 400, nil)
+	}
+	missing := f.repair(src.SourceID, "missing")
+	if missing.ID == "" || len(missing.Plans[0].Items) != 1 || missing.Plans[0].Items[0].AssetID != assets[0].ID {
+		t.Fatal(missing)
+	}
+	p := f.repair(src.SourceID, "cloud_only")
+	if p.ID == "" || len(p.Plans[0].Items) != 1 || p.Plans[0].Items[0].AssetID != assets[1].ID {
+		t.Fatal(p)
+	}
+	f.call("jobs/archive", autoBody{"preview_id": missing.ID, "confirm": true}, 409, nil)
+	f.call("jobs/archive", autoBody{"preview_id": p.ID}, 400, nil)
+	f.call("jobs/archive", autoBody{"preview_id": p.ID, "confirm": true, "confirm_downloads": true}, 400, nil)
+	if ls, err := os.ReadDir(f.cfg.TargetLocation); err != nil || len(ls) > 0 {
+		t.Fatal("unexpected preview write", err)
+	}
+	var job hruntime.ScanJob
+	body := autoBody{"preview_id": p.ID, "confirm": true}
+	f.call("jobs/archive", body, 202, &job)
+	if job.ArchiveRepairSourceID != src.SourceID || job.ArchiveRepairGroup != "cloud_only" || len(job.ArchiveTargets) != 1 || job.ArchiveTargets[0].TargetKind != "local" {
+		t.Fatal(job)
+	}
+	f.call("jobs/archive", body, 409, nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for job.Status == hruntime.JobRunning && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		job = f.hub.ListJobs()[0]
+	}
+	if job.Status != hruntime.JobCompleted || job.CopiedCount != 1 {
+		t.Fatal(job)
+	}
+	after := f.coverage()[0].Coverage
+	if after.Missing != c.Missing || after.LocalOnly != c.LocalOnly || after.Both.Count != 2 || after.CloudOnly.Count != 0 {
+		t.Fatal(after)
+	}
+	cfg, err := f.db.GetArchiveConfig()
+	if err != nil || !sameArchiveSettings(cfg, f.cfg) || cfg.LastAlignedAt != nil || cfg.LastPlanID != "" {
+		t.Fatal(cfg, err)
+	}
+	if _, err := os.Stat(assets[1].CanonicalURI); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestArchiveCoverageScopedDuplicate(t *testing.T) {
+	f := newAutoFixture(t, 1)
+	dir := t.TempDir()
+	for _, name := range []string{"first.jpg", "second.jpg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("original 0"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := connector.ScanLocalDirectory(f.db, "Other", domain.SourceLocal, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range f.coverage() {
+		p := f.repair(src.SourceID, "missing")
+		if p.ID == "" || p.Plans[0].CopyCount != 1 || len(p.Plans[0].Items) != 1 {
+			t.Fatal(p)
+		}
+		rep, err := f.db.GetReplicaByID(p.Plans[0].Items[0].ReplicaID)
+		if err != nil || rep.SourceID != src.SourceID {
+			t.Fatal(rep, err)
+		}
+	}
+	src := f.coverage()[0]
+	p := f.repair(src.SourceID, "missing")
+	if err := f.db.UpsertArchivedRecord(domain.ArchivedRecord{AssetID: p.Plans[0].Items[0].AssetID, TargetKind: domain.SourceS3OSS, TargetLocation: "s3://example"}); err != nil {
+		t.Fatal(err)
+	}
+	f.call("jobs/archive", autoBody{"preview_id": p.ID, "confirm": true}, 409, nil)
+	if p := f.repair(src.SourceID, "missing"); p.ID != "" {
+		t.Fatal(p)
+	}
+	if p := f.repair("unknown", "missing"); p.ID != "" {
+		t.Fatal(p)
+	}
+}
+
+func TestArchiveCoverageDeviceIsolation(t *testing.T) {
+	f := newAutoFixture(t, 1)
+	root := t.TempDir()
+	f.SetMobileInboxDir(root)
+	if f.buildMobileSyncConfig(nil).ArchiveCoverage != nil {
+		t.Fatal("unscoped coverage")
+	}
+	for _, name := range []string{"Alice", "Bob"} {
+		dev, err := f.db.CreateMobileDevice(name, "phone", "", "", "ios", "1", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, name)
+		src, err := f.db.UpsertMobileDeviceSource(dev, dir, 65)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{filepath.Join(dir, "photo.jpg"), filepath.Join(t.TempDir(), "outside.jpg")} {
+			if _, _, _, err := f.db.UpsertAssetReplica(ledger.IngestItem{SourceID: src.ID, URI: path, OriginalName: "photo.jpg", SHA256: sha256Hex([]byte(path)), MediaType: domain.MediaPhoto, SizeBytes: int64(len(name))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := f.buildMobileSyncConfig(&dev)
+		if cfg.ArchiveCoverage == nil || *cfg.ArchiveCoverage != (domain.ArchiveCoverage{Missing: domain.CoverageTotal{Count: 1, Bytes: int64(len(name))}}) {
+			t.Fatal(cfg.ArchiveCoverage)
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/archive/coverage", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	w := httptest.NewRecorder()
+	f.Handler().ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+}

@@ -37,6 +37,9 @@ type ArchiveTarget struct {
 }
 
 type ScanJob struct {
+	ArchiveRepairSourceID string `json:"archive_repair_source_id,omitempty"`
+	ArchiveRepairGroup    string `json:"archive_repair_group,omitempty"`
+
 	ArchiveAuto      bool            `json:"archive_auto,omitempty"`
 	ArchiveTrial     bool            `json:"archive_trial,omitempty"`
 	ArchiveTargets   []ArchiveTarget `json:"archive_targets,omitempty"`

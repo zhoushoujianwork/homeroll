@@ -1071,7 +1071,8 @@ func TestMobileStagedInboxArchiveReleaseAndContinuity(t *testing.T) {
 			t.Fatalf("expected released/archived hash %s still in manifest, got %v", want, manifest.SHA256Hashes)
 		}
 	}
-	if manifest.SyncConfig == nil || manifest.SyncConfig.InboxStagingCount != 1 || manifest.SyncConfig.InboxReleasableCount != 0 {
+	if manifest.SyncConfig == nil || manifest.SyncConfig.InboxStagingCount != 1 || manifest.SyncConfig.InboxReleasableCount != 0 ||
+		manifest.SyncConfig.ArchiveCoverage == nil || manifest.SyncConfig.ArchiveCoverage.Missing.Count != 1 {
 		t.Fatalf("unexpected post-release manifest sync_config: %+v", manifest.SyncConfig)
 	}
 
@@ -1293,7 +1294,8 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		!manifest.SyncConfig.AutoArchiveEnabled ||
 		manifest.SyncConfig.AutoArchiveState != "idle" ||
 		manifest.SyncConfig.InboxStagingCount != 1 ||
-		manifest.SyncConfig.InboxReleasableCount != 1 {
+		manifest.SyncConfig.InboxReleasableCount != 1 ||
+		manifest.SyncConfig.ArchiveCoverage == nil || manifest.SyncConfig.ArchiveCoverage.LocalOnly.Count != 1 {
 		t.Fatalf("unexpected sync_config after auto-archive wake: %+v", manifest.SyncConfig)
 	}
 }
