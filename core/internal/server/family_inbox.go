@@ -55,6 +55,24 @@ func (s *Server) inboxPolicy() (inboxPolicy, error) {
 	policy.Gateway = s.family.origin
 	policy.Settings = cfg
 	policy.Devices = map[string]string{}
+	if s.desktopSession.required {
+		if s.desktopSession.count.Load() == 0 {
+			return policy, errors.New("desktop offline")
+		}
+		devices, err := s.db.ListMobileDevices()
+		if err != nil {
+			return policy, err
+		}
+		for _, d := range devices {
+			if !d.Revoked && d.MemberID != "" && s.db.MobileDeviceCanWrite(d) {
+				policy.Devices[d.ID] = d.MemberID
+			}
+		}
+		if len(policy.Devices) == 0 {
+			return policy, errors.New("no active family writers")
+		}
+		return policy, nil
+	}
 	entries, err := s.familyBindings()
 	if err != nil {
 		return policy, err
@@ -111,9 +129,14 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 				pending++
 			}
 		}
+		ready := s.family.client != nil
+		if s.desktopSession.required && s.desktopSession.count.Load() > 0 {
+			cfg, err := s.db.GetArchiveConfig()
+			ready = err == nil && cfg.Configured && cfg.Cloud != nil && (cfg.TargetKind == domain.ArchiveBoth || cfg.TargetKind == domain.SourceS3OSS)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"ready": s.family.client != nil, "enabled": raw != "", "running": a.cancel != nil, "failed": a.failed, "pending_revocations": pending})
+		writeJSON(w, 200, map[string]any{"ready": ready, "enabled": raw != "", "running": a.cancel != nil, "failed": a.failed, "pending_revocations": pending})
 		return
 	}
 	var req struct {
@@ -140,7 +163,7 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]bool{"enabled": false})
 		return
 	}
-	if s.family.client == nil {
+	if !s.desktopSession.required && s.family.client == nil {
 		fail()
 		return
 	}
@@ -207,6 +230,11 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) visitFamilyInbox(ctx context.Context, p inboxPolicy, c connector.CloudSyncConfig, visit func(ledger.MobileDevice, connector.FamilyObject, string) error) error {
+	// LAN originals are already verified by ingest. Never pull remote staging
+	// objects into a desktop-only approval.
+	if p.Gateway == "" {
+		return nil
+	}
 	for id, member := range p.Devices {
 		dev, err := s.db.GetMobileDeviceByID(id)
 		if err != nil || dev.Revoked || dev.MemberID != member || !s.db.MobileDeviceCanWrite(dev) {

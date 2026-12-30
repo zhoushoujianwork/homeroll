@@ -73,6 +73,7 @@ func (s *Server) SetMobileInboxDir(dir string) {
 
 // Close cleanly shuts down background listeners (including the isolated LAN mobile listener).
 func (s *Server) Close() error {
+	s.closeDesktopSession()
 	s.family.close()
 	s.mobilePreviews.close()
 	s.photoReviewTask.close()
@@ -288,6 +289,9 @@ func (s *Server) EnsureMobileListener() (host string, port int, err error) {
 	s.mobileMu.Lock()
 	defer s.mobileMu.Unlock()
 
+	if s.desktopSession.required && s.desktopSession.count.Load() == 0 {
+		return "", 0, fmt.Errorf("desktop app is offline")
+	}
 	if s.mobileRunning && s.mobileListener != nil {
 		s.mobileLastError = ""
 		s.cancelMobileRetryLocked()

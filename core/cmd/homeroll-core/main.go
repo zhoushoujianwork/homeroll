@@ -493,7 +493,7 @@ func main() {
 		indexCtx, cancelIndex := context.WithCancel(context.Background())
 		defer cancelIndex()
 		go connector.IndexLiveExports(indexCtx, db, "")
-		srv := server.NewWithUpdater(db, hub, upd)
+		srv := server.NewDesktopServer(db, hub, upd)
 		defer srv.Close()
 		if root, err := db.LibraryRoot(); err == nil && root != "" {
 			if err := os.MkdirAll(root, 0o700); err != nil {
@@ -512,11 +512,6 @@ func main() {
 			}
 		}
 
-		if mHost, mPort, started, mErr := srv.StartMobileListenerIfAllowed(); mErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: mobile LAN listener not started (%v); retrying in background\n", mErr)
-		} else if started {
-			fmt.Fprintf(os.Stderr, "homeroll-core mobile LAN listening on http://%s:%d (Bonjour _homeroll._tcp)\n", mHost, mPort)
-		}
 		fmt.Fprintf(os.Stderr, "homeroll-core HTTP listening on http://%s (db=%s)\n", *addr, *dbPath)
 		if err := http.Serve(listener, srv.Handler()); err != nil {
 			_ = srv.Close()

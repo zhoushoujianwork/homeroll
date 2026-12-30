@@ -107,6 +107,7 @@ type Server struct {
 
 	mobilePairing     *mobile.PairingManager
 	mobileBonjour     *mobile.BonjourAdvertiser
+	desktopSession    desktopSession
 	mobileControlMu   sync.Mutex
 	mobilePairResults map[string]mobilePairingResult
 	mobileMu          sync.Mutex
@@ -151,6 +152,16 @@ func New(db *ledger.DB, hub *hruntime.Hub) *Server {
 
 // NewWithUpdater constructs an HTTP server sharing an existing updater.Manager (e.g. with MCP Router).
 func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Server {
+	return newServer(db, hub, upd, false)
+}
+
+// NewDesktopServer keeps LAN reception tied to the native app, even when
+// the shared Core remains alive for indexing or other local jobs.
+func NewDesktopServer(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Server {
+	return newServer(db, hub, upd, true)
+}
+
+func newServer(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager, desktop bool) *Server {
 	if hub == nil {
 		hub = hruntime.NewHub()
 	}
@@ -186,9 +197,15 @@ func NewWithUpdater(db *ledger.DB, hub *hruntime.Hub, upd *updater.Manager) *Ser
 		mobileSpace:         connector.VolumeSpaceForPath,
 	}
 	s.routes()
-	s.maybeAutoStartMobileListener()
+	if desktop {
+		s.desktopSession.required = true
+		s.family.inbox.wake = make(chan struct{}, 1)
+		s.mux.HandleFunc("POST /api/mobile/desktop-session", s.handleDesktopSession)
+	} else {
+		s.maybeAutoStartMobileListener()
+		s.startFamilyService()
+	}
 	s.restoreAutoArchive()
-	s.startFamilyService()
 	return s
 }
 

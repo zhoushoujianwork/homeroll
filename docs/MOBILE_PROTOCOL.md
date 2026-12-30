@@ -12,7 +12,7 @@
 2. **Strict Listener Isolation**:
    - The desktop management API binds to loopback (`127.0.0.1:47891`).
    - The mobile ingest API runs on a **dedicated, isolated LAN HTTP listener** (default `0.0.0.0:47892`, configurable via `HOMEROLL_MOBILE_ADDR`) that mounts **only** `/api/v1/mobile/*`. Desktop admin endpoints (`/api/summary`, `/api/archive/*`, `/api/mobile/*`, etc.) are never exposed on the LAN listener.
-   - The LAN listener starts automatically on daemon boot when at least one non-revoked mobile device exists, or on demand when `POST /api/mobile/pairing/start` is invoked.
+   - The native desktop holds a loopback-only `POST /api/mobile/desktop-session` (empty body, application/json, no Origin). Its HTTP 200 stream emits a newline every three seconds. First attachment starts reception unless disabled. Last disconnect stops Bonjour, pending invitations, reception and the approved family archive worker. A surviving Core alone cannot reopen the LAN port. This preserves the user's reception switch and paired devices.
 3. **Anti-Leak Single-Use X25519 Pairing**:
    - Pairing QR codes use the private scheme `homeroll-pair://v1/lan?d=...` (never `https://`).
    - Each pairing session has a **600-second (10-minute) TTL** and is **single-use** — the session is invalidated immediately upon the first `POST /api/v1/mobile/pairing/complete` attempt, blocking replay attacks.
@@ -266,7 +266,7 @@ These routes are mounted **only** on the loopback desktop HTTP server and guarde
 All extensions below are strictly backward-compatible with v1 clients:
 
 1. **Bonjour / mDNS LAN Discovery (`_homeroll._tcp`)**:
-   - `homeroll-core serve` auto-starts the isolated `:47892` LAN listener and advertises `_homeroll._tcp` (`ver=1`, `family_id`, `family_name`, `desktop`, `port`).
+   - The attached desktop starts the isolated `:47892` LAN listener and advertises `_homeroll._tcp` (`ver=1`, `family_id`, `family_name`, `desktop`, `port`).
    - Paired clients automatically recover if the desktop's DHCP IP changes.
    - Unpaired clients can initiate QR-free pairing via `POST /api/v1/mobile/discovery/request` + `GET /api/v1/mobile/discovery/status?request_id=...`; both sides independently derive a 6-digit SAS code (`SHA-256(shared_secret || "homeroll-sas-v1:" + request_id)` mod `1_000_000`, formatted `NNN-NNN`), and the desktop user approves via loopback `POST /api/mobile/discovery/approve` (or rejects via `/reject`).
 2. **Device Model & Ownership Provenance**:
@@ -445,7 +445,11 @@ On explicit confirmation of a QR or pasted invitation, POST `/api/v1/mobile/pair
 
 Only an active credential in the same family for the same member can renew its device ID, source and counters with a fresh bearer. An unassigned legacy grant may become the default owner's grant. A generic invitation retains the proven member and permissions. Different explicit members, unmatched or absent proofs and revoked credentials use normal independent enrollment under the invitation. Never merge by name or model. The encrypted response, URI, SSE and MCP schemas are unchanged.
 
-### Family access v1 (opt-in private HTTPS gateway)
+### Desktop family access (LAN)
+
+Desktop builds ignore external gateway settings. A member invitation returns member_id and a LAN bearer without family_access or storage credentials. The desktop uses its saved credentials to archive verified local inbox replicas for active, write-enabled member devices after preview and confirmation. No remote staging prefix is scanned. Moving between LAN and gateway policies requires a new preview.
+
+### Legacy family access v1 (separate gateway protocol, inactive in desktop builds)
 POST /api/v1/mobile/pairing/complete accepts optional family_access_v1=true. Encrypted grant adds member_id and optional family_access {url,token,member_id,device_id,can_upload} (URL is HTTPS origin, opaque bearer, stable IDs). Reuse sync_config for destination. Never share storage secrets. Gateway missing: LAN only. No change to URI/SSE/MCP.
 Gateway POST /v1/grant with Authorization: Bearer <admin> and JSON {family_id,member_id,device_id,can_upload,bucket,prefix,endpoint,region,path_style,token_hash} stores SHA256 lowercase hex of fresh random phone token for one device (replace old); POST /v1/revoke {device_id} idempotent. Both respond 204. One configured family/destination per gateway.
 Gateway Authorization: Bearer <phone token> with GET/HEAD/PUT /v1/object?key=<percent encoded full key including prefix>, GET /v1/list?list-type=2&prefix=...&max-keys=...&continuation-token=... (XML ListObjectsV2). GET/HEAD managed homeroll-archive/, homeroll-thumbs/, own mobile-inbox/{member_id}/{device_id}/, .homeroll/sync-v1/{sha256(family_id)}/desktop.json and own receipts at .homeroll/sync-v1/{sha256(family_id)}/receipts/{member_id}/{device_id}/{sha256}.json. List only those three media directories, never root. PUT only own receipts and own inbox YYYY/MM/{64 lowercase sha256}_{safe filename}, create-only, require X-Content-SHA256 lowercase hex matching body, repeated identical content accepted 200, conflict 409. No shared mobile manifest writes. Viewer reads only. No redirects. Reject other methods/paths. Admin and gateway provisioning are desktop/operator only.

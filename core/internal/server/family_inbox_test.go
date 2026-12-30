@@ -21,10 +21,14 @@ import (
 )
 
 func TestFamilyArchiveRoundTrip(t *testing.T) {
-	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false) })
-	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true) })
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, false) })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, false) })
 }
-func familyArchiveRoundTrip(t *testing.T, dual bool) {
+func TestLANArchiveRoundTrip(t *testing.T) {
+	t.Run("cloud", func(t *testing.T) { familyArchiveRoundTrip(t, false, true) })
+	t.Run("dual", func(t *testing.T) { familyArchiveRoundTrip(t, true, true) })
+}
+func familyArchiveRoundTrip(t *testing.T, dual, local bool) {
 	t.Setenv("HOMEROLL_DISABLE_BONJOUR", "1")
 	t.Setenv("ROLLMORI_GATEWAY_URL", "")
 	dir := t.TempDir()
@@ -94,9 +98,14 @@ func familyArchiveRoundTrip(t *testing.T, dual bool) {
 	defer s.Close()
 	s.SetMobileListenAddr("127.0.0.1:0")
 	s.SetMobileInboxDir(filepath.Join(dir, "inbox"))
-	s.family.origin = tls.URL
-	s.family.client = tls.Client()
-	s.family.admin = admin
+	if local {
+		s.desktopSession.required = true
+		s.desktopSession.count.Store(1)
+	} else {
+		s.family.origin = tls.URL
+		s.family.client = tls.Client()
+		s.family.admin = admin
+	}
 	vault := &connector.S3SecretStore{StorePath: filepath.Join(dir, "fake.json")}
 	s.SetS3SecretStoreForTest(vault)
 	if _, err := vault.Save(connector.S3StoredCredential{Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket, Prefix: cfg.Prefix, PathStyle: true, AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey}); err != nil {
@@ -119,7 +128,11 @@ func familyArchiveRoundTrip(t *testing.T, dual bool) {
 			lan.ServeHTTP(w, r)
 		})
 		g := completeMobileInvite(t, wrapper, qr, "")
-		if g.MemberID != m.ID || g.FamilyAccess == nil || g.FamilyAccess.CanUpload != (role == "member") || g.CloudCredentials != nil || g.FamilyAccess.Token == g.BearerToken {
+		if local {
+			if g.MemberID != m.ID || g.FamilyAccess != nil || g.CloudCredentials != nil {
+				t.Fatal("LAN must not distribute cloud grants")
+			}
+		} else if g.MemberID != m.ID || g.FamilyAccess == nil || g.FamilyAccess.CanUpload != (role == "member") || g.CloudCredentials != nil || g.FamilyAccess.Token == g.BearerToken {
 			t.Fatal("bad device scope")
 		}
 		req := httptest.NewRequest("POST", "/api/v1/mobile/credentials/request", nil)
@@ -135,6 +148,18 @@ func familyArchiveRoundTrip(t *testing.T, dual bool) {
 	photo := makeTestJPEG(t, 81)
 	digest := sha256Hex(photo)
 	put := func(g mobile.PairingGrant, want int) {
+		if local {
+			req := httptest.NewRequest("POST", "/api/v1/mobile/ingest", bytes.NewReader(photo))
+			req.Header.Set("Authorization", "Bearer "+g.BearerToken)
+			req.Header.Set("X-HomeRoll-Filename", "test.jpg")
+			req.Header.Set("X-HomeRoll-SHA256", digest)
+			w := httptest.NewRecorder()
+			s.MobileHandler().ServeHTTP(w, req)
+			if w.Code != want && !(w.Code == 201 && want == 200) {
+				t.Fatalf("LAN upload got %d want %d %s", w.Code, want, w.Body.String())
+			}
+			return
+		}
 		key := "ours/mobile-inbox/" + g.MemberID + "/" + g.DeviceID + "/2026/12/" + digest + "_test.jpg"
 		req := httptest.NewRequest("PUT", "/v1/object?key="+url.QueryEscape(key), bytes.NewReader(photo))
 		req.Header.Set("Authorization", "Bearer "+g.FamilyAccess.Token)
@@ -162,11 +187,17 @@ func familyArchiveRoundTrip(t *testing.T, dual bool) {
 		return data
 	}
 	result := control(`{"action":"preview"}`, 200)
-	if result["count"] != float64(2) || result["devices"] != float64(2) {
+	wantCount := 2
+	wantAssets := 0
+	if local {
+		wantCount = 1
+		wantAssets = 1
+	}
+	if result["count"] != float64(wantCount) || result["devices"] != float64(2) {
 		t.Fatal(result)
 	}
 	control(`{"action":"enable","confirm":true,"preview_id":"stale"}`, 409)
-	if assets, _ := db.ListAssets(10); len(assets) != 0 {
+	if assets, _ := db.ListAssets(10); len(assets) != wantAssets {
 		t.Fatal("preview imported media")
 	}
 	enable := fmt.Sprintf(`{"action":"enable","confirm":true,"preview_id":%q}`, result["preview_id"])
@@ -225,6 +256,11 @@ func familyArchiveRoundTrip(t *testing.T, dual bool) {
 		t.Fatalf("expected one verified archive, got %d", archived)
 	}
 	control(`{"action":"disable","confirm":true}`, 200)
+	if local {
+		mobileControlRequest(t, s, "POST", "/api/mobile/devices/revoke", fmt.Sprintf(`{"device_id":%q}`, a.DeviceID), 200, nil)
+		put(a, 401)
+		return
+	}
 	old := s.family.client
 	s.family.client = nil
 	mobileControlRequest(t, s, "POST", "/api/mobile/devices/revoke", fmt.Sprintf(`{"device_id":%q}`, a.DeviceID), 502, nil)
