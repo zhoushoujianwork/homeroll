@@ -15,13 +15,15 @@ def exercise(browser, root, base, width, height, locale, theme):
     api = partial(checked_api, base)
     target = root / "Disk"
     target.mkdir()
+    # Identical display names must remain distinguishable even when truncated.
+    names = ["A1B2C3D4 · 手机直传 · iPhone", "1234ABCD · 手机直传 · iPhone"]
     for i, name in enumerate(("Camera", "Phone")):
         make_scene_png(root / name / "example.png", 42, tint=i)
-        api("scan/local", dict(kind="local", path=str(root / name), source_name=name))
+        api("scan/local", dict(kind="local", path=str(root / name), source_name=names[i]))
     api("archive/config", dict(target_kind="local", target_location=str(target),
                                screenshot_mode="original", burst_mode="all"))
     sources = api("archive/coverage")["sources"]
-    selected = next(s["source_id"] for s in sources if s["name"] == "Camera")
+    selected = next(s["source_id"] for s in sources if s["name"] == names[0])
     writes = []
     errors = []
     page = browser.new_page(locale=locale, viewport=dict(width=width, height=height),
@@ -58,7 +60,11 @@ def exercise(browser, root, base, width, height, locale, theme):
     page.goto(base, wait_until="domcontentloaded")
     page.locator(".nav-item").filter(has_text="归档同步" if locale == "zh-CN" else "Archive").first.click()
     card = page.locator(".archive-coverage")
-    card.locator("select").select_option(selected)
+    picker = card.locator("select")
+    picker.select_option(label=names[1])
+    picker.select_option(label=names[0])
+    expect(picker).to_have_value(selected)
+    expect(picker).to_have_attribute("title", names[0])
     opener = card.locator("[data-repair-group=missing]")
     expect(opener).to_be_enabled()
     if locale == "en-US":
@@ -75,11 +81,14 @@ def exercise(browser, root, base, width, height, locale, theme):
     inspect(card, "coverage")
     opener.click()
     expect(confirm).to_be_enabled()
+    expect(dialog).to_contain_text(names[0])
+    expect(dialog).not_to_contain_text(names[1])
     inspect(dialog, "preview")
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(opener).to_be_focused()
     assert len(writes) == 1 and writes[0][0] == "/api/archive/preview", [w[0] for w in writes]
+    assert writes[0][1]["repair_source_id"] == selected
     assert not list(target.rglob("*.png"))
     page.keyboard.press("Enter")
     expect(confirm).to_be_enabled()
