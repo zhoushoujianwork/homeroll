@@ -4539,7 +4539,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4548,7 +4548,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4567,7 +4567,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();

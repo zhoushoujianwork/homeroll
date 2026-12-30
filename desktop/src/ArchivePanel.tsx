@@ -6,6 +6,7 @@ import { tr } from "./i18n";
 import { IconDrive, IconRefresh } from "./icons";
 import "./archive.css";
 import { LibraryCard, type LibraryActions } from "./LibraryCard";
+import { ArchiveCoverage } from "./ArchiveCoverage";
 import { ArchiveTiers } from "./ArchiveTiers";
 import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
@@ -474,6 +475,9 @@ export function ArchivePanel({
   return (
     <>
       <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
+      <ArchiveCoverage online={online} config={saved} current={current} busy={taskBusy || !!preview}
+        activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
+        renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
       <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
@@ -482,7 +486,7 @@ export function ArchivePanel({
           {activeId ? running.map(job =>
             <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />
           ) : last && <ArchiveActivity key={last.id} job={last} online={online} cancel={cancel}
-            retry={last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
+            retry={!last.archive_repair_source_id && last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
               ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
         </div>
       ) : null}

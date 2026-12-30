@@ -72,7 +72,7 @@ export function ArchiveActivity({ job, online, cancel, retry }: {
   const queued = active && job.queued;
   const percent = queued ? null : archivePercent(job.processed_items ?? 0, job.total_items ?? 0, job.status);
   const targets = job.archive_targets?.length ? job.archive_targets : [job];
-  const scope = job.archive_auto ? tr("自动归档") : job.archive_trial ? tr("本地试归档") : targets.length > 1 ? tr("双备份")
+  const scope = job.archive_repair_source_id ? tr("本地补备份") : job.archive_auto ? tr("自动归档") : job.archive_trial ? tr("本地试归档") : targets.length > 1 ? tr("双备份")
     : job.kind === "google_photos_archive" || job.archive_targets?.[0]?.target_kind === "google-photos" ? tr("Google Photos 归档")
     : job.archive_targets?.[0]?.target_kind === "s3-oss" ? tr("云端归档") : tr("本地归档");
   const state = !connected ? tr("等待连接") : !active ? statusLabel(job.status)

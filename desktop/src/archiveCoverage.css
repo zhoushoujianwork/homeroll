@@ -1,0 +1,34 @@
+.archive-coverage > .group-header-row > .apple-input {
+  margin-left: auto;
+  max-width: 63%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.archive-coverage .list-row {
+  font-size: .8125rem;
+  padding: 7px 13px;
+}
+.archive-coverage .row-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-coverage .row-main strong { min-width: 7em; }
+.archive-coverage .row-main span { color: var(--text-secondary); }
+.archive-coverage button:focus-visible,
+.archive-coverage select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.archive-repair .apple-sheet {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.archive-repair .apple-sheet > * { flex-shrink: 0; }
+.archive-repair .row-sub, .archive-repair .row-title, .archive-repair .archive-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.archive-repair .archive-actions { justify-content: flex-end; }
