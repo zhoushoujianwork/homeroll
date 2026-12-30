@@ -72,6 +72,7 @@ type Server struct {
 	photoReviewTask      photoTaskSlot
 	photoIndexTask       photoTaskSlot
 	autoArchive          archiveScheduler
+	largeBackup          largeBackupTask
 	library              libraryWorker
 	archivePreview       atomic.Pointer[archivePreview]
 	restorePreview       atomic.Pointer[restorePreview]

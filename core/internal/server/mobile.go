@@ -80,6 +80,7 @@ func (s *Server) Close() error {
 	s.photoReviewTask.close()
 	s.photoIndexTask.close()
 	s.autoArchive.close()
+	s.largeBackup.close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	err := s.StopMobileListener(ctx)

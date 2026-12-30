@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 )
 
 func (s *Server) existingBackupRoutes() {
+	s.largeBackup.routes(s)
 	var mu sync.Mutex
 	var plan *planner.ExistingPlan
 	var id string
@@ -86,13 +88,22 @@ func (s *Server) existingBackupRoutes() {
 			fail(400, "请预览并确认登记")
 			return
 		}
-		if plan == nil || req.ID != id || !time.Now().Before(expires) {
+		var approved *planner.ExistingPlan
+		if strings.HasPrefix(req.ID, "large_") {
+			approved = s.largeBackup.claim(req.ID)
+		} else if plan != nil && req.ID == id && time.Now().Before(expires) {
+			approved = plan
+			plan, id = nil, ""
+		}
+		if approved == nil {
 			fail(409, "预览已失效，请重新核验")
 			return
 		}
-		approved := plan
-		plan, id = nil, ""
+
 		result, err := approved.Apply(r.Context(), s.db, req.Confirm)
+		if strings.HasPrefix(req.ID, "large_") {
+			s.largeBackup.finishApply(s.db, err == nil)
+		}
 		if errors.Is(err, ledger.ErrExistingChanged) {
 			fail(409, "文件或接入来源已变化，请重新核验")
 			return

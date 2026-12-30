@@ -15,7 +15,7 @@ def exercise(browser, root, base, width, height, locale, theme):
     ids, legacy = fixture(root, api)
     before = snapshot(root)
     page, writes, errors = open_fixture(browser, base, width, height, locale, theme,
-                                        ["/api/" + path for path in (ENDPOINT, PREVIEW, APPLY)])
+                                        ["/api/" + path for path in (ENDPOINT, PREVIEW, APPLY, ENDPOINT + "/task")])
     page.locator(".nav-item").filter(has_text="归档同步" if locale == "zh-CN" else "Archive").first.click()
     page.locator(".archive-coverage select").select_option(label="Camera")
     if locale == "en-US":
