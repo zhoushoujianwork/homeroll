@@ -18,9 +18,15 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/mcp"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/scancatalog"
 	"github.com/zhoushoujianwork/rollmori/core/internal/server"
 	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 	"github.com/zhoushoujianwork/rollmori/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/applephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/builtin"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/googlephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/s3oss"
 )
 
 func defaultHomeDir() string {
@@ -167,7 +173,7 @@ func main() {
 		printJSON(feed)
 
 	case "connectors":
-		printJSON(connector.BuiltinSpecs())
+		printJSON(source.BuiltinSpecs())
 
 	case "scan":
 		fs := flag.NewFlagSet("scan", flag.ExitOnError)
@@ -187,7 +193,7 @@ func main() {
 		}
 		defer db.Close()
 
-		stats, err := connector.ScanLocalDirectory(db, *sourceName, domain.SourceKind(*kind), *scanPath)
+		stats, err := builtin.ScanDirectory(context.Background(), scancatalog.Borrow(db), *sourceName, domain.SourceKind(*kind), *scanPath, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan failed: %v\n", err)
 			os.Exit(1)
@@ -264,7 +270,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
-		stats, err := connector.ScanS3CompatibleBucket(context.Background(), db, connector.S3ScanConfig{
+		stats, err := s3oss.Bucket{
 			SourceName:      *sourceName,
 			Endpoint:        *endpoint,
 			Region:          *region,
@@ -273,7 +279,7 @@ func main() {
 			AccessKeyID:     *ak,
 			SecretAccessKey: *sk,
 			PathStyle:       *pathStyle,
-		})
+		}.Scan(context.Background(), scancatalog.Borrow(db), nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan-s3 failed: %v\n", err)
 			os.Exit(1)
@@ -319,7 +325,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
-		stats, err := connector.ScanGoogleTakeoutDirectory(db, *sourceName, *takeoutPath)
+		stats, err := googlephotos.Takeout{Name: *sourceName, Path: *takeoutPath}.Scan(context.Background(), scancatalog.Borrow(db), nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan-takeout failed: %v\n", err)
 			os.Exit(1)
@@ -339,7 +345,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
-		stats, err := connector.ScanApplePhotosViaHelper(context.Background(), db, *sourceName, *helperBin, *limit)
+		stats, err := applephotos.Library{Name: *sourceName, Helper: *helperBin, Limit: *limit}.Scan(context.Background(), scancatalog.Borrow(db), nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "scan-apple-photos failed: %v\n", err)
 			os.Exit(1)

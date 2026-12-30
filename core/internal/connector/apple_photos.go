@@ -77,7 +77,7 @@ func ScanApplePhotosViaHelper(ctx context.Context, db *ledger.DB, sourceName, he
 	if err := json.Unmarshal(out, &records); err != nil {
 		return ScanStats{}, fmt.Errorf("parse apple-photos list json: %w", err)
 	}
-	return IngestApplePhotosRecords(db, sourceName, records)
+	return IngestAppleRecords(ctx, db, sourceName, records)
 }
 
 // CheckApplePhotosStatus invokes the macOS Swift PhotoKit helper to inspect Photos permission status.
@@ -98,6 +98,11 @@ func CheckApplePhotosStatus(ctx context.Context, helperBin string) (ApplePhotosS
 
 // IngestApplePhotosRecords ingests PhotoKit JSON metadata into the SQLite ledger (cross-platform testable).
 func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []ApplePhotoRecord) (ScanStats, error) {
+	return IngestAppleRecords(context.Background(), db, sourceName, records)
+}
+
+// IngestAppleRecords checks cancellation inside the metadata transaction.
+func IngestAppleRecords(ctx context.Context, db *ledger.DB, sourceName string, records []ApplePhotoRecord) (ScanStats, error) {
 	if sourceName == "" {
 		sourceName = "Mac Apple Photos"
 	}
@@ -113,6 +118,9 @@ func IngestApplePhotosRecords(db *ledger.DB, sourceName string, records []AppleP
 
 	err = db.WithIngestBatch(func(ingest ledger.IngestFunc) error {
 		for _, rec := range records {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			stats.ScannedFiles++
 			if rec.LocalIdentifier == "" {
 				stats.SkippedNonMedia++

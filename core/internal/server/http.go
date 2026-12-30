@@ -28,8 +28,14 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/photoreview"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/scancatalog"
 	"github.com/zhoushoujianwork/rollmori/core/internal/updater"
 	"github.com/zhoushoujianwork/rollmori/core/internal/version"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/applephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/builtin"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/googlephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/s3oss"
 )
 
 var openExternalFileFn = defaultOpenExternalFile
@@ -622,7 +628,7 @@ func (s *Server) routes() {
 	})
 
 	s.mux.HandleFunc("GET /api/discover/local", func(w http.ResponseWriter, r *http.Request) {
-		candidates, err := connector.DiscoverLocalCandidates(s.db, nil)
+		candidates, err := builtin.Discover(r.Context(), scancatalog.Borrow(s.db), nil)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -638,7 +644,7 @@ func (s *Server) routes() {
 			SourceID string `json:"source_id"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		report, err := connector.RescanLocalSources(s.db, req.SourceID)
+		report, err := builtin.RescanLocalSources(r.Context(), scancatalog.Borrow(s.db), req.SourceID)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -732,7 +738,7 @@ func (s *Server) routes() {
 		}
 
 		go func() {
-			stats, scanErr := connector.ScanLocalDirectoryWithProgress(ctx, s.db, name, kind, absPath, func(p connector.ScanProgress) {
+			stats, scanErr := builtin.ScanDirectory(ctx, scancatalog.Borrow(s.db), name, kind, absPath, func(p source.Progress) {
 				s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
 					j.ScannedFiles = p.ScannedFiles
 					j.MediaIndexed = p.MediaIndexed
@@ -793,16 +799,18 @@ func (s *Server) routes() {
 		if name == "" {
 			name = "Google Takeout"
 		}
-		job, _, already := s.hub.StartJob(string(domain.SourceGooglePhotos), name, absPath)
+		job, ctx, already := s.hub.StartJob(string(domain.SourceGooglePhotos), name, absPath)
 		if already {
 			writeJSON(w, http.StatusAccepted, job)
 			return
 		}
 		go func() {
-			stats, scanErr := connector.ScanGoogleTakeoutDirectory(s.db, name, absPath)
+			stats, scanErr := googlephotos.Takeout{Name: name, Path: absPath}.Scan(ctx, scancatalog.Borrow(s.db), nil)
 			status := hruntime.JobCompleted
 			errMsg := ""
-			if scanErr != nil {
+			if errors.Is(scanErr, context.Canceled) {
+				status = hruntime.JobCancelled
+			} else if scanErr != nil {
 				status = hruntime.JobFailed
 				errMsg = scanErr.Error()
 			}
@@ -838,16 +846,18 @@ func (s *Server) routes() {
 		} else if src, err := s.db.GetSourceByID(loc); err == nil {
 			label = "增量重扫 · " + src.Name
 		}
-		job, _, already := s.hub.StartJob("rescan", label, loc)
+		job, ctx, already := s.hub.StartJob("rescan", label, loc)
 		if already {
 			writeJSON(w, http.StatusAccepted, job)
 			return
 		}
 		go func() {
-			report, scanErr := connector.RescanLocalSources(s.db, req.SourceID)
+			report, scanErr := builtin.RescanLocalSources(ctx, scancatalog.Borrow(s.db), req.SourceID)
 			status := hruntime.JobCompleted
 			errMsg := ""
-			if scanErr != nil {
+			if errors.Is(scanErr, context.Canceled) {
+				status = hruntime.JobCancelled
+			} else if scanErr != nil {
 				status = hruntime.JobFailed
 				errMsg = scanErr.Error()
 			}
@@ -871,7 +881,7 @@ func (s *Server) routes() {
 	})
 
 	s.mux.HandleFunc("GET /api/connectors", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"connectors": connector.BuiltinSpecs()})
+		writeJSON(w, http.StatusOK, map[string]any{"connectors": source.BuiltinSpecs()})
 	})
 
 	s.mux.HandleFunc("GET /api/members", func(w http.ResponseWriter, r *http.Request) {
@@ -1635,7 +1645,7 @@ func (s *Server) routes() {
 				req.SecretAccessKey = vsk
 			}
 		}
-		stats, err := connector.ScanS3CompatibleBucket(r.Context(), s.db, connector.S3ScanConfig{
+		stats, err := s3oss.Bucket{
 			OnlyMissing:     req.OnlyMissing,
 			SourceName:      req.SourceName,
 			Endpoint:        req.Endpoint,
@@ -1646,7 +1656,7 @@ func (s *Server) routes() {
 			SecretAccessKey: req.SecretAccessKey,
 			PathStyle:       req.PathStyle,
 			MaxKeys:         req.MaxKeys,
-		})
+		}.Scan(r.Context(), scancatalog.Borrow(s.db), nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1668,7 +1678,7 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path is required"})
 			return
 		}
-		stats, err := connector.ScanGoogleTakeoutDirectory(s.db, req.SourceName, req.Path)
+		stats, err := googlephotos.Takeout{Name: req.SourceName, Path: req.Path}.Scan(r.Context(), scancatalog.Borrow(s.db), nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1683,8 +1693,7 @@ func (s *Server) routes() {
 	})
 
 	s.mux.HandleFunc("GET /api/apple-photos/status", func(w http.ResponseWriter, r *http.Request) {
-		bin := connector.ResolveApplePhotosHelper("")
-		st, err := connector.CheckApplePhotosStatus(r.Context(), bin)
+		st, err := applephotos.Library{}.CheckStatus(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"platform": "macos", "authorizationStatus": "helper_not_built", "error": err.Error()})
 			return
@@ -1698,7 +1707,7 @@ func (s *Server) routes() {
 			Limit      int    `json:"limit"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		stats, err := connector.ScanApplePhotosViaHelper(r.Context(), s.db, req.SourceName, "", req.Limit)
+		stats, err := applephotos.Library{Name: req.SourceName, Limit: req.Limit}.Scan(r.Context(), scancatalog.Borrow(s.db), nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1713,14 +1722,14 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/scan/apple-photos/ingest", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			SourceName string                       `json:"source_name"`
-			Records    []connector.ApplePhotoRecord `json:"records"`
+			SourceName string               `json:"source_name"`
+			Records    []applephotos.Record `json:"records"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
 			return
 		}
-		stats, err := connector.IngestApplePhotosRecords(s.db, req.SourceName, req.Records)
+		stats, err := applephotos.Records{Name: req.SourceName, Items: req.Records}.Scan(r.Context(), scancatalog.Borrow(s.db), nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -1779,7 +1788,7 @@ func (s *Server) routes() {
 		if req.SourceName == "" {
 			req.SourceName = req.Path
 		}
-		stats, err := connector.ScanLocalDirectory(s.db, req.SourceName, req.Kind, req.Path)
+		stats, err := builtin.ScanDirectory(r.Context(), scancatalog.Borrow(s.db), req.SourceName, req.Kind, req.Path, nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

@@ -30,50 +30,40 @@ type LocalCandidate struct {
 	Note             string            `json:"note,omitempty"`
 }
 
-type RescanReport struct {
-	SourcesRescanned int         `json:"sources_rescanned"`
-	MediaIndexed     int         `json:"media_indexed"`
-	NewAssets        int         `json:"new_assets"`
-	DuplicateHits    int         `json:"duplicate_hits"`
-	SkippedUnchanged int         `json:"skipped_unchanged"`
-	PerSource        []ScanStats `json:"per_source"`
-	Errors           []string    `json:"errors,omitempty"`
-}
-
 var skipDiscoverDirNames = map[string]bool{
-	"node_modules":    true,
-	".git":            true,
-	".svn":            true,
-	".hg":             true,
-	".trash":          true,
-	".trashes":        true,
-	".spotlight-v100": true,
-	".fseventsd":      true,
+	"node_modules":            true,
+	".git":                    true,
+	".svn":                    true,
+	".hg":                     true,
+	".trash":                  true,
+	".trashes":                true,
+	".spotlight-v100":         true,
+	".fseventsd":              true,
 	".documentrevisions-v100": true,
-	".temporaryitems": true,
-	"temporaryitems":  true,
-	"library":         true,
-	"applications":    true,
-	"system":          true,
-	"users":           true,
-	"github":          true,
-	"gitlab":          true,
-	"dev-tools":       true,
-	"parallels":       true,
-	"squareline":      true,
-	"target":          true,
-	"__pycache__":     true,
-	"venv":            true,
-	".venv":           true,
-	"caches":          true,
-	"cache":           true,
-	"volumes":         true,
-	"opt":             true,
-	"usr":             true,
-	"var":             true,
-	"private":         true,
-	"bin":             true,
-	"sbin":            true,
+	".temporaryitems":         true,
+	"temporaryitems":          true,
+	"library":                 true,
+	"applications":            true,
+	"system":                  true,
+	"users":                   true,
+	"github":                  true,
+	"gitlab":                  true,
+	"dev-tools":               true,
+	"parallels":               true,
+	"squareline":              true,
+	"target":                  true,
+	"__pycache__":             true,
+	"venv":                    true,
+	".venv":                   true,
+	"caches":                  true,
+	"cache":                   true,
+	"volumes":                 true,
+	"opt":                     true,
+	"usr":                     true,
+	"var":                     true,
+	"private":                 true,
+	"bin":                     true,
+	"sbin":                    true,
 }
 
 var skipVolumeNames = map[string]bool{
@@ -427,59 +417,8 @@ func DiscoverLocalCandidates(db *ledger.DB, extraRoots []string) ([]LocalCandida
 	return result, nil
 }
 
-// RescanLocalSources performs incremental read-only rescans on one local source (if sourceID != "") or all filesystem sources.
-func RescanLocalSources(db *ledger.DB, sourceID string) (RescanReport, error) {
-	var targets []domain.Source
-	if strings.TrimSpace(sourceID) != "" {
-		src, err := db.GetSourceByID(sourceID)
-		if err != nil {
-			return RescanReport{}, fmt.Errorf("source not found: %w", err)
-		}
-		targets = []domain.Source{src}
-	} else {
-		all, err := db.ListSources()
-		if err != nil {
-			return RescanReport{}, err
-		}
-		for _, s := range all {
-			if strings.Contains(s.Location, "://") {
-				continue
-			}
-			if s.Kind == domain.SourceLocal || s.Kind == domain.SourceYiKeImport || s.Kind == domain.SourceGooglePhotos {
-				targets = append(targets, s)
-			}
-		}
-	}
-
-	report := RescanReport{
-		PerSource: make([]ScanStats, 0, len(targets)),
-	}
+// ManagedLibraryFilter snapshots the private library roots for a rescan.
+func ManagedLibraryFilter(db *ledger.DB) func(string) bool {
 	library := libraryFolders(db)
-	for _, src := range targets {
-		if library.contains(src.Location, false) {
-			continue
-		}
-		var stats ScanStats
-		var err error
-		switch src.Kind {
-		case domain.SourceGooglePhotos:
-			stats, err = ScanGoogleTakeoutDirectory(db, src.Name, src.Location)
-		case domain.SourceLocal, domain.SourceYiKeImport:
-			stats, err = ScanLocalDirectory(db, src.Name, src.Kind, src.Location)
-		default:
-			report.Errors = append(report.Errors, fmt.Sprintf("%s (%s): remote/native source requires interactive scan", src.Name, src.Kind))
-			continue
-		}
-		if err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", src.Name, err))
-			continue
-		}
-		report.SourcesRescanned++
-		report.MediaIndexed += stats.MediaIndexed
-		report.NewAssets += stats.NewAssets
-		report.DuplicateHits += stats.DuplicateHits
-		report.SkippedUnchanged += stats.SkippedUnchanged
-		report.PerSource = append(report.PerSource, stats)
-	}
-	return report, nil
+	return func(path string) bool { return library.contains(path, false) }
 }

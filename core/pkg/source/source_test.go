@@ -3,6 +3,7 @@ package source_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/source/applephotos"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/builtin"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/source/googlephotos"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/source/local"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/source/s3oss"
@@ -134,5 +136,47 @@ func TestPublicSourcePackages(t *testing.T) {
 			t.Errorf("unexpected source %s (%s)", src.ID, src.Kind)
 		}
 		delete(ids, src.ID)
+	}
+}
+
+func TestSourceBoundaries(t *testing.T) {
+	c, err := source.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	dir := t.TempDir()
+	for _, kind := range []source.Kind{source.ApplePhotos, source.S3OSS, "unknown"} {
+		if _, err := builtin.ScanDirectory(t.Context(), c, "test", kind, dir, nil); err == nil {
+			t.Fatalf("allowed directory of kind %s", kind)
+		}
+	}
+	for _, scan := range []source.Scanner{local.Directory{}, googlephotos.Takeout{}, yike.Directory{}} {
+		if _, err := scan.Scan(t.Context(), c, nil); err == nil {
+			t.Fatalf("%s accepted an empty path", scan.Kind())
+		}
+	}
+	var requested atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requested.Store(true) }))
+	defer srv.Close()
+	selection := googlephotos.Selection{Picker: googlephotos.Picker{BaseURL: srv.URL, AccessToken: "private-token"}, SessionID: "private-session", DownloadDir: filepath.Join(dir, "download")}
+	for _, cfg := range []any{selection, s3oss.Bucket{AccessKeyID: "private-id", SecretAccessKey: "private-secret"}} {
+		raw, err := json.Marshal(cfg)
+		if err != nil || bytes.Contains(raw, []byte("private-")) {
+			t.Fatal("credentials must be excluded from JSON")
+		}
+	}
+	if _, err := selection.Import(t.Context(), c, false, nil); err == nil {
+		t.Fatal("unconfirmed import")
+	}
+	if _, err := os.Stat(selection.DownloadDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unconfirmed download created files")
+	}
+	selection.DownloadDir = ""
+	if _, err := selection.Import(t.Context(), c, true, nil); err == nil {
+		t.Fatal("missing destination")
+	}
+	if got, err := c.Sources(); err != nil || len(got) != 0 || requested.Load() {
+		t.Fatal("rejected scan or import had side effects")
 	}
 }

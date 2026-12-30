@@ -13,7 +13,7 @@ RollMori was formerly HomeRoll. Existing installations keep their library in `~/
 Family photos are fragmented across devices and clouds — Mac/iPhone Apple Photos, Aliyun OSS / Tencent COS / Cloudflare R2 / AWS S3, Google Photos, YiKe (一刻相册), and old external hard drives.
 
 - **Serverless BYOS Multi-Device Sync**: Point any S3-compatible cloud bucket (**Aliyun OSS, Tencent COS, Cloudflare R2, AWS S3, MinIO**) as your family's cloud sync backend. Every Mac, Windows PC, or family device pushes/pulls lightweight deduplicated metadata snapshots to stay unified.
-- **5 Built-in Storage Connectors** (and open Go Connector SDK for community extensions):
+- **5 Built-in Storage Connectors** · [Go packages and integration guide](docs/SOURCE_PACKAGES.md) · [Runnable example](core/examples/source/main.go)
   - **Mac Apple Photos** (native in-app macOS `PhotoKit` authorization & thumbnails, never touches `.photoslibrary` internals)
   - **Local Folders & External Drives** (read-only streaming SHA-256 + 64-bit perceptual dHash)
   - **Aliyun OSS / Tencent COS / Cloudflare R2 / AWS S3** (read-only scans, confirmed S3-compatible archive uploads and family ledger sync)
@@ -75,6 +75,8 @@ The first launch uses Simplified Chinese and follows the system theme.
 **Archive Sync** writes local files to a folder, S3-compatible storage, or both after preview and confirmation. A dual backup counts as complete when both destinations have an archive record. Reopen the preview to retry partial transfers. Previously uploaded objects are tracked by the local index. Deleting a remote object outside RollMori does not invalidate that index.
 
 **Automatic local archiving** requires one full preview and approval. While RollMori is running it processes existing and newly indexed items from those sources, in small verified batches. It waits for the same disk to return or for enough space above the selected 10 GB or 50 GB reserve. Relaunch to resume after quitting. Changing the sources, destination or rules requires a new approval. No cleanup is scheduled. Trials, cloud transfers and dual backups remain manual.
+
+**Trusted households only.** A shared cloud invitation gives the receiving device the same storage credentials as the desktop. App restrictions and folder names do not isolate members at the cloud provider. Never ship a common key in an open-source build. Rotate the key to revoke previously granted cloud access. See the [trust model and rotation guide](docs/FAMILY_CLOUD.md).
 
 **Family Space** uses the same cloud connection for device metadata snapshots, including when photos are archived locally. Sharing credentials with a phone requires a separate invitation. Use an HTTPS service endpoint, region, bucket and optional prefix. The archive uses `<prefix>/homeroll-archive/` and the ledger uses `<prefix>/homeroll-sync/devices/`. Allow object reads, writes and bucket listing for the relevant paths. Files above the provider’s single PUT size limit require a separate transfer.
 

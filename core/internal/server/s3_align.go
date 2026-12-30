@@ -13,6 +13,9 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/connector"
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
+	"github.com/zhoushoujianwork/rollmori/core/internal/scancatalog"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source"
+	"github.com/zhoushoujianwork/rollmori/core/pkg/source/s3oss"
 )
 
 type s3AlignPreviewState struct {
@@ -85,7 +88,7 @@ func (s *Server) handleStartS3ScanJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cfg := connector.S3ScanConfig{
+	cfg := s3oss.Bucket{
 		SourceName:      name,
 		Endpoint:        req.Endpoint,
 		Region:          req.Region,
@@ -98,7 +101,7 @@ func (s *Server) handleStartS3ScanJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go func() {
-		stats, scanErr := connector.ScanS3CompatibleBucketWithProgress(ctx, s.db, cfg, func(p connector.ScanProgress) {
+		stats, scanErr := cfg.Scan(ctx, scancatalog.Borrow(s.db), func(p source.Progress) {
 			s.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) {
 				j.ScannedFiles = p.ScannedFiles
 				j.MediaIndexed = p.MediaIndexed
