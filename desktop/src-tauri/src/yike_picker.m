@@ -27,6 +27,7 @@ static BOOL safeMediaName(NSString *name) {
 
 // Never publish an HTML login/error page, archive or executable renamed by
 // a download attribute. This checks signatures, not full decoder support.
+API_AVAILABLE(macos(10.15))
 static BOOL mediaHeader(NSURL *file) {
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
     NSData *prefix = [handle readDataUpToLength:16 error:nil];
@@ -64,6 +65,7 @@ typedef void (*PickerCallback)(void *, int, const char *);
 @implementation RMYikeTransfer
 @end
 
+API_AVAILABLE(macos(11.3))
 @interface RMYikePicker : NSObject <NSWindowDelegate, WKNavigationDelegate, WKDownloadDelegate>
 @property(strong) NSWindow *window;
 @property(strong) WKWebView *web;
@@ -75,7 +77,7 @@ typedef void (*PickerCallback)(void *, int, const char *);
 @property(copy) void (^finish)(NSString *);
 @end
 
-static RMYikePicker *activePicker;
+static RMYikePicker *activePicker API_AVAILABLE(macos(11.3));
 
 @implementation RMYikePicker
 - (void)show {
@@ -282,14 +284,18 @@ static RMYikePicker *activePicker;
 @end
 
 void homeroll_yike_picker(void *ctx, PickerCallback cb) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (activePicker) {
-            [activePicker.window makeKeyAndOrderFront:nil];
-            cb(ctx, 0, "一刻相册窗口已打开");
-            return;
-        }
-        activePicker = [RMYikePicker new];
-        activePicker.finish = ^(NSString *path) { cb(ctx, 1, path.UTF8String); };
-        [activePicker show];
-    });
+    if (@available(macOS 11.3, *)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (activePicker) {
+                [activePicker.window makeKeyAndOrderFront:nil];
+                cb(ctx, 0, "一刻相册窗口已打开");
+                return;
+            }
+            activePicker = [RMYikePicker new];
+            activePicker.finish = ^(NSString *path) { cb(ctx, 1, path.UTF8String); };
+            [activePicker show];
+        });
+    } else {
+        cb(ctx, 0, "当前系统不支持一刻相册在线下载，请升级 macOS。");
+    }
 }
