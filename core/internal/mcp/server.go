@@ -632,7 +632,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 	})
 	captureTabs := []string{"timeline", "timeline_year", "timeline_month", "timeline_day", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "family", "mobile", "settings", "sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview", "ai", "ai_models"}
 	// Fixture views open previews. Do not expose them in normal desktop sessions.
-	fixtureTabs := []string{"plan_coverage", "plan_repair", "dedupe_batch"}
+	fixtureTabs := []string{"plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"}
 	hiddenFixture := r.Updater().State().Channel == "dev" && os.Getenv("HOMEROLL_VERIFY_HIDDEN") == "1" &&
 		os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN") == "1"
 	if hiddenFixture {
