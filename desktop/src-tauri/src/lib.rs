@@ -142,6 +142,10 @@ mod macos_capture {
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
+        fn homeroll_yike_picker(
+            ctx: *mut c_void,
+            cb: extern "C" fn(*mut c_void, c_int, *const c_char),
+        );
         fn homeroll_pick_folders(
             allow_multiple: c_int,
             allow_create: c_int,
@@ -226,6 +230,14 @@ mod macos_capture {
         unsafe { homeroll_photos_video_path(c_id.as_ptr(), ctx, string_trampoline) };
         rx.recv_timeout(std::time::Duration::from_secs(30))
             .map_err(|_| "Apple Photos video fetch timed out".to_string())?
+    }
+
+    pub fn yike_picker() -> Result<String, String> {
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        unsafe { homeroll_yike_picker(ctx, string_trampoline) };
+        // The user may leave the official site open during a long transfer.
+        rx.recv().map_err(|_| "一刻相册窗口已断开".to_string())?
     }
 
     pub fn pick_folders(
@@ -1123,6 +1135,20 @@ async fn apple_photos_video_path(local_identifier: String) -> Result<String, Str
 }
 
 #[tauri::command]
+async fn yike_picker() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(macos_capture::yike_picker)
+            .await
+            .map_err(|e| format!("picker task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("一刻相册在线选图暂仅支持 macOS".to_string())
+    }
+}
+
+#[tauri::command]
 async fn pick_folders(
     allow_multiple: Option<bool>,
     allow_create: Option<bool>,
@@ -1379,6 +1405,7 @@ pub fn run() {
             apple_photos_authorize_and_list,
             apple_photos_thumbnail,
             apple_photos_video_path,
+            yike_picker,
             pick_folders
         ])
     };
