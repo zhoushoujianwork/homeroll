@@ -27,7 +27,7 @@ export function FamilyInbox() {
     const timer = window.setInterval(refresh, 15000);
     return () => { current = false; window.clearInterval(timer); };
   }, [busy, preview]);
-  if (!state?.ready) return null;
+  if (!state || (!state.ready && !state.enabled)) return null;
 
   const run = async (action: "preview" | "enable" | "disable") => {
     const payload = familyInboxAction(action, preview?.preview_id);
@@ -51,7 +51,7 @@ export function FamilyInbox() {
   return <section className="list-row family-inbox" aria-label={tr("家庭云归档")}>
     <div className="row-main">
       <div className="row-title">{tr("家庭云归档")}</div>
-      <div className="row-sub" role="status">{state.failed ? tr("同步暂停，请检查归档目标和设备范围。")
+      <div className="row-sub" role="status">{!state.ready || state.failed ? tr("同步暂停，请检查归档目标和设备范围。")
         : state.running ? tr("正在核对家庭暂存和归档…")
         : state.enabled ? tr("每 5 分钟检查已授权设备的暂存原片。")
         : tr("可自动接收手机上传的原片，按电脑的设置归档。")}</div>
