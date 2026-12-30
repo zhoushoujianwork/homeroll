@@ -97,10 +97,10 @@ func (p *ExistingPlan) dirsCurrent() bool {
 }
 
 func sameExisting(a, b os.FileInfo) bool {
-	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && existingIdentity(a) == existingIdentity(b)
 }
 
-func hashExisting(ctx context.Context, root *os.Root, path string, old os.FileInfo, buf []byte) (string, error) {
+func hashExisting(ctx context.Context, root *os.Root, path string, old os.FileInfo, buf []byte, run *existingRun) (string, error) {
 	rel, err := filepath.Rel(root.Name(), path)
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", ErrExistingDirectory
@@ -124,6 +124,15 @@ func hashExisting(ctx context.Context, root *os.Root, path string, old os.FileIn
 		}
 		n, err := f.Read(buf)
 		h.Write(buf[:n])
+		if run != nil {
+			run.progress.ReadBytes += int64(n)
+			if run.progress.ReadBytes >= run.next || err == io.EOF {
+				run.next = run.progress.ReadBytes + 1<<20
+				if err := run.notify(ctx); err != nil {
+					return "", err
+				}
+			}
+		}
 		if err == io.EOF {
 			break
 		}
@@ -138,6 +147,10 @@ func hashExisting(ctx context.Context, root *os.Root, path string, old os.FileIn
 }
 
 func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, large bool) (*ExistingPlan, error) {
+	return previewExisting(ctx, db, sourceID, root, large, nil)
+}
+
+func previewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, large bool, run *existingRun) (*ExistingPlan, error) {
 	s, err := db.GetSourceByID(sourceID)
 	if err != nil || (s.Kind != domain.SourceLocal && s.Kind != domain.SourceYiKeImport && s.Kind != domain.SourceGooglePhotos) {
 		return nil, ErrExistingDirectory
@@ -194,7 +207,7 @@ func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, 
 				p.Skipped++
 				continue
 			}
-			if !large && a.SizeBytes > 50_000_000 {
+			if (!large && a.SizeBytes > 50_000_000) || (run != nil && a.SizeBytes <= 50_000_000) {
 				p.Deferred++
 				continue
 			}
@@ -205,18 +218,31 @@ func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, 
 			p.Checked++
 		}
 	}
+	if run != nil {
+		run.progress.Total = p.Checked
+		if err := run.notify(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// Size filters disk reads only. Hash each possible backup at most once,
 	// regardless of how many same-size source files were indexed.
 	if p.Checked == 0 {
 		return p, ctx.Err()
 	}
 	buf := make([]byte, 256*1024)
+	visited := 0
 	err = fs.WalkDir(backup.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if walkErr != nil {
 			return walkErr
+		}
+		visited++
+		if run != nil && visited%100 == 0 {
+			if err := run.notify(ctx); err != nil {
+				return err
+			}
 		}
 		if name == "." {
 			return nil
@@ -245,22 +271,41 @@ func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, 
 			return nil
 		}
 		path := filepath.Join(root, filepath.FromSlash(name))
-		digest, err := hashExisting(ctx, backup, path, st, buf)
-		if err != nil {
-			return err
+		var key, digest string
+		var srcInfo os.FileInfo
+		if run != nil {
+			key = existingKey(path, st)
+			if key != "" {
+				digest, srcInfo, err = p.reuse(ctx, db, key, st, bucket)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		reused := srcInfo != nil
+		if !reused {
+			digest, err = hashExisting(ctx, backup, path, st, buf, run)
+			if err != nil {
+				return err
+			}
 		}
 		a, ok := bucket[digest]
 		if !ok {
 			return nil
 		}
-		srcInfo, err := existingInfo(a.CanonicalURI, false)
+		if !reused {
+			srcInfo, err = existingInfo(a.CanonicalURI, false)
+		}
 		if err == nil && os.SameFile(st, srcInfo) {
 			return nil
 		}
 		delete(bucket, digest)
-		if err == nil {
+		if err == nil && !reused {
 			var h string
-			h, err = hashExisting(ctx, src, a.CanonicalURI, srcInfo, buf)
+			h, err = hashExisting(ctx, src, a.CanonicalURI, srcInfo, buf, run)
+			if run != nil && run.err != nil {
+				return run.err
+			}
 			if h != digest {
 				err = ledger.ErrExistingChanged
 			}
@@ -270,6 +315,29 @@ func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, 
 			p.Skipped++
 			return ctx.Err()
 		}
+		if run != nil {
+			if reused {
+				run.progress.Reused++
+			} else if key != "" {
+				// Only checkpoint a full match that stayed stable throughout
+				// both reads, including time spent paused in a callback.
+				current, e := existingInfo(path, false)
+				if e != nil || !sameExisting(st, current) {
+					return ledger.ErrExistingChanged
+				}
+				if sourceKey := p.sourceKey(a, srcInfo); sourceKey != "" {
+					if err := db.SaveExistingCheckpoint(ctx, sourceID, root, ledger.ExistingCheckpoint{
+						AssetID: a.ID, BackupKey: key, SourceKey: sourceKey, SHA256: digest,
+					}); err != nil {
+						return err
+					}
+				}
+			}
+			run.progress.Matched++
+			if err := run.notify(ctx); err != nil {
+				return err
+			}
+		}
 		p.Items = append(p.Items, ledger.ExistingBackup{AssetID: a.ID, SourcePath: a.CanonicalURI, BackupPath: path, Bytes: a.SizeBytes, SHA256: a.PrimarySHA256, ReplicaID: a.CanonicalReplicaID})
 		p.pairs = append(p.pairs, existingPair{srcInfo, st})
 		return nil
@@ -277,7 +345,14 @@ func PreviewExisting(ctx context.Context, db *ledger.DB, sourceID, root string, 
 	if err != nil {
 		return nil, err
 	}
-	if !p.dirsCurrent() {
+	if run != nil {
+		if err := run.notify(ctx); err != nil {
+			return nil, err
+		}
+		if err := p.checkPairs(ctx); err != nil {
+			return nil, err
+		}
+	} else if !p.dirsCurrent() {
 		return nil, ledger.ErrExistingChanged
 	}
 	p.Unmatched = p.Checked - len(p.Items)
@@ -302,29 +377,39 @@ func (p *ExistingPlan) Apply(ctx context.Context, db *ledger.DB, confirm bool) (
 	buf := make([]byte, 256*1024)
 	for i, b := range p.Items {
 		pair := p.pairs[i]
-		h, err := hashExisting(ctx, src, b.SourcePath, pair.source, buf)
+		h, err := hashExisting(ctx, src, b.SourcePath, pair.source, buf, nil)
 		if err != nil || !strings.EqualFold(h, b.SHA256) {
 			return empty, ledger.ErrExistingChanged
 		}
-		h, err = hashExisting(ctx, backup, b.BackupPath, pair.backup, buf)
+		h, err = hashExisting(ctx, backup, b.BackupPath, pair.backup, buf, nil)
 		if err != nil || !strings.EqualFold(h, b.SHA256) {
 			return empty, ledger.ErrExistingChanged
 		}
 	}
 	// A large final file may have taken minutes. Recheck earlier identities,
 	// then let the short SQLite transaction validate each active source row.
+	if err := p.checkPairs(ctx); err != nil {
+		return empty, err
+	}
+	return db.RegisterExistingBackups(ctx, p.source, p.target, p.Items)
+}
+
+func (p *ExistingPlan) checkPairs(ctx context.Context) error {
 	if !p.dirsCurrent() {
-		return empty, ledger.ErrExistingChanged
+		return ledger.ErrExistingChanged
 	}
 	for i, b := range p.Items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		a, err := existingInfo(b.SourcePath, false)
 		if err != nil || !sameExisting(p.pairs[i].source, a) {
-			return empty, ledger.ErrExistingChanged
+			return ledger.ErrExistingChanged
 		}
 		c, err := existingInfo(b.BackupPath, false)
 		if err != nil || !sameExisting(p.pairs[i].backup, c) || os.SameFile(a, c) {
-			return empty, ledger.ErrExistingChanged
+			return ledger.ErrExistingChanged
 		}
 	}
-	return db.RegisterExistingBackups(ctx, p.source, p.target, p.Items)
+	return nil
 }
