@@ -40,7 +40,7 @@ def exercise(browser, root, base, width, height, locale, theme):
     preview_path = "/api/cleanup/restore/preview"
     apply_path = "/api/cleanup/restore"
     page, writes, errors = open_fixture(browser, base, width, height, locale, theme,
-                                         (preview_path, apply_path, "/api/cleanup/logs"))
+                                         (preview_path, apply_path, "/api/cleanup/logs", "/api/cleanup/batches"))
     page.locator(".nav-item").filter(has_text="去重清理" if locale == "zh-CN" else "Dedupe").first.click()
     page.locator(".dd-trash-btn").click()
     button = page.locator("[data-restore-preview]").first
