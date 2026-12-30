@@ -20,3 +20,11 @@ labels: enhancement, connector
 - [ ] Capture timestamp / EXIF
 - [ ] Content hash (SHA-256 / MD5 / ETag)
 - [ ] Thumbnail URL or fast download
+
+## Safe reproduction
+
+<!-- Describe a minimal synthetic sample or public API example. Never post real links to media, invitations, tokens, account files or keys. -->
+- Platform and client version
+- Minimum permissions required to scan
+- Separate permissions and confirmation for any download, upload or restore
+- Expected behavior on cancellation, retry or revoked access

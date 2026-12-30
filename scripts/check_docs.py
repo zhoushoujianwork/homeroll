@@ -15,7 +15,7 @@ LINK = re.compile(r"(?:\]\(\s*|^ {0,3}\[[^\]]+\]:\s*)(?:<([^>]+)>|((?:[^\s()]|\(
 EXTERNAL = re.compile(r"^(?:[a-zA-Z][\w+.-]*:|//)")
 
 
-def check_document(root, doc):
+def check_document(root, doc, *, linked=None):
     name = doc.relative_to(root)
     if not doc.is_file() or doc.is_symlink():
         yield f"{name}:1: expected a regular Markdown file"
@@ -47,6 +47,8 @@ def check_document(root, doc):
                 resolved.relative_to(root)
                 if not resolved.exists():
                     yield f"{location}: missing link target {path}"
+                elif linked is not None:
+                    linked.add(resolved)
             except (ValueError, RuntimeError, OSError):
                 yield f"{location}: invalid link or target outside repository {path}"
 
@@ -58,7 +60,14 @@ def check(root):
             yield f"{name}:1: expected relative symlink to {expected}"
     for name in ("README.md", "CONTRIBUTING.md", "AGENTS.md"):
         yield from check_document(root, root / name)
-    for doc in sorted((root / "docs").glob("*.md")):
+    index = root / "docs/README.md"
+    linked = set()
+    yield from check_document(root, index, linked=linked)
+    for doc in sorted(index.parent.glob("*.md")):
+        if doc == index:
+            continue
+        if doc not in linked:
+            yield f"docs/README.md:1: add a link to {doc.name}"
         yield from check_document(root, doc)
 
 
@@ -67,4 +76,4 @@ if __name__ == "__main__":
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print("Public documentation links, portable paths and agent symlinks passed")
+    print("Public documentation index, links, portable paths and agent symlinks passed")

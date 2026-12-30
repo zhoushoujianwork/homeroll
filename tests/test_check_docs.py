@@ -21,9 +21,13 @@ class CheckDocsTest(unittest.TestCase):
         (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
         (self.root / ".claude/skills").symlink_to("../.agents/skills")
         self.page = self.root / "docs/guide.md"
+        self.index = self.root / "docs/README.md"
+        self.page.touch()
+        self.index.write_text("[Guide](guide.md)\n", encoding="utf-8")
 
     def test_links_and_examples(self):
         (self.root / "docs/a b.md").touch()
+        self.index.write_text("[Guide](guide.md) [Other](a%20b.md)", encoding="utf-8")
         self.page.write_text("""[root](../README.md#heading) [dir](../docs)
 [external](https://example.org) [anchor](#here) [mail](mailto:abc@example.org)
 [space](<a b.md>) [encoded](a%20b.md?mode=raw "title")
@@ -50,6 +54,12 @@ class CheckDocsTest(unittest.TestCase):
         errors = list(check(self.root))
         self.assertEqual([e.split(":")[1] for e in errors], ["2", "2", "3", "4", "5"])
         self.assertEqual(sum("outside repository" in e for e in errors), 3)
+
+    def test_unlisted_guide(self):
+        self.index.write_text("`[Guide](guide.md)`", encoding="utf-8")
+        self.assertEqual(list(check(self.root)), ["docs/README.md:1: add a link to guide.md"])
+        self.index.write_text("[Guide](./guide.md#section)", encoding="utf-8")
+        self.assertEqual(list(check(self.root)), [])
 
     def test_local_paths_in_examples(self):
         self.page.write_text("`/Users/example/photos`\n~~~\n/Volumes/dev/github/repo\n~~~\n", encoding="utf-8")

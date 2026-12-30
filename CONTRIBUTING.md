@@ -1,41 +1,46 @@
 # Contributing to RollMori
 
-Thank you for helping make **RollMori** a free, open-source, storage-agnostic family photo hub!
+Start with the [documentation index](docs/README.md) and [architecture](docs/ARCHITECTURE.md). To try the catalog without installing anything, run the [read-only example](README.md#quickstart). Agents must also follow [AGENTS.md](AGENTS.md).
 
-RollMori is designed around a **Thin Shell + Thick Core** architecture so community contributors can easily add new **Storage Sources** (WebDAV, OneDrive, Baidu Netdisk, Synology/FnOS NAS, iCloud Drive, Backblaze B2, Immich, etc.) or **Cloud Sync Backends** without touching platform-specific UI code.
+## Before you start
 
-## How to Contribute a New Connector
+1. Check existing issues and state the user task, platform, expected behavior and how to reproduce it with synthetic media. For a new provider, use the [connector request](.github/ISSUE_TEMPLATE/new_connector.md).
+2. Base your branch on `dev`. Open pull requests against `dev`. Reserve `main` for releases. Use a separate worktree for each parallel change and stage only the intended files.
+3. Identify which contract will change. Keep the existing `homeroll-core` CLI, MCP tool names, pairing URI, data directory and persisted source kinds compatible. Document migration and recovery for any necessary format change.
 
-Use the [Go source packages](docs/SOURCE_PACKAGES.md) directly when embedding RollMori. The [example](core/examples/source/main.go) works without a running desktop app. Shared cloud credentials are intended only for trusted households. Read the [security and revocation guide](docs/FAMILY_CLOUD.md) before implementing a client.
+Use temporary catalogs, fake credentials and loopback servers. Never attach private photos, database files, OAuth client files, QR codes, invite URLs, signed requests or credentials to an issue, test fixture or pull request. If a key leaks, disable it at the provider and rotate it. Removing a pairing alone leaves shared cloud access intact.
 
-1. **Source package (`core/pkg/source/<provider>/`)**:
-   - Implement `source.Scanner` with a typed configuration, a stable Kind and context-aware Scan. Keep credentials out of examples, JSON output and logs. Separate confirmed downloads from scans.
-   - Use the existing private adapters in `core/internal/connector/` for protocol and ledger operations. App callers borrow the current catalog with `scancatalog.Borrow(db)`. External consumers use `source.Open` and only import public packages.
-   - Keep connectors **pure Go (CGO-free)** so macOS, Windows, and Linux builds stay single-binary.
-   - Follow RollMori's **Read-Only First** safety contract: scanning must never modify or delete source files.
-   - Normalize discovered files into `ledger.IngestItem` (`SourceID`, `URI`, `OriginalName`, `SizeBytes`, `SHA256`, optional `PerceptualHash`/`Width`/`Height`, `CaptureTime`, `DateSource`, `QualityScore`) and call `db.UpsertAssetReplica(...)`.
-   - Register the descriptor in `core/pkg/source/spec.go`. Add filesystem dispatch in `core/pkg/source/builtin/` if applicable. Cover every registered source in `core/pkg/source/source_test.go`.
-   - Add offline deterministic unit tests using `httptest.NewServer` or `t.TempDir()`.
-2. **Expose via HTTP, CLI, and MCP**:
-   - Wire the endpoint in `core/internal/server/http.go`, CLI command in `core/cmd/homeroll-core/main.go`, and allowlisted MCP tool in `core/internal/mcp/server.go`.
-3. **Desktop UI (`desktop/src/App.tsx`)**:
-   - Add a clean built-in source card to `BUILTIN_SOURCE_CARDS` and its minimal Apple HIG Sheet form.
+## Change a guide
 
-## Verification Checklist Before Opening a PR
+Use repository-relative links and runnable commands with a stated working directory. Describe prerequisites, permissions, expected results and recovery after an interrupted operation. Label historical behavior and proposals. Link a new page from [docs/README.md](docs/README.md). Run `make check-docs` on macOS or Linux, then verify external links, heading anchors and example behavior separately.
 
-```bash
-# Run Go Core tests & Windows cross-compile check
-make test-core cross-win
-python3 -B tests/test_source_module.py
+## Add a source
 
-# Run Chrome shortcut tests, TypeScript typecheck & Vite build
-make test-desktop
+Follow the [source integration guide](docs/SOURCE_PACKAGES.md). Decide whether you need a read-only source, a confirmed download, an archive destination or a sync backend. Document each permission separately.
 
-# Run the 8-stage end-to-end functional test suite
-make e2e-functional
+1. Implement `source.Scanner` in `core/pkg/source/<provider>`. Keep configuration typed and Core CGO-free. Reuse [private adapters](core/internal/connector/) and [ledger ingestion](core/internal/ledger/) for protocol and metadata handling. Scans may update the catalog and must leave source files untouched.
+2. Register the persisted [source kind](core/internal/domain/models.go), [public constants](core/pkg/source/source.go) and [capabilities](core/pkg/source/spec.go). Add [directory dispatch](core/pkg/source/builtin/directory.go) for filesystem inputs. Keep login, downloads, archive writes, restores and deletion outside `Scan`.
+3. Route applicable [HTTP](core/internal/server/http.go), [CLI](core/cmd/homeroll-core/main.go) and [MCP](core/internal/mcp/server.go) entry points through the package. Borrow the current catalog with `scancatalog.Borrow(db)` inside Core. External callers use `source.Open`. Add a [desktop source card](desktop/src/App.tsx) and localized configuration only when the feature has a desktop entry point.
+4. Add synthetic cases to the [consumer tests](core/pkg/source/source_test.go). Check cancellation, duplicate provenance, unsupported input, read-only behavior and a denied write. Test interrupted transfers and retries where applicable. Use `t.TempDir()` or `httptest.NewTLSServer` instead of live accounts.
 
-# Validate 3-harness AI plugin manifests
-make validate-plugin
-```
+## Change a family integration
 
-If your PR modifies UI layout or CSS, follow `AGENTS.md` and `DeskLoop` Stage 4: capture live screenshots at both standard (`1040×680`) and minimum narrow (`880×620`) window sizes via `homeroll_capture_window` and attach them to your PR.
+Read the [trust model](docs/FAMILY_CLOUD.md), [object layout](docs/OBJECT_STORAGE.md) and [mobile protocol](docs/MOBILE_PROTOCOL.md). Keep ordinary pairing separate from sharing a key. Test expiry, replay, read-only members, removal and missing credentials. A client-side restriction cannot revoke access to an already shared key. Keep deletion and policy controls in DeskApp.
+
+## Verify and submit
+
+Run from the repository root. The [CI workflow](.github/workflows/ci.yml) defines the platform matrix. Core requires Go 1.25 or later. Helper scripts use Python 3. Desktop checks use pnpm 10 and a current Node.js 22 release. Native macOS checks also need Xcode with Swift and a stable Rust toolchain.
+
+| Scope | Local checks |
+| --- | --- |
+| Documentation and version metadata | `make check-docs check-version` and `git diff --check` |
+| Core and providers | `make test-core cross-win`, then `python3 -B tests/test_source_module.py` using cached dependencies |
+| Concurrent jobs and cancellation | `(cd core && go test -race ./...)` on a supported host |
+| Desktop | `(cd desktop && pnpm install --frozen-lockfile)`, then `make test-desktop` |
+| Native adapters and accounts on macOS | `make build-swift check-tauri test-yike-picker` and `python3 -B tests/test_google_client_build.py` |
+| Cross-component behavior and plugins | `make e2e-functional validate-plugin` |
+| Update feed | `make e2e-updater UPDATER_E2E_ARGS=--feed-only` |
+
+For UI changes, follow the [hidden-window procedure](.agents/skills/homeroll-verify/SKILL.md). Use a disposable, clean integrated `dev` clone under `/tmp`. Inspect each affected view at 1040×680 and 880×620. Verification must never install software over an existing app or manipulate a user's windows. Report unavailable checks explicitly. Feed checks alone do not exercise a signed upgrade.
+
+Use the [PR template](.github/pull_request_template.md). Include the tested revision, commands, actual outcomes and remaining risks. Distinguish mock data from a device or live service. Only share sanitized evidence.

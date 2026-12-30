@@ -56,7 +56,7 @@ To embed the same scanners, import `github.com/zhoushoujianwork/rollmori/core/pk
 
 ## Development checks
 
-Run each block from the repository root. [CI](.github/workflows/ci.yml) tests the Go Core on macOS, Linux and Windows. The external-module check uses cached Go dependencies after the Core tests. The following commands use a POSIX shell and Python 3.
+Run each block from the repository root. On macOS or Linux, `make check-docs` checks the documentation index, local links, machine-specific paths and agent symlinks. [CI](.github/workflows/ci.yml) tests the Go Core on macOS, Linux and Windows. The external-module check uses cached Go dependencies after the Core tests. The following commands use a POSIX shell and Python 3.
 
 ```sh
 (cd core && go test ./...)
