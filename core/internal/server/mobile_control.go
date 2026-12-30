@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -202,12 +203,30 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
-	var fields map[string]string
+	var fields map[string]json.RawMessage
 	if err != nil || (len(bytes.TrimSpace(body)) > 0 && (json.Unmarshal(body, &fields) != nil || fields == nil)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	memberID, specified := fields["member_id"]
+	var memberID string
+	var digest *[sha256.Size]byte
+	raw, specified := fields["member_id"]
+	share, sharing := fields["share_cloud"]
+	if sharing {
+		if !localAutoRequest(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "sharing requires a desktop request"})
+			return
+		}
+		if string(share) != "true" || !specified {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid shared invitation"})
+			return
+		}
+		delete(fields, "share_cloud")
+	}
+	if specified && json.Unmarshal(raw, &memberID) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid member_id"})
+		return
+	}
 	if len(fields) != 0 {
 		memberID = strings.TrimSpace(memberID)
 		if !specified || memberID == "" || len(fields) != 1 {
@@ -224,6 +243,16 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if sharing {
+		family, _, err := s.db.DefaultFamilyInfo()
+		if err == nil {
+			_, _, digest = s.sharedInvitationCredentials(ledger.MobileDevice{FamilyID: family, MemberID: memberID})
+		}
+		if digest == nil {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "请检查成员写入权限、HTTPS 云归档目标及已保存凭证。"})
+			return
+		}
+	}
 	running, _, _, _, _ := s.mobileStatusSnapshot()
 	host, port, err := s.EnsureMobileListener()
 	if err != nil {
@@ -233,7 +262,7 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 	if !running {
 		s.publishMobileListenerChanged("ui")
 	}
-	res, err := s.mobilePairing.StartMemberSession(host, port, memberID)
+	res, err := s.mobilePairing.StartInvitation(host, port, memberID, digest)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

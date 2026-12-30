@@ -856,16 +856,18 @@ func (s *Server) syncMobileDeviceHeaders(dev ledger.MobileDevice, r *http.Reques
 
 func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SessionID      string `json:"session_id"`
-		MobilePubKey   string `json:"mobile_pubkey"`
-		FamilyAccessV1 bool   `json:"family_access_v1"`
-		PreviousProof  string `json:"previous_proof"`
-		DeviceName     string `json:"device_name"`
-		DeviceModel    string `json:"device_model"`
-		DeviceModelID  string `json:"device_model_id"`
-		OSVersion      string `json:"os_version"`
-		Platform       string `json:"platform"`
-		AppVersion     string `json:"app_version"`
+		SessionID        string `json:"session_id"`
+		MobilePubKey     string `json:"mobile_pubkey"`
+		FamilyAccessV1   bool   `json:"family_access_v1"`
+		SharedCloudV1    bool   `json:"shared_cloud_v1"`
+		SharedCloudProof string `json:"shared_cloud_proof"`
+		PreviousProof    string `json:"previous_proof"`
+		DeviceName       string `json:"device_name"`
+		DeviceModel      string `json:"device_model"`
+		DeviceModelID    string `json:"device_model_id"`
+		OSVersion        string `json:"os_version"`
+		Platform         string `json:"platform"`
+		AppVersion       string `json:"app_version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json body"})
@@ -878,7 +880,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 
 	var pairedDev ledger.MobileDevice
 	sessionID := strings.TrimSpace(req.SessionID)
-	encResp, err := s.mobilePairing.CompletePairing(sessionID, req.MobilePubKey, func(host string, port int, memberID string) (mobile.PairingGrant, error) {
+	encResp, err := s.mobilePairing.CompleteInvitation(sessionID, req.MobilePubKey, req.SharedCloudProof, func(host string, port int, memberID string, digest *[sha256.Size]byte) (mobile.PairingGrant, error) {
 		rawToken, err := mobile.GenerateBearerToken()
 		if err != nil {
 			return mobile.PairingGrant{}, err
@@ -908,19 +910,30 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return mobile.PairingGrant{}, err
 		}
+		var credentials *mobile.CloudCredentials
+		if digest != nil && req.SharedCloudV1 && memberID != "" && dev.MemberID == memberID && famID == dev.FamilyID {
+			credentials = s.redeemSharedInvitation(dev, digest)
+		}
+		var access *mobile.FamilyAccess
+		if credentials == nil {
+			access = s.grantFamily(r.Context(), dev, req.FamilyAccessV1)
+		}
 		return mobile.PairingGrant{
-			MemberID: dev.MemberID, FamilyAccess: s.grantFamily(r.Context(), dev, req.FamilyAccessV1),
-			DeviceID:        dev.ID,
-			DeviceName:      dev.Name,
-			BearerToken:     rawToken,
-			FamilyID:        famID,
-			FamilyName:      famName,
-			DesktopName:     desktopDisplayName(),
-			Host:            host,
-			Port:            port,
-			ProtocolVersion: mobile.ProtocolVersion,
-			PairedAt:        dev.CreatedAt,
-			SyncConfig:      s.buildMobileSyncConfig(&dev),
+			MemberID:         dev.MemberID,
+			FamilyAccess:     access,
+			SharedCloudV1:    credentials != nil,
+			CloudCredentials: credentials,
+			DeviceID:         dev.ID,
+			DeviceName:       dev.Name,
+			BearerToken:      rawToken,
+			FamilyID:         famID,
+			FamilyName:       famName,
+			DesktopName:      desktopDisplayName(),
+			Host:             host,
+			Port:             port,
+			ProtocolVersion:  mobile.ProtocolVersion,
+			PairedAt:         dev.CreatedAt,
+			SyncConfig:       s.buildMobileSyncConfig(&dev),
 		}, nil
 	})
 	if err != nil {
