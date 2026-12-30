@@ -311,3 +311,11 @@
   height: auto;
   min-height: 28px;
 }
+.results-disks summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.results-disks summary::marker { color: var(--text-secondary); }
+.results-disks summary svg { margin: 0 6px; vertical-align: middle; }
+.results-disks summary span { float: right; color: var(--text-secondary); }
+.results-disks summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -266,7 +266,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       {(stage === "running" || stage === "paused") && <div className="review-note">
         {task ? <>
           {task.restored ? tr("上次匹配 {0} 份，共 {1} 份候选。继续时会重新检查文件是否有变化。", task.matched, task.total) :
-          <div className="review-metrics">{tr("已匹配 {0} 份 · 已读取 {1}", task.matched, formatDiskBytes(task.read_bytes))}</div>}
+          <div className="review-metrics">{tr("共 {0} 份 · 已匹配 {1} 份 · 已读取 {2}", task.total, task.matched, formatDiskBytes(task.read_bytes))}</div>}
           {stage === "running" && <div>{tr("关闭窗口后仍会继续核验。")}</div>}
         </> : tr("正在读取文件并核对完整内容…")}
       </div>}

@@ -129,6 +129,34 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   </dialog>;
 }
 
+// Keep the entry point discoverable after a user dismisses a background
+// check. The open dialog owns its own live preview and confirmation token.
+function ReviewLabel({ source }: { source: string }) {
+  const [label, setLabel] = useState("识别已有备份");
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number;
+    async function read() {
+      try {
+        const task = await api.existingTask(source, controller.signal);
+        if (controller.signal.aborted || task.state === "idle" || task.source_id !== source) return;
+        if (task.state === "running") {
+          setLabel("查看核验进度");
+          timer = window.setTimeout(read, 3000);
+        } else if (task.state === "paused") setLabel("核验已暂停");
+        else if (task.state === "completed") setLabel("查看核验结果");
+        else if (task.state === "failed") setLabel("核验未完成");
+      } catch {
+        // A temporary status failure must not hide the manual review action.
+        if (!controller.signal.aborted) setLabel("识别已有备份");
+      }
+    }
+    void read();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [source]);
+  return tr(label);
+}
+
 export function ArchiveCoverage({ chooseExisting, online, config, current, busy, activeId, lastId, tierRevision, onJob, onRefresh, renderPlan }: Props) {
   const [sources, setSources] = useState<ArchiveCoverageSource[]>([]);
   const [selected, setSelected] = useState("");
@@ -204,7 +232,7 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
           </details>
           <button type="button" className="apple-btn" data-existing-open disabled={busy}
             onClick={event => setExisting({ source, opener: event.currentTarget })}>
-            <IconArchiveCheck />{tr("识别已有备份")}
+            <IconArchiveCheck />{existing ? tr("识别已有备份") : <ReviewLabel key={source.source_id} source={source.source_id} />}
           </button>
         </div>
       </div>

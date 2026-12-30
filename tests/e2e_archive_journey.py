@@ -88,6 +88,12 @@ def journey(browser, base, root, peer, width, height, out):
         sid = picker.input_value()
         title = page.locator("[data-existing-open]")
         expect(title).to_be_enabled()
+        page.locator('[data-archive-pane="regular"]').click()
+        expect(page.locator(".archive-editor")).to_be_visible()
+        expect(coverage).to_be_hidden()
+        page.locator('[data-archive-pane="overview"]').click()
+        expect(page.locator(".archive-editor")).to_be_hidden()
+        expect(picker).to_have_value(sid)
         shot("01-source", coverage)
         dialog = page.locator("dialog.existing-backup[open]")
         for large in (False, True):
@@ -102,6 +108,7 @@ def journey(browser, base, root, peer, width, height, out):
                 expect(dialog.locator("[data-existing-resume]")).to_be_enabled()
                 shot("05-pause", dialog)
                 page.keyboard.press("Escape")
+                expect(title).to_have_text("核验已暂停")
                 title.click()
                 dialog.locator("[data-existing-resume]").click()
             confirm = dialog.locator("[data-existing-apply]")
@@ -141,7 +148,7 @@ def journey(browser, base, root, peer, width, height, out):
         results = page.locator(".archive-results[data-ready=true]")
         results.locator("[data-results-disks]").click()
         expect(results.locator(".results-disks section")).to_have_count(2)
-        shot("12-archives", results)
+        shot("12-archives", results, "nearest")
         results.locator("[data-results-release]").click()
         release = button(tiers, "确认移入废纸篓")
         expect(release).to_be_enabled(timeout=20000)
@@ -178,6 +185,10 @@ def journey(browser, base, root, peer, width, height, out):
         verify_peers()
         assert not api("cleanup/batches")["batches"]
         assert not errors, errors
+        assert [path for path, _ in writes if path.endswith(("/apply", "/restore"))] == [
+            "/api/archive/existing/apply", "/api/archive/existing/apply",
+            "/api/archive/tiers/apply", "/api/archive/tiers/run/apply",
+            "/api/archive/tiers/run/apply", "/api/cleanup/batches/restore"]
         assert all(body.get("confirm") for path, body in writes if path.endswith(("/apply", "/restore")))
         print("PASS four restored originals, eight archive copies and three historical files", flush=True)
     except Exception:

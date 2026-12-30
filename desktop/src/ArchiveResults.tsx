@@ -153,11 +153,13 @@ function DiskList({ disks }: Pick<ArchiveResultsPage, "disks">) {
   if (!disks.length) return <small>{tr("尚未设置最终层本地磁盘")}</small>;
   return <div className="results-disks">
     {disks.map(disk => <section key={disk.path}>
-      <div className="results-row">
-        <IconDrive /><strong>{disk.name}</strong>
-        <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatDiskBytes(disk.bytes)}</span>
-      </div>
-      <small>{disk.path}</small>
+      <details>
+        <summary title={disk.path}>
+          <IconDrive /><strong>{disk.name}</strong>
+          <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatDiskBytes(disk.bytes)}</span>
+        </summary>
+        <small>{disk.path}</small>
+      </details>
       {disk.online && disk.total_bytes > 0
         ? <>
           <progress aria-label={disk.name} value={disk.total_bytes - disk.free_bytes} max={disk.total_bytes} />
