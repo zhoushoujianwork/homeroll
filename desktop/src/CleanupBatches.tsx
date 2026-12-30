@@ -152,6 +152,7 @@ function BatchDialog({ batch, disabled, close, onRestore }: {
   })) ?? [];
   const blockedCount = rows.filter(item => item.blocked).length;
   const visible = onlyBlocked ? rows.filter(item => item.blocked) : rows;
+  const restored = result && !blockedCount;
   const warning = error || (disabled && !result && !saving ? tr("请关闭并检查连接和任务状态。") : "");
   return <dialog className="trace-dialog cleanup-restore batch-restore" ref={modal} aria-labelledby="batch-title"
     onCancel={event => { event.preventDefault(); if (!saving) close(); }}
@@ -162,10 +163,10 @@ function BatchDialog({ batch, disabled, close, onRestore }: {
       }
     }}>
     <div className="apple-sheet">
-      <div className="sheet-head"><h2 id="batch-title">{result ? tr("放回结果") : tr("按清理任务放回")}</h2></div>
-      <div className="row-sub">{dateOf(batch)} · {tr("共 {0} 份", batch.count)} · {formatBytes(batch.bytes)}</div>
+      <div className="sheet-head"><h2 id="batch-title">{restored ? tr("已放回原处") : result ? tr("放回结果") : tr("按清理任务放回")}</h2></div>
+      {!restored && <div className="row-sub">{dateOf(batch)} · {tr("共 {0} 份", batch.count)} · {formatBytes(batch.bytes)}</div>}
       <div role={warning ? "alert" : "status"} data-batch-result={result?.restored_ids.length}>
-        {warning || (result ? tr("已放回 {0} 份，跳过 {1} 份", result.restored_ids.length, blockedCount) :
+        {warning || (restored ? tr("共 {0} 份", result.restored_ids.length) + " · " + formatBytes(batch.bytes) : result ? tr("已放回 {0} 份，跳过 {1} 份", result.restored_ids.length, blockedCount) :
           saving ? tr("正在逐一核验并放回文件…") :
           review ? tr("可放回 {0} 份，跳过 {1} 份。不会覆盖已有文件。", review.count, blockedCount) :
             tr("正在核验文件和原位置，尚未移动文件…"))}
@@ -178,17 +179,21 @@ function BatchDialog({ batch, disabled, close, onRestore }: {
         role="region" aria-label={tr("文件和原位置")}>
         {visible.slice(0, limit).map(({ log, blocked }) =>
           <div className="dd-batch-file" key={log.id} data-batch-item={log.id} data-batch-blocked={blocked || undefined}>
-            <div className="cleanup-restore-file">
-              <strong>{log.original_name}</strong><span>{formatBytes(log.size_bytes)}</span>
-            </div>
-            <div className="mono">{log.original_uri}</div>
-            <div>{blocked ? tr("跳过 · {0}", blockedMessage(blocked)) : result ? tr("已放回原处") : tr("核验通过")}</div>
+            <details>
+              <summary>
+                <strong>{log.original_name}</strong>
+                <span>{formatBytes(log.size_bytes)}</span>
+              </summary>
+              <div className="mono">{log.original_uri}</div>
+            </details>
+            {blocked ? <div>{tr("跳过 · {0}", blockedMessage(blocked))}</div>
+              : !restored && result ? <div>{tr("已放回原处")}</div> : null}
           </div>)}
         {visible.length > limit && <button className="mini-btn" type="button"
           onClick={() => setLimit(n => n + 30)}>{tr("显示更多文件")}</button>}
       </div>}
       <div className="dd-mark-buttons">
-        <button ref={cancel} type="button" className="apple-btn" disabled={saving}
+        <button ref={cancel} type="button" className={restored ? "apple-btn primary" : "apple-btn"} disabled={saving}
           data-batch-cancel={result ? undefined : true} data-batch-done={result ? true : undefined}
           onClick={close}>{result ? tr("完成") : tr("取消")}</button>
         {!result && !saving && !disabled && (error || !!blockedCount) &&

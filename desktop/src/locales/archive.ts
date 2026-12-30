@@ -11,6 +11,8 @@ export const archive: Record<string, string> = {
   "未找到匹配的备份": "No Matches Found",
   "选择文件夹或粘贴路径": "Choose a folder or paste its path",
   "无法打开文件夹，请粘贴路径。": "Can’t open folder picker. Paste a path instead.",
+  "核验大文件（{0}）": "Check large files ({0})",
+  "未匹配 {0} 份，跳过 {1} 份": "Unmatched {0} · Skipped {1}",
   "仅核验大文件": "Large files only",
   "超过 50 MB · 后台运行": "Over 50 MB · Background",
   "当前范围 ≤ 50 MB": "Current range ≤ 50 MB",

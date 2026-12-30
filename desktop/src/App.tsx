@@ -7718,6 +7718,12 @@ function Desktop({ native }: { native?: AppInfo }) {
                 last={latestFinishedAlignJob}
                 cancel={handleCancelJob}
                 onAligned={scheduleRefresh}
+                onOpenTrash={() => {
+                  setDedupeSourceId("");
+                  setDedupeInsightCategory("");
+                  handleDedupeSubViewChange("history");
+                  navigateTab("dedupe", true);
+                }}
                 onOpenGooglePhotos={() => openSourceConfig("takeout")}
                 onJob={upsertJobState}
                 onGoogleStatusChanged={() => setGoogleStatusVersion((v) => v + 1)}

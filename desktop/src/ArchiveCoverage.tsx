@@ -19,6 +19,7 @@ interface Props {
   busy: boolean;
   activeId?: string;
   lastId?: string;
+  tierRevision?: number;
   onRefresh: () => void;
   onJob?: (job: ScanJob) => void;
   renderPlan: (plan: SyncPlan, config: ArchiveConfig) => ReactNode;
@@ -128,7 +129,7 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   </dialog>;
 }
 
-export function ArchiveCoverage({ chooseExisting, online, config, current, busy, activeId, lastId, onJob, onRefresh, renderPlan }: Props) {
+export function ArchiveCoverage({ chooseExisting, online, config, current, busy, activeId, lastId, tierRevision, onJob, onRefresh, renderPlan }: Props) {
   const [sources, setSources] = useState<ArchiveCoverageSource[]>([]);
   const [selected, setSelected] = useState("");
   const [revision, setRevision] = useState(0);
@@ -147,7 +148,7 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
       setStatus("ready");
     }).catch(() => { if (live) setStatus("failed"); });
     return () => { live = false; };
-  }, [online, activeId, lastId, revision, key]);
+  }, [online, activeId, lastId, revision, tierRevision, key]);
 
   const source = sources.find(item => item.source_id === selected) ?? sources[0];
   const hint = !online ? tr("等待连接") : activeId ? tr("归档结束后更新记录")

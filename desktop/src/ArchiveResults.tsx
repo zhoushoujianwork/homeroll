@@ -11,6 +11,7 @@ interface Props {
   online: boolean;
   refreshKey: number;
   onRelease: () => void;
+  onDisks: (disks: ArchiveResultsPage["disks"]) => void;
   releaseDisabled?: boolean;
 }
 
@@ -166,11 +167,12 @@ function DiskList({ disks }: Pick<ArchiveResultsPage, "disks">) {
   </div>;
 }
 
-export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled }: Props) {
+export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled, onDisks }: Props) {
   const [page, setPage] = useState<ArchiveResultsPage>();
   const [view, setView] = useState<View>("recent");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -200,6 +202,10 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
     return () => controller.abort();
   }, [online, refreshKey, offset, retry]);
 
+  useEffect(() => {
+    onDisks(online && page ? page.disks : []);
+  }, [onDisks, page, online]);
+
   if (!online) return null;
   if (error) return <div className="results-row">
     {tr("归档成果读取失败")}
@@ -212,6 +218,10 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
     setView(next);
     setOffset(0);
   }
+  if (!page.total && !showEmpty) return <div className="results-row results-empty">
+    <strong>{tr("归档成果")}</strong>
+    <button type="button" className="mini-btn" onClick={() => { switchView("disks"); setShowEmpty(true); }}>{tr("归档磁盘")}</button>
+  </div>;
   const count = tr("{0} 份副本", page.total.toLocaleString());
   const gallery = view === "gallery";
   return <section className="archive-results" data-ready={!loading} aria-busy={loading}>

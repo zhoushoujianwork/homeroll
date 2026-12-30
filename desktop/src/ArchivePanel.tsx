@@ -369,6 +369,7 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions
   last: ScanJob | null;
   cancel: (id: string) => Promise<boolean>;
   onAligned?: () => void;
+  onOpenTrash?: () => void;
   onOpenGooglePhotos?: () => void;
   onJob?: (job: ScanJob) => void;
   onGoogleStatusChanged?: (status: GooglePhotosStatus) => void;
@@ -402,6 +403,7 @@ export function ArchivePanel({
   last,
   cancel,
   onAligned,
+  onOpenTrash,
   onOpenGooglePhotos,
   onJob,
   onGoogleStatusChanged,
@@ -419,6 +421,7 @@ export function ArchivePanel({
   ...localProps
 }: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
+  const [tierRevision, setTierRevision] = useState(0);
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
   const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
@@ -477,10 +480,11 @@ export function ArchivePanel({
   return (
     <>
       <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
-      <ArchiveCoverage chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
+      <ArchiveCoverage tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
         activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
         renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
-      <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
+      <ArchiveTiers online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
+        onRefresh={() => { setTierRevision(n => n + 1); onAligned?.(); }} />
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (

@@ -53,6 +53,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
   const [historyError, setHistoryError] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
+  const [remaining, setRemaining] = useState(0);
   const [result, setResult] = useState("");
   const saving = phase === "saving";
   const scanning = phase === "scanning";
@@ -113,6 +114,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
   }, [source.source_id, historyVersion]);
 
   function reset() {
+    setRemaining(0);
     setPreview(null);
     setError("");
     setResult("");
@@ -132,6 +134,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
   async function control(action: ExistingCommand["action"]) {
     if (!idle || pending || loading || submitted.current) return;
     reset();
+    if (action === "start") setLarge(true);
     if (task) {
       setRoot(task.root);
       setLarge(true);
@@ -180,6 +183,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       const { registered, bytes } = await api.registerExisting(preview.preview_id);
       if (!Number.isSafeInteger(registered) || registered < 0 || registered > preview.items.length ||
           !Number.isSafeInteger(bytes) || bytes < 0 || bytes > total) throw new Error();
+      if (!task) setRemaining(preview.deferred);
       setResult(registered ? tr("新登记 {0} 份 · {1}", registered, formatDiskBytes(bytes)) : tr("没有新增登记。请查看历史记录。"));
     } catch (err) {
       setError((err as { status?: number })?.status === 409
@@ -197,6 +201,12 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       submitted.current = false;
     }
   }
+
+  const deferred = !task && !hasMatches ? preview?.deferred ?? remaining : 0;
+  const checkLarge = deferred > 0 && <button type="button" data-existing-next className="apple-btn primary"
+    disabled={disabled || pending || loading} onClick={() => void control("start")}>
+    {tr("核验大文件（{0}）", deferred)}
+  </button>;
 
   return <dialog className="trace-dialog existing-backup" ref={dialog} aria-labelledby="existing-title"
     onCancel={event => { event.preventDefault(); dismiss(); }}
@@ -218,7 +228,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
           <h2 id="existing-title" tabIndex={-1} aria-live="polite">{title}</h2>
           <div className="review-source" title={stage === "setup" ? source.name : source.name + " · " + path}>
             <span>{source.name}</span>
-            {stage !== "setup" && path && <><span aria-hidden="true">→</span><span>{fileName(path)}</span></>}
+            {stage !== "setup" && path && <><span aria-hidden="true">→</span><span data-existing-folder title={path}>{fileName(path)}</span></>}
           </div>
         </div>
         {stage !== "success" && stage !== "saving" && <button type="button" data-existing-close className="sheet-close"
@@ -250,7 +260,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
           {tr("仅核验大文件")}
           <span>{large ? tr("超过 50 MB · 后台运行") : tr("当前范围 ≤ 50 MB")}</span>
         </label>
-      </div> : <input type="hidden" data-existing-root value={path} />}
+      </div> : null}
 
       {stage === "running" && <div className="review-progress" role="progressbar" aria-label={title} />}
       {(stage === "running" || stage === "paused") && <div className="review-note">
@@ -266,6 +276,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
         <div className="review-note">
           {hasMatches && <strong>{formatDiskBytes(total)} · </strong>}
           {hasMatches ? tr("仅登记核验结果，不移动或删除文件。") : tr("请检查文件夹和核验范围。")}
+          {!!(preview.unmatched || preview.skipped) && <div>{tr("未匹配 {0} 份，跳过 {1} 份", preview.unmatched, preview.skipped)}</div>}
         </div>
         <details data-existing-details className="review-disclosure">
           <summary>{tr("核验明细")}</summary>
@@ -289,12 +300,16 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
       </details>}
 
       {stage !== "saving" && <div className="existing-actions">
-        {stage === "success" ? <button type="button" className="apple-btn primary" data-existing-close onClick={dismiss}>{tr("完成")}</button>
+        {stage === "success" ? <>
+          <button type="button" className={deferred ? "apple-btn secondary" : "apple-btn primary"} data-existing-close onClick={dismiss}>{tr("完成")}</button>
+          {checkLarge}
+        </>
           : stage === "setup" ? <button type="button" data-existing-preview className="apple-btn primary"
             disabled={!path || disabled || locked} onClick={() => void review()}>{error ? tr("重新核验") : tr("核验备份")}</button>
           : stage === "preview" ? <>
             <button type="button" data-existing-back data-existing-cancel={task ? true : undefined} className="apple-btn secondary"
               disabled={pending} onClick={() => task ? void control("cancel") : reset()}>{task ? tr("清除任务") : tr("返回")}</button>
+            {checkLarge}
             {hasMatches && <button type="button" className="apple-btn primary" data-existing-apply disabled={disabled || pending || loading}
               onClick={() => void apply()}>{tr("确认登记 {0} 份", preview!.items.length)}</button>}
           </> : task ? <>

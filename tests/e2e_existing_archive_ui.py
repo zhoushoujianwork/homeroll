@@ -86,7 +86,7 @@ def exercise(browser, root, base, width, height, locale, theme):
     page.keyboard.press("Escape")
     opener.click()
     expect(resume).to_be_enabled()
-    expect(dialog.locator("[data-existing-root]")).to_have_value(str(legacy))
+    expect(dialog.locator("[data-existing-folder]")).to_have_attribute("title", str(legacy))
     resume.click()
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
