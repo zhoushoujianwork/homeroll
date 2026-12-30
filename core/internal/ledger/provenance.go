@@ -60,22 +60,34 @@ func NormalizeOriginDir(raw string) string {
 // RecordAssetOrigin records persistent device/source provenance for an asset
 // even when no new physical replica is created (e.g., cross-device SHA-256 duplicate hit).
 func (db *DB) RecordAssetOrigin(assetID, sourceID, originDir, originName string) error {
+	_, err := db.RecordAssetOriginChange(assetID, sourceID, originDir, originName)
+	return err
+}
+
+// RecordAssetOriginChange reports an insert or filename update, so retries
+// of an already recorded upload do not cause spurious library refreshes.
+func (db *DB) RecordAssetOriginChange(assetID, sourceID, originDir, originName string) (bool, error) {
 	assetID = strings.TrimSpace(assetID)
 	sourceID = strings.TrimSpace(sourceID)
 	if assetID == "" || sourceID == "" {
-		return fmt.Errorf("asset_id and source_id are required")
+		return false, fmt.Errorf("asset_id and source_id are required")
 	}
 	normDir := NormalizeOriginDir(originDir)
 	originName = strings.TrimSpace(originName)
 	now := time.Now().UTC().Format(time.RFC3339)
 
-	_, err := db.sql.Exec(`
+	res, err := db.sql.Exec(`
 		INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at)
 		VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET
-			origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END
+			origin_name = excluded.origin_name
+		WHERE excluded.origin_name <> '' AND excluded.origin_name IS NOT asset_origins.origin_name
 	`, newID("org"), assetID, sourceID, normDir, originName, now)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 type sourceConfigMeta struct {

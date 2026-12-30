@@ -197,6 +197,14 @@ func TestProvenanceMultiDeviceDeduplicationAndFiltering(t *testing.T) {
 	if err := db.RecordAssetOrigin(assetID, src2.ID, `DCIM\Camera\Vacation`, "PXL_100.jpg"); err != nil {
 		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		name    string
+		changed bool
+	}{{"PXL_100.jpg", false}, {"", false}, {"PXL_200.jpg", true}, {"PXL_100.jpg", true}} {
+		if changed, err := db.RecordAssetOriginChange(assetID, src2.ID, "DCIM/Camera/Vacation", tc.name); err != nil || changed != tc.changed {
+			t.Fatalf("origin update %q: changed=%v err=%v", tc.name, changed, err)
+		}
+	}
 	if err := db.RecordAssetOrigin(assetID, src1.ID, "Recents/SpringTrip", "IMG_100.JPG"); err != nil {
 		t.Fatal(err)
 	}

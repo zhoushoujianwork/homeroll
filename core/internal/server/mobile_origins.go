@@ -40,5 +40,8 @@ func (s *Server) handleMobileOrigins(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot record device origins"})
 		return
 	}
+	if n > 0 {
+		s.notifyFamilyLibraryChanged()
+	}
 	writeJSON(w, http.StatusOK, map[string]int{"recorded": n})
 }
