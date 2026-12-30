@@ -20,6 +20,15 @@ assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "dad" })
 assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "mom" }), true);
 assert.equal(matchesMemberInvitation("mom", { ...invitation, member_id: "mom", uri: "" }), false);
 
+const targeted = { ...invitation, member_id: "mom" };
+const shared = { ...targeted, share_cloud: true };
+assert.equal(matchesMemberInvitation("mom", targeted, true), false);
+assert.equal(matchesMemberInvitation("mom", { ...targeted, share_cloud: false }, true), false);
+assert.equal(matchesMemberInvitation("mom", { ...targeted, share_cloud: "true" }, true), false);
+assert.equal(matchesMemberInvitation("mom", shared), false);
+assert.equal(matchesMemberInvitation("dad", shared, true), false);
+assert.equal(matchesMemberInvitation("mom", shared, true), true);
+
 const running = {
   running: true,
   enabled: true,

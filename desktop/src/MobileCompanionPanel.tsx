@@ -402,7 +402,7 @@ export function MobileCompanionPanel({
     setRevokingId(device.id);
     try {
       await api.revokeMobileDevice(device.id);
-      notify?.(tr("已解除「{0}」的配对权限", device.name || device.id));
+      notify?.(tr("已解除「{0}」的配对。如已共享云端密钥，请轮换密钥以撤销访问。", device.name || device.id));
       await receiver.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
