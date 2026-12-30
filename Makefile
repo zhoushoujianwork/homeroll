@@ -62,6 +62,7 @@ e2e-functional: build-core
 	python3 -B tests/test_install_core.py
 	python3 tests/e2e_functional.py
 	python3 -B tests/e2e_archive_destinations.py
+	python3 -B tests/e2e_archive_coverage.py
 	python3 -B tests/e2e_auto_archive.py
 
 e2e-updater: build-core
