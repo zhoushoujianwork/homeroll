@@ -37,3 +37,9 @@ Every sync, archive, or cleanup run creates an immutable `sync_plans` record in 
 ## 4. BYOS Multi-Device Sync (M4+)
 
 Because the ledger is SQLite + append-only operation logs, family members can sync metadata through any S3/OSS bucket or an always-on home Go Core node (Mac mini / NAS / Windows PC) without a mandatory SaaS server.
+
+### Archive coverage v1
+
+Desktop-only GET /api/archive/coverage returns {"sources":[{"source_id":"…","name":"…","coverage":{"missing":{"count":0,"bytes":0},"cloud_only":{"count":0,"bytes":0},"local_only":{"count":0,"bytes":0},"both":{"count":0,"bytes":0}}}]}. Counts describe active local input replicas and recorded local and cloud destinations, never proof of recoverability. No cloud requests. Desktop POST /api/archive/preview adds optional repair_source_id and repair_group (missing or cloud_only) together, no trial. Select only this source and group for local-only writes to saved local destination. POST /api/jobs/archive uses existing preview_id and confirm=true. No new SSE, MCP, deletion or remote mutation interface.
+
+The existing paired sync_config optionally includes archive_coverage with the same four count and byte objects, strictly for this device’s active staged replicas. Omit if scope or stats unavailable. Older clients ignore the field. Missing data is unknown. Phones receive no other source paths or counts through this field. Refresh using the existing authenticated sync config request. Only the Mac can approve a repair.
