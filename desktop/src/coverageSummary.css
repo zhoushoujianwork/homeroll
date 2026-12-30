@@ -1,0 +1,75 @@
+.archive-coverage .coverage-card > .list-row[hidden] { display: none; }
+.coverage-card > .list-row,
+.repair-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.coverage-card > .list-row { padding: 10px 13px; }
+.coverage-symbol {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--accent);
+}
+.coverage-card .row-main strong { min-width: 6.5em; }
+.coverage-card .row-main span { font-size: .75rem; }
+.coverage-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+  padding: 7px 10px 7px 13px;
+}
+.coverage-records {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  color: var(--text-secondary);
+  font-size: .75rem;
+}
+.coverage-records summary {
+  width: fit-content;
+  line-height: 28px;
+  cursor: pointer;
+}
+.coverage-records summary:hover { color: var(--text); }
+.coverage-records summary:focus-visible,
+.archive-repair :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.coverage-records .list-row {
+  gap: 10px;
+  padding: 8px 0;
+  border: none;
+  border-top: .5px solid var(--sep);
+}
+.coverage-records .list-row:first-of-type { margin-top: 7px; }
+.coverage-records .coverage-symbol { color: inherit; width: 17px; }
+.coverage-records .archive-count { padding-bottom: 3px; }
+.coverage-footer [data-existing-open] {
+  grid-row: 1;
+  grid-column: 2;
+  position: relative;
+  color: var(--accent);
+  padding-inline: 8px;
+  background: transparent;
+}
+.coverage-footer [data-existing-open] svg { width: 15px; height: 15px; }
+.archive-repair .repair-heading h2 { margin: 0 0 3px; font-size: 1rem; }
+.repair-heading .coverage-symbol {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.repair-heading svg { width: 22px; height: 22px; }
+.archive-repair .group-header-row { flex-wrap: wrap; }
+.archive-repair .repair-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Copy-only plans have no exceptions. Keep the file list and space alerts. */
+.archive-repair [data-copies-only="true"] .archive-summary > .row-sub { display: none; }

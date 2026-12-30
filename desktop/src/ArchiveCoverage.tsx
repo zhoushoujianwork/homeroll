@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { api, type ArchiveConfig, type ArchiveCoverageSource, type ArchivePreview, type ArchiveRepair, type ScanJob, type SyncPlan } from "./api";
 import { archiveMessage, configKey, formatDiskBytes, matchesRepair, previewWrites, repairRequest } from "./archive";
 import { tr } from "./i18n";
-import { IconRefresh } from "./icons";
+import { IconArchiveCheck, IconCloud, IconDrive, IconFolder, IconRefresh } from "./icons";
 import { ExistingBackupDialog } from "./ExistingBackupDialog";
 import "./archiveCoverage.css";
+import "./coverageSummary.css";
 
 const groups = [
   ["missing", "无归档记录"], ["cloud_only", "仅云端"], ["local_only", "仅本地"], ["both", "本地和云端"],
@@ -73,6 +74,8 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   const request = preview && repairRequest(preview, scope, config.target_location);
   const plan = preview?.plans[0];
   const insufficient = plan && (plan.estimated_write_bytes ?? plan.total_copy_bytes) > config.free_bytes;
+  const copiesOnly = plan && !(plan.compress_count || plan.quarantine_count || plan.already_archived_count ||
+    plan.skip_count || plan.burst_skipped_count || plan.non_local_count);
   async function confirm() {
     if (disabled || insufficient || submitted.current || !request) return;
     submitted.current = true;
@@ -89,27 +92,38 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   }
 
   return <dialog ref={dialog} className="trace-dialog archive-repair" aria-labelledby="repair-title"
+    onKeyDown={event => {
+      if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        if (!starting) close();
+      }
+    }}
     onCancel={event => { event.preventDefault(); if (!starting) close(); }}>
     <div className="apple-sheet">
-      <div className="sheet-head">
-        <h2 id="repair-title">{tr("预览补备份")}</h2>
-        <button type="button" className="mini-btn" data-repair-cancel disabled={starting} onClick={close}>{tr("取消预览")}</button>
+      <div className="repair-heading">
+        <span className="coverage-symbol" aria-hidden="true"><IconDrive /></span>
+        <div>
+          <h2 id="repair-title">{tr("预览补备份")}</h2>
+          <div className="archive-count">{name} · {tr(label)}</div>
+        </div>
       </div>
-      <strong>{name} · {tr(label)}</strong>
-      <div className="row-sub">{tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>
       {error ? <div role="alert" className="archive-warning">{error}</div> :
         disabled && !starting ? <div role="alert" className="archive-warning">{tr("预览已失效，请重新预览并确认。")}</div> :
         !preview ? <div role="status">{tr("正在计算预览，尚未写入")}</div> :
         <>
-          <div className="inset-list">{renderPlan(preview.plans[0], config)}</div>
-          {!request ? <div role="status">{tr("本次没有需要写入的文件")}</div> :
-            <div className="archive-actions">
-              <button type="button" className="apple-btn primary" disabled={disabled || insufficient || starting} onClick={() => void confirm()}>
-                {starting ? tr("正在启动归档…") : previewWrites(preview.plans[0]) === 1
-                  ? tr("确认补备份 1 项") : tr("确认补备份 {0} 项", previewWrites(preview.plans[0]).toLocaleString())}
-              </button>
-            </div>}
+          <div className="inset-list" data-copies-only={copiesOnly}>{renderPlan(preview.plans[0], config)}</div>
+          {request ? <div className="row-sub">{tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>
+            : <div role="status">{tr("本次没有需要写入的文件")}</div>}
         </>}
+      <div className="repair-actions">
+        <button type="button" className="apple-btn secondary" data-repair-cancel disabled={starting} onClick={close}>{tr("取消")}</button>
+        {request && plan && <div className="archive-actions">
+          <button type="button" className="apple-btn primary" disabled={disabled || insufficient || starting} onClick={() => void confirm()}>
+            {starting ? tr("正在启动归档…") : previewWrites(plan) === 1
+              ? tr("确认补备份 1 项") : tr("确认补备份 {0} 项", previewWrites(plan).toLocaleString())}
+          </button>
+        </div>}
+      </div>
     </div>
   </dialog>;
 }
@@ -143,6 +157,31 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
     ? tr("请先保存本地归档目录。") : !config.volume_online ? tr("请检查目录或磁盘连接") : "";
   const blocked = busy || !!hint || !!setup || !onJob;
 
+  const local = source ? source.coverage.local_only.count + source.coverage.both.count : 0;
+  const pending = source && (source.coverage.missing.count > 0 || source.coverage.cloud_only.count > 0);
+  function row([group, label]: typeof groups[number]) {
+    if (!source) return null;
+    const { count, bytes } = source.coverage[group];
+    const repairable = group === "missing" || group === "cloud_only";
+    return <div className="list-row" key={group} hidden={!count && repairable}>
+      <span className="coverage-symbol" aria-hidden="true">
+        {group === "missing" ? <IconFolder size={17} /> : group === "cloud_only" ? <IconCloud size={17} /> :
+          group === "local_only" ? <IconDrive /> : <IconArchiveCheck />}
+      </span>
+      <div className="row-main">
+        <strong>{tr(label)}</strong>
+        <span>{count === 1 ? tr("1 项 · {0}", formatDiskBytes(bytes)) : tr("{0} 项 · {1}", count.toLocaleString(), formatDiskBytes(bytes))}</span>
+      </div>
+      {repairable && count > 0 &&
+        <button type="button" className="mini-btn" disabled={blocked}
+          aria-label={tr("预览补备份 · {0}", tr(label))} data-repair-group={group}
+          onClick={event => config && setReview({
+            scope: { repair_source_id: source.source_id, repair_group: group },
+            config, label, name: source.name, opener: event.currentTarget,
+          })}>{tr("预览补备份")}</button>}
+    </div>;
+  }
+
   return <section className="group-section archive-coverage" aria-labelledby="coverage-title">
     <div className="group-header-row">
       <strong id="coverage-title">{tr("归档覆盖")}</strong>
@@ -154,29 +193,21 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
         disabled={!online || !!activeId || status === "loading"} onClick={() => { onRefresh(); setRevision(n => n + 1); }}><IconRefresh /></button>
     </div>
     {hint ? <div role="status" className="archive-count">{hint}</div> : source && <>
-      <div className="inset-list">
-        {groups.map(([group, label]) => {
-          const { count, bytes } = source.coverage[group];
-          return <div className="list-row" key={group}>
-            <div className="row-main">
-              <strong>{tr(label)}</strong>
-              <span>{count === 1 ? tr("1 项 · {0}", formatDiskBytes(bytes)) : tr("{0} 项 · {1}", count.toLocaleString(), formatDiskBytes(bytes))}</span>
-            </div>
-            {(group === "missing" || group === "cloud_only") && count > 0 &&
-              <button type="button" className="mini-btn" disabled={blocked}
-                aria-label={tr("预览补备份 · {0}", tr(label))} data-repair-group={group}
-                onClick={event => config && setReview({
-                  scope: { repair_source_id: source.source_id, repair_group: group },
-                  config, label, name: source.name, opener: event.currentTarget,
-                })}>{tr("预览补备份")}</button>}
-          </div>;
-        })}
+      <div className="inset-list coverage-card">
+        {groups.slice(0, 2).map(row)}
+        <div className="coverage-footer">
+          <details className="coverage-records" key={source.source_id}>
+            <summary>{tr("本地归档")} · {local.toLocaleString()}</summary>
+            {groups.slice(2).map(row)}
+            <span className="archive-count">{tr("按来源文件统计。归档记录不代表原件已核验。")}</span>
+          </details>
+          <button type="button" className="apple-btn" data-existing-open disabled={busy}
+            onClick={event => setExisting({ source, opener: event.currentTarget })}>
+            <IconArchiveCheck />{tr("识别已有备份")}
+          </button>
+        </div>
       </div>
-      <div className="existing-footer">
-        <span className="archive-count">{tr("按来源文件统计。归档记录不代表原件已核验。")} {setup}</span>
-        <button type="button" className="mini-btn" data-existing-open disabled={busy}
-          onClick={event => setExisting({ source, opener: event.currentTarget })}>{tr("识别已有备份")}</button>
-      </div>
+      {pending && setup && <div className="archive-count">{setup}</div>}
     </>}
     {existing && <ExistingBackupDialog {...existing} choose={chooseExisting}
       disabled={busy || !!hint || source?.source_id !== existing.source.source_id}
