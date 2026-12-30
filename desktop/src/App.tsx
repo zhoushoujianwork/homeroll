@@ -1649,6 +1649,8 @@ function Desktop({ native }: { native?: AppInfo }) {
     notify: showToast,
   });
   const archiveConfig = archive.saved;
+  const fixtureArchiveTarget = useRef("");
+  React.useLayoutEffect(() => { fixtureArchiveTarget.current = hidden ? archiveConfig?.target_location ?? "" : ""; }, [hidden, archiveConfig]);
   const cloudSources = useMemo(()=>archiveSources(summary?.sources ?? [],archiveConfig?.cloud),[summary?.sources,archiveConfig?.cloud]);
   const storedKeys = archive.vault.cache.get(editing);
   const editingVaultMatches = hasSavedVaultForCloud(archive.s3Vault, connection);
@@ -3203,7 +3205,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
               const archiveCapture = nextTab === "plan_release" || !!resultView ||
-                previewTarget === "plan_coverage" || previewTarget === "plan_repair";
+                previewTarget === "plan_coverage" || previewTarget === "plan_repair" || previewTarget === "plan_existing";
               if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
@@ -3294,7 +3296,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
                 if (previewTarget) {
-                  await prepareFixturePreview(previewTarget, ready, deadline, ev.payload?.width, ev.payload?.height);
+                  await prepareFixturePreview(previewTarget, ready, deadline, ev.payload?.width, ev.payload?.height, fixtureArchiveTarget.current);
                 }
                 if (timeView) {
                   const selector = '[data-time-view="' + timeView + '"]';
@@ -4548,7 +4550,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4557,7 +4559,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4576,7 +4578,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -7710,6 +7712,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 volumes={storageVolumes}
                 detecting={loadingVolumes}
                 refresh={() => void refreshStorageVolumes(true)}
+                chooseExisting={() => pickNativeFolders(false, false, tr("选择已有备份目录"))}
                 choose={() => pickNativeFolders(false, true, tr("选择对齐归档写入的目标文件夹（支持新建文件夹）"))}
                 running={runningAlignJobs}
                 last={latestFinishedAlignJob}

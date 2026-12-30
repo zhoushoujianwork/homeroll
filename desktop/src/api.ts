@@ -361,6 +361,23 @@ export interface ArchiveCoverageSource {
   coverage: Record<RepairGroup | "local_only" | "both", { count: number; bytes: number }>;
 }
 
+export interface ExistingBackup {
+  asset_id: string;
+  source_path: string;
+  backup_path: string;
+  bytes: number;
+}
+export interface ExistingRecord extends ExistingBackup { verified_at: string }
+export interface ExistingPreview {
+  source_id: string;
+  root: string;
+  preview_id: string;
+  checked: number;
+  unmatched: number;
+  skipped: number;
+  deferred: number;
+  items: ExistingBackup[];
+}
 export interface ArchivePreview extends Partial<ArchiveRepair> {
   pull?: ArchivePull;
   trial?: boolean;
@@ -1926,6 +1943,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   archiveCoverage: () => request<{ sources: ArchiveCoverageSource[] }>("/api/archive/coverage"),
+  existingBackups: (source_id: string, signal: AbortSignal) =>
+    request<{ items: ExistingRecord[] }>("/api/archive/existing?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),
+  previewExisting: (source_id: string, root: string, include_large: boolean, signal: AbortSignal) =>
+    request<ExistingPreview>("/api/archive/existing/preview", {
+      method: "POST", signal, body: JSON.stringify({ source_id, root, include_large }),
+    }),
+  registerExisting: (preview_id: string) =>
+    request<{ registered: number; bytes: number }>("/api/archive/existing/apply", {
+      method: "POST", body: JSON.stringify({ preview_id, confirm: true }),
+    }),
   previewRepair: (config: ArchiveConfig, scope: ArchiveRepair) =>
     request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, ...scope }) }),
   previewArchive: (config: ArchiveConfig, trial = false) =>

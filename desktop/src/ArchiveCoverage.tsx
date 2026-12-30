@@ -3,6 +3,7 @@ import { api, type ArchiveConfig, type ArchiveCoverageSource, type ArchivePrevie
 import { archiveMessage, configKey, formatDiskBytes, matchesRepair, previewWrites, repairRequest } from "./archive";
 import { tr } from "./i18n";
 import { IconRefresh } from "./icons";
+import { ExistingBackupDialog } from "./ExistingBackupDialog";
 import "./archiveCoverage.css";
 
 const groups = [
@@ -10,6 +11,7 @@ const groups = [
 ] as const;
 
 interface Props {
+  chooseExisting: () => Promise<string[]>;
   online: boolean;
   config: ArchiveConfig | null;
   current: boolean;
@@ -112,12 +114,13 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   </dialog>;
 }
 
-export function ArchiveCoverage({ online, config, current, busy, activeId, lastId, onJob, onRefresh, renderPlan }: Props) {
+export function ArchiveCoverage({ chooseExisting, online, config, current, busy, activeId, lastId, onJob, onRefresh, renderPlan }: Props) {
   const [sources, setSources] = useState<ArchiveCoverageSource[]>([]);
   const [selected, setSelected] = useState("");
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [review, setReview] = useState<Review | null>(null);
+  const [existing, setExisting] = useState<{ source: ArchiveCoverageSource; opener: HTMLButtonElement } | null>(null);
   const key = configKey(config);
   useEffect(() => {
     if (!online || activeId) return;
@@ -169,8 +172,15 @@ export function ArchiveCoverage({ online, config, current, busy, activeId, lastI
           </div>;
         })}
       </div>
-      <div className="archive-count">{tr("按来源文件统计。归档记录不代表原件已核验。")} {setup}</div>
+      <div className="existing-footer">
+        <span className="archive-count">{tr("按来源文件统计。归档记录不代表原件已核验。")} {setup}</span>
+        <button type="button" className="mini-btn" data-existing-open disabled={busy}
+          onClick={event => setExisting({ source, opener: event.currentTarget })}>{tr("识别已有备份")}</button>
+      </div>
     </>}
+    {existing && <ExistingBackupDialog {...existing} choose={chooseExisting}
+      disabled={busy || !!hint || source?.source_id !== existing.source.source_id}
+      close={() => setExisting(null)} />}
     {review && onJob && <RepairDialog review={review} renderPlan={renderPlan} onJob={onJob}
       disabled={blocked || key !== configKey(review.config) || source?.source_id !== review.scope.repair_source_id}
       close={() => setReview(null)} />}

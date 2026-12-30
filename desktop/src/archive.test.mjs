@@ -178,8 +178,8 @@ assert.equal(activeRoute({status:"running"}), undefined);
 }
 
 // Synthetic review targets must fail before navigation or a resize in a regular app.
-import { fixturePreview, dismissFixturePreview } from "./quietCapture.ts";
-for (const target of ["plan_coverage", "plan_repair", "dedupe_batch"]) {
+import { fixturePreview, dismissFixturePreview, existingFixtureDirectory } from "./quietCapture.ts";
+for (const target of ["plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"]) {
   assert.throws(() => fixturePreview(target, false), /hidden fixture/);
   assert.equal(fixturePreview(target, true), target);
 }
@@ -193,5 +193,23 @@ try {
 }
 assert.deepEqual(actions, [
   "dialog.archive-repair[open] [data-repair-cancel]",
+  "dialog.existing-backup[open] [data-existing-close]",
   "dialog.batch-restore[open] [data-batch-cancel]",
 ]);
+
+assert.equal(existingFixtureDirectory("/private/tmp/hr-hidden-123/Archive"), "/private/tmp/hr-hidden-123/Existing");
+for (const root of ["/Volumes/Backup/Archive", "/tmp/hr-hidden-a/../Archive", "", "/tmp/Archive"]) {
+  assert.throws(() => existingFixtureDirectory(root));
+}
+import { existingPreviewMatches } from "./existingBackup.ts";
+{
+  const file = { asset_id: "item", source_path: "/input/a", backup_path: "/old/b", bytes: 1024 };
+  const data = { source_id: "input", root: "/old", checked: 2, unmatched: 1, deferred: 3, skipped: 0,
+    preview_id: "once", items: [file] };
+  const valid = changes => existingPreviewMatches({ ...data, ...changes }, "input", "/old/");
+  assert.ok(valid({}));
+  assert.ok(valid({ checked: 1, items: [], preview_id: "" }));
+  for (const changes of [{ source_id: "other" }, { root: "/else" }, { checked: 3 }, { deferred: -1 },
+    { items: [file, file], checked: 3 }, { preview_id: "" }, { items: [{ ...file, bytes: -5 }] },
+    { items: [{ ...file, backup_path: file.source_path }] }]) assert.equal(valid(changes), false);
+}
