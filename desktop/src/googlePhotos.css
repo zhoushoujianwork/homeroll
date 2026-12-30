@@ -375,3 +375,29 @@
     padding: 10px 12px;
   }
 }
+
+.source-dialog .gp-sheet .segmented.full {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.source-dialog .gp-sheet .segmented button {
+  white-space: normal;
+}
+
+.source-dialog .gp-sheet-body {
+  min-height: 0;
+  overflow-wrap: anywhere;
+  padding: 3px;
+}
+
+.source-dialog .gp-sheet-body > * {
+  flex-shrink: 0;
+}
+
+.source-dialog .gp-account-card .row-main {
+  min-width: 0;
+}
+
+.source-dialog .gp-account-card > button {
+  flex-shrink: 0;
+}

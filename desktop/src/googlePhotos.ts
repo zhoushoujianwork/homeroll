@@ -12,6 +12,34 @@ export function canSaveGoogleConfig(clientId: string, clientSecret: string): boo
   return Boolean(clientId.trim() && clientSecret.trim());
 }
 
+// A partially edited pair must never silently start OAuth with an older client.
+export function canStartGoogleOAuth(configured: boolean, id: string, secret: string): boolean {
+  return id.trim() || secret.trim() ? canSaveGoogleConfig(id, secret) : configured;
+}
+
+export function googleDesktopClient(json: string) {
+  try {
+    const client = JSON.parse(json)?.installed;
+    if (typeof client?.client_id === "string" && typeof client.client_secret === "string" &&
+        canSaveGoogleConfig(client.client_id, client.client_secret)) {
+      return { id: client.client_id.trim(), secret: client.client_secret.trim() };
+    }
+  } catch { /* Never echo secrets or JSON parse errors. */ }
+  return null;
+}
+
+export function googlePickerDeadline(session: GooglePickerSessionStatus, now: number) {
+  const expiry = Date.parse(session.expire_time ?? "");
+  return Math.min(Number.isFinite(expiry) ? expiry : Infinity,
+    now + ((session.timeout_in_ms ?? 0) > 0 ? session.timeout_in_ms! : 600_000));
+}
+
+export function canImportGoogleSelection(session: GooglePickerSessionStatus | null, now: number) {
+  if (!session?.media_items_set || !(session.items_count && session.items_count > 0)) return false;
+  const expiry = Date.parse(session.expire_time ?? "");
+  return !Number.isFinite(expiry) || expiry > now;
+}
+
 export function googlePhotosAccountLabel(status: GooglePhotosStatus | null): string {
   if (!status?.connected) return tr("未连接");
   return status.account_email?.trim() || status.account_name?.trim() || tr("已连接 Google 账号");
@@ -61,8 +89,8 @@ export function canConfirmGoogleArchive(
 export function googleOAuthScopesSummary(scopes?: string[]): { hasPicker: boolean; hasAppendOnly: boolean } {
   const list = scopes ?? [];
   return {
-    hasPicker: list.some((s) => s.includes("photospicker")),
-    hasAppendOnly: list.some((s) => s.includes("photoslibrary.appendonly") || s.includes("photoslibrary")),
+    hasPicker: list.some((s) => s === "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"),
+    hasAppendOnly: list.some((s) => s === "https://www.googleapis.com/auth/photoslibrary.appendonly"),
   };
 }
 

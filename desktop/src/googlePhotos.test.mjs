@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import {
   canConfirmGoogleArchive,
+  canImportGoogleSelection,
+  canStartGoogleOAuth,
+  googleDesktopClient,
+  googlePickerDeadline,
   canSaveGoogleConfig,
   GOOGLE_PHOTOS_DEFAULT_ALBUM,
   GOOGLE_PHOTOS_LIMIT_OPTIONS,
@@ -104,4 +108,21 @@ assert.match(googlePhotosErrorMessage(new Error("archive preview expired")), /�
 assert.match(googlePhotosErrorMessage(new Error("google photos not connected")), /连接/);
 assert.match(googlePhotosErrorMessage(new Error("client_id is required")), /Client ID/);
 
+
+assert.equal(canStartGoogleOAuth(true, "", ""), true);
+assert.equal(canStartGoogleOAuth(true, "new", ""), false);
+assert.equal(canStartGoogleOAuth(true, "", "new"), false);
+assert.equal(canStartGoogleOAuth(false, "new", "pair"), true);
+const client = { client_id: " id ", client_secret: " secret ", auth_uri: "http://invalid.test" };
+assert.deepEqual(googleDesktopClient(JSON.stringify({installed: client})), { id: "id", secret: "secret" });
+assert.equal(googleDesktopClient(JSON.stringify({web: client})), null);
+assert.equal(googleDesktopClient('{"client_secret":"redacted"'), null);
+assert.equal(googleOAuthScopesSummary(["https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata"]).hasAppendOnly, false);
+const picked = { media_items_set: true, items_count: 1, expire_time: new Date(9000).toISOString() };
+assert.equal(googlePickerDeadline(picked, 1000), 9000);
+assert.equal(googlePickerDeadline({ ...picked, timeout_in_ms: 3000 }, 1000), 4000);
+assert.equal(canImportGoogleSelection(picked, 3000), true);
+assert.equal(canImportGoogleSelection(picked, 9000), false);
+assert.equal(canImportGoogleSelection({ ...picked, items_count: 0 }, 3000), false);
+assert.equal(canImportGoogleSelection({ ...picked, media_items_set: false }, 3000), false);
 console.log("Google Photos helpers passed");

@@ -1167,6 +1167,8 @@ export interface GoogleOAuthStatusResult {
 export interface GooglePickerSessionCreateResult {
   id: string;
   picker_uri: string;
+  poll_interval_ms?: number;
+  timeout_in_ms?: number;
   media_items_set: boolean;
   expire_time?: string;
 }
@@ -1184,6 +1186,8 @@ export interface GooglePickerSampleItem {
 export interface GooglePickerSessionStatus {
   id: string;
   picker_uri: string;
+  poll_interval_ms?: number;
+  timeout_in_ms?: number;
   media_items_set: boolean;
   expire_time?: string;
   items_count?: number;
@@ -1808,6 +1812,11 @@ export const api = {
       `/api/google-photos/oauth/status?session_id=${encodeURIComponent(sessionId)}`,
       { cache: "no-store" }
     ),
+  cancelGooglePhotosOAuth: (session_id: string) =>
+    request<{ cancelled: boolean }>("/api/google-photos/oauth/cancel", {
+      method: "POST",
+      body: JSON.stringify({ session_id }),
+    }),
   disconnectGooglePhotos: () =>
     request<GooglePhotosStatus>("/api/google-photos/oauth/disconnect", {
       method: "POST",
