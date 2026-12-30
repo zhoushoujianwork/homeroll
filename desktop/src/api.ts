@@ -616,6 +616,12 @@ export interface CleanupLog {
   created_at: string;
 }
 
+export interface RestorePreview {
+  log: CleanupLog;
+  preview_id: string;
+  blocked: "" | "occupied" | "missing" | "changed" | "unsafe" | "archive_trashed" | "restored";
+}
+
 export interface CleanupActionItem {
   cluster_kind?: "exact" | "burst" | "post_align" | "discarded";
   cluster_id?: string;
@@ -1380,10 +1386,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ preview_id: previewId, confirm: true }),
     }),
-  restoreCleanupLog: (logId: string) =>
+  previewRestore: (logId: string, signal: AbortSignal) =>
+    request<RestorePreview>("/api/cleanup/restore/preview", {
+      method: "POST", signal, body: JSON.stringify({ log_id: logId }),
+    }),
+  restoreCleanupLog: (body: { log_id: string; preview_id: string; confirm: true }) =>
     request<CleanupLog>("/api/cleanup/restore", {
-      method: "POST",
-      body: JSON.stringify({ log_id: logId }),
+      method: "POST", body: JSON.stringify(body),
     }),
   discovery: {
     status: (signal: AbortSignal) => discoveryRequest<DiscoveryStatus>("status", {}, signal),

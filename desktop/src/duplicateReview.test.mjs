@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { burstItem, selectedCopy, exactPreview } from "./duplicateReview.ts";
+import { restoreRequest, burstItem, selectedCopy, exactPreview } from "./duplicateReview.ts";
 
 const group = {
   asset_id: "asset",
@@ -44,3 +44,23 @@ assert.deepEqual(burstItem("bst_1", "a", "b", "frame"), {
   cluster_kind: "burst", cluster_id: "bst_1", replica_id: "a", keep_replica_id: "b", reason: "frame",
 });
 console.log("Read-only visual groups, exact preview consistency and explicit burst IDs passed");
+
+const log = {
+  id: "log-1", asset_id: "asset", replica_id: "c", status: "trashed",
+  original_uri: "/source/c.png", trashed_uri: "/trash/c.png", size_bytes: 250,
+};
+const restore = { log, preview_id: "restore-ticket", blocked: "" };
+assert.deepEqual(restoreRequest(log, restore), {
+  log_id: log.id, preview_id: "restore-ticket", confirm: true,
+});
+for (const blocked of ["occupied", "missing", "changed", "unsafe", "archive_trashed", "restored", "unknown", undefined]) {
+  assert.equal(restoreRequest(log, { ...restore, blocked }), null);
+}
+for (const invalid of [null, {}, log, { ...restore, preview_id: "  " }]) {
+  assert.equal(restoreRequest(log, invalid), null);
+}
+for (const change of [{ id: "log-2" }, { asset_id: "other" }, { replica_id: "a" }, { original_uri: "/other" },
+  { trashed_uri: "/other" }, { size_bytes: 251 }, { status: "restored" }, { archive_trashed: true }]) {
+  assert.equal(restoreRequest(log, { ...restore, log: { ...log, ...change } }), null);
+  assert.equal(restoreRequest({ ...log, ...change }, restore), null);
+}

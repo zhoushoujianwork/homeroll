@@ -2383,17 +2383,11 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
   }
 
-  async function handleRestoreCleanup(logId: string, name: string) {
-    setBusy(true);
-    try {
-      await api.restoreCleanupLog(logId);
-      showToast(tr("已将「{0}」恢复回原目录并重新加入台账", name));
-      await refreshAll();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+  function handleRestoreCleanup(updated: CleanupLog) {
+    setCleanupLogs(previous => previous.map(log => log.id === updated.id ? updated : log));
+    archive.closePreview();
+    showToast(tr("已将「{0}」恢复回原目录并重新加入台账", updated.original_name));
+    void refreshAll();
   }
 
   function handleCleanupMarked(updated: CleanupLog) {
@@ -2798,7 +2792,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       } else if (target?.kind === "archive_align") {
         showToast(tr("正在停止归档，已写入的文件会保留。"));
       } else if (target?.kind === "cleanup_trash") {
-        showToast(tr("正在停止后台清理任务（已移入废纸篓的项目随时可恢复）"));
+        showToast(tr("正在停止清理。已移动的文件可在「回收站」中核验。"));
       } else if (target?.kind === "ai_advise") {
         showToast(tr("正在停止 AI 后台审图任务"));
       } else {
@@ -3459,7 +3453,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                   showToast(tr("已移入废纸篓 {0} 份，另有 {1} 份跳过。请检查文件状态。", job.trashed_count ?? 0, job.skipped_count));
                 } else if ((job.trashed_count ?? 0) > 0) {
                   showToast(
-                    tr("已安全移入废纸篓 {0} 份（释放 {1}），随时可一键恢复", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
+                    tr("已移入废纸篓 {0} 份，共 {1}。磁盘空间可能不会立即释放。", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
                   );
                 } else {
                   showToast(tr("没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）"));
@@ -4539,7 +4533,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4548,7 +4542,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4567,7 +4561,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .cleanup-restore[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -4959,8 +4953,8 @@ function Desktop({ native }: { native?: AppInfo }) {
         totalBytes: res.reclaimable_bytes,
         note:
           res.skipped_remote_count > 0
-            ? tr("另有 {0} 份位于只读苹果相册/云端已安全跳过；移入废纸篓的文件随时可在「去重与清理」一键恢复。", res.skipped_remote_count)
-            : tr("文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。"),
+            ? tr("已跳过 {0} 份只读相册或云端文件。", res.skipped_remote_count)
+            : tr("只移动所选本地文件。"),
       });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -5207,7 +5201,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         if (res.trashable_count > 0) {
           showToast(
             tr(
-              "已生成清理预览：可移入废纸篓 {0} 份本地副本（预计释放 {1}）",
+              "清理预览 · 可移入废纸篓 {0} 份本地副本，共 {1}",
               res.trashable_count,
               formatBytes(res.reclaimable_bytes)
             )
@@ -5284,13 +5278,13 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (effectiveKeepOne) {
       noteParts.push(
         tr(
-          "已自动保护 {0} 份本地主原件源不被移动，仅清理其余多余本地副本；移入可恢复废纸篓后仍可随时撤销。",
+          "保留 {0} 份本地主原件，仅移动多余的本地副本。",
           cp.kept_source_count ?? 0
         )
       );
     } else {
       noteParts.push(
-        tr("仅对归档盘上已校验存在的文件执行源清理，所有移除项均进入可恢复废纸篓，随时可一键撤销恢复。")
+        tr("仅移动在归档盘上已通过核验的本地副本。")
       );
     }
     if (cp.skipped_remote_count > 0) {
@@ -7312,7 +7306,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               onResetSkippedAssets={() => setSkippedDedupeAssets(new Set())}
               cleanupLogs={cleanupLogs}
               onCleanupMarked={handleCleanupMarked}
-              onRestoreCleanup={(id, name) => void handleRestoreCleanup(id, name)}
+              onRestoreCleanup={handleRestoreCleanup}
               runningCleanupJobs={runningCleanupJobs}
               onCancelJob={(jobId) => void handleCancelJob(jobId)}
               advisorJobs={advisorJobsFor("duplicates")}
@@ -7749,7 +7743,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                           {postAlignCleanup
                             ? postAlignCleanup.trashable_count > 0
                               ? tr(
-                                  "可清理 {0} 份本地副本 · 预计释放 {1}",
+                                  "可清理 {0} 份本地副本 · 共 {1}",
                                   postAlignCleanup.trashable_count,
                                   formatBytes(postAlignCleanup.reclaimable_bytes)
                                 )
@@ -7849,7 +7843,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                         </div>
                         <div className="row-sub mono">
                           {tr(
-                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（共 {3}）",
                             done,
                             total,
                             job.trashed_count ?? 0,
@@ -9938,7 +9932,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
                   <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
-                <div>{tr("清空废纸篓前，可在「去重清理 → 回收站」中随时恢复。")}</div>
+                <div>{tr("移入废纸篓可能不会立即释放空间。清空前可在「去重清理 → 回收站」核验后放回原处。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>

@@ -1,4 +1,4 @@
-import type { CleanupActionItem, CleanupPlan, DedupeCluster } from "./api";
+import type { CleanupLog, RestorePreview, CleanupActionItem, CleanupPlan, DedupeCluster } from "./api";
 import { tr } from "./i18n.ts";
 
 export interface PreviewRow {
@@ -52,4 +52,16 @@ export function exactPreview(plan: CleanupPlan, groups: DedupeCluster[], picks: 
 
 export function burstItem(groupId: string, id: string, keep: string, reason: string): CleanupActionItem {
   return { cluster_kind: "burst", cluster_id: groupId, replica_id: id, keep_replica_id: keep, reason };
+}
+
+// Never send a bare log ID to an older Core that restores immediately.
+export function restoreRequest(log: CleanupLog, preview: RestorePreview | null) {
+  const item = preview?.log;
+  if (!item || !preview || preview.blocked !== "" || typeof preview.preview_id !== "string" ||
+      !preview.preview_id.trim() || !log.id || log.id !== item.id ||
+      log.status !== "trashed" || item.status !== "trashed" || item.archive_trashed || log.archive_trashed ||
+      item.replica_id !== log.replica_id || item.asset_id !== log.asset_id ||
+      item.original_uri !== log.original_uri || item.trashed_uri !== log.trashed_uri ||
+      item.size_bytes !== log.size_bytes) return null;
+  return { log_id: log.id, preview_id: preview.preview_id, confirm: true as const };
 }

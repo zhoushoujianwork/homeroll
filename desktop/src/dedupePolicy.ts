@@ -188,7 +188,7 @@ export function dedupeCategoryMeta(key: string): DedupeCategoryMeta {
         color: "#ff9f0a",
         tone: "warn",
         guidance:
-          "以下为本地目录中 SHA-256 完全一致的多份副本。可按保留策略批量指定保留位置，先预览再安全移入废纸篓，随时支持一键还原。",
+          "这些本地副本的 SHA-256 完全一致。先选择保留位置，预览后确认移入废纸篓。需要放回时，请到「回收站」核验。",
       };
     case "cloud_backed_up":
       return {
