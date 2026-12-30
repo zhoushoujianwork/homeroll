@@ -440,12 +440,12 @@ type MobileManifestResponse struct {
 	SyncConfig          *mobile.MobileSyncConfig   `json:"sync_config,omitempty"`
 }
 
-// Allow only the trusted ID pair or a legacy single directory name.
-// Never reuse absolute paths after an inbox has moved.
+// A member's new uploads always use server-issued IDs, even for clients
+// without cloud support. Leave old source IDs and replica paths untouched.
+// Unassigned devices keep their reserved, collision-safe directory name.
 func mobileDeviceSubdir(dev ledger.MobileDevice, location string) string {
-	expected := familyInboxPath("", dev)
-	if filepath.IsLocal(expected) && filepath.Join(filepath.Base(filepath.Dir(location)), filepath.Base(location)) == expected {
-		return expected
+	if dev.MemberID != "" {
+		return familyInboxPath("", dev)
 	}
 	if base := filepath.Base(location); filepath.IsLocal(base) && base != "." {
 		return base
@@ -898,10 +898,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 			if err != nil {
 				return mobile.PairingGrant{}, err
 			}
-			deviceRoot = filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
-			if req.FamilyAccessV1 && dev.MemberID != "" {
-				deviceRoot = familyInboxPath(inboxDir, dev)
-			}
+			deviceRoot = filepath.Join(inboxDir, mobileDeviceSubdir(dev, ""))
 			if _, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65); err != nil {
 				return mobile.PairingGrant{}, err
 			}
@@ -1827,7 +1824,7 @@ func (s *Server) ingestFromDevice(w http.ResponseWriter, r *http.Request, dev le
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	} else if found {
-		deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+		deviceRoot := filepath.Join(inboxDir, mobileDeviceSubdir(dev, ""))
 		src, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
 		if srcErr != nil || s.db.RecordAssetOrigin(existingAssetID, src.ID, originDir, sanitizedName) != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot record duplicate origin"})
@@ -1875,7 +1872,7 @@ func (s *Server) ingestFromDevice(w http.ResponseWriter, r *http.Request, dev le
 		folderTime = time.Now().UTC()
 	}
 	yearMonth := folderTime.UTC().Format("2006-01")
-	deviceRoot := filepath.Join(inboxDir, sanitizePathComponent(dev.Name, "Mobile"))
+	deviceRoot := filepath.Join(inboxDir, mobileDeviceSubdir(dev, ""))
 	src, err := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("upsert mobile source: %v", err)})

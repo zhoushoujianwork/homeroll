@@ -2098,6 +2098,11 @@ func TestMobileMemberInvitations(t *testing.T) {
 	v := completeMobileInvite(t, lan, viewer, "")
 	w := completeMobileInvite(t, lan, writer, "")
 	want := map[string]string{w.DeviceID: writer.MemberID, v.DeviceID: viewer.MemberID}
+	for _, g := range []mobile.PairingGrant{w, v} {
+		if g.SyncConfig == nil || g.SyncConfig.InboxDeviceSubdir != filepath.Join(want[g.DeviceID], g.DeviceID) {
+			t.Fatalf("incorrect member inbox for LAN invitation: %+v", g.SyncConfig)
+		}
+	}
 	status := readMobileControlStatus(t, srv)
 	if len(status.Devices) != len(want) {
 		t.Fatal("missing devices")
@@ -2131,6 +2136,13 @@ func TestMobileMemberInvitations(t *testing.T) {
 	if res.Code != http.StatusCreated {
 		t.Fatalf("member ingest: %d %s", res.Code, res.Body.String())
 	}
+	var stored struct {
+		Path string `json:"stored_path"`
+	}
+	root := filepath.Join(w.SyncConfig.InboxDir, writer.MemberID, w.DeviceID)
+	if err := json.Unmarshal(res.Body.Bytes(), &stored); err != nil || filepath.Dir(filepath.Dir(stored.Path)) != root {
+		t.Fatalf("renamed device used wrong directory: %q, %v", stored.Path, err)
+	}
 	sources, err := db.ListSources()
 	if err != nil || len(sources) != 2 {
 		t.Fatalf("sources %+v: %v", sources, err)
@@ -2140,7 +2152,7 @@ func TestMobileMemberInvitations(t *testing.T) {
 		if err := json.Unmarshal([]byte(src.ConfigJSON), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if want[cfg["mobile_device_id"]] != src.MemberID {
+		if want[cfg["mobile_device_id"]] != src.MemberID || src.Location != filepath.Join(w.SyncConfig.InboxDir, src.MemberID, cfg["mobile_device_id"]) {
 			t.Fatalf("incorrect attribution: %+v", src)
 		}
 	}
@@ -2226,6 +2238,13 @@ func TestMobileReinvitation(t *testing.T) {
 	if err != nil || len(before) != 1 {
 		t.Fatalf("sources before renewal: %v %v", before, err)
 	}
+	legacyFile := filepath.Join(before[0].Location, "old.jpg")
+	if err := os.MkdirAll(before[0].Location, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyFile, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	upgraded := join(owner, legacy.BearerToken)
 	renewed := join(owner, upgraded.BearerToken)
 	if upgraded.DeviceID != legacy.DeviceID || renewed.DeviceID != legacy.DeviceID {
@@ -2243,6 +2262,13 @@ func TestMobileReinvitation(t *testing.T) {
 	after, err := db.ListSources()
 	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Location != before[0].Location {
 		t.Fatalf("duplicated or moved source: %v %v", after, err)
+	}
+
+	if renewed.SyncConfig == nil || renewed.SyncConfig.InboxDeviceSubdir != filepath.Join(owner, legacy.DeviceID) {
+		t.Fatal("renewed member uploads must use the member/device directory")
+	}
+	if data, err := os.ReadFile(legacyFile); err != nil || string(data) != "original" {
+		t.Fatalf("legacy file lost: %v", err)
 	}
 
 	guest := join(viewer.ID, renewed.BearerToken)
