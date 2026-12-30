@@ -12,7 +12,7 @@ RollMori models family media without moving or locking files into a proprietary 
      - `apple-photos`: macOS Apple Photos via native Swift `PhotoKit` bridge
      - `s3-oss`: Aliyun OSS / Tencent COS / S3-compatible buckets
      - `google-photos`: Official `photoslibrary.appendonly` + `appcreateddata` archive output, plus Google Takeout / Picker API alignment for legacy items
-     - `yike-import`: YiKe (一刻相册) read-only folder scan, including user-selected downloads from a separate ephemeral macOS WebKit session. Only the destination folder crosses the native bridge.
+     - `yike-import`: YiKe (一刻相册) read-only folder scan, including user-selected downloads from an isolated macOS WebKit session (temporary by default, optional dedicated persistent store on macOS 14+). Only the destination folder crosses the native bridge.
 3. **Asset (`assets`)**
    - Logical photo/video entity:
      - `capture_time`, `date_source` (`exif` | `quicktime` | `filename` | `mtime` | `unknown`), `date_reliable`

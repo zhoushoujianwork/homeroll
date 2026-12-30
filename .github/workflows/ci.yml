@@ -65,6 +65,11 @@ jobs:
         working-directory: desktop
         run: pnpm install --frozen-lockfile
 
+      - name: Verify Google Desktop build configuration and YiKe sessions
+        run: |
+          python3 -B tests/test_google_client_build.py
+          make test-yike-picker
+
       - name: Run frontend shortcuts & updater tests, typecheck, and build
         run: make test-desktop
 
