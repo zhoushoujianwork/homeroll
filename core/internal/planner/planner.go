@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -193,18 +194,8 @@ func loadArchiveInput(db *ledger.DB, burstMode string, localFiles bool) (archive
 	if in.clusters, err = db.ListDuplicateClusters(); err != nil {
 		return in, err
 	}
-	if burstMode == "best_only" {
-		stacks, err := db.ListBurstStacks(8, 14)
-		if err != nil {
-			return in, err
-		}
-		for _, st := range stacks {
-			for _, a := range st.Assets {
-				if a.ID != st.CoverAssetID {
-					in.skipBurst[a.ID] = true
-				}
-			}
-		}
+	if err := in.selectBursts(context.Background(), db, burstMode); err != nil {
+		return in, err
 	}
 	if localFiles {
 		// Older ledgers can have canonical paths inside a Photos package.
@@ -546,4 +537,61 @@ func (in archiveInput) build(db *ledger.DB, targetKind domain.SourceKind, target
 		}
 	}
 	return plan, nil
+}
+
+func (in *archiveInput) selectBursts(ctx context.Context, db *ledger.DB, burstMode string) error {
+	if burstMode == "best_only" {
+		stacks, err := db.ListBurstStacksContext(ctx, 8, 14)
+		if err != nil {
+			return err
+		}
+		for _, st := range stacks {
+			for _, a := range st.Assets {
+				if a.ID != st.CoverAssetID {
+					in.skipBurst[a.ID] = true
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// BuildLocalRepair applies the saved archive policies to a single input and
+// group. Prefer a usable replica from that input, once per logical asset.
+func BuildLocalRepair(ctx context.Context, db *ledger.DB, cfg domain.ArchiveConfig, sourceID, group string) ([]domain.SyncPlan, error) {
+	candidates, err := db.LocalRepairCandidates(ctx, cfg, sourceID, group)
+	if err != nil {
+		return nil, err
+	}
+	in := archiveInput{localFiles: true, unavailable: map[string]bool{}, skipBurst: map[string]bool{}}
+	dirs := cleanupDirs{}
+	for _, a := range candidates {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		i := len(in.assets) - 1
+		duplicate := i >= 0 && in.assets[i].ID == a.ID
+		if duplicate && !in.unavailable[a.ID] {
+			continue
+		}
+		_, err := dirs.archiveSource(canonicalSource(a))
+		if duplicate {
+			if err == nil {
+				in.assets[i] = a
+				delete(in.unavailable, a.ID)
+			}
+			continue
+		}
+		in.familyID = a.FamilyID
+		in.assets = append(in.assets, a)
+		in.unavailable[a.ID] = err != nil
+	}
+	if len(in.assets) > 0 {
+		if err := in.selectBursts(ctx, db, cfg.BurstMode); err != nil {
+			return nil, err
+		}
+	}
+	plan, err := in.build(db, domain.SourceLocal, cfg.TargetLocation, false, PlanOptions{ScreenshotMode: cfg.ScreenshotMode, ScreenshotQuality: cfg.ScreenshotQuality, ScreenshotMaxEdge: cfg.ScreenshotMaxEdge, BurstMode: cfg.BurstMode})
+	return []domain.SyncPlan{plan}, err
 }

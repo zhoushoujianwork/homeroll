@@ -129,16 +129,30 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 // The full plans stay here and cannot be edited by a client or individually
 // applied using legacy plan IDs. No credentials are retained with a preview.
 type archivePreview struct {
-	Pull          *pullPreview `json:"pull,omitempty"`
-	pullConfirmed bool
-	AutoID        string            `json:"auto_preview_id,omitempty"`
-	Trial         bool              `json:"trial,omitempty"`
-	ID            string            `json:"preview_id"`
-	Plans         []domain.SyncPlan `json:"plans"`
-	settings      domain.ArchiveConfig
+	RepairSourceID string       `json:"repair_source_id,omitempty"`
+	RepairGroup    string       `json:"repair_group,omitempty"`
+	Pull           *pullPreview `json:"pull,omitempty"`
+	pullConfirmed  bool
+	AutoID         string            `json:"auto_preview_id,omitempty"`
+	Trial          bool              `json:"trial,omitempty"`
+	ID             string            `json:"preview_id"`
+	Plans          []domain.SyncPlan `json:"plans"`
+	settings       domain.ArchiveConfig
 }
 
 func (s *Server) archiveRoutes() {
+	s.mux.HandleFunc("GET /api/archive/coverage", func(w http.ResponseWriter, r *http.Request) {
+		if !localAutoRequest(r) {
+			writeJSON(w, 403, map[string]string{"error": "local request required"})
+			return
+		}
+		sources, err := s.db.SourceArchiveCoverage(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"sources": sources})
+	})
 	s.mux.HandleFunc("GET /api/archive/auto", s.handleArchiveAuto)
 	s.mux.HandleFunc("POST /api/archive/auto", s.handleArchiveAuto)
 	s.mux.HandleFunc("POST /api/archive/preview", s.previewArchive)
@@ -147,8 +161,10 @@ func (s *Server) archiveRoutes() {
 
 func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Trial  bool                 `json:"trial,omitempty"`
-		Config domain.ArchiveConfig `json:"config"`
+		RepairSourceID json.RawMessage      `json:"repair_source_id"`
+		RepairGroup    json.RawMessage      `json:"repair_group"`
+		Trial          bool                 `json:"trial,omitempty"`
+		Config         domain.ArchiveConfig `json:"config"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "archive config is required"})
@@ -171,23 +187,47 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	build := planner.BuildArchiveTargets
-	var grant *autoAuthorization
-	if req.Trial {
-		build = planner.BuildLocalArchiveTrial
-	} else if cfg.TargetKind == domain.SourceLocal && localAutoRequest(r) {
-		if scope, err := planner.InspectAutoScope(s.db, cfg); err == nil {
-			grant = &autoAuthorization{Settings: cfg, Scope: scope}
+	var sourceID, group string
+	repair := req.RepairSourceID != nil || req.RepairGroup != nil
+	if repair {
+		if !localAutoRequest(r) {
+			writeJSON(w, 403, map[string]string{"error": "local request required"})
+			return
+		}
+		// Explicit null or blank fields must never fall through to a full preview.
+		if req.Trial || json.Unmarshal(req.RepairSourceID, &sourceID) != nil || strings.TrimSpace(sourceID) == "" ||
+			json.Unmarshal(req.RepairGroup, &group) != nil || (group != "missing" && group != "cloud_only") ||
+			(cfg.TargetKind != domain.SourceLocal && cfg.TargetKind != domain.ArchiveBoth) || cfg.TargetLocation == "" {
+			writeJSON(w, 400, map[string]string{"error": "repair requires a local destination, source and missing or cloud_only group"})
+			return
 		}
 	}
-	plans, err := build(s.db, cfg)
+	var plans []domain.SyncPlan
+	var grant *autoAuthorization
+	if repair {
+		plans, err = planner.BuildLocalRepair(r.Context(), s.db, cfg, sourceID, group)
+	} else if req.Trial {
+		plans, err = planner.BuildLocalArchiveTrial(s.db, cfg)
+	} else {
+		if cfg.TargetKind == domain.SourceLocal && localAutoRequest(r) {
+			if scope, err := planner.InspectAutoScope(s.db, cfg); err == nil {
+				grant = &autoAuthorization{Settings: cfg, Scope: scope}
+			}
+		}
+		plans, err = planner.BuildArchiveTargets(s.db, cfg)
+	}
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	s.archiveScope.RLock()
 	defer s.archiveScope.RUnlock()
-	pull, err := s.reconcileArchive(r.Context(), cfg, plans)
+	reconcileCfg := cfg
+	if repair {
+		// Apply local deletion marks without building a cloud pull or upload.
+		reconcileCfg.TargetKind = domain.SourceLocal
+	}
+	pull, err := s.reconcileArchive(r.Context(), reconcileCfg, plans)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -202,7 +242,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	preview := &archivePreview{Pull: pull, ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
+	preview := &archivePreview{RepairSourceID: sourceID, RepairGroup: group, Pull: pull, ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
 	if eligible == 0 {
 		// An empty or fully skipped preview has no write authorization.
 		preview.ID = ""
@@ -211,7 +251,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		s.archivePreview.Store(preview)
 	}
 	// Bound JSON size and show actual transfers before skipped items.
-	summary := archivePreview{Pull: pull, ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
+	summary := archivePreview{RepairSourceID: sourceID, RepairGroup: group, Pull: pull, ID: preview.ID, Plans: slices.Clone(plans), Trial: preview.Trial}
 	if localAutoRequest(r) {
 		if grant != nil {
 			_, eligible, _ = planner.AutoPlan(plans[0])
@@ -260,7 +300,27 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var dest connector.CloudSyncConfig
-	if cfg.TargetKind != domain.SourceLocal {
+	if preview.RepairSourceID != "" {
+		if !localAutoRequest(r) {
+			writeJSON(w, 403, map[string]string{"error": "local request required"})
+			return
+		}
+		if req.Downloads || req.AccessKeyID != "" || req.SecretAccessKey != "" {
+			writeJSON(w, 400, map[string]string{"error": "local repair does not use cloud access"})
+			return
+		}
+		// A new scan, a changed source, or a completed backup can invalidate the
+		// selection. Never expand the confirmed plan to include new arrivals.
+		plans, err := planner.BuildLocalRepair(r.Context(), s.db, cfg, preview.RepairSourceID, preview.RepairGroup)
+		if err == nil {
+			cfg.TargetKind = domain.SourceLocal
+			_, err = s.reconcileArchive(r.Context(), cfg, plans)
+		}
+		if err != nil || !slices.Equal(plans[0].Items, preview.Plans[0].Items) {
+			writeJSON(w, 409, map[string]string{"error": "repair scope changed; preview again"})
+			return
+		}
+	} else if cfg.TargetKind != domain.SourceLocal {
 		ak := strings.TrimSpace(req.AccessKeyID)
 		sk := strings.TrimSpace(req.SecretAccessKey)
 		dest = cloudConnection(cfg.Cloud, ak, sk)
@@ -302,6 +362,8 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 	job, ctx, already := s.hub.StartJobWithProgress("archive_align", "归档同步", "archive-targets", func(j *hruntime.ScanJob) {
 		j.PlanID = preview.ID
 		j.ArchiveTrial = preview.Trial
+		j.ArchiveRepairSourceID = preview.RepairSourceID
+		j.ArchiveRepairGroup = preview.RepairGroup
 		updateTargets(j, targets)
 	})
 	if already {
@@ -335,7 +397,7 @@ func (s *Server) runArchive(ctx context.Context, id string, preview *archivePrev
 	if s.acquireBackgroundSlot(ctx, s.ioSem, id, "等待其他归档或清理任务完成…") {
 		defer func() { <-s.ioSem }()
 	}
-	s.executeArchive(ctx, id, preview, targets, dest, !preview.Trial && (preview.Pull == nil || (preview.Pull.Cold+preview.Pull.Deleted+preview.Pull.Unverified == 0 && (preview.Pull.Count == 0 || preview.pullConfirmed))), nil)
+	s.executeArchive(ctx, id, preview, targets, dest, preview.RepairSourceID == "" && !preview.Trial && (preview.Pull == nil || (preview.Pull.Cold+preview.Pull.Deleted+preview.Pull.Unverified == 0 && (preview.Pull.Count == 0 || preview.pullConfirmed))), nil)
 }
 
 // The caller either owns the I/O slot or has already been cancelled. Auto

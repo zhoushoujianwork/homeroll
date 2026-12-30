@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
 const (
@@ -70,6 +72,8 @@ type PairingQRPayload struct {
 // MobileSyncConfig exposes non-secret desktop archive & inbox settings to paired mobile clients
 // so scanning the QR code automatically mirrors the family's archival configuration without leaking credentials.
 type MobileSyncConfig struct {
+	ArchiveCoverage *domain.ArchiveCoverage `json:"archive_coverage,omitempty"`
+
 	ArchiveMode          string `json:"archive_mode"` // "local" | "s3-oss" | "both"
 	ArchiveConfigured    bool   `json:"archive_configured"`
 	ArchiveTargetLabel   string `json:"archive_target_label"` // TargetLocation or CloudLocation

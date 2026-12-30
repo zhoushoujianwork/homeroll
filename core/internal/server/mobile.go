@@ -468,7 +468,7 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 		location, _ := s.db.MobileDeviceSourceLocation(dev.ID)
 		deviceSubdir = mobileDeviceSubdir(*dev, location)
 	}
-	inboxStats, _ := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
+	inboxStats, statsErr := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
 
 	if err != nil {
 		return &mobile.MobileSyncConfig{
@@ -531,6 +531,9 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 		InboxStagingBytes:    inboxStats.StagingBytes,
 		InboxReleasableCount: inboxStats.ReleasableCount,
 		InboxReleasableBytes: inboxStats.ReleasableBytes,
+	}
+	if statsErr == nil && dev != nil && !dev.Revoked && deviceID != "" {
+		out.ArchiveCoverage, _ = s.db.DeviceArchiveCoverage(cfg, deviceID, inboxDir)
 	}
 	if cfg.Cloud != nil {
 		out.CloudEndpoint = strings.TrimSpace(cfg.Cloud.Endpoint)
