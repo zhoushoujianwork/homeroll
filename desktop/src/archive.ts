@@ -1,4 +1,4 @@
-import type { ArchiveAuto, ArchiveAutoRequest, ArchiveCloud, ArchiveConfig, ArchiveKeys, ArchiveMode, ArchivePreview, ArchiveReserve, StorageVolume, SyncPlan } from "./api";
+import type { ArchiveAuto, ArchiveAutoRequest, ArchiveCloud, ArchiveConfig, ArchiveKeys, ArchiveMode, ArchivePreview, ArchiveRepair, ArchiveReserve, StorageVolume, SyncPlan } from "./api";
 import { tr } from "./i18n.ts";
 
 export type ArchiveDraft = Pick<ArchiveConfig, "target_location" | "volume_name" | "screenshot_mode"
@@ -131,6 +131,20 @@ export function archiveSelection(preview: (ArchivePreview & { downloadConfirmed?
     writable: !!preview?.preview_id && (hasWrites || hasDownloads),
     canSubmit: !!preview?.preview_id && (hasWrites || includeDownloads),
   };
+}
+
+// A legacy Core can accept unknown JSON keys and preview the whole library.
+// Require the exact requested scope and a single local-only plan before review.
+export function matchesRepair(preview: ArchivePreview, scope: ArchiveRepair, destination: string) {
+  return !!scope.repair_source_id && preview.repair_source_id === scope.repair_source_id &&
+    preview.repair_group === scope.repair_group && !preview.trial && !preview.pull && !preview.auto_preview_id &&
+    preview.plans.length === 1 && preview.plans[0].target_kind === "local" &&
+    !!destination && preview.plans[0].target_location === destination;
+}
+
+export function repairRequest(preview: ArchivePreview, scope: ArchiveRepair, destination: string) {
+  if (!matchesRepair(preview, scope, destination) || !archiveSelection(preview, "local").canSubmit) return null;
+  return { preview_id: preview.preview_id, confirm: true as const };
 }
 
 export function archiveRequest(
@@ -280,6 +294,8 @@ export function archiveMessage(error: unknown) {
     case "S3 credentials are required": return tr("请先填写本次会话的云端密钥");
     case "local archive volume is offline": return tr("请检查目录或磁盘连接");
     case "choose an absolute local archive directory": return tr("请选择本地目录或填写完整路径。");
+    case "repair scope changed; preview again":
+    case "invalid repair scope":
     case "archive preview expired or settings changed; preview again":
     case "archive preview already used; preview again":
     case "save the current archive settings before previewing":

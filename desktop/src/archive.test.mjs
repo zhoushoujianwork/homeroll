@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
+  matchesRepair, repairRequest, formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
   archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePacingLabel, archivePacingReasonLabel, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
@@ -152,3 +152,24 @@ assert.equal(activeRoute(running), "download");
 assert.equal(activeRoute({...running,queued:true}), undefined);
 assert.equal(activeRoute({...running,status:"cancelled"}), undefined);
 assert.equal(activeRoute({status:"running"}), undefined);
+
+{
+  assert.equal(archiveMessage(new Error("repair scope changed; preview again")), archiveMessage(new Error("archive preview already used; preview again")));
+  const scope = { repair_source_id: "photos", repair_group: "cloud_only" };
+  const destination = "/Volumes/Fixture/Archive";
+  const plan = { target_kind: "local", target_location: destination, copy_count: 3, quarantine_count: 0 };
+  const preview = { ...scope, preview_id: "local-only", plans: [plan] };
+  assert.deepEqual(repairRequest(preview, scope, destination), { preview_id: "local-only", confirm: true });
+  for (const change of [
+    { repair_source_id: undefined, repair_group: undefined }, // Old Core ignored both fields.
+    { repair_source_id: "other" }, { repair_group: "missing" }, { plans: [] },
+    { plans: [plan, plan] }, { plans: [{ ...plan, target_kind: "s3-oss" }] },
+    { plans: [{ ...plan, target_location: "/different" }] },
+    { pull: { count: 1 } }, { trial: true }, { auto_preview_id: "auto" },
+  ]) {
+    assert.equal(matchesRepair({ ...preview, ...change }, scope, destination), false);
+    assert.equal(repairRequest({ ...preview, ...change }, scope, destination), null);
+  }
+  assert.equal(repairRequest({ ...preview, preview_id: "" }, scope, destination), null);
+  assert.equal(repairRequest({ ...preview, plans: [{ ...plan, copy_count: 0 }] }, scope, destination), null);
+}

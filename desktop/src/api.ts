@@ -350,7 +350,18 @@ export interface ArchivePull {
   matched_count: number;
 }
 
-export interface ArchivePreview {
+export type RepairGroup = "missing" | "cloud_only";
+export interface ArchiveRepair {
+  repair_source_id: string;
+  repair_group: RepairGroup;
+}
+export interface ArchiveCoverageSource {
+  source_id: string;
+  name: string;
+  coverage: Record<RepairGroup | "local_only" | "both", { count: number; bytes: number }>;
+}
+
+export interface ArchivePreview extends Partial<ArchiveRepair> {
   pull?: ArchivePull;
   trial?: boolean;
   preview_id: string;
@@ -538,6 +549,8 @@ export interface RescanReport {
 
 export interface ScanJob {
   archive_trial?: boolean;
+  archive_repair_source_id?: string;
+  archive_repair_group?: RepairGroup;
   archive_auto?: boolean;
   archive_targets?: ArchiveTarget[];
   id: string;
@@ -1856,6 +1869,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  archiveCoverage: () => request<{ sources: ArchiveCoverageSource[] }>("/api/archive/coverage"),
+  previewRepair: (config: ArchiveConfig, scope: ArchiveRepair) =>
+    request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, ...scope }) }),
   previewArchive: (config: ArchiveConfig, trial = false) =>
     request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, trial }) }),
   startArchiveJob: (
