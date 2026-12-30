@@ -600,6 +600,7 @@ export interface CleanupMarkPreview {
 }
 
 export interface CleanupLog {
+  batch_id?: string;
   archive_trashed?: boolean;
   deletion_scope?: DeletionScope;
   local_state?: ArchiveDeletionState;
@@ -620,6 +621,25 @@ export interface RestorePreview {
   log: CleanupLog;
   preview_id: string;
   blocked: "" | "occupied" | "missing" | "changed" | "unsafe" | "archive_trashed" | "restored";
+}
+
+export interface CleanupBatch {
+  batch_id: string;
+  created_at: string;
+  count: number;
+  bytes: number;
+}
+
+export interface BatchReview {
+  batch_id: string;
+  preview_id: string;
+  items: Pick<RestorePreview, "log" | "blocked">[];
+}
+
+export interface BatchResult {
+  batch_id: string;
+  restored_ids: string[];
+  skipped: { log_id: string; blocked: Exclude<RestorePreview["blocked"], ""> }[];
 }
 
 export interface CleanupActionItem {
@@ -1349,6 +1369,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ source_id: sourceId }),
     }),
+  cleanupBatches: (signal: AbortSignal) =>
+    request<{ batches: CleanupBatch[] }>("/api/cleanup/batches", { signal }),
+  previewBatch: (batch_id: string, signal: AbortSignal) =>
+    request<BatchReview>("/api/cleanup/batches/preview", {
+      method: "POST", body: JSON.stringify({ batch_id }), signal,
+    }),
+  restoreBatch: (body: { batch_id: string; preview_id: string; confirm: true }) =>
+    request<BatchResult>("/api/cleanup/batches/restore", { method: "POST", body: JSON.stringify(body) }),
   cleanupLogs: () => request<{ logs: CleanupLog[] }>("/api/cleanup/logs"),
   executeCleanup: (payload: { items: CleanupActionItem[]; confirm: boolean }) =>
     request<CleanupResult>("/api/cleanup/execute", {
