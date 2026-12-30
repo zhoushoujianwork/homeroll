@@ -3444,7 +3444,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                     ? tr("试归档完成 · 写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                     : tr("归档完成 · 共写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                 );
-                if (!job.archive_trial) void loadPostAlignCleanupPreview({ silent: true });
+                if (!job.archive_trial && !job.archive_repair_source_id) void loadPostAlignCleanupPreview({ silent: true });
               } else if (job.status === "cancelled") {
                 showToast(
                   tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)

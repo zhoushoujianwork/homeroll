@@ -1,4 +1,6 @@
 export const archive: Record<string, string> = {
+  "确认补备份 1 项": "Back up 1 item locally",
+  "1 项 · {0}": "1 item · {0}",
   "归档覆盖": "Archive coverage",
   "接入来源": "Input source",
   "刷新归档记录": "Refresh archive records",
@@ -288,7 +290,7 @@ export const archive: Record<string, string> = {
   "区域（Region）": "Region",
   "压缩为 JPG": "Compress to JPG",
   "压缩画质": "Compression quality",
-  "原片 {0} · 压缩截图 {1} · 杂图 {2}": "{0} originals · {1} compressed screenshots · {2} other images",
+  "原片 {0} · 压缩截图 {1} · 杂图 {2}": "Originals {0} · Compressed screenshots {1} · Other images {2}",
   "双向同步台账": "Sync both ways",
   "本地归档已移入废纸篓，可在清理历史中恢复。": "Local archive moved to Trash. Restore it from cleanup history.",
   "本地归档已恢复，删除标记仍保留。": "Local archive restored. The deletion marker remains in place.",
@@ -334,7 +336,7 @@ export const archive: Record<string, string> = {
   "本地归档目录": "Local folder",
   "本地空间可能不足，可用 {0}": "Local space may be insufficient. {0} free",
   "本次没有需要写入的文件": "No new files to archive",
-  "查看计划明细（前 {0} 项）": "View details (first {0} items)",
+  "查看计划明细（前 {0} 项）": "View sample ({0})",
   "清理后可仅保留归档副本。清理前需再次确认。": "After confirmation, cleanup may leave only the archived copy.",
   "清理时保留一份源文件": "Keep one original during cleanup",
   "清空配置": "Clear",
@@ -364,5 +366,5 @@ export const archive: Record<string, string> = {
   "隐藏已归档的照片，仅展示待归档照片": "Hide archived photos to see what still needs archiving",
   "请选择归档位置": "Choose an archive destination",
   "预览归档": "Preview Archive",
-  "预计写入 {0} 项 · {1}": "Estimated {0} items · {1}",
+  "预计写入 {0} 项 · {1}": "To write · {0} · {1}",
 };

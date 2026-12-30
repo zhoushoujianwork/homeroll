@@ -69,8 +69,10 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
   }, [config, scope]);
 
   const request = preview && repairRequest(preview, scope, config.target_location);
+  const plan = preview?.plans[0];
+  const insufficient = plan && (plan.estimated_write_bytes ?? plan.total_copy_bytes) > config.free_bytes;
   async function confirm() {
-    if (disabled || submitted.current || !request) return;
+    if (disabled || insufficient || submitted.current || !request) return;
     submitted.current = true;
     setStarting(true);
     try {
@@ -100,8 +102,9 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
           <div className="inset-list">{renderPlan(preview.plans[0], config)}</div>
           {!request ? <div role="status">{tr("本次没有需要写入的文件")}</div> :
             <div className="archive-actions">
-              <button type="button" className="apple-btn primary" disabled={disabled || starting} onClick={() => void confirm()}>
-                {starting ? tr("正在启动归档…") : tr("确认补备份 {0} 项", previewWrites(preview.plans[0]).toLocaleString())}
+              <button type="button" className="apple-btn primary" disabled={disabled || insufficient || starting} onClick={() => void confirm()}>
+                {starting ? tr("正在启动归档…") : previewWrites(preview.plans[0]) === 1
+                  ? tr("确认补备份 1 项") : tr("确认补备份 {0} 项", previewWrites(preview.plans[0]).toLocaleString())}
               </button>
             </div>}
         </>}
@@ -154,7 +157,7 @@ export function ArchiveCoverage({ online, config, current, busy, activeId, lastI
           return <div className="list-row" key={group}>
             <div className="row-main">
               <strong>{tr(label)}</strong>
-              <span>{tr("{0} 项 · {1}", count.toLocaleString(), formatDiskBytes(bytes))}</span>
+              <span>{count === 1 ? tr("1 项 · {0}", formatDiskBytes(bytes)) : tr("{0} 项 · {1}", count.toLocaleString(), formatDiskBytes(bytes))}</span>
             </div>
             {(group === "missing" || group === "cloud_only") && count > 0 &&
               <button type="button" className="mini-btn" disabled={blocked}
