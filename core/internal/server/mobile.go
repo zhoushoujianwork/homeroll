@@ -25,6 +25,7 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/mobile"
 	"github.com/zhoushoujianwork/rollmori/core/internal/places"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
+	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 	"github.com/zhoushoujianwork/rollmori/core/internal/storagepath"
 )
 
@@ -1578,6 +1579,21 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 					_, _ = fmt.Fprintf(w, "event: mobile_device_revoked\ndata: %s\n\n", raw)
 					flusher.Flush()
 					return
+				}
+				continue
+			}
+			if ev.Type == "job_completed" {
+				// Even a cancelled or failed archive may have committed some copies.
+				// Never forward the private desktop job. Each phone re-reads its own manifest.
+				job, ok := ev.Payload["job"].(hruntime.ScanJob)
+				if ok && job.Kind == "archive_align" {
+					switch job.Status {
+					case hruntime.JobCompleted, hruntime.JobFailed, hruntime.JobCancelled:
+						if _, err := io.WriteString(w, "event: archive_coverage_changed\ndata: {}\n\n"); err != nil {
+							return
+						}
+						flusher.Flush()
+					}
 				}
 				continue
 			}

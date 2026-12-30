@@ -1253,6 +1253,40 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
+	// Subscribe before ingest so we can read the paired manifest as soon as the
+	// archive finishes, without waiting for a subsequent scan or config change.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	streamReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	streamReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	stream, err := http.DefaultClient.Do(streamReq)
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("open paired events: err=%v resp=%v", err, stream)
+	}
+	defer stream.Body.Close()
+	frames, _ := startTestSSEReader(stream.Body)
+	if f := <-frames; f.Event != "ready" {
+		t.Fatalf("expected ready, got %q", f.Event)
+	}
+	waitCoverage := func() {
+		t.Helper()
+		timeout := time.After(3 * time.Second)
+		for {
+			select {
+			case f, ok := <-frames:
+				if ok && (f.Event == "mobile_ingested" || f.Event == "scan_completed") {
+					continue
+				}
+				if !ok || f.Event != "archive_coverage_changed" || f.Data != "{}" {
+					t.Fatalf("expected empty archive notification, got event %q (%d data bytes)", f.Event, len(f.Data))
+				}
+				return
+			case <-timeout:
+				t.Fatal("missing archive coverage notification")
+			}
+		}
+	}
+
 	// 3. Ingest a mobile photo -> must wake auto-archive immediately instead of waiting 1 hour!
 	photoBytes := makeTestJPEG(t, 210)
 	photoSHA := sha256Hex(photoBytes)
@@ -1265,6 +1299,13 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		t.Fatalf("ingest wake photo: err=%v resp=%v", err, ingResp)
 	}
 	ingResp.Body.Close()
+
+	waitCoverage()
+	// The invalidation must follow the database commit.
+	coverage, err := db.DeviceArchiveCoverage(cfg, grant.DeviceID, inboxDir)
+	if err != nil || coverage.LocalOnly.Count != 1 || coverage.LocalOnly.Bytes != int64(len(photoBytes)) {
+		t.Fatalf("stale coverage at notification: %v, err=%v", coverage, err)
+	}
 
 	// Verify auto-archive wakes and archives the photo within 3 seconds (much less than 1 hour idle).
 	deadline = time.Now().Add(3 * time.Second)
@@ -1298,6 +1339,24 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		manifest.SyncConfig.ArchiveCoverage == nil || manifest.SyncConfig.ArchiveCoverage.LocalOnly.Count != 1 {
 		t.Fatalf("unexpected sync_config after auto-archive wake: %+v", manifest.SyncConfig)
 	}
+
+	// Use an ordered marker to detect spurious events without a sleep.
+	unrelated, _, _ := srv.hub.StartJob("scan_local", "private", inboxDir)
+	srv.hub.FinishJob(unrelated.ID, hruntime.JobCompleted, "", nil)
+	job, _, _ := srv.hub.StartJob("archive_align", "private", archiveDir)
+	srv.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) { j.CurrentFile = "private.jpg" })
+	srv.hub.Broadcast(hruntime.Event{Type: "archive_config_updated"})
+	if f := <-frames; f.Event != "archive_config_updated" {
+		t.Fatalf("non-archive completion or progress escaped to mobile: %q", f.Event)
+	}
+	srv.hub.FinishJob(job.ID, hruntime.JobFailed, "private error "+archiveDir, func(j *hruntime.ScanJob) {
+		j.CopiedCount = 1
+		j.ArchiveRepairSourceID = "private-source"
+	})
+	waitCoverage()
+	job, _, _ = srv.hub.StartJob("archive_align", "private", archiveDir)
+	srv.hub.FinishJob(job.ID, hruntime.JobCancelled, "private error "+archiveDir, nil)
+	waitCoverage()
 }
 
 type testSSEFrame struct {
