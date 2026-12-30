@@ -142,6 +142,7 @@ mod macos_capture {
             ctx: *mut c_void,
             cb: extern "C" fn(*mut c_void, c_int, *const c_char),
         );
+        pub(super) fn homeroll_yike_picker_progress() -> super::YikePickerProgress;
         fn homeroll_yike_session_status() -> c_int;
         fn homeroll_yike_forget_session(
             confirm: c_int,
@@ -1157,6 +1158,28 @@ async fn apple_photos_video_path(local_identifier: String) -> Result<String, Str
     }
 }
 
+// Mirror the fixed-width, credentials-free snapshot in yike_picker.m.
+#[repr(C)]
+#[derive(Default, serde::Serialize)]
+struct YikePickerProgress {
+    open: bool,
+    saved: u64,
+    pending: u64,
+    failed: u64,
+}
+
+#[tauri::command]
+fn yike_picker_progress() -> YikePickerProgress {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { macos_capture::homeroll_yike_picker_progress() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        YikePickerProgress::default()
+    }
+}
+
 #[tauri::command]
 fn yike_session_status() -> YikeSessionStatus {
     // A hidden capture has no access to the real defaults or WebKit profiles.
@@ -1449,6 +1472,7 @@ pub fn run() {
             ensure_core_running,
             resize_window,
             yike_session_status,
+            yike_picker_progress,
             capture_window
         ])
     } else {
@@ -1474,6 +1498,7 @@ pub fn run() {
             apple_photos_thumbnail,
             apple_photos_video_path,
             yike_session_status,
+            yike_picker_progress,
             yike_forget_session,
             yike_picker,
             pick_folders
