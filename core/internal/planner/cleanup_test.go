@@ -603,6 +603,19 @@ func TestExecuteTrashCleanupWithProgressAndCancel(t *testing.T) {
 	if res.TrashedCount < 1 || res.TrashedCount >= 4 || len(res.Logs) != res.TrashedCount || progressCalls == 0 {
 		t.Fatalf("unexpected cancelled cleanup result: res=%+v progressCalls=%d", res, progressCalls)
 	}
+	next, err := planner.ExecuteTrashCleanup(db, items[res.TrashedCount:], true)
+	if err != nil || next.TrashedCount != 4-res.TrashedCount {
+		t.Fatal(next, err)
+	}
+	batches, err := db.CleanupBatches(context.Background())
+	if err != nil || len(batches) != 2 || batches[0].Count != next.TrashedCount || batches[1].BatchID != res.Logs[0].BatchID {
+		t.Fatal(batches, err)
+	}
+	for _, entry := range next.Logs {
+		if entry.BatchID != batches[0].BatchID || entry.BatchID == res.Logs[0].BatchID {
+			t.Fatal(entry)
+		}
+	}
 	// Already trashed item must be restorable via Undo
 	if _, err := planner.RestoreTrashedItem(db, res.Logs[0].ID); err != nil {
 		t.Fatalf("RestoreTrashedItem after cancel: %v", err)

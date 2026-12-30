@@ -462,7 +462,9 @@ func (s *Server) tierRunRoutes() {
 			}
 			count := 0
 			warnings := []string{}
+			batchID := ledger.NewCleanupBatchID()
 			for _, item := range p.Items {
+				item.op.BatchID = batchID
 				for path, prev := range p.roots {
 					if info, err := os.Stat(path); err != nil || !os.SameFile(info, prev) {
 						warnings = append(warnings, "目标目录已变化，已停止执行。")

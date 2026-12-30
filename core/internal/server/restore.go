@@ -15,6 +15,7 @@ type restorePreview struct {
 }
 
 func (s *Server) restoreRoutes() {
+	s.batchRestoreRoutes()
 	s.mux.HandleFunc("POST /api/cleanup/restore/preview", func(w http.ResponseWriter, r *http.Request) {
 		if !localAutoRequest(r) {
 			writeJSON(w, 403, map[string]string{"error": "仅允许本机操作"})

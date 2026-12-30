@@ -1077,6 +1077,7 @@ func ExecuteTrashCleanupWithProgress(
 		return CleanupResult{}, fmt.Errorf("another cleanup is already running")
 	}
 	defer cleanupLock.Unlock()
+	batchID := ledger.NewCleanupBatchID()
 	res := CleanupResult{Logs: []ledger.CleanupLog{}}
 	guard, err := newCleanupGuard(ctx, db, items)
 	if err != nil {
@@ -1185,7 +1186,7 @@ func ExecuteTrashCleanupWithProgress(
 		if reason == "" {
 			reason = defaultReason
 		}
-		logEntry, err := db.MarkReplicaTrashed(rep, trashedPath, reason)
+		logEntry, err := db.MarkReplicaTrashedInBatch(rep, trashedPath, reason, batchID)
 		if err != nil {
 			// Roll back file move if DB update failed
 			if rollbackErr := moveChecked(trashedPath, rep.URI); rollbackErr != nil {

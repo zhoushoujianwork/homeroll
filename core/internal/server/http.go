@@ -69,6 +69,7 @@ type Server struct {
 	library              libraryWorker
 	archivePreview       atomic.Pointer[archivePreview]
 	restorePreview       atomic.Pointer[restorePreview]
+	batchPreview         atomic.Pointer[batchPreview]
 	archiveScope         sync.RWMutex
 	mobilePreviews       mobilePreviewJob
 	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
