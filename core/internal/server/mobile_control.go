@@ -26,6 +26,7 @@ const (
 )
 
 type mobilePairingResult struct {
+	sharedCloud bool
 	deviceName  string
 	completedAt time.Time
 }
@@ -125,8 +126,9 @@ func (s *Server) handleMobileStatus(w http.ResponseWriter, r *http.Request) {
 		response["last_error"] = lastErr
 	}
 	if sessionID := r.URL.Query().Get("pairing_session_id"); sessionID != "" {
-		if name := s.mobilePairedDeviceName(sessionID); name != "" {
-			response["paired_device_name"] = name
+		if result, ok := s.mobilePairingOutcome(sessionID); ok {
+			response["paired_device_name"] = result.deviceName
+			response["paired_shared_cloud"] = result.sharedCloud
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -273,7 +275,7 @@ func (s *Server) handleMobilePairingStart(w http.ResponseWriter, r *http.Request
 
 // The desktop can recover from a dropped SSE event by querying the exact QR
 // session. Keep only recent successes in memory, without retaining credentials.
-func (s *Server) recordMobilePairingResult(sessionID, deviceName string) {
+func (s *Server) recordMobilePairingResult(sessionID, deviceName string, sharedCloud bool) {
 	s.mobileMu.Lock()
 	defer s.mobileMu.Unlock()
 	now := time.Now()
@@ -294,17 +296,14 @@ func (s *Server) recordMobilePairingResult(sessionID, deviceName string) {
 	if len(s.mobilePairResults) >= maxMobilePairingResults {
 		delete(s.mobilePairResults, oldestID)
 	}
-	s.mobilePairResults[sessionID] = mobilePairingResult{deviceName: deviceName, completedAt: now}
+	s.mobilePairResults[sessionID] = mobilePairingResult{deviceName: deviceName, sharedCloud: sharedCloud, completedAt: now}
 }
 
-func (s *Server) mobilePairedDeviceName(sessionID string) string {
+func (s *Server) mobilePairingOutcome(sessionID string) (mobilePairingResult, bool) {
 	s.mobileMu.Lock()
 	defer s.mobileMu.Unlock()
 	result, ok := s.mobilePairResults[sessionID]
-	if !ok || time.Since(result.completedAt) >= mobile.DefaultPairingTTL {
-		return ""
-	}
-	return result.deviceName
+	return result, ok && time.Since(result.completedAt) < mobile.DefaultPairingTTL
 }
 
 func (s *Server) handleMobileInboxReleasePreview(w http.ResponseWriter, r *http.Request) {

@@ -883,6 +883,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 	}
 
 	var pairedDev ledger.MobileDevice
+	var sharedCloud bool
 	sessionID := strings.TrimSpace(req.SessionID)
 	encResp, err := s.mobilePairing.CompleteInvitation(sessionID, req.MobilePubKey, req.SharedCloudProof, func(host string, port int, memberID string, digest *[sha256.Size]byte) (mobile.PairingGrant, error) {
 		rawToken, err := mobile.GenerateBearerToken()
@@ -918,6 +919,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		if digest != nil && req.SharedCloudV1 && memberID != "" && dev.MemberID == memberID && famID == dev.FamilyID {
 			credentials = s.redeemSharedInvitation(dev, digest)
 		}
+		sharedCloud = credentials != nil
 		var access *mobile.FamilyAccess
 		if credentials == nil {
 			access = s.grantFamily(r.Context(), dev, req.FamilyAccessV1)
@@ -925,7 +927,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		return mobile.PairingGrant{
 			MemberID:         dev.MemberID,
 			FamilyAccess:     access,
-			SharedCloudV1:    credentials != nil,
+			SharedCloudV1:    sharedCloud,
 			CloudCredentials: credentials,
 			DeviceID:         dev.ID,
 			DeviceName:       dev.Name,
@@ -952,7 +954,7 @@ func (s *Server) handleMobilePairingComplete(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	s.recordMobilePairingResult(sessionID, pairedDev.Name)
+	s.recordMobilePairingResult(sessionID, pairedDev.Name, sharedCloud)
 	s.hub.RecordLedgerMutation("mobile_device_paired", "mobile", map[string]any{
 		"session_id":   sessionID,
 		"device_id":    pairedDev.ID,
@@ -1527,6 +1529,13 @@ func formatMobileDeviceLabel(dev ledger.MobileDevice) string {
 	return name
 }
 
+const familyLibraryChanged = "family_library_changed"
+
+// Send a refresh hint, never the private desktop ingest event.
+func (s *Server) notifyFamilyLibraryChanged() {
+	s.hub.Broadcast(hruntime.Event{Type: familyLibraryChanged, Actor: "core"})
+}
+
 func isMobileSyncEventType(evType string) bool {
 	switch evType {
 	case "asset_tagged",
@@ -1625,6 +1634,12 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 				if _, err := io.WriteString(w, "event: cleanup_restored\ndata: {}\n\n"); err != nil {
 					return
 				}
+				flusher.Flush()
+				continue
+			}
+			if ev.Type == familyLibraryChanged {
+				// Keep this frame payload-free even if another producer adds metadata.
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: {}\n\n", familyLibraryChanged)
 				flusher.Flush()
 				continue
 			}
@@ -1876,9 +1891,16 @@ func (s *Server) ingestFromDevice(w http.ResponseWriter, r *http.Request, dev le
 	} else if found {
 		deviceRoot := filepath.Join(inboxDir, mobileDeviceSubdir(dev, ""))
 		src, srcErr := s.db.UpsertMobileDeviceSource(dev, deviceRoot, 65)
-		if srcErr != nil || s.db.RecordAssetOrigin(existingAssetID, src.ID, originDir, sanitizedName) != nil {
+		var changed bool
+		if srcErr == nil {
+			changed, srcErr = s.db.RecordAssetOriginChange(existingAssetID, src.ID, originDir, sanitizedName)
+		}
+		if srcErr != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot record duplicate origin"})
 			return
+		}
+		if changed {
+			s.notifyFamilyLibraryChanged()
 		}
 		resp := map[string]any{
 			"status":      "duplicate_skipped",
@@ -1999,6 +2021,7 @@ func (s *Server) ingestFromDevice(w http.ResponseWriter, r *http.Request, dev le
 		"size_bytes":  written,
 		"pair_group":  pairGroup,
 	})
+	s.notifyFamilyLibraryChanged()
 	s.wakeAutoArchive()
 
 	resp := map[string]any{

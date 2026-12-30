@@ -32,13 +32,15 @@ type inboxPolicy struct {
 	Scope    planner.AutoScope
 }
 type familyInbox struct {
-	mu      sync.Mutex
-	offer   inboxPolicy
-	ticket  string
-	expires time.Time
-	cancel  context.CancelFunc
-	wake    chan struct{}
-	failed  bool
+	mu          sync.Mutex
+	offer       inboxPolicy
+	ticket      string
+	expires     time.Time
+	cancel      context.CancelFunc
+	wake        chan struct{}
+	failed      bool
+	lastSuccess time.Time
+	queued      bool
 }
 
 func (s *Server) inboxPolicy() (inboxPolicy, error) {
@@ -148,7 +150,11 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"ready": ready, "enabled": raw != "", "running": a.cancel != nil, "failed": a.failed, "pending_revocations": pending})
+		status := map[string]any{"ready": ready, "enabled": raw != "", "running": a.cancel != nil || a.queued, "failed": a.failed, "pending_revocations": pending}
+		if !a.lastSuccess.IsZero() && raw != "" {
+			status["last_success_at"] = a.lastSuccess.UTC()
+		}
+		writeJSON(w, 200, status)
 		return
 	}
 	var req struct {
@@ -169,6 +175,8 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		a.ticket = ""
 		a.failed = false
+		a.lastSuccess = time.Time{}
+		a.queued = false
 		if a.cancel != nil {
 			a.cancel()
 		}
@@ -185,6 +193,23 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
+	case "check":
+		// Never promote a preview to permission. Recheck the saved approval both
+		// here and in the worker, in case the target changes while queued.
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		raw, _, err := s.db.GetSetting(inboxPolicyKey)
+		if !req.Confirm || req.ID != "" || a.cancel != nil || a.queued || a.wake == nil || err != nil || raw == "" || len(s.ioSem) > 0 {
+			fail()
+			return
+		}
+		if !p.approvedBy(raw) {
+			a.failed = true
+			fail()
+			return
+		}
+		a.queueLocked()
+		writeJSON(w, http.StatusAccepted, map[string]bool{"queued": true})
 	case "preview":
 		dest, err := s.inboxDestination(p)
 		if err != nil {
@@ -220,7 +245,7 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 	case "enable":
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if !req.Confirm || req.ID == "" || req.ID != a.ticket || time.Now().After(a.expires) || !a.offer.matches(p) {
+		if a.cancel != nil || !req.Confirm || req.ID == "" || req.ID != a.ticket || time.Now().After(a.expires) || !a.offer.matches(p) {
 			fail()
 			return
 		}
@@ -231,13 +256,26 @@ func (s *Server) handleFamilyInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		a.ticket = ""
 		a.failed = false
-		select {
-		case a.wake <- struct{}{}:
-		default:
-		}
+		a.lastSuccess = time.Time{}
+		a.queueLocked()
 		writeJSON(w, 200, map[string]bool{"enabled": true})
 	default:
 		fail()
+	}
+}
+
+func (p inboxPolicy) approvedBy(raw string) bool {
+	var approved inboxPolicy
+	return json.Unmarshal([]byte(raw), &approved) == nil && approved.matches(p)
+}
+
+// The buffered signal only wakes the worker. The flag remains set until
+// the worker takes ownership under the same lock as the HTTP handler.
+func (a *familyInbox) queueLocked() {
+	a.queued = true
+	select {
+	case a.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -319,12 +357,15 @@ func (s *Server) familyReplicas(p inboxPolicy) (map[string]domain.Replica, error
 	}
 	return out, nil
 }
+
+var errFamilyArchiveBusy = errors.New("family archive busy")
+
 func (s *Server) archiveFamilyInbox(ctx context.Context, p inboxPolicy, c connector.CloudSyncConfig) error {
 	select {
 	case s.ioSem <- struct{}{}:
 		defer func() { <-s.ioSem }()
 	default:
-		return nil
+		return errFamilyArchiveBusy
 	}
 	s.archiveScope.RLock()
 	defer s.archiveScope.RUnlock()
@@ -374,21 +415,32 @@ func (s *Server) archiveFamilyInbox(ctx context.Context, p inboxPolicy, c connec
 	preview := &archivePreview{ID: selected[0].ID, Plans: selected, settings: p.Settings}
 	job, jctx, busy := s.hub.StartJobWithProgress("archive_align", "家庭手机归档", "archive-targets", func(j *hruntime.ScanJob) { j.PlanID = preview.ID; updateTargets(j, targets) })
 	if busy {
-		return nil
+		return errFamilyArchiveBusy
 	}
 	combined, cancel := context.WithCancel(jctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	_, err = s.executeArchive(planner.WithAutoReserve(combined, defaultReserve, connector.VolumeSpaceForPath), job.ID, preview, targets, c, false, nil)
-	return err
+	status, err := s.executeArchive(planner.WithAutoReserve(combined, defaultReserve, connector.VolumeSpaceForPath), job.ID, preview, targets, c, false, nil)
+	if err != nil {
+		return err
+	}
+	if status != hruntime.JobCompleted {
+		return context.Canceled
+	}
+	return nil
 }
 func (s *Server) runFamilyInbox(ctx context.Context) {
 	a := &s.family.inbox
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
-	for {
+	for ctx.Err() == nil {
 		a.mu.Lock()
+		a.queued = false
+		select {
+		case <-a.wake:
+		default:
+		}
 		raw, _, err := s.db.GetSetting(inboxPolicyKey)
 		run, cancel := context.WithCancel(ctx)
 		if raw != "" {
@@ -396,10 +448,9 @@ func (s *Server) runFamilyInbox(ctx context.Context) {
 		}
 		a.mu.Unlock()
 		if raw != "" && err == nil {
-			var approved inboxPolicy
 			var current inboxPolicy
 			current, err = s.inboxPolicy()
-			if err == nil && (json.Unmarshal([]byte(raw), &approved) != nil || !approved.matches(current)) {
+			if err == nil && !current.approvedBy(raw) {
 				err = errors.New("scope changed")
 			}
 			if err == nil {
@@ -408,13 +459,21 @@ func (s *Server) runFamilyInbox(ctx context.Context) {
 				if err == nil {
 					pullErr := s.importFamilyInbox(run, current, dest)
 					if run.Err() == nil {
-						err = errors.Join(pullErr, s.archiveFamilyInbox(run, current, dest))
+						err = s.archiveFamilyInbox(run, current, dest)
+						if pullErr != nil {
+							err = errors.Join(pullErr, err)
+						}
 					}
 				}
 			}
 		}
 		a.mu.Lock()
-		a.failed = err != nil && run.Err() == nil
+		if run.Err() == nil && raw != "" {
+			a.failed = err != nil && err != errFamilyArchiveBusy
+			if err == nil {
+				a.lastSuccess = time.Now().UTC()
+			}
+		}
 		a.cancel = nil
 		cancel()
 		a.mu.Unlock()

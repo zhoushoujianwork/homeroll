@@ -1225,7 +1225,10 @@
 .member-pairing-body input { width: 100%; }
 
 .family-inbox .row-main { min-width: 0; overflow-wrap: anywhere; }
+.family-inbox .row-sub { white-space: normal; }
+.family-inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; max-width: 50%; }
 .family-inbox .mini-btn { flex-shrink: 0; }
+.family-inbox .mini-btn[aria-disabled=true] { opacity: .55; cursor: default; }
 .family-offer { margin-top: 10px; line-height: 1.55; }
 .family-offer p { margin: 6px 0; }
 .family-offer button + button { margin-left: 8px; }
