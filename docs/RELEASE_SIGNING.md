@@ -6,7 +6,9 @@
 
 ## 一、macOS Developer ID 签名与 Apple 公证（一次性配置）
 
-仅维护者在明确发布时使用。普通开发和文档贡献无需证书。先核对[发布工作流](../.github/workflows/release.yml)、已推送的 `main` 提交和 [version.json](../version.json)。工作流由推送到 `main` 或手动触发，已有同版本 Release 时跳过发布。手动触发前核对选择的分支和版本。
+仅维护者在明确发布时使用。普通开发和文档贡献无需证书。先核对[发布工作流](../.github/workflows/release.yml)、已推送的 `main` 提交和 [version.json](../version.json)。工作流由推送到 `main` 或手动触发，已有同版本 Release 时跳过发布。手动触发仅允许使用 main。
+
+本次桌面安装包面向 Apple Silicon 和 macOS 13 及以上系统。分发前用 tauri.release-macos.conf.json 将同一提交构建的 Core、Apple Photos 和 Vision 助手放入应用。安装后无需另装命令行组件。Windows 安装包待单独验收。
 
 Tauri 在 macOS 构建时读取以下签名与公证配置。导出的证书和私钥放在仓库外，Base64 编码不提供加密保护。禁止上传到工单、日志或公开构建产物。
 
@@ -25,6 +27,8 @@ Tauri 在 macOS 构建时读取以下签名与公证配置。导出的证书和�
 | `APPLE_ID` | Apple Developer 登录邮箱 |
 | `APPLE_PASSWORD` | 第 3 步生成的 App 专用密码 |
 | `APPLE_TEAM_ID` | 10 位团队 ID（例如 `XXXXXXXXXX`） |
+
+工作流分别核对应用、三个内置组件和磁盘映像的 Developer ID 签名及团队。应用和 DMG 需要分别通过公证、装订和 Gatekeeper 检查。任一检查失败都会停止发布。
 
 > 不能仅凭构建成功判断签名、公证或装订完成。发布前逐项核对签名身份、公证结果和对应产物的验证记录。未配置证书的构建不能作为已签名版本交付。
 
