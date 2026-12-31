@@ -21,7 +21,17 @@ export interface TierState {
   warnings: string[];
 }
 export type TierAction = "copy" | "release";
+type SafetyCount = { count: number; bytes: number };
+export interface TierSafety {
+  verified: SafetyCount;
+  missing: SafetyCount;
+  unverified: SafetyCount;
+  pending_cloud: SafetyCount;
+  examples: { source: string; reason: "missing" | "unverified" }[];
+}
 export interface TierBatch {
+  // Informational only. Approval is always scoped to preview_id and items.
+  safety?: TierSafety;
   preview_id: string;
   next_offset?: number;
   items: {

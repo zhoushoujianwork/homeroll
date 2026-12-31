@@ -4,7 +4,7 @@ import { api } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
 import { tr } from "./i18n";
-import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierState } from "./tierLayout";
+import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierSafety, type TierState } from "./tierLayout";
 import "./archiveTiers.css";
 
 interface Props {
@@ -117,16 +117,53 @@ function LayoutEditor({ layout, nodes, onEdit }: {
   </div>;
 }
 
+function SafetySummary({ safety }: { safety: TierSafety }) {
+  const labels = {
+    verified: tr("已核验，可申请释放"),
+    missing: tr("缺少本地副本或记录"),
+    unverified: tr("未通过核验"),
+    pending_cloud: tr("待下载核验"),
+  };
+  const examples = safety.examples ?? [];
+  return <section className="tier-summary tier-safety" data-tier-safety aria-label={tr("本批安全检查")}>
+    <strong>{tr("释放预览")} · {tr("本批安全检查")}</strong>
+    <dl>
+      {(["verified", "missing", "unverified", "pending_cloud"] as const).map(kind => {
+        const { count, bytes } = safety[kind];
+        if (kind === "pending_cloud" && !count) return null;
+        return <div key={kind} data-safety-kind={kind}>
+          <dt>{labels[kind]}</dt>
+          <dd>{tr("{0} 项 · {1}", count.toLocaleString(), formatBytes(bytes))}</dd>
+        </div>;
+      })}
+    </dl>
+    {!!examples.length && <details>
+      <summary>{tr("查看保留原件的原因")}</summary>
+      <ul>
+        {examples.map(({source, reason}, i) => <li key={i}>
+          <b>{labels[reason]}</b> · {source}
+        </li>)}
+      </ul>
+      <small>{tr("这里只列出部分示例。请检查原件和副本，确认归档盘相互独立后再试。")}</small>
+    </details>}
+  </section>;
+}
+
 function CloudSummary({ cloud }: { cloud: NonNullable<TierBatch["cloud"]> }) {
   return <div className="tier-summary">
     <b>{tr("云端核验 · 已检查 {0} 项", cloud.checked.toLocaleString())}</b>
     <dl className="tier-cloud-counts">
-      {([["缺少本地副本", cloud.local_missing], ["无有效云端记录", cloud.unmapped],
+      {([["本地未通过", cloud.local_missing], ["无有效云端记录", cloud.unmapped],
         ["云端未通过", cloud.blocked], ["可尝试取回", cloud.ready]] as const).map(([label, value]) =>
         <div key={label}><dt>{tr(label)}</dt><dd>{value.toLocaleString()}</dd></div>)}
     </dl>
     <small>{tr("预览只检查对象状态，不下载或解冻。可尝试取回的原件仍需完整校验。")}</small>
   </div>;
+}
+
+function tierWarning(message: string) {
+  const skipped = /^(\d+) 项因路径重叠、文件变化或独立归档副本不足已跳过。$/.exec(message);
+  return skipped ? tr("{0} 项因路径重叠、文件变化或独立归档副本不足已跳过。", skipped[1]) : tr(message);
 }
 
 function ReviewDetails({ review }: { review: Review }) {
@@ -147,12 +184,16 @@ function ReviewDetails({ review }: { review: Review }) {
   }
   const release = review.action === "release";
   const items = review.plan.items ?? [];
+  const safety = release ? review.plan.safety : undefined;
   return <>
-    <strong>{release ? tr("释放预览") : tr("分层归档预览")} · {tr("{0} 项 · {1}", items.length,
-      formatBytes(items.reduce((sum, item) => sum + item.bytes, 0)))}</strong>
+    {safety ? <SafetySummary safety={safety} /> :
+      <strong>{release ? tr("释放预览") : tr("分层归档预览")} · {tr("{0} 项 · {1}", items.length,
+        formatBytes(items.reduce((sum, item) => sum + item.bytes, 0)))}</strong>}
     {release && review.plan.cloud && <CloudSummary cloud={review.plan.cloud} />}
     {items.length ? <>
-      <small>{release ? tr("仅将下列上层原件移入废纸篓。请核对每份保留副本。") : tr("仅复制下列文件到本地目标，保留上层原件。")}</small>
+      <small>{!release ? tr("仅复制下列文件到本地目标，保留上层原件。")
+        : safety?.pending_cloud.count ? tr("确认下载后会逐项核验云端原件，只有通过核验的文件才会移入废纸篓。")
+        : tr("仅将下列上层原件移入废纸篓。请核对每份保留副本。")}</small>
       <ol className="tier-paths">
         {items.map((item, i) => <li key={i}>
           <b>{release ? tr("移入废纸篓") : tr("来源")} · {formatBytes(item.bytes)}</b>
@@ -287,7 +328,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
           <LayoutEditor layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
           <small>{tr("按修改时间计算保留期，每批释放前需确认。分层归档仅写本地，云端请用常规归档。深度冷归档不会自动解冻。")}</small>
         </>}
-        {warnings && warnings.length > 0 && <div className="tier-notice">{warnings.map((w, i) => <div key={i}>{tr(w)}</div>)}</div>}
+        {warnings && warnings.length > 0 && <div className="tier-notice">{warnings.map((w, i) => <div key={i}>{tierWarning(w)}</div>)}</div>}
         {batch && download !== undefined &&
           <label className="tier-notice tier-download">
             <input type="checkbox" checked={!!batch.consent}
