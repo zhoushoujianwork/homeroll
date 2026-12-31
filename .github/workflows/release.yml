@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   verify-and-version:
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -104,17 +105,8 @@ jobs:
   build-desktop:
     needs: verify-and-version
     if: needs.verify-and-version.outputs.exists == 'false'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            artifact: desktop-macos
-            bundle_args: "--bundles app,dmg"
-          - os: windows-latest
-            artifact: desktop-windows
-            bundle_args: "--bundles nsis"
-    runs-on: ${{ matrix.os }}
+    # Windows desktop needs its own installer acceptance before rejoining Releases.
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -138,8 +130,31 @@ jobs:
         working-directory: desktop
         run: pnpm install --frozen-lockfile
 
+      - name: Setup Go for macOS sidecars
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: core/go.sum
+
+      - name: Build native macOS sidecars
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ needs.verify-and-version.outputs.min_macos }}
+          ROLLMORI_BUNDLE_GOOGLE_DESKTOP_JSON: ${{ secrets.ROLLMORI_GOOGLE_DESKTOP_JSON }}
+          CGO_ENABLED: "0"
+          GOFLAGS: -trimpath
+        shell: bash
+        run: |
+          triple="$(rustc -vV | awk '/^host:/ {print $2}')"
+          # The updater manifest below targets Apple Silicon.
+          test "$triple" = aarch64-apple-darwin
+          make build-core build-swift
+          mkdir -p desktop/src-tauri/binaries
+          for file in core/bin/homeroll-core helpers/apple-photos/.build/homeroll-apple-photos helpers/vision-tagger/.build/homeroll-vision-tagger; do
+            lipo -verify_arch arm64 "$file"
+            install -m 755 "$file" "desktop/src-tauri/binaries/${file##*/}-$triple"
+          done
+
       - name: Stamp release version & channel metadata into macOS Info.plist
-        if: runner.os == 'macOS'
         run: |
           VERSION="${{ needs.verify-and-version.outputs.version }}"
           BUILD="${{ needs.verify-and-version.outputs.build }}"
@@ -148,7 +163,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD}" "${PLIST}"
           /usr/libexec/PlistBuddy -c "Set :HomeRollChannel release" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string release" "${PLIST}"
 
-      - name: Build Tauri 2 desktop installer
+      - name: Build signed and notarized macOS installer
+        shell: bash
         working-directory: desktop
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -157,31 +173,76 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: pnpm tauri build ${{ matrix.bundle_args }}
-
-      - name: Package macOS updater archive (.app.tar.gz)
-        if: runner.os == 'macOS'
+          MACOSX_DEPLOYMENT_TARGET: ${{ needs.verify-and-version.outputs.min_macos }}
         run: |
-          VERSION="${{ needs.verify-and-version.outputs.version }}"
-          BUILD="${{ needs.verify-and-version.outputs.build }}"
-          APP_DIR="desktop/src-tauri/target/release/bundle/macos"
-          PLIST="${APP_DIR}/RollMori.app/Contents/Info.plist"
-          # Only stamp post-build if unsigned; signed/notarized bundles already carry the pre-build Info.plist.
-          if ! codesign -v --strict "${APP_DIR}/RollMori.app" 2>/dev/null; then
-            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VERSION}" "${PLIST}"
-            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD}" "${PLIST}"
-            /usr/libexec/PlistBuddy -c "Set :HomeRollChannel release" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string release" "${PLIST}"
-          fi
-          tar -czf "${APP_DIR}/RollMori-${VERSION}-darwin-aarch64.app.tar.gz" -C "${APP_DIR}" RollMori.app
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required macOS release secret $name"
+              exit 1
+            fi
+          done
+          pnpm tauri build --config src-tauri/tauri.release-macos.conf.json --bundles app,dmg
+
+      - name: Verify Developer ID, embedded executables, notarization and Gatekeeper
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ needs.verify-and-version.outputs.version }}
+          BUILD: ${{ needs.verify-and-version.outputs.build }}
+        run: |
+          bundle=desktop/src-tauri/target/release/bundle
+          app="$bundle/macos/RollMori.app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.homeroll.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$BUILD"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :HomeRollChannel' "$plist")" = release
+          verify_signature() {
+            local details
+            codesign --verify --strict "$1"
+            details="$(codesign -dv --verbose=4 "$1" 2>&1)"
+            grep -q '^Authority=Developer ID Application:' <<< "$details"
+            grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
+          }
+          verify_signature "$app"
+          codesign --verify --deep --strict "$app"
+          for name in homeroll-core homeroll-apple-photos homeroll-vision-tagger; do
+            component="$app/Contents/MacOS/$name"
+            test -f "$component" && test -x "$component" || exit 1
+            test ! -L "$component"
+            lipo -verify_arch arm64 "$component"
+            verify_signature "$component"
+          done
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+
+          # Tauri notarizes the app. Submit the signed disk image separately.
+          images=("$bundle"/dmg/*.dmg)
+          test "${#images[@]}" -eq 1
+          dmg="${images[0]}"
+          test -s "$dmg"
+          verify_signature "$dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_PASSWORD" --wait --timeout 30m --output-format json \
+            | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["id"],r["status"]); sys.exit(r["status"]!="Accepted")'
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          verify_signature "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+
+          # Keep both files at the artifact root for the flat release manifest.
+          mkdir release-macos
+          cp "$dmg" release-macos/
+          tar -czf "release-macos/RollMori-${VERSION}-darwin-aarch64.app.tar.gz" -C "$bundle/macos" RollMori.app
 
       - name: Upload desktop installers and updater archive
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: |
-            desktop/src-tauri/target/release/bundle/dmg/*.dmg
-            desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
-            desktop/src-tauri/target/release/bundle/nsis/*.exe
+          name: desktop-macos
+          path: release-macos/*
+          if-no-files-found: error
 
   publish-release:
     needs: [verify-and-version, build-core-and-plugin, build-desktop]
@@ -210,7 +271,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           TAG="${{ needs.verify-and-version.outputs.tag }}"
-          if ! git rev-parse "${TAG}" >/dev/null 2>&1; then
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          if git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            test "$(git rev-parse "refs/tags/${TAG}^{commit}")" = "$GITHUB_SHA"
+          else
             git tag -a "${TAG}" -m "Release ${TAG}"
             git push origin "${TAG}"
           fi
