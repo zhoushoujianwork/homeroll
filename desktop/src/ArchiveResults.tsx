@@ -9,8 +9,10 @@ const pageSize = 24;
 type View = "recent" | "gallery" | "disks" | "history";
 interface Props {
   online: boolean;
-  refreshKey: number;
+  refreshKey: string;
+  onConfigure: () => void;
   onRelease: () => void;
+  onDisks: (disks: ArchiveResultsPage["disks"]) => void;
   releaseDisabled?: boolean;
 }
 
@@ -151,11 +153,13 @@ function DiskList({ disks }: Pick<ArchiveResultsPage, "disks">) {
   if (!disks.length) return <small>{tr("尚未设置最终层本地磁盘")}</small>;
   return <div className="results-disks">
     {disks.map(disk => <section key={disk.path}>
-      <div className="results-row">
-        <IconDrive /><strong>{disk.name}</strong>
-        <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatDiskBytes(disk.bytes)}</span>
-      </div>
-      <small>{disk.path}</small>
+      <details>
+        <summary title={disk.path}>
+          <IconDrive /><strong>{disk.name}</strong>
+          <span>{tr("{0} 份副本", disk.count.toLocaleString())} · {formatDiskBytes(disk.bytes)}</span>
+        </summary>
+        <small>{disk.path}</small>
+      </details>
       {disk.online && disk.total_bytes > 0
         ? <>
           <progress aria-label={disk.name} value={disk.total_bytes - disk.free_bytes} max={disk.total_bytes} />
@@ -166,11 +170,12 @@ function DiskList({ disks }: Pick<ArchiveResultsPage, "disks">) {
   </div>;
 }
 
-export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled }: Props) {
+export function ArchiveResults({ online, onConfigure, refreshKey, onRelease, releaseDisabled, onDisks }: Props) {
   const [page, setPage] = useState<ArchiveResultsPage>();
   const [view, setView] = useState<View>("recent");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -200,6 +205,10 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
     return () => controller.abort();
   }, [online, refreshKey, offset, retry]);
 
+  useEffect(() => {
+    onDisks(online && page ? page.disks : []);
+  }, [onDisks, page, online]);
+
   if (!online) return null;
   if (error) return <div className="results-row">
     {tr("归档成果读取失败")}
@@ -212,6 +221,16 @@ export function ArchiveResults({ online, refreshKey, onRelease, releaseDisabled 
     setView(next);
     setOffset(0);
   }
+  if (!page.total && !showEmpty) return <section className="archive-results results-empty">
+    <div className="results-row">
+      <IconDrive /><strong>{tr("归档磁盘")}</strong>
+      <button type="button" className="mini-btn" onClick={() => { switchView("disks"); setShowEmpty(true); }}>{tr("查看")}</button>
+    </div>
+    <div className="results-row">
+      <span>{page.disks.length ? tr("已设置 {0} 个本地归档目标", page.disks.length) : tr("尚未设置最终层本地磁盘")}</span>
+      <button type="button" className="apple-btn primary" onClick={onConfigure}>{tr("设置分层存储")}</button>
+    </div>
+  </section>;
   const count = tr("{0} 份副本", page.total.toLocaleString());
   const gallery = view === "gallery";
   return <section className="archive-results" data-ready={!loading} aria-busy={loading}>

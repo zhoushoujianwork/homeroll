@@ -63,17 +63,6 @@ func tierUnder(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// Resolve the directory once per destination during preview. The planner
-// still validates every target (including links and inaccessible directories)
-// and recorded destinations always take precedence over the default.
-func tierDefaultDir(root, suffix string) string {
-	legacy := filepath.Join(root, "HomeRoll-"+suffix)
-	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
-		return filepath.Join(root, "RollMori-"+suffix)
-	}
-	return legacy
-}
-
 func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
 	return s.planTierPage(ctx, state, action, 0)
 }
@@ -168,9 +157,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	defaultDirs := make(map[string]string, len(roots))
 	for i, root := range roots {
 		if i < bottom {
-			defaultDirs[root] = tierDefaultDir(root, "Transit")
+			defaultDirs[root] = planner.TierDefaultDir(root, "Transit")
 		} else {
-			defaultDirs[root] = tierDefaultDir(root, "Originals")
+			defaultDirs[root] = planner.TierDefaultDir(root, "Originals")
 		}
 		m, _, err := s.db.ListArchivedAssetIDsForTarget(root)
 		if err != nil {
@@ -498,7 +487,9 @@ func (s *Server) tierRunRoutes() {
 			}
 			count := 0
 			warnings := []string{}
+			batchID := ledger.NewCleanupBatchID()
 			for _, item := range p.Items {
+				item.op.BatchID = batchID
 				for path, prev := range p.roots {
 					if info, err := os.Stat(path); err != nil || !os.SameFile(info, prev) {
 						warnings = append(warnings, "目标目录已变化，已停止执行。")

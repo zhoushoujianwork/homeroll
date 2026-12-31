@@ -1,4 +1,5 @@
 import "./dedupe.css";
+import { CleanupBatches } from "./CleanupBatches";
 import { CleanupHistoryRow } from "./CleanupHistoryRow";
 import { useMemo, useState, type ReactNode } from "react";
 import type {
@@ -64,7 +65,8 @@ export interface DedupeWorkspaceProps {
   onResetSkippedAssets: () => void;
   cleanupLogs: CleanupLog[];
   onCleanupMarked: (log: CleanupLog) => void;
-  onRestoreCleanup: (logId: string, name: string) => void;
+  onBatchRestore: (ids: string[]) => void;
+  onRestoreCleanup: (log: CleanupLog) => void;
   runningCleanupJobs: ScanJob[];
   onCancelJob: (jobId: string) => void;
   advisorJobs: ScanJob[];
@@ -146,6 +148,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
     cleanupLogs,
     onCleanupMarked,
     onRestoreCleanup,
+    onBatchRestore,
     runningCleanupJobs,
     onCancelJob,
     advisorJobs,
@@ -346,20 +349,19 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </select>
           )}
 
-          {(cleanupLogs.length > 0 || subView === "history") && (
-            <button
-              type="button"
-              className={`mini-btn dd-trash-btn ${subView === "history" ? "active-toggle" : ""}`}
-              onClick={() =>
-                onSubViewChange(subView === "history" ? "exact" : "history")
-              }
-            >
-              <span>{tr("回收站")}</span>
-              {cleanupLogs.length > 0 && (
-                <span className="dd-trash-count">{cleanupLogs.length}</span>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            aria-pressed={subView === "history"}
+            className={`mini-btn dd-trash-btn ${subView === "history" ? "active-toggle" : ""}`}
+            onClick={() =>
+              onSubViewChange(subView === "history" ? "exact" : "history")
+            }
+          >
+            <span>{tr("回收站")}</span>
+            {cleanupLogs.length > 0 && (
+              <span className="dd-trash-count">{cleanupLogs.length}{cleanupLogs.length === 60 ? '+' : ''}</span>
+            )}
+          </button>
         </div>}
       </div>
 
@@ -524,7 +526,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
               </div>
 
               <div className="dd-action-sub">
-                {tr("每组保留一份。预览时核对路径，确认后才移入废纸篓，清空前可还原。")}
+                {tr("每组保留一份。预览时核对路径，确认后才移入废纸篓。清空前可在「回收站」核验后放回。")}
               </div>
               {renderExactGrid(filteredExact, skippedAssetIds, onToggleSkipAsset)}
             </>
@@ -673,7 +675,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 {tr("已标记 {0} 张待清理照片", discardedCount.toLocaleString())}
               </strong>
               <span className="dd-action-sub">
-                {tr("拖选照片可批量取消标记或移入可恢复废纸篓，随时可还原")}
+                {tr("拖选照片可批量取消标记或移入废纸篓。清空前可在「回收站」核验后放回。")}
               </span>
             </div>
             <div className="dd-action-controls">
@@ -850,7 +852,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
         </section>
       )}
 
-      {/* ==================== 视图 4：回收站（一键放回原处） ==================== */}
+      {/* ==================== 视图 4：回收站（核验后放回原处） ==================== */}
       {subView === "history" && (
         <section className="dd-subpage-card">
           <div className="dd-subpage-head">
@@ -863,7 +865,7 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
                 ← {tr("返回")}
               </button>
               <strong>
-                {tr("清理历史 ({0})", cleanupLogs.length)}
+                {tr("清理历史")}
               </strong>
             </div>
             <span className="dd-subpage-hint">
@@ -871,12 +873,15 @@ export function DedupeWorkspace(props: DedupeWorkspaceProps) {
             </span>
           </div>
 
+          <CleanupBatches logs={cleanupLogs} disabled={busy || runningCleanupJobs.length > 0}
+            online={coreOnline} onRestore={onBatchRestore} />
           {cleanupLogs.length === 0 ? (
             <div className="dd-list-empty">
-              {tr("暂无清理记录。所有清理操作都会先移入废纸篓，随时可在此恢复。")}
+              {tr("暂无清理记录。移入废纸篓的文件会显示在这里，核验后可放回原处。")}
             </div>
           ) : (
             <div className="dd-history-list">
+              <strong className="dd-batch-heading">{tr("最近的单项记录（{0}）", cleanupLogs.length)}</strong>
               {cleanupLogs.map((log) => (
                 <CleanupHistoryRow key={log.id} log={log} size={formatBytes(log.size_bytes)}
                   disabled={busy || !coreOnline} onRestore={onRestoreCleanup} onMarked={onCleanupMarked} />

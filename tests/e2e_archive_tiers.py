@@ -179,6 +179,7 @@ def check(browser, width, height):
     results = page.locator(".archive-results[data-ready=true]")
     expect(results).to_be_visible()
     assert offsets and not any(offsets)
+    page.locator('[data-archive-pane="tiers"]').click()
     card = panel.locator(".tier-card").filter(has_text="SSD")
     bottom = panel.locator('[data-bottom="true"]')
     expect(panel.locator(".tier-retain").first).to_be_enabled()
@@ -199,6 +200,7 @@ def check(browser, width, height):
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     for attempt in range(2):
         if attempt == 0:
+            page.locator('[data-archive-pane="overview"]').click()
             results.locator("[data-results-release]").click()
         else:
             panel.get_by_text("预览释放", exact=True).click()
@@ -234,6 +236,7 @@ def check(browser, width, height):
             confirm.click()
             expect(panel.locator('[role="status"]')).to_contain_text("1")
     assert calls.count("run/apply") == 1
+    page.locator('[data-archive-pane="overview"]').click()
     tier_calls = calls.copy()
     requests.clear()
     check_segments(results, "recent")

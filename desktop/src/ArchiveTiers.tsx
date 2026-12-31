@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import type { ArchivePane } from "./ArchivePanel";
 import { ArchiveResults } from "./ArchiveResults";
-import { api } from "./api";
+import { api, type ArchiveResultsPage } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
 import { tr } from "./i18n";
@@ -8,9 +9,13 @@ import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type
 import "./archiveTiers.css";
 
 interface Props {
+  lastJobId?: string;
+  pane: ArchivePane;
+  onPane: (pane: ArchivePane) => void;
   online: boolean;
   busy: boolean;
   onRefresh?: () => void;
+  onOpenTrash?: () => void;
 }
 type Review = { action: "save"; plan: TierState & { preview_id: string } }
   | { action: TierAction; plan: TierBatch; consent?: boolean };
@@ -24,7 +29,8 @@ function retentionLabel(value: Retention = "keep") {
   return tr("保留 {0} 天", value);
 }
 
-function LayoutEditor({ layout, nodes, onEdit }: {
+function LayoutEditor({ layout, nodes, disks, onEdit }: {
+  disks: ArchiveResultsPage["disks"];
   layout: TierLayout;
   nodes: TierNode[];
   onEdit: (layout: TierLayout) => void;
@@ -53,6 +59,8 @@ function LayoutEditor({ layout, nodes, onEdit }: {
     const move = (j: number) => onEdit(moveTier(layout, node, j));
     const movable = levels.some((_, j) => j !== i && accepts(node, j, count));
     const bottom = i === count - 1;
+    // An input folder's scan count does not describe managed final copies.
+    const archive = bottom && node.kind === "local" && disks.find(d => d.path === node.location && d.count > 0);
     return <div key={id} className="tier-card" data-moving={moving === id}
       data-movable={movable} title={node.location}
       onPointerDown={e => {
@@ -86,8 +94,9 @@ function LayoutEditor({ layout, nodes, onEdit }: {
       </div>
       <div className="tier-caption">
         {node.kind === "local" && !node.online && <span className="tier-attention">{tr("离线")} · </span>}
-        {node.bytes > 0 ? tr("{0} 项 · {1}", node.count.toLocaleString(), formatBytes(node.bytes)) :
-          node.count > 0 ? tr("{0} 项", node.count.toLocaleString()) : node.location}
+        {archive ? tr("{0} 份副本", archive.count.toLocaleString()) + " · " + formatBytes(archive.bytes)
+          : node.bytes > 0 ? tr("{0} 项 · {1}", node.count.toLocaleString(), formatBytes(node.bytes)) :
+          node.count > 0 ? tr("{0} 项", node.count.toLocaleString()) : node.kind === "local" && node.online ? tr("本地文件夹") : node.location}
       </div>
       {!bottom && (node.can_release ? <select className="tier-retain" aria-label={tr("{0} 的保留策略", name)}
         value={release?.[id] ?? "keep"} onChange={e => onEdit({ levels, release: { ...release, [id]: e.target.value as Retention } })}>
@@ -166,7 +175,12 @@ function tierWarning(message: string) {
   return skipped ? tr("{0} 项因路径重叠、文件变化或独立归档副本不足已跳过。", skipped[1]) : tr(message);
 }
 
-function ReviewDetails({ review }: { review: Review }) {
+function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] }) {
+  const byRoot = stores.filter(n => n.location).sort((a, b) => b.location.length - a.location.length);
+  function targetLabel(path: string) {
+    const node = byRoot.find(n => path.startsWith(n.location + "/") || path.startsWith(n.location + "\\"));
+    return node && node.name && stores.filter(n => n.name === node.name).length === 1 ? node.name : path;
+  }
   if (review.action === "save") {
     const { layout, nodes } = review.plan;
     return <>
@@ -176,8 +190,10 @@ function ReviewDetails({ review }: { review: Review }) {
         <b>{levelName(i, layout.levels.length)}</b>
         {level.map(id => {
           const node = nodes.find(n => n.id === id);
-          return <div key={id}>{node?.name} · {i === layout.levels.length - 1 ? tr("永久保留") : retentionLabel(layout.release?.[id])}
-            <small>{node?.location}</small></div>;
+          return <details key={id}>
+            <summary>{node?.name} · {i === layout.levels.length - 1 ? tr("永久保留") : retentionLabel(layout.release?.[id])}</summary>
+            <small>{node?.location}</small>
+          </details>;
         })}
       </div>)}
     </>;
@@ -196,7 +212,13 @@ function ReviewDetails({ review }: { review: Review }) {
         : tr("仅将下列上层原件移入废纸篓。请核对每份保留副本。")}</small>
       <ol className="tier-paths">
         {items.map((item, i) => <li key={i}>
-          <b>{release ? tr("移入废纸篓") : tr("来源")} · {formatBytes(item.bytes)}</b>
+          <details>
+          <summary>
+            <span className="tier-file">{item.source.split(/[\\/]/).pop()}</span>
+            <span className="tier-route">{item.targets.map(targetLabel).join(" · ")}</span>
+            <span>{formatBytes(item.bytes)}</span>
+          </summary>
+          <b>{release ? tr("移入废纸篓") : tr("来源")}</b>
           <div>{item.source}</div>
           <b>{release ? tr("保留副本") : tr("写入位置")}</b>
           {item.targets.map(path => <div key={path}>{path}</div>)}
@@ -205,13 +227,16 @@ function ReviewDetails({ review }: { review: Review }) {
             <div>{item.cloud_uri}</div>
             {item.restore_expires_at && <small>{tr("解冻有效期至 {0}", new Date(item.restore_expires_at).toLocaleString())}</small>}
           </>}
+          </details>
         </li>)}
       </ol>
     </> : <small>{tr("本批没有可执行的文件。")}</small>}
   </>;
 }
 
-export function ArchiveTiers({ online, busy, onRefresh }: Props) {
+export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh, onOpenTrash }: Props) {
+  const [disks, setDisks] = useState<ArchiveResultsPage["disks"]>([]);
+  const [released, setReleased] = useState(false);
   const [state, setState] = useState<TierState>();
   const [draft, setDraft] = useState<TierLayout>();
   const [review, setReview] = useState<Review>();
@@ -219,7 +244,11 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
   const [result, setResult] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
   const [reload, setReload] = useState(0);
-  const [expanded, setExpanded] = useState(true);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    // Returning to a review requires a new preview and fresh cloud consent.
+    if (pane !== "tiers" && review) setReview(undefined);
+  }, [pane, review]);
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -274,6 +303,8 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
     setError("");
     try {
       if (review.action === "save") {
+        setReleased(false);
+        setCopied(false);
         setState(await api.applyTiers(review.plan.preview_id));
         setDraft(undefined);
         setReload(n => n + 1);
@@ -281,6 +312,8 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
       } else {
         if (!confirmation) return;
         const run = await api.applyTierBatch(confirmation);
+        setCopied(review.action === "copy" && run.completed > 0);
+        setReleased(review.action === "release" && run.completed > 0);
         setResult([review.action === "release" ? tr("已移入废纸篓 {0} 项", run.completed) :
           tr("已完成分层归档 {0} 项", run.completed), ...(run.warnings ?? []).map(w => tr(w))]);
         setReload(n => n + 1);
@@ -301,32 +334,37 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
   const canConfirm = review?.action === "save" || !!confirmation;
   const runReady = review?.action === "save" || review?.plan.items?.length;
   return <>
-    {!review && <ArchiveResults online={online} refreshKey={reload}
+    <div className="archive-pane" hidden={pane !== "overview"}>
+    <ArchiveResults onConfigure={() => onPane("tiers")} onDisks={setDisks} online={online} refreshKey={`${reload}:${lastJobId ?? ""}`}
       releaseDisabled={busy || working || !state || !!draft}
-      onRelease={() => { setExpanded(true); void preview("release"); }} />}
+      onRelease={() => { onPane("tiers"); void preview("release"); }} />
+    </div>
+    <div className="archive-pane" hidden={pane !== "tiers"}>
     <section className="group-section archive-tiers" data-ready={!!state} data-tauri-drag-region="false">
     <div className="tier-line">
-      <button className="tier-toggle" type="button" aria-expanded={expanded} onClick={() => {
-        if (expanded && batch?.consent) setReview({ ...batch, consent: false });
-        setExpanded(!expanded);
-      }}>
-        <span aria-hidden>{expanded ? "⌄" : "›"}</span> {tr("分层存储")}</button>
+      <strong className="tier-heading">{tr("分层存储")}</strong>
       {draft && <small>{tr("未保存")}</small>}
       {online && !review && (draft ?
         <button type="button" disabled={working} className="mini-btn" onClick={() => edit()}>{tr("撤销更改")}</button> :
         <button type="button" disabled={working} className="mini-btn" onClick={() => { edit(); setReload(n => n + 1); }}>{tr("刷新")}</button>)}
     </div>
-    {expanded && <>
       <div className="tier-info" ref={panel}>
         {error && <div role="alert" className="tier-notice">{error}</div>}
-        {result.length > 0 && <div role="status">{result.map((s, i) => <div key={i}>{s}</div>)}</div>}
+        {result.length > 0 && <div className="tier-receipt" role="status">
+          <div>{result.map((s, i) => <div key={i}>{s}</div>)}</div>
+          {copied && <button type="button" className="mini-btn" data-tier-results onClick={() => onPane("overview")}>{tr("查看归档成果")}</button>}
+          {released && onOpenTrash && <button type="button" className="mini-btn" data-tier-trash onClick={onOpenTrash}>{tr("前往回收站")}</button>}
+        </div>}
         {!online ? tr("等待连接") : !state && !error ? tr("读取中…") : working ? tr("处理中…") : null}
       </div>
       {state && layout && <fieldset disabled={working || busy || !online}>
-        {review ? <ReviewDetails review={review} /> : <>
-          <small>{tr("拖动卡片或使用 ⇅ 菜单。每个底层目标都应保留完整原件。")}</small>
-          <LayoutEditor layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
-          <small>{tr("按修改时间计算保留期，每批释放前需确认。分层归档仅写本地，云端请用常规归档。深度冷归档不会自动解冻。")}</small>
+        {review ? <ReviewDetails key={review.plan.preview_id} review={review} stores={state.nodes} /> : <>
+          <small>{tr("拖动存储卡片调整层级。底层各保留一份原件。")}</small>
+          <LayoutEditor disks={disks} layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
+          {Object.values(layout.release ?? {}).some(value => value !== "keep") &&
+            <small>{tr("保留期从文件修改日算起。每次释放前都需要确认。")}</small>}
+          {state.nodes.some(n => n.kind === "s3-oss") &&
+            <small>{tr("云端写入请用常规归档。深度冷归档不会自动解冻。")}</small>}
         </>}
         {warnings && warnings.length > 0 && <div className="tier-notice">{warnings.map((w, i) => <div key={i}>{tierWarning(w)}</div>)}</div>}
         {batch && download !== undefined &&
@@ -354,6 +392,7 @@ export function ArchiveTiers({ online, busy, onRefresh }: Props) {
             </>}
         </div>
       </fieldset>}
-    </>}
-  </section></>;
+  </section>
+    </div>
+  </>;
 }

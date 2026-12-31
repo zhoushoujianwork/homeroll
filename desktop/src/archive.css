@@ -398,3 +398,43 @@
   accent-color: var(--accent);
   height: 6px;
 }
+
+.archive-page .archive-pane:not([hidden]) { display: contents; }
+.archive-page .archive-pane[hidden] { display: none; }
+.archive-switch {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  align-self: center;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+.archive-switch button {
+  position: relative;
+  flex: 1 1 auto;
+  padding: 6px 22px;
+  font: inherit;
+  font-size: .8125rem;
+  color: var(--text-secondary);
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.archive-switch button:hover { color: var(--text); }
+.archive-switch button[aria-pressed=true] {
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 14%), inset 0 0 0 .5px var(--sep);
+}
+.archive-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.archive-switch button span {
+  display: inline-block;
+  margin-left: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}

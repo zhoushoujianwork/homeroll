@@ -6,6 +6,7 @@ import { tr } from "./i18n";
 import { IconDrive, IconRefresh } from "./icons";
 import "./archive.css";
 import { LibraryCard, type LibraryActions } from "./LibraryCard";
+import { ArchiveCoverage } from "./ArchiveCoverage";
 import { ArchiveTiers } from "./ArchiveTiers";
 import { ArchiveFlow } from "./ArchiveFlow";
 import "./googlePhotos.css";
@@ -252,6 +253,7 @@ function planItemActionMeta(
 function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }) {
   const location = plan.target_kind === "local" || !config.cloud
     ? plan.target_location : config.cloud.endpoint + " · " + cloudPath(config.cloud);
+  const singleName = plan.items?.length === 1 && plan.items[0].source_uri?.split(/[\\/]/).pop();
   const bytes = plan.estimated_write_bytes ?? plan.total_copy_bytes;
   return (
     <div className="archive-summary">
@@ -273,7 +275,7 @@ function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }
         <div className="archive-warning">{tr("本地空间可能不足，可用 {0}", formatBytes(config.free_bytes))}</div>}
       {!!plan.items?.length && (
         <details>
-          <summary>{tr("查看计划明细（前 {0} 项）", plan.items.length)}</summary>
+          <summary style={{ overflowWrap: "anywhere" }}>{singleName || tr("查看计划明细（前 {0} 项）", plan.items.length)}</summary>
           <div className="archive-lines">
             {plan.items.map((item, index) => {
               const badge = item.reason === "no_local_replica"
@@ -359,7 +361,11 @@ function AutoArchiveConsent({ state, waiting }: { state: ArchiveState; waiting: 
   );
 }
 
+export type ArchivePane = "overview" | "tiers" | "regular";
 interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions {
+  pane: ArchivePane;
+  onPane: (pane: ArchivePane) => void;
+  chooseExisting: () => Promise<string[]>;
   receiver: import("./api").MobileStatus | null;
   online: boolean;
   busy: boolean;
@@ -367,6 +373,7 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions
   last: ScanJob | null;
   cancel: (id: string) => Promise<boolean>;
   onAligned?: () => void;
+  onOpenTrash?: () => void;
   onOpenGooglePhotos?: () => void;
   onJob?: (job: ScanJob) => void;
   onGoogleStatusChanged?: (status: GooglePhotosStatus) => void;
@@ -389,6 +396,7 @@ interface ArchivePanelProps extends LocalProps, CloudPickerProps, LibraryActions
 }
 
 export function ArchivePanel({
+  pane, onPane,
   library,
   onViewLibrary,
   onManageLibrary,
@@ -400,6 +408,7 @@ export function ArchivePanel({
   last,
   cancel,
   onAligned,
+  onOpenTrash,
   onOpenGooglePhotos,
   onJob,
   onGoogleStatusChanged,
@@ -413,9 +422,12 @@ export function ArchivePanel({
   notify,
   cloudSources,
   onManageCloud,
+  chooseExisting,
   ...localProps
 }: ArchivePanelProps) {
   const { draft, saved, phase, preview, current, error, keys, edit, save, confirm } = state;
+  const sections = useRef<HTMLDivElement>(null);
+  const [tierRevision, setTierRevision] = useState(0);
   const mode = draft.target_kind;
   const showCloud = mode !== "local" || state.showCloud;
   const missingCloud = mode !== "local" && !hasCloud(draft.cloud);
@@ -428,7 +440,7 @@ export function ArchivePanel({
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
-  const manualId = running.find(job => !job.archive_auto)?.id;
+  const manualId = running.find(job => !job.archive_auto && !job.archive_repair_source_id)?.id;
   const { auto, refreshAuto, refreshS3Vault } = state;
   const showAuto = auto && (state.canStopAuto || (mode === "local" && !preview && !activeId));
   const canTrial = mode === "local" && current && saved?.configured;
@@ -448,6 +460,12 @@ export function ArchivePanel({
       title={tr("最多 10 张，原文件合计不超过 100 MiB")}
       onClick={() => void state.previewTrial()}>{tr("预览试归档 · 最多 10 张")}</button>
   );
+  useEffect(() => {
+    if (manualId || preview) onPane("regular");
+  }, [manualId, preview?.preview_id, onPane]);
+  useEffect(() => {
+    sections.current?.closest(".mac-scroll")?.scrollTo({ top: 0, behavior: "instant" });
+  }, [pane]);
   const alert = useRef<HTMLDivElement>(null);
   const sameLocal = saved?.target_location === draft.target_location;
   const sameCloud = cloudKey(saved?.cloud) === cloudKey(draft.cloud);
@@ -473,8 +491,26 @@ export function ArchivePanel({
 
   return (
     <>
-      <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
-      <ArchiveTiers online={online} busy={taskBusy || !!preview} onRefresh={onAligned} />
+      <div className="archive-switch" role="group" aria-label={tr("归档同步")} ref={sections}>
+        {([["overview", "概览"], ["tiers", "分层存储"], ["regular", "常规归档"]] as const).map(([id, label]) =>
+          <button type="button" key={id} data-archive-pane={id} aria-pressed={pane === id}
+            onClick={() => onPane(id)}>{tr(label)}{id === "regular" && activeId && <span aria-label={tr("正在归档")} />}</button>)}
+      </div>
+      <div className="archive-pane" hidden={pane !== "overview"}>
+      {running.filter(job => job.archive_repair_source_id).map(job =>
+        <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />)}
+      {showResult && last.archive_repair_source_id && last.status !== "completed" &&
+        <ArchiveActivity job={last} online={online} cancel={cancel} />}
+      <ArchiveCoverage tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
+        activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
+        renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
+      </div>
+      <ArchiveTiers lastJobId={last?.id} pane={pane} onPane={onPane} online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
+        onRefresh={() => { setTierRevision(n => n + 1); onAligned?.(); }} />
+      <div className="archive-pane" hidden={pane !== "overview"}>
+        <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />
+      </div>
+      <div className="archive-pane" hidden={pane !== "regular"}>
       <strong>{tr("常规归档与自动任务")}</strong>
       {showAuto && <AutoArchiveStatus state={state} online={online} waiting={waiting} />}
       {activeId || showResult ? (
@@ -482,7 +518,7 @@ export function ArchivePanel({
           {activeId ? running.map(job =>
             <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />
           ) : last && <ArchiveActivity key={last.id} job={last} online={online} cancel={cancel}
-            retry={last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
+            retry={!last.archive_repair_source_id && last.kind !== "google_photos_archive" && !waiting && current && (!last.archive_trial || canTrial)
               ? () => void (last.archive_trial ? state.previewTrial() : save(true)) : undefined} />}
         </div>
       ) : null}
@@ -639,6 +675,7 @@ export function ArchivePanel({
         onStatusChanged={onGoogleStatusChanged}
         notify={notify}
       />
+      </div>
     </>
   );
 }

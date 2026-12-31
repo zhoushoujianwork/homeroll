@@ -1071,7 +1071,8 @@ func TestMobileStagedInboxArchiveReleaseAndContinuity(t *testing.T) {
 			t.Fatalf("expected released/archived hash %s still in manifest, got %v", want, manifest.SHA256Hashes)
 		}
 	}
-	if manifest.SyncConfig == nil || manifest.SyncConfig.InboxStagingCount != 1 || manifest.SyncConfig.InboxReleasableCount != 0 {
+	if manifest.SyncConfig == nil || manifest.SyncConfig.InboxStagingCount != 1 || manifest.SyncConfig.InboxReleasableCount != 0 ||
+		manifest.SyncConfig.ArchiveCoverage == nil || manifest.SyncConfig.ArchiveCoverage.Missing.Count != 1 {
 		t.Fatalf("unexpected post-release manifest sync_config: %+v", manifest.SyncConfig)
 	}
 
@@ -1117,7 +1118,11 @@ func TestMobileStagedInboxArchiveReleaseAndContinuity(t *testing.T) {
 	}
 
 	// 10. Undo restores released staging file back to original inbox path.
-	if _, err := planner.RestoreTrashedItem(db, releaseRes.Logs[0].ID); err != nil {
+	restore, err := planner.PreviewRestore(t.Context(), db, releaseRes.Logs[0].ID)
+	if err != nil || restore.Blocked != "" {
+		t.Fatal(restore.Blocked, err)
+	}
+	if _, err := planner.ApplyRestore(t.Context(), db, restore, true); err != nil {
 		t.Fatalf("RestoreTrashedItem: %v", err)
 	}
 	if _, err := os.Stat(releaseRes.Logs[0].OriginalURI); err != nil {
@@ -1252,6 +1257,40 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
+	// Subscribe before ingest so we can read the paired manifest as soon as the
+	// archive finishes, without waiting for a subsequent scan or config change.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	streamReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, mobileBase+"/api/v1/mobile/events", nil)
+	streamReq.Header.Set("Authorization", "Bearer "+grant.BearerToken)
+	stream, err := http.DefaultClient.Do(streamReq)
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("open paired events: err=%v resp=%v", err, stream)
+	}
+	defer stream.Body.Close()
+	frames, _ := startTestSSEReader(stream.Body)
+	if f := <-frames; f.Event != "ready" {
+		t.Fatalf("expected ready, got %q", f.Event)
+	}
+	waitPrivateEvent := func(expected string) {
+		t.Helper()
+		timeout := time.After(3 * time.Second)
+		for {
+			select {
+			case f, ok := <-frames:
+				if ok && (f.Event == "mobile_ingested" || f.Event == "scan_completed") {
+					continue
+				}
+				if !ok || f.Event != expected || f.Data != "{}" {
+					t.Fatalf("expected empty %q notification, got event %q (%d data bytes)", expected, f.Event, len(f.Data))
+				}
+				return
+			case <-timeout:
+				t.Fatalf("missing %q notification", expected)
+			}
+		}
+	}
+
 	// 3. Ingest a mobile photo -> must wake auto-archive immediately instead of waiting 1 hour!
 	photoBytes := makeTestJPEG(t, 210)
 	photoSHA := sha256Hex(photoBytes)
@@ -1264,6 +1303,16 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		t.Fatalf("ingest wake photo: err=%v resp=%v", err, ingResp)
 	}
 	ingResp.Body.Close()
+
+	// Ingest invalidates the gallery. A successful archive refreshes both views.
+	waitPrivateEvent(familyLibraryChanged)
+	waitPrivateEvent("archive_coverage_changed")
+	waitPrivateEvent(familyLibraryChanged)
+	// The invalidation must follow the database commit.
+	coverage, err := db.DeviceArchiveCoverage(cfg, grant.DeviceID, inboxDir)
+	if err != nil || coverage.LocalOnly.Count != 1 || coverage.LocalOnly.Bytes != int64(len(photoBytes)) {
+		t.Fatalf("stale coverage at notification: %v, err=%v", coverage, err)
+	}
 
 	// Verify auto-archive wakes and archives the photo within 3 seconds (much less than 1 hour idle).
 	deadline = time.Now().Add(3 * time.Second)
@@ -1293,9 +1342,28 @@ func TestMobileIngestWakesIdleAutoArchive(t *testing.T) {
 		!manifest.SyncConfig.AutoArchiveEnabled ||
 		manifest.SyncConfig.AutoArchiveState != "idle" ||
 		manifest.SyncConfig.InboxStagingCount != 1 ||
-		manifest.SyncConfig.InboxReleasableCount != 1 {
+		manifest.SyncConfig.InboxReleasableCount != 1 ||
+		manifest.SyncConfig.ArchiveCoverage == nil || manifest.SyncConfig.ArchiveCoverage.LocalOnly.Count != 1 {
 		t.Fatalf("unexpected sync_config after auto-archive wake: %+v", manifest.SyncConfig)
 	}
+
+	// Use an ordered marker to detect spurious events without a sleep.
+	unrelated, _, _ := srv.hub.StartJob("scan_local", "private", inboxDir)
+	srv.hub.FinishJob(unrelated.ID, hruntime.JobCompleted, "", nil)
+	job, _, _ := srv.hub.StartJob("archive_align", "private", archiveDir)
+	srv.hub.UpdateJob(job.ID, func(j *hruntime.ScanJob) { j.CurrentFile = "private.jpg" })
+	srv.hub.Broadcast(hruntime.Event{Type: "archive_config_updated"})
+	if f := <-frames; f.Event != "archive_config_updated" {
+		t.Fatalf("non-archive completion or progress escaped to mobile: %q", f.Event)
+	}
+	srv.hub.FinishJob(job.ID, hruntime.JobFailed, "private error "+archiveDir, func(j *hruntime.ScanJob) {
+		j.CopiedCount = 1
+		j.ArchiveRepairSourceID = "private-source"
+	})
+	waitPrivateEvent("archive_coverage_changed")
+	job, _, _ = srv.hub.StartJob("archive_align", "private", archiveDir)
+	srv.hub.FinishJob(job.ID, hruntime.JobCancelled, "private error "+archiveDir, nil)
+	waitPrivateEvent("archive_coverage_changed")
 }
 
 type testSSEFrame struct {
@@ -1454,6 +1522,28 @@ func TestMobileEventsRevokeNotifiesAndClosesTargetDeviceOnly(t *testing.T) {
 	}
 	waitReady("Device A", framesA)
 	waitReady("Device B", framesB)
+
+	// Device-specific releases invalidate only that device. A subsequent
+	// restore is an ordered barrier and must never forward desktop paths.
+	hub.RecordLedgerMutation("mobile_inbox_released", "ui", map[string]any{"device_id": grantA.DeviceID, "logs": "private"})
+	hub.RecordLedgerMutation("cleanup_restored", "ui", map[string]any{"original_uri": "/private/photos", "log_id": "private"})
+	hub.RecordLedgerMutation("mobile_inbox_released", "ui", map[string]any{"logs": "private"})
+	checkSignal := func(ch <-chan testSSEFrame, want string) {
+		t.Helper()
+		select {
+		case frame := <-ch:
+			if frame.Event != want || frame.Data != "{}" {
+				t.Fatalf("expected %s without payload, got %+v", want, frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing %s", want)
+		}
+	}
+	checkSignal(framesA, "archive_coverage_changed")
+	for _, frames := range []<-chan testSSEFrame{framesA, framesB} {
+		checkSignal(frames, "cleanup_restored")
+		checkSignal(frames, "archive_coverage_changed")
+	}
 
 	// Revoke Device A via desktop loopback endpoint.
 	revokeBody, _ := json.Marshal(map[string]string{"device_id": grantA.DeviceID})

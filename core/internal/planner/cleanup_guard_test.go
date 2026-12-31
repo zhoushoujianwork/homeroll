@@ -270,7 +270,7 @@ func TestManagedLibraryFilesAreNeitherCandidatesNorKeptCopies(t *testing.T) {
 	if err := os.Symlink(bundle, undoDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := planner.RestoreTrashedItem(db, got.Logs[0].ID); err == nil || !strings.Contains(err.Error(), "系统图库") {
+	if _, err := planner.RestoreTrashedItem(db, got.Logs[0].ID); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("undo into a library must be refused: %v", err)
 	}
 	if _, err := os.Stat(got.Logs[0].TrashedURI); err != nil {

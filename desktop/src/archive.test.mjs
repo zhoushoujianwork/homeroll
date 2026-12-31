@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import {
-  formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
+  matchesRepair, repairRequest, formatBytes, formatDiskBytes, archiveAutoLabel, archiveAutoRequest, archiveSelection,
   archiveDraft, archiveElapsed, archiveError, archiveMessage, archivePacingLabel, archivePacingReasonLabel, archivePercent, archiveRequest, displayDestination, cloudKey, cloudPath, configKey, emptyCloud,
   emptyKeys, keysFor, matchingVolume, normalizedCloud, previewWrites, settings, settingsKey,
 } from "./archive.ts";
 
+assert.equal(formatBytes(29310), "29.31 KB");
+assert.equal(formatBytes(999), "999 B");
+assert.equal(formatBytes(1000), "1.00 KB");
 assert.equal(formatDiskBytes(13067014642), "13.07 GB");
 assert.equal(formatDiskBytes(1000000000000), "1.00 TB");
 const drive = { name: "Backup", mount_path: "/Volumes/Backup", suggested_path: "/Volumes/Backup/HR", writable: true };
@@ -152,3 +155,81 @@ assert.equal(activeRoute(running), "download");
 assert.equal(activeRoute({...running,queued:true}), undefined);
 assert.equal(activeRoute({...running,status:"cancelled"}), undefined);
 assert.equal(activeRoute({status:"running"}), undefined);
+
+{
+  assert.equal(archiveMessage(new Error("repair scope changed; preview again")), archiveMessage(new Error("archive preview already used; preview again")));
+  const scope = { repair_source_id: "photos", repair_group: "cloud_only" };
+  const destination = "/Volumes/Fixture/Archive";
+  const plan = { target_kind: "local", target_location: destination, copy_count: 3, quarantine_count: 0 };
+  const preview = { ...scope, preview_id: "local-only", plans: [plan] };
+  assert.deepEqual(repairRequest(preview, scope, destination), { preview_id: "local-only", confirm: true });
+  const gaps = { ...scope, repair_group: "unregistered" };
+  assert.equal(repairRequest(preview, gaps, destination), null);
+  assert.equal(repairRequest({ ...preview, repair_group: "missing" }, gaps, destination), null);
+  assert.deepEqual(repairRequest({ ...preview, ...gaps }, gaps, destination), { preview_id: "local-only", confirm: true });
+  for (const change of [
+    { repair_source_id: undefined, repair_group: undefined }, // Old Core ignored both fields.
+    { repair_source_id: "other" }, { repair_group: "missing" }, { plans: [] },
+    { plans: [plan, plan] }, { plans: [{ ...plan, target_kind: "s3-oss" }] },
+    { plans: [{ ...plan, target_location: "/different" }] },
+    { pull: { count: 1 } }, { trial: true }, { auto_preview_id: "auto" },
+  ]) {
+    assert.equal(matchesRepair({ ...preview, ...change }, scope, destination), false);
+    assert.equal(repairRequest({ ...preview, ...change }, scope, destination), null);
+  }
+  assert.equal(repairRequest({ ...preview, preview_id: "" }, scope, destination), null);
+  assert.equal(repairRequest({ ...preview, plans: [{ ...plan, copy_count: 0 }] }, scope, destination), null);
+}
+
+// Synthetic review targets must fail before navigation or a resize in a regular app.
+import { fixturePreview, dismissFixturePreview, existingFixtureDirectory } from "./quietCapture.ts";
+for (const target of ["plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"]) {
+  assert.throws(() => fixturePreview(target, false), /hidden fixture/);
+  assert.equal(fixturePreview(target, true), target);
+}
+assert.equal(fixturePreview("plan", false), undefined);
+const actions = [];
+globalThis.document = { querySelector: selector => ({ click: () => actions.push(selector) }) };
+try {
+  dismissFixturePreview();
+} finally {
+  delete globalThis.document;
+}
+assert.deepEqual(actions, [
+  "dialog.archive-repair[open] [data-repair-cancel]",
+  "dialog.existing-backup[open] [data-existing-close]",
+  "dialog.batch-restore[open] [data-batch-cancel]",
+]);
+
+assert.equal(existingFixtureDirectory("/private/tmp/hr-hidden-123/Archive"), "/private/tmp/hr-hidden-123/Existing");
+for (const root of ["/Volumes/Backup/Archive", "/tmp/hr-hidden-a/../Archive", "", "/tmp/Archive"]) {
+  assert.throws(() => existingFixtureDirectory(root));
+}
+import { existingPreviewMatches, existingTaskMatches } from "./existingBackup.ts";
+{
+  const file = { asset_id: "item", source_path: "/input/a", backup_path: "/old/b", bytes: 1024 };
+  const data = { source_id: "input", root: "/old", checked: 2, unmatched: 1, deferred: 3, skipped: 0,
+    preview_id: "once", items: [file] };
+  const valid = changes => existingPreviewMatches({ ...data, ...changes }, "input", "/old/");
+  assert.ok(valid({}));
+  assert.ok(valid({ checked: 1, items: [], preview_id: "" }));
+  for (const changes of [{ source_id: "other" }, { root: "/else" }, { checked: 3 }, { deferred: -1 },
+    { items: [file, file], checked: 3 }, { preview_id: "" }, { items: [{ ...file, bytes: -5 }] },
+    { items: [{ ...file, backup_path: file.source_path }] }]) assert.equal(valid(changes), false);
+}
+
+// Restoring a paused check must never expose a mismatched approval token.
+{
+  const task = { task_id: "review", source_id: "camera", root: "/old", state: "paused",
+    matched: 1, total: 3, read_bytes: 12345, reused: 1 };
+  const preview = { source_id: "camera", root: "/old", checked: 3, unmatched: 2, deferred: 1, skipped: 0,
+    preview_id: "token", items: [{ asset_id: "a", source_path: "/input/a", backup_path: "/old/a", bytes: 55000000 }] };
+  const valid = changes => existingTaskMatches({ ...task, ...changes }, "camera", "review");
+  assert.ok(existingTaskMatches({ state: "idle" }, "camera"));
+  assert.ok(valid({}));
+  assert.ok(valid({ state: "completed", preview }));
+  for (const changes of [{ source_id: "phone" }, { task_id: "other" }, { state: "other" },
+    { read_bytes: -1 }, { preview }, { state: "completed" }, { state: "completed", preview, matched: 0 },
+    { state: "completed", preview: { ...preview, root: "/other" } },
+    { state: "completed", preview: { ...preview, preview_id: "" } }]) assert.equal(valid(changes), false);
+}

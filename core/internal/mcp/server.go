@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -630,6 +631,13 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		},
 	})
 	captureTabs := []string{"timeline", "timeline_year", "timeline_month", "timeline_day", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "family", "mobile", "settings", "sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview", "ai", "ai_models"}
+	// Fixture views open previews. Do not expose them in normal desktop sessions.
+	fixtureTabs := []string{"plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"}
+	hiddenFixture := r.Updater().State().Channel == "dev" && os.Getenv("HOMEROLL_VERIFY_HIDDEN") == "1" &&
+		os.Getenv("HOMEROLL_MOBILE_DISABLE_LAN") == "1"
+	if hiddenFixture {
+		captureTabs = append(captureTabs, fixtureTabs...)
+	}
 	if photoBeta {
 		captureTabs = append(captureTabs, "ai_search")
 	}
@@ -649,6 +657,9 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 				includeImage = v
 			}
 			tab := strArg(args, "tab")
+			if !hiddenFixture && slices.Contains(fixtureTabs, tab) {
+				return nil, errors.New("capture requires a hidden Dev fixture")
+			}
 			if !photoBeta && tab == "ai_search" {
 				return nil, errors.New(photoreview.SearchBetaOnly)
 			}

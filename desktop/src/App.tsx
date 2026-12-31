@@ -1,6 +1,7 @@
+import { version, build, min_macos } from "../../version.json";
 import { TimelineBrowser } from "./TimelineBrowser";
 import { allPhotos, captureDay, type TimeFrame } from "./timelineDates";
-import { validateFixture, waitForCapture } from "./quietCapture";
+import { dismissFixturePreview, fixturePreview, prepareFixturePreview, type PreviewTarget, validateFixture, waitForCapture } from "./quietCapture";
 import { SimilarCompare } from "./SimilarCompare";
 import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
 import { CommandPalette } from "./CommandPalette";
@@ -11,7 +12,7 @@ import { LivePhotoBadge, LivePhotoControls } from "./LivePhoto";
 import { PhotoLocations } from "./PhotoLocations";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
-import { ArchivePanel, FamilyCloud } from "./ArchivePanel";
+import { ArchivePanel, FamilyCloud, type ArchivePane } from "./ArchivePanel";
 import { OriginalLibrarySetting, RestoreOriginalBar } from "./RestoreOriginalBar";
 import { CloudPreviewBar } from "./CloudPreviewBar";
 import { YikeSheet } from "./YikeSheet";
@@ -28,7 +29,7 @@ import {SourceConnection, providers} from "./SourceConnection";
 import { S3CredentialsBar } from "./S3CredentialsBar";
 import { hasSavedVaultForCloud } from "./s3Credentials";
 import type {ArchiveCloud} from "./api";
-import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, hasCloud, hasKeys, matchingVolume } from "./archive";
+import { archiveSources, cloudKey, normalizedCloud, sourceLocation, archiveMessage, formatBytes, formatBudgetBytes, hasCloud, hasKeys, matchingVolume } from "./archive";
 import { useLibraryGroups } from "./useLibraryGroups";
 import { ClusterGrid, PhotoGrid } from "./LibraryGrid";
 import { windowDragProps, windowNoDragProps } from "./windowDrag";
@@ -1089,15 +1090,15 @@ function Desktop({ native }: { native?: AppInfo }) {
     const dev = document.title.includes("Dev") || Boolean(import.meta.env.DEV);
     return {
       name: dev ? "RollMori Dev" : "RollMori",
-      version: "0.9.0",
-      build: 9,
+      version,
+      build,
       channel: dev ? "dev" : "release",
       prerelease: dev,
       bundle_id: dev ? "com.homeroll.app.dev" : "com.homeroll.app",
       bundle_path: "",
       os_version: "",
       platform: "darwin-aarch64",
-      min_macos: "13.0",
+      min_macos,
       core_url: getCoreBase(),
       core_reachable: false,
     };
@@ -1309,6 +1310,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
+      if (target === "dedupe_batch") return hidden && tab === "dedupe" && dedupeSubView === "history";
       if (target === "dedupe_compare" || target === "dedupe_similar") {
         if (tab !== "dedupe" || dedupeSubView !== "similar") return false;
       } else if (target === "dedupe_cloud") {
@@ -1599,6 +1601,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [googlePhotosStatus, setGooglePhotosStatus] = useState<GooglePhotosStatus | null>(null);
   const [cloudPreviewStatus, setCloudPreviewStatus] = useState<CloudPreviewStatus | null>(null);
   const [cloudPreviewRevision, setCloudPreviewRevision] = useState(0);
+  const [archivePane, setArchivePane] = useState<ArchivePane>("overview");
   const [openLifecyclePanel, setOpenLifecyclePanel] = useState(false);
   const { restoreTier, restoreDays } = globalSettings;
   const [sourcesView, setSourcesView] = useState<SourcesSubView>("board");
@@ -1652,6 +1655,8 @@ function Desktop({ native }: { native?: AppInfo }) {
     notify: showToast,
   });
   const archiveConfig = archive.saved;
+  const fixtureArchiveTarget = useRef("");
+  React.useLayoutEffect(() => { fixtureArchiveTarget.current = hidden ? archiveConfig?.target_location ?? "" : ""; }, [hidden, archiveConfig]);
   const cloudSources = useMemo(()=>archiveSources(summary?.sources ?? [],archiveConfig?.cloud),[summary?.sources,archiveConfig?.cloud]);
   const storedKeys = archive.vault.cache.get(editing);
   const editingVaultMatches = hasSavedVaultForCloud(archive.s3Vault, connection);
@@ -2386,17 +2391,11 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
   }
 
-  async function handleRestoreCleanup(logId: string, name: string) {
-    setBusy(true);
-    try {
-      await api.restoreCleanupLog(logId);
-      showToast(tr("已将「{0}」恢复回原目录并重新加入台账", name));
-      await refreshAll();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+  function handleRestoreCleanup(updated: CleanupLog) {
+    setCleanupLogs(previous => previous.map(log => log.id === updated.id ? updated : log));
+    archive.closePreview();
+    showToast(tr("已将「{0}」恢复回原目录并重新加入台账", updated.original_name));
+    void refreshAll();
   }
 
   function handleCleanupMarked(updated: CleanupLog) {
@@ -2801,7 +2800,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       } else if (target?.kind === "archive_align") {
         showToast(tr("正在停止归档，已写入的文件会保留。"));
       } else if (target?.kind === "cleanup_trash") {
-        showToast(tr("正在停止后台清理任务（已移入废纸篓的项目随时可恢复）"));
+        showToast(tr("正在停止清理。已移动的文件可在「回收站」中核验。"));
       } else if (target?.kind === "ai_advise") {
         showToast(tr("正在停止 AI 后台审图任务"));
       } else {
@@ -3195,7 +3194,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               const ev = JSON.parse((e as MessageEvent).data) as {
                 payload?: {
                   request_id?: string;
-                  tab?: Tab | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
+                  tab?: Tab | PreviewTarget | "yike_login" | "google_login" | "sources_config" | "discover_sources" | "plan_release" | "plan_results" | "plan_quicklook" | "plan_disks" | "plan_history" | "restore_settings" | "restore_preview" | "oss_wizard" | "dedupe_compare" | "dedupe_similar" | "dedupe_cloud" | "timeline_year" | "timeline_month" | "timeline_day" | "timeline_bursts" | "timeline_tags" | "ai_models" | "explore_places";
                   filter?: "all" | "bursts" | "tags" | "clutter";
                   width?: number;
                   height?: number;
@@ -3204,12 +3203,18 @@ function Desktop({ native }: { native?: AppInfo }) {
               reqId = ev.payload?.request_id ?? "";
               if (!reqId) return;
               const nextTab = ev.payload?.tab;
+              const previewTarget = fixturePreview(nextTab, hidden);
+              if (hidden) dismissFixturePreview();
               const timeView = nextTab === "timeline_year" ? "year" : nextTab === "timeline_month" ? "month" :
                 nextTab === "timeline_day" ? "day" : null;
               if (timeView && !hidden) throw new Error("Time view capture requires a hidden fixture");
               const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
-              const archiveCapture = nextTab === "plan_release" || !!resultView;
+              const archiveCapture = nextTab === "plan_release" || !!resultView ||
+                previewTarget === "plan_coverage" || previewTarget === "plan_repair" || previewTarget === "plan_existing";
+              if (hidden && (archiveCapture || nextTab === "plan")) {
+                setArchivePane(nextTab === "plan_release" ? "tiers" : "overview");
+              }
               if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");
                 navigateTab("plan", true);
@@ -3246,6 +3251,9 @@ function Desktop({ native }: { native?: AppInfo }) {
               if (nextTab === "explore" || nextTab === "explore_places") {
                 explorer.reset(nextTab === "explore_places" ? "place" : "year");
                 navigateTab("explore", true);
+              } else if (previewTarget === "dedupe_batch") {
+                handleDedupeSubViewChange("history");
+                navigateTab("dedupe", true);
               } else if (nextTab === "dedupe_similar" || nextTab === "dedupe_cloud" || nextTab === "dedupe_compare") {
                 setDedupeSourceId("");
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
@@ -3296,6 +3304,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 // Capture events can retain the initial offline state. Publish the
                 // rendered tab before returning the image to the MCP client.
                 if (hidden) await syncAppUIState();
+                if (previewTarget) {
+                  await prepareFixturePreview(previewTarget, ready, deadline, ev.payload?.width, ev.payload?.height, fixtureArchiveTarget.current);
+                }
                 if (timeView) {
                   const selector = '[data-time-view="' + timeView + '"]';
                   await waitForCapture(() => ready() && !!document.querySelector(selector),
@@ -3360,6 +3371,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 bytes: number;
                 base64: string;
               }>("capture_window");
+              if (previewTarget && activeCapture.current === reqId) dismissFixturePreview();
               if (hidden && nextTab === "plan_quicklook") {
                 document.querySelector<HTMLButtonElement>(".archive-quicklook [data-quick-close]")?.click();
               }
@@ -3369,6 +3381,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               });
             } catch (err) {
               if (reqId) {
+                if (hidden && activeCapture.current === reqId) dismissFixturePreview();
                 await api.submitCaptureResult({
                   request_id: reqId,
                   error: err instanceof Error ? err.message : String(err),
@@ -3451,7 +3464,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                     ? tr("试归档完成 · 写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                     : tr("归档完成 · 共写入 {0} 份 · {1}", (job.copied_count ?? 0) + (job.compressed_count ?? 0), formatBytes(job.bytes_written ?? 0))
                 );
-                if (!job.archive_trial) void loadPostAlignCleanupPreview({ silent: true });
+                if (!job.archive_trial && !job.archive_repair_source_id) void loadPostAlignCleanupPreview({ silent: true });
               } else if (job.status === "cancelled") {
                 showToast(
                   tr("已停止后台对齐（已处理 {0} / {1} 项）", job.processed_items ?? 0, job.total_items ?? 0)
@@ -3466,7 +3479,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                   showToast(tr("已移入废纸篓 {0} 份，另有 {1} 份跳过。请检查文件状态。", job.trashed_count ?? 0, job.skipped_count));
                 } else if ((job.trashed_count ?? 0) > 0) {
                   showToast(
-                    tr("已安全移入废纸篓 {0} 份（释放 {1}），随时可一键恢复", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
+                    tr("已移入废纸篓 {0} 份，共 {1}。磁盘空间可能不会立即释放。", job.trashed_count ?? 0, formatBytes(job.reclaimed_bytes ?? 0))
                   );
                 } else {
                   showToast(tr("没有可清理的本地冗余副本（远程/苹果图库副本默认不删除）"));
@@ -4546,7 +4559,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .source-dialog[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4555,7 +4568,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .source-dialog[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4574,7 +4587,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .source-dialog[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -4954,8 +4967,8 @@ function Desktop({ native }: { native?: AppInfo }) {
         totalBytes: res.reclaimable_bytes,
         note:
           res.skipped_remote_count > 0
-            ? tr("另有 {0} 份位于只读苹果相册/云端已安全跳过；移入废纸篓的文件随时可在「去重与清理」一键恢复。", res.skipped_remote_count)
-            : tr("文件将移入系统可恢复废纸篓，随时可在「去重与清理」一键还原到原路径。"),
+            ? tr("已跳过 {0} 份只读相册或云端文件。", res.skipped_remote_count)
+            : tr("只移动所选本地文件。"),
       });
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -5202,7 +5215,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         if (res.trashable_count > 0) {
           showToast(
             tr(
-              "已生成清理预览：可移入废纸篓 {0} 份本地副本（预计释放 {1}）",
+              "清理预览 · 可移入废纸篓 {0} 份本地副本，共 {1}",
               res.trashable_count,
               formatBytes(res.reclaimable_bytes)
             )
@@ -5279,13 +5292,13 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (effectiveKeepOne) {
       noteParts.push(
         tr(
-          "已自动保护 {0} 份本地主原件源不被移动，仅清理其余多余本地副本；移入可恢复废纸篓后仍可随时撤销。",
+          "保留 {0} 份本地主原件，仅移动多余的本地副本。",
           cp.kept_source_count ?? 0
         )
       );
     } else {
       noteParts.push(
-        tr("仅对归档盘上已校验存在的文件执行源清理，所有移除项均进入可恢复废纸篓，随时可一键撤销恢复。")
+        tr("仅移动在归档盘上已通过核验的本地副本。")
       );
     }
     if (cp.skipped_remote_count > 0) {
@@ -5453,7 +5466,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     setCloudPreviewRevision((v) => v + 1);
     showToast(
       st.enabled
-        ? tr("已开启云端按需缩略预览（本次上限 {0}）", formatBytes(st.budget_bytes))
+        ? tr("已开启云端按需缩略预览（本次上限 {0}）", formatBudgetBytes(st.budget_bytes))
         : tr("已关闭云端按需预览（恢复 0 流量模式）")
     );
     return st;
@@ -6235,7 +6248,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         <div className="sidebar-footer">
           <div className="sidebar-activities">
             {runningAlignJobs.length > 0 && (
-              <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => navigateTab("plan")} />
+              <ArchivePill job={runningAlignJobs[0]} online={coreOnline} open={() => { setArchivePane("regular"); navigateTab("plan"); }} />
             )}
             {runningCleanupJobs.length > 0 && (
               <button className="footer-job-pill" type="button" onClick={() => navigateTab(tab === "plan" ? "plan" : "dedupe")}
@@ -7029,6 +7042,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                         onOpenSettings={() => {
                           archive.setShowCloud(true);
                           setOpenLifecyclePanel(true);
+                          setArchivePane("regular");
                           navigateTab("plan", true);
                         }}
                       />
@@ -7223,7 +7237,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                   if(matches.length!==1) {openSourceConfig("s3");return;}
                   archive.edit({cloud:matches[0]});
                 }
-                if (openCloud) { setOpenLifecyclePanel(false); archive.setShowCloud(true); }
+                if (openCloud) { setArchivePane("regular"); setOpenLifecyclePanel(false); archive.setShowCloud(true); }
                 navigateTab("plan", true);
               }}
               scanning={runningScanJobs.some(job => job.kind !== "photo_metadata" && !isWarmupPreviewJob(job))}
@@ -7309,7 +7323,13 @@ function Desktop({ native }: { native?: AppInfo }) {
               onResetSkippedAssets={() => setSkippedDedupeAssets(new Set())}
               cleanupLogs={cleanupLogs}
               onCleanupMarked={handleCleanupMarked}
-              onRestoreCleanup={(id, name) => void handleRestoreCleanup(id, name)}
+              onRestoreCleanup={handleRestoreCleanup}
+              onBatchRestore={ids => {
+                const done = new Set(ids);
+                setCleanupLogs(previous => previous.filter(log => !done.has(log.id)));
+                archive.closePreview();
+                void refreshAll();
+              }}
               runningCleanupJobs={runningCleanupJobs}
               onCancelJob={(jobId) => void handleCancelJob(jobId)}
               advisorJobs={advisorJobsFor("duplicates")}
@@ -7692,6 +7712,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           {tab === "plan" && (
             <div className="page-stack archive-page">
               <ArchivePanel
+                pane={archivePane} onPane={setArchivePane}
                 library={summary?.library}
                 onViewLibrary={viewLibrary}
                 onManageLibrary={() => openSettings("general")}
@@ -7704,11 +7725,18 @@ function Desktop({ native }: { native?: AppInfo }) {
                 volumes={storageVolumes}
                 detecting={loadingVolumes}
                 refresh={() => void refreshStorageVolumes(true)}
+                chooseExisting={() => pickNativeFolders(false, false, tr("选择已有备份目录"))}
                 choose={() => pickNativeFolders(false, true, tr("选择对齐归档写入的目标文件夹（支持新建文件夹）"))}
                 running={runningAlignJobs}
                 last={latestFinishedAlignJob}
                 cancel={handleCancelJob}
                 onAligned={scheduleRefresh}
+                onOpenTrash={() => {
+                  setDedupeSourceId("");
+                  setDedupeInsightCategory("");
+                  handleDedupeSubViewChange("history");
+                  navigateTab("dedupe", true);
+                }}
                 onOpenGooglePhotos={() => openSourceConfig("takeout")}
                 onJob={upsertJobState}
                 onGoogleStatusChanged={() => setGoogleStatusVersion((v) => v + 1)}
@@ -7722,7 +7750,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 notify={showToast}
               />
 
-              {archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
+              {archivePane === "regular" && archive.localCleanup && archivedAssetsCount > 0 && !runningAlignJobs.length && (
                 <div className="group-section archive-options">
                   <div className="group-header-row">
                     <span className="group-header">{tr("对齐后源清理 · 可逆废纸篓")}</span>
@@ -7746,7 +7774,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                           {postAlignCleanup
                             ? postAlignCleanup.trashable_count > 0
                               ? tr(
-                                  "可清理 {0} 份本地副本 · 预计释放 {1}",
+                                  "可清理 {0} 份本地副本 · 共 {1}",
                                   postAlignCleanup.trashable_count,
                                   formatBytes(postAlignCleanup.reclaimable_bytes)
                                 )
@@ -7846,7 +7874,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                         </div>
                         <div className="row-sub mono">
                           {tr(
-                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（释放 {3}）",
+                            "已处理 {0} / {1} · 已移入废纸篓 {2} 份（共 {3}）",
                             done,
                             total,
                             job.trashed_count ?? 0,
@@ -7862,7 +7890,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 </div>
               )}
 
-              {!aiBeta && renderCleanupHistory()}
+              {archivePane === "regular" && !aiBeta && renderCleanupHistory()}
             </div>
           )}
 
@@ -7921,6 +7949,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 }}
                 configure={() => {
                   archive.setShowCloud(true);
+                  setArchivePane("regular");
                   navigateTab("plan", true);
                 }}
                 sync={action => void handleCloudSync(action)}
@@ -9947,7 +9976,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 {pendingCleanup.items[0]?.cluster_kind === "exact" && (
                   <strong>{tr("移走前会复核两份文件的 SHA-256，不匹配就跳过。请确认其他项目不再使用待移走的路径。")}</strong>
                 )}
-                <div>{tr("清空废纸篓前，可在「去重清理 → 回收站」中随时恢复。")}</div>
+                <div>{tr("移入废纸篓可能不会立即释放空间。清空前可在「去重清理 → 回收站」核验后放回原处。")}</div>
               </div>
               {pendingCleanup.note && (
                 <div style={{ marginTop: 8, color: "var(--accent)" }}>

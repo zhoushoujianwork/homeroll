@@ -1077,6 +1077,7 @@ func ExecuteTrashCleanupWithProgress(
 		return CleanupResult{}, fmt.Errorf("another cleanup is already running")
 	}
 	defer cleanupLock.Unlock()
+	batchID := ledger.NewCleanupBatchID()
 	res := CleanupResult{Logs: []ledger.CleanupLog{}}
 	guard, err := newCleanupGuard(ctx, db, items)
 	if err != nil {
@@ -1185,7 +1186,7 @@ func ExecuteTrashCleanupWithProgress(
 		if reason == "" {
 			reason = defaultReason
 		}
-		logEntry, err := db.MarkReplicaTrashed(rep, trashedPath, reason)
+		logEntry, err := db.MarkReplicaTrashedInBatch(rep, trashedPath, reason, batchID)
 		if err != nil {
 			// Roll back file move if DB update failed
 			if rollbackErr := moveChecked(trashedPath, rep.URI); rollbackErr != nil {
@@ -1210,33 +1211,4 @@ func ExecuteTrashCleanupWithProgress(
 	}
 	emitProgress("", true)
 	return res, nil
-}
-
-// RestoreTrashedItem moves a previously trashed file back to its exact original path and reactivates it in SQLite.
-func RestoreTrashedItem(db *ledger.DB, logID string) (ledger.CleanupLog, error) {
-	if !cleanupLock.TryLock() {
-		return ledger.CleanupLog{}, fmt.Errorf("another cleanup is already running")
-	}
-	defer cleanupLock.Unlock()
-	entry, err := db.GetCleanupLogByID(logID)
-	if err != nil {
-		return ledger.CleanupLog{}, fmt.Errorf("cleanup log not found: %w", err)
-	}
-	if entry.Status == "restored" {
-		return entry, nil
-	}
-	var dirs cleanupDirs
-	if err := dirs.checkPath(entry.TrashedURI); err != nil {
-		return ledger.CleanupLog{}, err
-	}
-	if st, err := os.Lstat(entry.TrashedURI); err != nil || !st.Mode().IsRegular() {
-		return ledger.CleanupLog{}, fmt.Errorf("trashed file missing or invalid at %s", entry.TrashedURI)
-	}
-	if err := ensureCleanupDir(filepath.Dir(entry.OriginalURI)); err != nil {
-		return ledger.CleanupLog{}, err
-	}
-	if err := moveChecked(entry.TrashedURI, entry.OriginalURI); err != nil {
-		return ledger.CleanupLog{}, fmt.Errorf("restore file failed: %w", err)
-	}
-	return db.MarkCleanupLogRestored(logID)
 }

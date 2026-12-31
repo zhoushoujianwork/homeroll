@@ -80,6 +80,7 @@ func (s *Server) Close() error {
 	s.photoReviewTask.close()
 	s.photoIndexTask.close()
 	s.autoArchive.close()
+	s.largeBackup.close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	err := s.StopMobileListener(ctx)
@@ -469,7 +470,7 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 		location, _ := s.db.MobileDeviceSourceLocation(dev.ID)
 		deviceSubdir = mobileDeviceSubdir(*dev, location)
 	}
-	inboxStats, _ := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
+	inboxStats, statsErr := planner.ComputeMobileInboxStats(s.db, inboxDir, deviceID)
 
 	if err != nil {
 		return &mobile.MobileSyncConfig{
@@ -532,6 +533,9 @@ func (s *Server) mobileSyncConfigFor(dev *ledger.MobileDevice, cfg domain.Archiv
 		InboxStagingBytes:    inboxStats.StagingBytes,
 		InboxReleasableCount: inboxStats.ReleasableCount,
 		InboxReleasableBytes: inboxStats.ReleasableBytes,
+	}
+	if statsErr == nil && dev != nil && !dev.Revoked && deviceID != "" {
+		out.ArchiveCoverage, _ = s.db.DeviceArchiveCoverage(cfg, deviceID, inboxDir)
 	}
 	if cfg.Cloud != nil {
 		out.CloudEndpoint = strings.TrimSpace(cfg.Cloud.Endpoint)
@@ -1599,6 +1603,39 @@ func (s *Server) handleMobileEvents(w http.ResponseWriter, r *http.Request) {
 					flusher.Flush()
 					return
 				}
+				continue
+			}
+			if ev.Type == "job_completed" {
+				// Even a cancelled or failed archive may have committed some copies.
+				// Never forward the private desktop job. Each phone re-reads its own manifest.
+				job, ok := ev.Payload["job"].(hruntime.ScanJob)
+				if ok && job.Kind == "archive_align" {
+					switch job.Status {
+					case hruntime.JobCompleted, hruntime.JobFailed, hruntime.JobCancelled:
+						if _, err := io.WriteString(w, "event: archive_coverage_changed\ndata: {}\n\n"); err != nil {
+							return
+						}
+						flusher.Flush()
+					}
+				}
+				continue
+			}
+			if ev.Type == "mobile_inbox_released" {
+				target, _ := ev.Payload["device_id"].(string)
+				if target == "" || target == dev.ID {
+					if _, err := io.WriteString(w, "event: archive_coverage_changed\ndata: {}\n\n"); err != nil {
+						return
+					}
+					flusher.Flush()
+				}
+				continue
+			}
+			if ev.Type == "cleanup_restored" {
+				// The phone refreshes its manifest. Desktop paths and log IDs stay local.
+				if _, err := io.WriteString(w, "event: cleanup_restored\ndata: {}\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
 				continue
 			}
 			if ev.Type == familyLibraryChanged {

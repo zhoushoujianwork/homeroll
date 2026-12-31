@@ -101,6 +101,9 @@ func TestDeletionScopeAndUndo(t *testing.T) {
 	check(1, 0)
 	mark("local_archive")
 	check(0, 1)
+	if p := f.repair(r.SourceID, "missing"); p.ID != "" || p.Plans[0].CopyCount != 0 {
+		t.Fatal("repair bypassed local deletion mark", p)
+	}
 	mark("all_archives")
 	check(0, 0)
 	mark("replica")

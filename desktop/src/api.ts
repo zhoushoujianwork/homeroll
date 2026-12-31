@@ -357,7 +357,52 @@ export interface ArchivePull {
   matched_count: number;
 }
 
-export interface ArchivePreview {
+type CoverageGap = "missing" | "cloud_only";
+export type RepairGroup = CoverageGap | "unregistered";
+export interface ArchiveRepair {
+  repair_source_id: string;
+  repair_group: RepairGroup;
+}
+export interface ArchiveCoverageSource {
+  source_id: string;
+  name: string;
+  coverage: Record<CoverageGap | "local_only" | "both", { count: number; bytes: number }>;
+}
+
+export interface ExistingBackup {
+  asset_id: string;
+  source_path: string;
+  backup_path: string;
+  bytes: number;
+}
+export interface ExistingRecord extends ExistingBackup { verified_at: string }
+export interface ExistingPreview {
+  source_id: string;
+  root: string;
+  preview_id: string;
+  checked: number;
+  unmatched: number;
+  skipped: number;
+  deferred: number;
+  items: ExistingBackup[];
+}
+export type ExistingTask = { state: "idle" } | {
+  state: "running" | "paused" | "completed" | "failed";
+  task_id: string;
+  source_id: string;
+  root: string;
+  total: number;
+  matched: number;
+  reused: number;
+  read_bytes: number;
+  restored?: boolean;
+  preview?: ExistingPreview;
+};
+export type ExistingCommand =
+  | { action: "start"; source_id: string; root: string }
+  | { action: "pause" | "resume" | "cancel"; task_id: string };
+
+export interface ArchivePreview extends Partial<ArchiveRepair> {
   pull?: ArchivePull;
   trial?: boolean;
   preview_id: string;
@@ -545,6 +590,8 @@ export interface RescanReport {
 
 export interface ScanJob {
   archive_trial?: boolean;
+  archive_repair_source_id?: string;
+  archive_repair_group?: RepairGroup;
   archive_auto?: boolean;
   archive_targets?: ArchiveTarget[];
   id: string;
@@ -594,6 +641,7 @@ export interface CleanupMarkPreview {
 }
 
 export interface CleanupLog {
+  batch_id?: string;
   archive_trashed?: boolean;
   deletion_scope?: DeletionScope;
   local_state?: ArchiveDeletionState;
@@ -608,6 +656,31 @@ export interface CleanupLog {
   reason: string;
   status: string;
   created_at: string;
+}
+
+export interface RestorePreview {
+  log: CleanupLog;
+  preview_id: string;
+  blocked: "" | "occupied" | "missing" | "changed" | "unsafe" | "archive_trashed" | "restored";
+}
+
+export interface CleanupBatch {
+  batch_id: string;
+  created_at: string;
+  count: number;
+  bytes: number;
+}
+
+export interface BatchReview {
+  batch_id: string;
+  preview_id: string;
+  items: Pick<RestorePreview, "log" | "blocked">[];
+}
+
+export interface BatchResult {
+  batch_id: string;
+  restored_ids: string[];
+  skipped: { log_id: string; blocked: Exclude<RestorePreview["blocked"], ""> }[];
 }
 
 export interface CleanupActionItem {
@@ -1342,6 +1415,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ source_id: sourceId }),
     }),
+  cleanupBatches: (signal: AbortSignal) =>
+    request<{ batches: CleanupBatch[] }>("/api/cleanup/batches", { signal }),
+  previewBatch: (batch_id: string, signal: AbortSignal) =>
+    request<BatchReview>("/api/cleanup/batches/preview", {
+      method: "POST", body: JSON.stringify({ batch_id }), signal,
+    }),
+  restoreBatch: (body: { batch_id: string; preview_id: string; confirm: true }) =>
+    request<BatchResult>("/api/cleanup/batches/restore", { method: "POST", body: JSON.stringify(body) }),
   cleanupLogs: () => request<{ logs: CleanupLog[] }>("/api/cleanup/logs"),
   executeCleanup: (payload: { items: CleanupActionItem[]; confirm: boolean }) =>
     request<CleanupResult>("/api/cleanup/execute", {
@@ -1383,10 +1464,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ preview_id: previewId, confirm: true }),
     }),
-  restoreCleanupLog: (logId: string) =>
+  previewRestore: (logId: string, signal: AbortSignal) =>
+    request<RestorePreview>("/api/cleanup/restore/preview", {
+      method: "POST", signal, body: JSON.stringify({ log_id: logId }),
+    }),
+  restoreCleanupLog: (body: { log_id: string; preview_id: string; confirm: true }) =>
     request<CleanupLog>("/api/cleanup/restore", {
-      method: "POST",
-      body: JSON.stringify({ log_id: logId }),
+      method: "POST", body: JSON.stringify(body),
     }),
   discovery: {
     status: (signal: AbortSignal) => discoveryRequest<DiscoveryStatus>("status", {}, signal),
@@ -1884,6 +1968,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  archiveCoverage: () => request<{ sources: ArchiveCoverageSource[] }>("/api/archive/coverage"),
+  existingBackups: (source_id: string, signal: AbortSignal) =>
+    request<{ items: ExistingRecord[] }>("/api/archive/existing?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),
+  existingTask: (source_id: string, signal: AbortSignal) =>
+    request<ExistingTask>("/api/archive/existing/task?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),
+  controlExistingTask: (command: ExistingCommand) =>
+    request<ExistingTask>("/api/archive/existing/task", { method: "POST", body: JSON.stringify(command) }),
+  previewExisting: (source_id: string, root: string, signal: AbortSignal) =>
+    request<ExistingPreview>("/api/archive/existing/preview", {
+      method: "POST", signal, body: JSON.stringify({ source_id, root, include_large: false }),
+    }),
+  registerExisting: (preview_id: string) =>
+    request<{ registered: number; bytes: number }>("/api/archive/existing/apply", {
+      method: "POST", body: JSON.stringify({ preview_id, confirm: true }),
+    }),
+  previewRepair: (config: ArchiveConfig, scope: ArchiveRepair) =>
+    request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, ...scope }) }),
   previewArchive: (config: ArchiveConfig, trial = false) =>
     request<ArchivePreview>("/api/archive/preview", { method: "POST", body: JSON.stringify({ config, trial }) }),
   startArchiveJob: (

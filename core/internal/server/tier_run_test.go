@@ -12,6 +12,7 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 	hruntime "github.com/zhoushoujianwork/rollmori/core/internal/runtime"
 )
 
@@ -227,14 +228,14 @@ func TestTierDefaultDirectoryCompatibility(t *testing.T) {
 	root := t.TempDir()
 	for _, suffix := range []string{"Originals", "Transit"} {
 		current, old := filepath.Join(root, "RollMori-"+suffix), filepath.Join(root, "HomeRoll-"+suffix)
-		if got := tierDefaultDir(root, suffix); got != current {
+		if got := planner.TierDefaultDir(root, suffix); got != current {
 			t.Fatal(got)
 		}
 		for _, dir := range []string{old, current} {
 			if err := os.Mkdir(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if got := tierDefaultDir(root, suffix); got != old {
+			if got := planner.TierDefaultDir(root, suffix); got != old {
 				t.Fatal(got)
 			}
 			if ledger.IsTierOriginalPath(filepath.Join(dir, "ab", "photo.jpg")) != (suffix == "Originals") {

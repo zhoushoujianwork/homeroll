@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type ArchiveDeletionState, type CleanupLog, type CleanupMarkPreview, type DeletionScope } from "./api";
 import { formatBytes } from "./archive";
+import { RestoreDialog } from "./RestoreDialog";
 import { tr } from "./i18n";
 
 const scopes: DeletionScope[] = ["replica", "local_archive", "cloud_archive", "all_archives"];
@@ -27,17 +28,18 @@ interface Props {
   log: CleanupLog;
   size: string;
   disabled: boolean;
-  onRestore: (id: string, name: string) => void;
+  onRestore: (log: CleanupLog) => void;
   onMarked: (log: CleanupLog) => void;
 }
 
 export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: Props) {
+  const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState(false);
   const scope = log.deletion_scope ?? "replica";
   const trashed = log.status === "trashed";
   return (
-    <div className="dd-history-row">
+    <div className="dd-history-row" tabIndex={-1}>
       <div className="dd-history-info">
         <div className="dd-history-main">
           <div className="dd-history-title-row">
@@ -59,11 +61,14 @@ export function CleanupHistoryRow({ log, size, disabled, onRestore, onMarked }: 
           <button className="mini-btn" type="button" disabled={disabled} onClick={() => setOpen(true)}>
             {tr("管理删除标记")}
           </button>
-          <button className="mini-btn" type="button" disabled={disabled} onClick={() => onRestore(log.id, log.original_name)}>
+          <button className="mini-btn" type="button" disabled={disabled} data-restore-preview={log.id}
+            onClick={event => setOpener(event.currentTarget)}>
             {tr("放回原处")}
           </button>
         </>}
       </div>
+      {opener && <RestoreDialog log={log} opener={opener} disabled={disabled}
+        close={() => setOpener(null)} onRestore={onRestore} />}
       {review && <ArchiveTrashReview key={String(log.archive_trashed)} log={log} disabled={disabled} onMarked={onMarked} close={() => setReview(false)} />}
       {trashed && !log.archive_trashed && open && <MarkEditor key={scope} logId={log.id} initial={scope} disabled={disabled}
         close={() => setOpen(false)} onMarked={onMarked} />}
