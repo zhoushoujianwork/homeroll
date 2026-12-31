@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -111,12 +110,9 @@ func ScanLocalDirectoryWithProgress(
 	if err != nil {
 		return ScanStats{}, err
 	}
-	info, err := os.Stat(absRoot)
+	info, err := scanRootInfo(absRoot)
 	if err != nil {
-		return ScanStats{}, fmt.Errorf("stat scan path: %w", err)
-	}
-	if !info.IsDir() {
-		return ScanStats{}, fmt.Errorf("scan path is not a directory: %s", absRoot)
+		return ScanStats{}, err
 	}
 
 	if kind == "" {
@@ -170,7 +166,7 @@ func ScanLocalDirectoryWithProgress(
 			return ctxErr
 		}
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		name := d.Name()
 		if d.IsDir() {
@@ -200,7 +196,10 @@ func ScanLocalDirectoryWithProgress(
 		}
 
 		fInfo, err := d.Info()
-		if err != nil || !fInfo.Mode().IsRegular() || dataless(fInfo) {
+		if err != nil {
+			return err
+		}
+		if !fInfo.Mode().IsRegular() || dataless(fInfo) {
 			return nil
 		}
 		if prevSize, prevSHA, ok := db.GetReplicaQuickCheck(src.ID, path); ok && prevSize == fInfo.Size() && prevSHA != "" {
@@ -210,9 +209,12 @@ func ScanLocalDirectoryWithProgress(
 			return nil
 		}
 		reportProgress(name, false)
+		if err := checkScanFile(ctx, path, fInfo); err != nil {
+			return err
+		}
 		hash, err := media.HashFileSHA256(path)
 		if err != nil {
-			return nil
+			return fmt.Errorf("hash scanned file: %w", err)
 		}
 
 		meta, captureTime, dateSource, reliable := fileMetadata(path, kind, fInfo.ModTime())
@@ -233,6 +235,9 @@ func ScanLocalDirectoryWithProgress(
 			relDir = ledger.NormalizeOriginDir(rel)
 		}
 
+		if err := checkScanFile(ctx, path, fInfo); err != nil {
+			return err
+		}
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 			SourceID:       src.ID,
 			URI:            path,
@@ -273,8 +278,18 @@ func ScanLocalDirectoryWithProgress(
 		return stats, err
 	}
 
-	_, _, _ = db.PruneExcludedSourceReplicas(src.ID, excludedChildRoots, skipPhotoLibraries)
-	_ = db.MarkSourceScanned(src.ID)
+	if err := checkScanRoot(ctx, absRoot, info); err != nil {
+		return stats, err
+	}
 	IndexLiveExports(ctx, db, src.ID)
-	return stats, nil
+	if err := checkScanRoot(ctx, absRoot, info); err != nil {
+		return stats, err
+	}
+	if _, _, err := db.PruneExcludedSourceReplicas(src.ID, excludedChildRoots, skipPhotoLibraries); err != nil {
+		return stats, err
+	}
+	if err := checkScanRoot(ctx, absRoot, info); err != nil {
+		return stats, err
+	}
+	return stats, db.MarkSourceScanned(src.ID)
 }

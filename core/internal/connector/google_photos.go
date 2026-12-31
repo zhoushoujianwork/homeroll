@@ -36,10 +36,11 @@ func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string
 	if err != nil {
 		return ScanStats{}, err
 	}
-	info, err := os.Stat(absRoot)
-	if err != nil || !info.IsDir() {
-		return ScanStats{}, fmt.Errorf("takeout path is not a readable directory: %s", absRoot)
+	info, err := scanRootInfo(absRoot)
+	if err != nil {
+		return ScanStats{}, err
 	}
+
 	if strings.TrimSpace(sourceName) == "" {
 		sourceName = "Google Photos Takeout"
 	}
@@ -65,7 +66,7 @@ func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string
 			return err
 		}
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		name := d.Name()
 		if d.IsDir() {
@@ -86,12 +87,18 @@ func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string
 		}
 
 		fInfo, err := d.Info()
-		if err != nil || !fInfo.Mode().IsRegular() || dataless(fInfo) {
+		if err != nil {
+			return err
+		}
+		if !fInfo.Mode().IsRegular() || dataless(fInfo) {
 			return nil
+		}
+		if err := checkScanFile(ctx, path, fInfo); err != nil {
+			return err
 		}
 		hash, err := media.HashFileSHA256(path)
 		if err != nil {
-			return nil
+			return fmt.Errorf("hash scanned file: %w", err)
 		}
 
 		meta, captureTime, dateSource, reliable := fileMetadata(path, domain.SourceGooglePhotos, fInfo.ModTime())
@@ -113,6 +120,9 @@ func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string
 			relDir = ledger.NormalizeOriginDir(rel)
 		}
 
+		if err := checkScanFile(ctx, path, fInfo); err != nil {
+			return err
+		}
 		_, _, isDup, err := db.UpsertAssetReplica(ledger.IngestItem{
 			SourceID:       src.ID,
 			URI:            path,
@@ -149,8 +159,10 @@ func ScanTakeout(ctx context.Context, db *ledger.DB, sourceName, rootPath string
 	if err != nil {
 		return stats, err
 	}
-	_ = db.MarkSourceScanned(src.ID)
-	return stats, nil
+	if err := checkScanRoot(ctx, absRoot, info); err != nil {
+		return stats, err
+	}
+	return stats, db.MarkSourceScanned(src.ID)
 }
 
 // GooglePhotosSyncConfig drives compliant uploads via the official photoslibrary.appendonly scope.
