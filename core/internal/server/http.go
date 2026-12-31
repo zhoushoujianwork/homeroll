@@ -667,6 +667,8 @@ func (s *Server) routes() {
 		})
 	})
 
+	s.mux.HandleFunc("GET /api/sources/health", s.sourceHealthHandler())
+
 	s.mux.HandleFunc("POST /api/sources/rescan", func(w http.ResponseWriter, r *http.Request) {
 		sourceID, ok := readRescanID(w, r)
 		if !ok {
