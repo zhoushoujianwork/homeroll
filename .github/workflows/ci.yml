@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev]
+    branches: [dev, "feat/mac-release-*"]
 
 jobs:
   core-matrix:
@@ -95,3 +95,31 @@ jobs:
 
       - name: Validate 3-harness plugin manifests
         run: make validate-plugin
+
+      - name: Test Mac bundle resolution and isolated hidden WebView
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
+        run: |
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib bundled_core_tests
+          python3 -m venv "$RUNNER_TEMP/verify-env"
+          source "$RUNNER_TEMP/verify-env/bin/activate"
+          python3 -m pip install Pillow
+          workspace="$(mktemp -d /tmp/rollmori-verify.XXXXXX)"
+          git clone --no-local --quiet "$GITHUB_WORKSPACE" "$workspace"
+          cd "$workspace"
+          git switch -C dev "$GITHUB_SHA"
+          (cd desktop && pnpm install --frozen-lockfile)
+          make verify-hidden
+
+  mac-release-readiness:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check signing and notarization configuration without exporting credentials
+        env:
+          SIGNING_READY: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+          NOTARY_READY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          if [ "$SIGNING_READY" != true ]; then echo "::error::Missing macOS signing configuration"; fi
+          if [ "$NOTARY_READY" != true ]; then echo "::error::Missing Apple notarization configuration"; fi
+          test "$SIGNING_READY" = true && test "$NOTARY_READY" = true
