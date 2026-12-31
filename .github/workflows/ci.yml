@@ -25,7 +25,12 @@ jobs:
 
       - name: Run Go Core tests
         working-directory: core
-        run: go test -v ./...
+        shell: bash
+        run: |
+          go test -v ./... 2>&1 | tee "$RUNNER_TEMP/go-tests.log" || {
+            grep -E '^--- FAIL: [a-zA-Z0-9_]+' "$RUNNER_TEMP/go-tests.log" | head -20 | sed 's/^--- FAIL: /::error::/' || true
+            exit 1
+          }
 
       - name: Test public source packages from an external Go module
         if: runner.os == 'Linux'
@@ -96,19 +101,40 @@ jobs:
       - name: Validate 3-harness plugin manifests
         run: make validate-plugin
 
-      - name: Test Mac bundle resolution and isolated hidden WebView
+      - name: Test Mac bundle resolution
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib bundled_core_tests
+
+      - name: Prepare disposable Mac verification checkout
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
         run: |
-          cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib bundled_core_tests
           python3 -m venv "$RUNNER_TEMP/verify-env"
-          source "$RUNNER_TEMP/verify-env/bin/activate"
-          python3 -m pip install Pillow
+          "$RUNNER_TEMP/verify-env/bin/python3" -m pip install Pillow
           workspace="$(mktemp -d /tmp/rollmori-verify.XXXXXX)"
           git clone --no-local --quiet "$GITHUB_WORKSPACE" "$workspace"
           cd "$workspace"
           git switch -C dev "$GITHUB_SHA"
           (cd desktop && pnpm install --frozen-lockfile)
-          make verify-hidden
+          echo "VERIFY_DIR=$workspace" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+
+      - name: Check macOS window visibility monitor
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
+        run: |
+          cd "$VERIFY_DIR"
+          swift tests/quiet_guard.swift com.homeroll.app.dev.verify.preflight /tmp
+
+      - name: Verify hidden WebView on both window sizes
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/verify-env/bin/activate"
+          cd "$VERIFY_DIR"
+          make verify-hidden 2>&1 | tee "$RUNNER_TEMP/verify.log" || {
+            grep -E '^(RuntimeError:|AssertionError:|[a-zA-Z]+Error:|error:|make.*Error [0-9]+)' "$RUNNER_TEMP/verify.log" | tail -5 | cut -c1-200 | sed 's/^/::error::/' || true
+            exit 1
+          }
 
   mac-release-readiness:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-release-')
