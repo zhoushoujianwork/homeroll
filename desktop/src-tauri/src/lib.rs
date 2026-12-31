@@ -335,6 +335,75 @@ fn resolve_core_binary() -> Option<PathBuf> {
     None
 }
 
+// A packaged Mac release owns the Core and its helpers. Never silently run
+// an older user-installed binary if the signed bundle is incomplete.
+#[cfg(target_os = "macos")]
+fn bundled_core_command(bundle: &Path) -> Result<Command, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let contents = bundle.join("Contents");
+    let dir = contents.join("MacOS");
+    if !bundle.is_absolute()
+        || [bundle, contents.as_path(), dir.as_path()]
+            .iter()
+            .any(|path| !path.symlink_metadata().is_ok_and(|m| m.is_dir()))
+    {
+        return Err("应用目录异常，请重新安装 RollMori。".into());
+    }
+    let component = |name: &str| {
+        let path = dir.join(name);
+        if path.symlink_metadata().is_ok_and(|m| {
+            m.is_file() && m.permissions().mode() & 0o111 != 0
+        }) {
+            Ok(path)
+        } else {
+            Err(format!("应用组件 {name} 缺失或不可用，请重新安装 RollMori。"))
+        }
+    };
+    let mut cmd = Command::new(component("homeroll-core")?);
+    cmd.env("HOMEROLL_APPLE_PHOTOS_BIN", component("homeroll-apple-photos")?)
+        .env("HOMEROLL_VISION_HELPER", component("homeroll-vision-tagger")?);
+    Ok(cmd)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod bundled_core_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn release_uses_only_executable_components_from_its_own_bundle() {
+        let root = std::env::temp_dir().join(format!("rollmori-core-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dir = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("homeroll-core");
+        let photos = dir.join("homeroll-apple-photos");
+        let vision = dir.join("homeroll-vision-tagger");
+        for file in [&core, &photos, &vision] {
+            assert!(bundled_core_command(&root).is_err());
+            std::fs::write(file, b"fixture").unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let cmd = bundled_core_command(&root).unwrap();
+        assert_eq!(cmd.get_program(), core.as_os_str());
+        for (key, file) in [
+            ("HOMEROLL_APPLE_PHOTOS_BIN", &photos),
+            ("HOMEROLL_VISION_HELPER", &vision),
+        ] {
+            assert!(cmd
+                .get_envs()
+                .any(|(k, v)| k == key && v == Some(file.as_os_str())));
+        }
+        std::fs::set_permissions(&vision, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(bundled_core_command(&root).is_err());
+        std::fs::remove_file(&vision).unwrap();
+        symlink(&core, &vision).unwrap();
+        assert!(bundled_core_command(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 fn core_is_reachable() -> bool {
     let addr = core_addr();
     let Ok(addrs) = addr.to_socket_addrs() else {
@@ -356,14 +425,25 @@ fn start_core_if_needed(app: &tauri::AppHandle, core: &ManagedCore) -> Result<()
     if verify_hidden() {
         return Err("isolated Core is unavailable".into());
     }
-    let bin = resolve_core_binary()
-        .ok_or("未检测到本地引擎，请检查 ~/.local/bin/homeroll-core 是否存在")?;
     let addr = core_addr();
-    let mut cmd = Command::new(bin);
     // Feature availability must be fixed before the HTTP and MCP routes start.
     // A Release launch also overrides a channel inherited from a shell.
-    let meta = installed_metadata(locate_running_app_bundle().as_deref());
-    cmd.env("HOMEROLL_CHANNEL", installed_channel(app, &meta))
+    let bundle = locate_running_app_bundle();
+    let meta = installed_metadata(bundle.as_deref());
+    let channel = installed_channel(app, &meta);
+    let external_core = || {
+        resolve_core_binary()
+            .map(Command::new)
+            .ok_or("未检测到本地引擎，请检查 ~/.local/bin/homeroll-core 是否存在")
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = match bundle.as_deref() {
+        Some(path) if channel == "release" => bundled_core_command(path)?,
+        _ => external_core()?,
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = external_core()?;
+    cmd.env("HOMEROLL_CHANNEL", channel)
         .args(["serve", "--addr", &addr])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -913,7 +993,7 @@ fn ensure_core_running(
         }
         std::thread::sleep(Duration::from_millis(120));
     }
-    Err("本地引擎 homeroll-core 未响应，请检查 ~/.local/bin/homeroll-core 是否存在".to_string())
+    Err("本地引擎 homeroll-core 未响应，请稍后重试。".to_string())
 }
 
 fn require_fixture_hidden(window: &WebviewWindow) -> Result<(), String> {
