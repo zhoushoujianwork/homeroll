@@ -157,6 +157,13 @@ def run(tmp, out):
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_ADVICE_ONLY") == "1":
+            from e2e_archive_advice import prepare_advice
+            _, _, target, before = prepare_advice(tmp, base)
+            verify_tabs(["plan", "overview"])
+            if list(target.iterdir()) or checked_api(base, "archive/advice") != before:
+                raise RuntimeError("Opening recommendations changed the archive")
+            return
         if os.environ.get("HOMEROLL_VERIFY_SOURCES_ONLY") == "1":
             from e2e_source_inventory import prepare_inventory
             prepare_inventory(tmp, base)

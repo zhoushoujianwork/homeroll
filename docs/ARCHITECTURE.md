@@ -60,6 +60,10 @@ Desktop-only GET /api/archive/coverage returns {"sources":[{"source_id":"…","n
 
 The existing paired sync_config optionally includes archive_coverage with the same four count and byte objects, strictly for this device’s active staged replicas. Omit if scope or stats unavailable. Older clients ignore the field. Missing data is unknown. Phones receive no other source paths or counts through this field. Refresh using the existing authenticated sync config request. Only the Mac can approve a repair.
 
+Desktop-only GET /api/archive/advice returns missing, mobile, panorama, other, cloud_only, sequence and unavailable totals (count and bytes) and actions (source_id, group, count and bytes). The local input scope follows coverage. Missing counts distinct eligible assets across sources, with mobile, panorama and other mutually exclusive. Sequence frames and unavailable items do not enter actionable totals. Cloud-only counts describe recorded destinations. Advice never grants release permission.
+
+POST /api/archive/preview also accepts advice_mobile, advice_panorama or advice_other as repair_group with repair_source_id. Each preview and confirmation re-evaluates the recommendation scope. The desktop must validate the echoed source, group and local target before enabling confirmation. No changes to SSE, MCP or LAN permissions.
+
 Repair approvals bind the resolved destination and its nearest existing directory identity. Confirmation and execution after queueing both recheck that identity. If the directory changes, review the new destination before retrying. Repair previews echo repair_source_id and repair_group. The desktop must reject unscoped responses from older servers. Archive jobs expose archive_repair_source_id and archive_repair_group so retries never fall back to a full-library sync. Buckets describe records at configured destinations, or historical records of a kind when no destination of that kind is set. Counts are per replica. The write plan deduplicates assets and applies archive policy, so totals can differ.
 
 ### Live archive coverage
