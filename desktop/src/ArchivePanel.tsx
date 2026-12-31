@@ -253,6 +253,7 @@ function planItemActionMeta(
 function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }) {
   const location = plan.target_kind === "local" || !config.cloud
     ? plan.target_location : config.cloud.endpoint + " · " + cloudPath(config.cloud);
+  const singleName = plan.items?.length === 1 && plan.items[0].source_uri?.split(/[\\/]/).pop();
   const bytes = plan.estimated_write_bytes ?? plan.total_copy_bytes;
   return (
     <div className="archive-summary">
@@ -274,7 +275,7 @@ function PlanSummary({ plan, config }: { plan: SyncPlan; config: ArchiveConfig }
         <div className="archive-warning">{tr("本地空间可能不足，可用 {0}", formatBytes(config.free_bytes))}</div>}
       {!!plan.items?.length && (
         <details>
-          <summary>{tr("查看计划明细（前 {0} 项）", plan.items.length)}</summary>
+          <summary style={{ overflowWrap: "anywhere" }}>{singleName || tr("查看计划明细（前 {0} 项）", plan.items.length)}</summary>
           <div className="archive-lines">
             {plan.items.map((item, index) => {
               const badge = item.reason === "no_local_replica"
@@ -439,7 +440,7 @@ export function ArchivePanel({
   const review = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const activeId = running[0]?.id;
-  const manualId = running.find(job => !job.archive_auto)?.id;
+  const manualId = running.find(job => !job.archive_auto && !job.archive_repair_source_id)?.id;
   const { auto, refreshAuto, refreshS3Vault } = state;
   const showAuto = auto && (state.canStopAuto || (mode === "local" && !preview && !activeId));
   const canTrial = mode === "local" && current && saved?.configured;
@@ -496,11 +497,15 @@ export function ArchivePanel({
             onClick={() => onPane(id)}>{tr(label)}{id === "regular" && activeId && <span aria-label={tr("正在归档")} />}</button>)}
       </div>
       <div className="archive-pane" hidden={pane !== "overview"}>
+      {running.filter(job => job.archive_repair_source_id).map(job =>
+        <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />)}
+      {showResult && last.archive_repair_source_id && last.status !== "completed" &&
+        <ArchiveActivity job={last} online={online} cancel={cancel} />}
       <ArchiveCoverage tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
         activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
         renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
       </div>
-      <ArchiveTiers pane={pane} onPane={onPane} online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
+      <ArchiveTiers lastJobId={last?.id} pane={pane} onPane={onPane} online={online} busy={taskBusy || !!preview} onOpenTrash={onOpenTrash}
         onRefresh={() => { setTierRevision(n => n + 1); onAligned?.(); }} />
       <div className="archive-pane" hidden={pane !== "overview"}>
         <LibraryCard view="archive" library={library} onViewLibrary={onViewLibrary} onManageLibrary={onManageLibrary} />

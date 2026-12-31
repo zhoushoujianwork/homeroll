@@ -9,6 +9,7 @@ import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type
 import "./archiveTiers.css";
 
 interface Props {
+  lastJobId?: string;
   pane: ArchivePane;
   onPane: (pane: ArchivePane) => void;
   online: boolean;
@@ -192,7 +193,7 @@ function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] 
   </>;
 }
 
-export function ArchiveTiers({ pane, onPane, online, busy, onRefresh, onOpenTrash }: Props) {
+export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh, onOpenTrash }: Props) {
   const [disks, setDisks] = useState<ArchiveResultsPage["disks"]>([]);
   const [released, setReleased] = useState(false);
   const [state, setState] = useState<TierState>();
@@ -293,7 +294,7 @@ export function ArchiveTiers({ pane, onPane, online, busy, onRefresh, onOpenTras
   const runReady = review?.action === "save" || review?.plan.items?.length;
   return <>
     <div className="archive-pane" hidden={pane !== "overview"}>
-    <ArchiveResults onConfigure={() => onPane("tiers")} onDisks={setDisks} online={online} refreshKey={reload}
+    <ArchiveResults onConfigure={() => onPane("tiers")} onDisks={setDisks} online={online} refreshKey={`${reload}:${lastJobId ?? ""}`}
       releaseDisabled={busy || working || !state || !!draft}
       onRelease={() => { onPane("tiers"); void preview("release"); }} />
     </div>

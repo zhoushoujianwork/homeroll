@@ -557,6 +557,17 @@ func (in *archiveInput) selectBursts(ctx context.Context, db *ledger.DB, burstMo
 	return nil
 }
 
+// TierDefaultDir resolves the directory once per destination during preview. The planner
+// still validates every target (including links and inaccessible directories)
+// and recorded destinations always take precedence over the default.
+func TierDefaultDir(root, suffix string) string {
+	legacy := filepath.Join(root, "HomeRoll-"+suffix)
+	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
+		return filepath.Join(root, "RollMori-"+suffix)
+	}
+	return legacy
+}
+
 // BuildLocalRepair applies the saved archive policies to a single input and
 // group. Prefer a usable replica from that input, once per logical asset.
 func BuildLocalRepair(ctx context.Context, db *ledger.DB, cfg domain.ArchiveConfig, sourceID, group string) ([]domain.SyncPlan, error) {
@@ -593,5 +604,29 @@ func BuildLocalRepair(ctx context.Context, db *ledger.DB, cfg domain.ArchiveConf
 		}
 	}
 	plan, err := in.build(db, domain.SourceLocal, cfg.TargetLocation, false, PlanOptions{ScreenshotMode: cfg.ScreenshotMode, ScreenshotQuality: cfg.ScreenshotQuality, ScreenshotMaxEdge: cfg.ScreenshotMaxEdge, BurstMode: cfg.BurstMode})
+	// Use the same managed layout as the tier writer for new full originals.
+	// Keep compression, quarantine and ordinary repair policies intact.
+	if err == nil && group == "unregistered" && plan.CopyCount > 0 {
+		dir := filepath.Base(TierDefaultDir(cfg.TargetLocation, "Originals"))
+		hashes := make(map[string]string, len(in.assets))
+		for _, a := range in.assets {
+			hashes[a.ID] = a.PrimarySHA256
+		}
+		for i := range plan.Items {
+			item := &plan.Items[i]
+			if item.Action != domain.ActionArchiveCopy {
+				continue
+			}
+			sha := hashes[item.AssetID]
+			if len(sha) != 64 {
+				return nil, fmt.Errorf("invalid original digest")
+			}
+			rel := filepath.Join(dir, sha[:2], sha+filepath.Ext(item.SourceURI))
+			if !ledger.ValidTierArchivePath(cfg.TargetLocation, sha, rel, filepath.Join(cfg.TargetLocation, rel)) {
+				return nil, fmt.Errorf("invalid original destination")
+			}
+			item.TargetRelPath = filepath.ToSlash(rel)
+		}
+	}
 	return []domain.SyncPlan{plan}, err
 }

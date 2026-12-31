@@ -8,7 +8,7 @@ import "./archiveCoverage.css";
 import "./coverageSummary.css";
 
 const groups = [
-  ["missing", "无归档记录"], ["cloud_only", "仅云端"], ["local_only", "仅本地"], ["both", "本地和云端"],
+  ["missing", "未归档到目标"], ["cloud_only", "仅云端"], ["local_only", "仅本地"], ["both", "本地和云端"],
 ] as const;
 
 interface Props {
@@ -112,11 +112,10 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
         disabled && !starting ? <div role="alert" className="archive-warning">{tr("预览已失效，请重新预览并确认。")}</div> :
         !preview ? <div role="status">{tr("正在计算预览，尚未写入")}</div> :
         <>
-          {scope.repair_group === "unregistered" && <div className="row-sub">
-            {tr("仅列出没有本地归档记录、也未登记旧备份的文件。登记不用于释放空间。")}
-          </div>}
           <div className="inset-list" data-copies-only={copiesOnly}>{renderPlan(preview.plans[0], config)}</div>
-          {request ? <div className="row-sub">{tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>
+          {request ? <div className="row-sub">{scope.repair_group === "unregistered"
+            ? tr("只补未归档且未登记的文件。保留原件，不访问云端。")
+            : tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>
             : <div role="status">{tr("本次没有需要写入的文件")}</div>}
         </>}
       <div className="repair-actions">

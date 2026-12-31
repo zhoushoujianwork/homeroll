@@ -299,6 +299,9 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close, 
 
       {(stage === "setup" || stage === "success" || !!error) && <details data-existing-history className="review-disclosure">
         <summary>{tr("历史登记")}{records?.length ? " (" + records.length + ")" : ""}</summary>
+        {stage === "setup" && !!records?.length && repair &&
+          <button type="button" className="mini-btn" data-existing-repair disabled={locked || disabled}
+            onClick={repair}>{tr("预览未登记项")}</button>}
         {historyError ? <button type="button" className="mini-btn" onClick={() => setHistoryVersion(n => n + 1)}>
           {tr("无法读取历史，点按重试")}</button> : !records ? tr("读取中…") :
           records.length ? <Files items={records} /> : tr("此来源还没有登记记录。")}

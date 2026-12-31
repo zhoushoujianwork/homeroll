@@ -9,7 +9,7 @@ const pageSize = 24;
 type View = "recent" | "gallery" | "disks" | "history";
 interface Props {
   online: boolean;
-  refreshKey: number;
+  refreshKey: string;
   onConfigure: () => void;
   onRelease: () => void;
   onDisks: (disks: ArchiveResultsPage["disks"]) => void;
