@@ -66,6 +66,14 @@ func scan(ctx context.Context, disk, export string) error {
 - `Scan(ctx, c, onProgress)` 返回 `source.Stats`。本地、一刻和对象存储支持进度回调，其他扫描器以返回值为准。回调可能包含路径，避免原样上传日志。取消后已入账的记录可能保留。
 - `c.Sources()` 提供来源 ID，`c.Assets(limit)` 查询聚合结果。用户主动发起时可用 `builtin.Discover(ctx, c, extraRoots)` 查找候选目录。`builtin.RescanLocalSources(ctx, c, id)` 按来源重扫，空 ID 表示全部已连接的文件系统来源。检查返回值中的 `Errors` 获取单个来源失败原因。
 
+## 目录掉线与重试
+
+本地目录、已挂载网络盘、一刻下载和 Google Takeout 都需要可读取的实际目录。根目录本身是符号链接时，请直接选择目标目录。父路径可以有别名。扫描期间遇到目录无法遍历、媒体文件状态或哈希读取失败、读取期间检测到文件变化、根目录消失或被替换，当前来源会停止扫描。取消在文件处理之间生效。已写入的索引可以保留，失败来源的上次成功时间不更新。请重新连接原磁盘或恢复权限，再对该来源重扫。
+
+- 两个 HTTP 重扫入口都接受 JSON 对象。传 `{"source_id":"来源 ID"}` 只重扫该来源，传 `{}` 或 `{"source_id":""}` 重扫所有文件系统来源。未知字段、重复字段、空白 ID 或格式错误返回 HTTP 400。
+- `POST /api/sources/rescan` 和 MCP `homeroll_rescan_sources` 返回分来源报告。即使 HTTP 为 200，也要检查 `errors`。统计值只汇总成功来源。MCP 同样只接受可选的字符串参数 `source_id`。
+- `POST /api/jobs/rescan` 返回 202 表示已受理。任一来源失败时，后台任务状态为 `failed`，保留成功来源计数。取消为 `cancelled`。失败或取消不会发送 `scan_completed` 或通过此次扫描唤醒自动归档。已在运行的独立任务不受影响。
+
 ## Google Picker 在线选片
 
 宿主完成 OAuth 后构造 `googlephotos.Picker{AccessToken: token}`。用 `Create(ctx)` 创建会话，向用户展示 `PickerURI`，按返回的轮询配置调用 `Session(ctx, id)`。选片结束后用 `Items(ctx, id)` 预览列表，展示下载目录和可能的流量开销。用户明确确认后才调用 `googlephotos.Selection{Picker: picker, SessionID: id, DownloadDir: dir}.Import(ctx, c, confirmed, nil)`。此操作会写入下载目录。令牌、会话和媒体下载链接不得写入公开日志。

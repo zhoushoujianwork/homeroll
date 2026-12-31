@@ -310,6 +310,34 @@ func (s *Server) enrichedArchiveConfig() (domain.ArchiveConfig, error) {
 	return cfg, nil
 }
 
+// A malformed or repeated selector must never expand a single scan to all drives.
+func readRescanID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	fail := func() (string, bool) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "重扫请求无效，请检查 source_id"})
+		return "", false
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return fail()
+	}
+	var id string
+	if dec.More() {
+		if key, err := dec.Token(); err != nil || key != "source_id" {
+			return fail()
+		}
+		v, err := dec.Token()
+		var ok bool
+		id, ok = v.(string)
+		if err != nil || !ok || strings.TrimSpace(id) != id {
+			return fail()
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') || dec.Decode(new(any)) != io.EOF {
+		return fail()
+	}
+	return id, true
+}
+
 func (s *Server) routes() {
 	s.archiveRoutes()
 	s.s3AlignRoutes()
@@ -640,13 +668,17 @@ func (s *Server) routes() {
 	})
 
 	s.mux.HandleFunc("POST /api/sources/rescan", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			SourceID string `json:"source_id"`
+		sourceID, ok := readRescanID(w, r)
+		if !ok {
+			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		report, err := builtin.RescanLocalSources(r.Context(), scancatalog.Borrow(s.db), req.SourceID)
+		report, err := builtin.RescanLocalSources(r.Context(), scancatalog.Borrow(s.db), sourceID)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if len(report.Errors) > 0 {
+			writeJSON(w, http.StatusOK, report)
 			return
 		}
 		s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
@@ -765,7 +797,7 @@ func (s *Server) routes() {
 				j.SkippedUnchanged = stats.SkippedUnchanged
 				j.BytesHashed = stats.TotalBytesHashed
 			})
-			if stats.MediaIndexed > 0 || finalStatus == hruntime.JobCompleted {
+			if finalStatus == hruntime.JobCompleted {
 				s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
 					"job_id":         job.ID,
 					"source_id":      stats.SourceID,
@@ -835,11 +867,11 @@ func (s *Server) routes() {
 	})
 
 	s.mux.HandleFunc("POST /api/jobs/rescan", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			SourceID string `json:"source_id"`
+		sourceID, ok := readRescanID(w, r)
+		if !ok {
+			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		loc := req.SourceID
+		loc := sourceID
 		label := "全部本地目录增量重扫"
 		if loc == "" {
 			loc = "all-local"
@@ -852,7 +884,7 @@ func (s *Server) routes() {
 			return
 		}
 		go func() {
-			report, scanErr := builtin.RescanLocalSources(ctx, scancatalog.Borrow(s.db), req.SourceID)
+			report, scanErr := builtin.RescanLocalSources(ctx, scancatalog.Borrow(s.db), sourceID)
 			status := hruntime.JobCompleted
 			errMsg := ""
 			if errors.Is(scanErr, context.Canceled) {
@@ -860,6 +892,9 @@ func (s *Server) routes() {
 			} else if scanErr != nil {
 				status = hruntime.JobFailed
 				errMsg = scanErr.Error()
+			} else if len(report.Errors) > 0 {
+				status = hruntime.JobFailed
+				errMsg = fmt.Sprintf("%d 个来源未完成重扫，请检查连接和读取权限后重试。%s", len(report.Errors), report.Errors[0])
 			}
 			s.hub.FinishJob(job.ID, status, errMsg, func(j *hruntime.ScanJob) {
 				j.MediaIndexed = report.MediaIndexed
@@ -867,7 +902,7 @@ func (s *Server) routes() {
 				j.DuplicateHits = report.DuplicateHits
 				j.SkippedUnchanged = report.SkippedUnchanged
 			})
-			if scanErr == nil {
+			if status == hruntime.JobCompleted {
 				s.hub.RecordLedgerMutation("scan_completed", "ui", map[string]any{
 					"job_id":            job.ID,
 					"sources_rescanned": report.SourcesRescanned,

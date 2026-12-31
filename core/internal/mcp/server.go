@@ -775,9 +775,16 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 		},
 		ReadOnly: false,
 		Handler: func(args map[string]any) (any, error) {
-			report, err := builtin.RescanLocalSources(context.Background(), scancatalog.Borrow(r.db), strArg(args, "source_id"))
+			id, valid := args["source_id"].(string)
+			if len(args) > 0 && (len(args) != 1 || !valid || strings.TrimSpace(id) != id) {
+				return nil, fmt.Errorf("invalid rescan arguments: expected optional source_id string")
+			}
+			report, err := builtin.RescanLocalSources(context.Background(), scancatalog.Borrow(r.db), id)
 			if err != nil {
 				return nil, err
+			}
+			if len(report.Errors) > 0 {
+				return report, nil
 			}
 			r.hub.RecordLedgerMutation("scan_completed", "mcp", map[string]any{
 				"sources_rescanned": report.SourcesRescanned,
