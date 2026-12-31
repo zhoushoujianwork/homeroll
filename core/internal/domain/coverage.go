@@ -20,8 +20,16 @@ type SourceCoverage struct {
 	Coverage ArchiveCoverage `json:"coverage"`
 }
 
-// ValidRepairGroup includes the optional history filter as well as the two
-// coverage groups that can be repaired locally.
+const (
+	AdviceMobile   = "advice_mobile"
+	AdvicePanorama = "advice_panorama"
+	AdviceOther    = "advice_other"
+)
+
+func IsAdviceGroup(group string) bool {
+	return group == AdviceMobile || group == AdvicePanorama || group == AdviceOther
+}
+
 func ValidRepairGroup(group string) bool {
-	return group == "missing" || group == "cloud_only" || group == "unregistered"
+	return group == "missing" || group == "cloud_only" || group == "unregistered" || IsAdviceGroup(group)
 }
