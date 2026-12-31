@@ -3323,12 +3323,16 @@ function Desktop({ native }: { native?: AppInfo }) {
                   }, deadline, ev.payload?.width, ev.payload?.height);
                 }
                 if (hidden && (nextTab === "plan" || resultView)) {
-                  await waitForCapture(() => ready() && !!document.querySelector(".archive-results[data-ready=true] [data-results-gallery]"),
+                  // A first-time archive has recommendations but no gallery or thumbnails yet.
+                  const firstBackup = () => nextTab === "plan" && !!document.querySelector(".archive-results.results-empty")
+                    && !!document.querySelector("[data-backup-advice]");
+                  await waitForCapture(() => ready() && (firstBackup() || !!document.querySelector(".archive-results[data-ready=true] [data-results-gallery]")),
                     deadline, ev.payload?.width, ev.payload?.height);
                   if (resultView && !document.querySelector(".results-" + resultView)) {
                     document.querySelector<HTMLButtonElement>("[data-results-" + resultView + "]")?.click();
                   }
                   await waitForCapture(() => {
+                    if (firstBackup()) return ready();
                     const view = document.querySelector(".results-" + (resultView ?? "strip"));
                     if (!ready() || !view) return false;
                     if (resultView === "history" || resultView === "disks") return true;
