@@ -201,3 +201,78 @@ func TestArchiveCoverageDeviceIsolation(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestUnregisteredRepairScope(t *testing.T) {
+	f := dualFixture(t, 4)
+	id := f.coverage()[0].SourceID
+	assets, err := f.db.ListAssets(100)
+	if err != nil || len(assets) != 4 {
+		t.Fatal(err, len(assets))
+	}
+	for _, a := range assets {
+		rec := domain.ArchivedRecord{AssetID: a.ID, ReplicaID: a.CanonicalReplicaID, PrimarySHA256: a.PrimarySHA256}
+		switch a.CanonicalURI {
+		case f.photo(1):
+			rec.TargetKind, rec.TargetLocation = domain.SourceS3OSS, f.cfg.CloudLocation
+		case f.photo(2):
+			rec.TargetKind, rec.TargetLocation = domain.SourceLocal, f.cfg.TargetLocation
+		default:
+			continue
+		}
+		if err := f.db.UpsertArchivedRecord(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := f.coverage()[0].Coverage
+	stale := f.repair(id, "unregistered")
+	if stale.Plans[0].CopyCount != 3 {
+		t.Fatal(stale)
+	}
+	root := t.TempDir()
+	writeExisting(t, filepath.Join(root, "copy.jpg"), "original 0")
+	var preview existingPreview
+	f.call(existingRoute+"/preview", autoBody{"source_id": id, "root": root}, 200, &preview)
+	f.call(existingRoute+"/apply", autoBody{"preview_id": preview.ID, "confirm": true}, 200, nil)
+	f.call("jobs/archive", autoBody{"preview_id": stale.ID, "confirm": true}, 409, nil)
+	if f.coverage()[0].Coverage != before || f.repair(id, "missing").Plans[0].CopyCount != 2 {
+		t.Fatal("history changed ordinary coverage or repair")
+	}
+	p := f.repair(id, "unregistered")
+	items := p.Plans[0].Items
+	if len(items) != 2 || p.Plans[0].CopyCount != 2 {
+		t.Fatal(p)
+	}
+	want := map[string]bool{f.photo(1): true, f.photo(3): true}
+	for _, item := range items {
+		rep, err := f.db.GetReplicaByID(item.ReplicaID)
+		if err != nil || rep.SourceID != id || !want[rep.URI] {
+			t.Fatal(rep, err)
+		}
+		delete(want, rep.URI)
+	}
+	f.call("jobs/archive", autoBody{"preview_id": p.ID}, 400, nil)
+	if ls, err := os.ReadDir(f.cfg.TargetLocation); err != nil || len(ls) != 0 {
+		t.Fatal("unexpected preview write", err)
+	}
+	// An identical file under a new path or another source has no registration.
+	other := t.TempDir()
+	writeExisting(t, filepath.Join(other, "other.jpg"), "original 0")
+	if _, err := connector.ScanLocalDirectory(f.db, "Other", domain.SourceLocal, other); err != nil {
+		t.Fatal(err)
+	}
+	writeExisting(t, filepath.Join(f.source, "new.jpg"), "original 0")
+	f.scan()
+	sources := f.coverage()
+	if len(sources) != 2 {
+		t.Fatal(sources)
+	}
+	for _, src := range sources {
+		count := 1
+		if src.SourceID == id {
+			count = 3
+		}
+		if p := f.repair(src.SourceID, "unregistered"); p.Plans[0].CopyCount != count {
+			t.Fatal(p)
+		}
+	}
+}

@@ -197,9 +197,9 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		}
 		// Explicit null or blank fields must never fall through to a full preview.
 		if req.Trial || json.Unmarshal(req.RepairSourceID, &sourceID) != nil || strings.TrimSpace(sourceID) == "" ||
-			json.Unmarshal(req.RepairGroup, &group) != nil || (group != "missing" && group != "cloud_only") ||
+			json.Unmarshal(req.RepairGroup, &group) != nil || !domain.ValidRepairGroup(group) ||
 			(cfg.TargetKind != domain.SourceLocal && cfg.TargetKind != domain.ArchiveBoth) || cfg.TargetLocation == "" {
-			writeJSON(w, 400, map[string]string{"error": "repair requires a local destination, source and missing or cloud_only group"})
+			writeJSON(w, 400, map[string]string{"error": "repair requires a local destination, source and missing, cloud_only or unregistered group"})
 			return
 		}
 	}
