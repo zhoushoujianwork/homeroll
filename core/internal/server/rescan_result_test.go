@@ -25,7 +25,9 @@ func rescanHTTPFixture(t *testing.T) (*ledger.DB, *hruntime.Hub, http.Handler) {
 	}
 	t.Cleanup(func() { db.Close() })
 	hub := hruntime.NewHub()
-	return db, hub, server.NewDesktopServer(db, hub, nil).Handler()
+	srv := server.NewDesktopServer(db, hub, nil)
+	t.Cleanup(func() { srv.Close() })
+	return db, hub, srv.Handler()
 }
 
 func postRescan(t *testing.T, h http.Handler, path, body string, want int, dest any) {

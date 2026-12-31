@@ -1436,15 +1436,14 @@ func (r *Router) HandleLine(line []byte) []byte {
 		}
 		args := params.Arguments
 		if args == nil {
-			// Omission selects recent photos. A malformed selection must
-			// never trigger that default.
-			if params.Name == reviewToolName {
+			// Null must not select recent photos or all connected drives.
+			if params.Name == reviewToolName || params.Name == "homeroll_rescan_sources" {
 				var raw struct {
 					Arguments json.RawMessage `json:"arguments"`
 				}
 				_ = json.Unmarshal(req.Params, &raw)
 				if raw.Arguments != nil {
-					return encodeRPCError(req.ID, -32602, "Review arguments must be an object.")
+					return encodeRPCError(req.ID, -32602, "Tool arguments must be an object.")
 				}
 			}
 			args = map[string]any{}
