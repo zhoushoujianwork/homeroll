@@ -61,6 +61,12 @@ def exercise(browser, root, base, width, height, locale, theme):
             page.screenshot(path=str(Path(os.environ["ADVICE_SHOTS"]) / f"{name}-{width}.png"))
 
     inspect(card, "advice")
+    disclosure = card.locator("details > summary")
+    disclosure.click()
+    expect(card.locator("details dt")).to_have_count(5)
+    expect(card.locator('[data-advice-group="advice_panorama"]')).to_be_visible()
+    inspect(card, "categories")
+    disclosure.click()
     assert not writes
     action.click()
     expect(confirm).to_be_enabled()
