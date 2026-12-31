@@ -358,7 +358,13 @@ export interface ArchivePull {
 }
 
 type CoverageGap = "missing" | "cloud_only";
-export type RepairGroup = CoverageGap | "unregistered";
+export type AdviceGroup = "advice_mobile" | "advice_panorama" | "advice_other";
+export type RepairGroup = CoverageGap | "unregistered" | AdviceGroup;
+export type AdviceTotal = { count: number; bytes: number };
+export type AdviceAction = AdviceTotal & { source_id: string; group: AdviceGroup };
+export type BackupAdvice = Record<"missing" | "mobile" | "panorama" | "other" | "cloud_only" | "sequence" | "unavailable", AdviceTotal> & {
+  actions: AdviceAction[];
+};
 export interface ArchiveRepair {
   repair_source_id: string;
   repair_group: RepairGroup;
@@ -1968,6 +1974,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  archiveAdvice: (signal: AbortSignal) =>
+    request<BackupAdvice>("/api/archive/advice", { signal, cache: "no-store" }),
   archiveCoverage: () => request<{ sources: ArchiveCoverageSource[] }>("/api/archive/coverage"),
   existingBackups: (source_id: string, signal: AbortSignal) =>
     request<{ items: ExistingRecord[] }>("/api/archive/existing?" + new URLSearchParams({ source_id }), { signal, cache: "no-store" }),

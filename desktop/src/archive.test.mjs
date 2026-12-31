@@ -163,6 +163,14 @@ assert.equal(activeRoute({status:"running"}), undefined);
   const plan = { target_kind: "local", target_location: destination, copy_count: 3, quarantine_count: 0 };
   const preview = { ...scope, preview_id: "local-only", plans: [plan] };
   assert.deepEqual(repairRequest(preview, scope, destination), { preview_id: "local-only", confirm: true });
+  for (const repair_group of ["advice_mobile", "advice_panorama", "advice_other"]) {
+    const selected = { ...scope, repair_group };
+    const result = { ...preview, ...selected };
+    assert.deepEqual(repairRequest(result, selected, destination), { preview_id: "local-only", confirm: true });
+    assert.equal(repairRequest({ ...result, repair_group: "missing" }, selected, destination), null);
+    assert.equal(repairRequest({ ...result, repair_source_id: "other" }, selected, destination), null);
+    assert.equal(repairRequest({ ...result, pull: { count: 1 } }, selected, destination), null);
+  }
   const gaps = { ...scope, repair_group: "unregistered" };
   assert.equal(repairRequest(preview, gaps, destination), null);
   assert.equal(repairRequest({ ...preview, repair_group: "missing" }, gaps, destination), null);

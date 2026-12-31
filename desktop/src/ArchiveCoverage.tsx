@@ -3,6 +3,7 @@ import { api, type ArchiveConfig, type ArchiveCoverageSource, type ArchivePrevie
 import { archiveMessage, configKey, formatDiskBytes, matchesRepair, previewWrites, repairRequest } from "./archive";
 import { tr } from "./i18n";
 import { IconArchiveCheck, IconCloud, IconDrive, IconFolder, IconRefresh } from "./icons";
+import { BackupAdviceCard } from "./BackupAdviceCard";
 import { ExistingBackupDialog } from "./ExistingBackupDialog";
 import "./archiveCoverage.css";
 import "./coverageSummary.css";
@@ -12,6 +13,7 @@ const groups = [
 ] as const;
 
 interface Props {
+  visible: boolean;
   chooseExisting: () => Promise<string[]>;
   online: boolean;
   config: ArchiveConfig | null;
@@ -159,7 +161,7 @@ function ReviewLabel({ source }: { source: string }) {
   return tr(label);
 }
 
-export function ArchiveCoverage({ chooseExisting, online, config, current, busy, activeId, lastId, tierRevision, onJob, onRefresh, renderPlan }: Props) {
+export function ArchiveCoverage({ visible, chooseExisting, online, config, current, busy, activeId, lastId, tierRevision, onJob, onRefresh, renderPlan }: Props) {
   const [sources, setSources] = useState<ArchiveCoverageSource[]>([]);
   const [selected, setSelected] = useState("");
   const [revision, setRevision] = useState(0);
@@ -213,7 +215,16 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
     </div>;
   }
 
-  return <section className="group-section archive-coverage" aria-labelledby="coverage-title">
+  return <>
+    {visible && !hint && <BackupAdviceCard key={JSON.stringify([key, lastId, revision, tierRevision])}
+      sources={sources} disabled={blocked} setup={setup}
+      onPreview={(action, name, label, opener) => {
+        if (blocked || !config) return;
+        setSelected(action.source_id);
+        setReview({ scope: { repair_source_id: action.source_id, repair_group: action.group },
+          config, name, label, opener });
+      }} />}
+    <section className="group-section archive-coverage" aria-labelledby="coverage-title">
     <div className="group-header-row">
       <strong id="coverage-title">{tr("归档覆盖")}</strong>
       {source && <select className="apple-input" aria-label={tr("接入来源")} value={source.source_id}
@@ -253,5 +264,5 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
     {review && onJob && <RepairDialog review={review} renderPlan={renderPlan} onJob={onJob}
       disabled={blocked || key !== configKey(review.config) || source?.source_id !== review.scope.repair_source_id}
       close={() => setReview(null)} />}
-  </section>;
+  </section></>;
 }
