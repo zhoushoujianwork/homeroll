@@ -153,6 +153,15 @@ def check(browser, width, height):
                             warnings=[], cloud=dict(local_missing=0, unmapped=0, checked=1 if page_two else 20,
                                                     blocked=0 if page_two else 20, ready=int(page_two),
                                                     download_bytes=234 if page_two else 0))
+                if calls.count("run/preview") <= 3:
+                    data["safety"] = {
+                        "verified": dict(count=0, bytes=0),
+                        "missing": dict(count=0, bytes=0),
+                        "unverified": dict(count=0 if page_two else 20, bytes=0 if page_two else 4680),
+                        "pending_cloud": dict(count=int(page_two), bytes=234 if page_two else 0),
+                        "examples": [] if page_two else [dict(source="/fixture/" + "相册" * 36 + ".jpg",
+                                                               reason="unverified")],
+                    }
             elif action == "run/apply":
                 assert body == dict(preview_id="paid", confirm=True, confirm_downloads=True)
                 data = dict(completed=1, warnings=[])
@@ -194,7 +203,23 @@ def check(browser, width, height):
         else:
             panel.get_by_text("预览释放", exact=True).click()
         expect(panel.locator(".tier-cloud-counts")).to_contain_text("20")
+        safety = panel.locator("[data-tier-safety]")
+        if attempt == 0:
+            expect(safety.locator('[data-safety-kind="unverified"]')).to_contain_text("20")
+            expect(safety.locator('[data-safety-kind="verified"]')).to_contain_text("0 项")
+            expect(panel.get_by_text("确认移入废纸篓", exact=True)).to_have_count(0)
+            summary = safety.locator("details > summary")
+            summary.focus()
+            page.keyboard.press("Enter")
+            expect(safety.locator("details li")).to_contain_text(".jpg")
+            assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            assert "run/apply" not in calls
+        else:
+            expect(safety).to_have_count(0)  # Older Core without the optional breakdown.
         panel.get_by_text("查看下一批", exact=True).click()
+        if attempt == 0:
+            expect(safety.locator('[data-safety-kind="pending_cloud"]')).to_contain_text("1 项")
+            expect(safety.locator("details")).to_have_count(0)
         consent = panel.locator(".tier-download input")
         confirm = panel.get_by_text("确认移入废纸篓", exact=True)
         expect(confirm).to_be_disabled()
