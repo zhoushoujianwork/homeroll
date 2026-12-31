@@ -105,17 +105,8 @@ jobs:
   build-desktop:
     needs: verify-and-version
     if: needs.verify-and-version.outputs.exists == 'false'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            artifact: desktop-macos
-            installer_path: release-macos/*
-          - os: windows-latest
-            artifact: desktop-windows
-            installer_path: desktop/src-tauri/target/release/bundle/nsis/*.exe
-    runs-on: ${{ matrix.os }}
+    # Windows desktop needs its own installer acceptance before rejoining Releases.
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -140,14 +131,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Setup Go for macOS sidecars
-        if: runner.os == 'macOS'
         uses: actions/setup-go@v5
         with:
           go-version: "1.25"
           cache-dependency-path: core/go.sum
 
       - name: Build native macOS sidecars
-        if: runner.os == 'macOS'
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ needs.verify-and-version.outputs.min_macos }}
           ROLLMORI_BUNDLE_GOOGLE_DESKTOP_JSON: ${{ secrets.ROLLMORI_GOOGLE_DESKTOP_JSON }}
@@ -166,7 +155,6 @@ jobs:
           done
 
       - name: Stamp release version & channel metadata into macOS Info.plist
-        if: runner.os == 'macOS'
         run: |
           VERSION="${{ needs.verify-and-version.outputs.version }}"
           BUILD="${{ needs.verify-and-version.outputs.build }}"
@@ -175,13 +163,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD}" "${PLIST}"
           /usr/libexec/PlistBuddy -c "Set :HomeRollChannel release" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :HomeRollChannel string release" "${PLIST}"
 
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
-        working-directory: desktop
-        run: pnpm tauri build --bundles nsis
-
       - name: Build signed and notarized macOS installer
-        if: runner.os == 'macOS'
         shell: bash
         working-directory: desktop
         env:
@@ -202,7 +184,6 @@ jobs:
           pnpm tauri build --config src-tauri/tauri.release-macos.conf.json --bundles app,dmg
 
       - name: Verify Developer ID, embedded executables, notarization and Gatekeeper
-        if: runner.os == 'macOS'
         shell: bash
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -259,8 +240,8 @@ jobs:
       - name: Upload desktop installers and updater archive
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.installer_path }}
+          name: desktop-macos
+          path: release-macos/*
           if-no-files-found: error
 
   publish-release:
