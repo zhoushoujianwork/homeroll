@@ -1,4 +1,7 @@
 export const archive: Record<string, string> = {
+  "来源明细 · 按文件统计": "Source details · By file",
+  "按来源预览": "Preview by source",
+  "按来源预览 · {0}": "Preview by source · {0}",
   "待备份": "To back up",
   "备份建议": "Backup suggestions",
   "手机直传": "Mobile uploads",

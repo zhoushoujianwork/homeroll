@@ -51,12 +51,15 @@ export function BackupAdviceCard({ sources, disabled, setup, onPreview }: Props)
   function row(action: AdviceAction, index: number) {
     const name = names.get(action.source_id)!;
     const label = categories[action.group];
+    // Preserve the device suffix used to distinguish equally named phones.
+    const source = action.group === "advice_mobile"
+      ? name.replace(/(^| · )手机直传 · /, "$1") || name : name;
     return <div key={action.source_id + action.group} className="advice-row">
-      <div><strong>{tr(label)}</strong> · {name}<small>{total(action)}</small></div>
+      <div><strong>{tr(label)}</strong> · {source}<small>{total(action)}</small></div>
       <button type="button" className={index ? "mini-btn" : "apple-btn primary"}
         disabled={disabled} data-advice-group={action.group}
-        aria-label={tr("预览补备份 · {0}", name + " · " + tr(label))}
-        onClick={event => onPreview(action, name, label, event.currentTarget)}>{tr("预览补备份")}</button>
+        aria-label={tr("预览补备份 · {0}", source + " · " + tr(label))}
+        onClick={event => onPreview(action, source, label, event.currentTarget)}>{tr("预览补备份")}</button>
     </div>;
   }
 

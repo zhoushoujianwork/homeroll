@@ -5555,7 +5555,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   }, [archive.localCleanup, targetLoc, keepOneSource]);
 
   useEffect(() => {
-    if (tab !== "plan") {
+    if (tab !== "plan" || archivePane !== "regular") {
       postAlignAutoLoadedKeyRef.current = "";
       return;
     }
@@ -5574,6 +5574,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     void loadPostAlignCleanupPreview({ silent: true });
   }, [
     tab,
+    archivePane,
     coreOnline,
     archive.auto?.enabled,
     archive.localCleanup,

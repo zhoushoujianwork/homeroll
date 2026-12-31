@@ -85,7 +85,7 @@ def exercise(browser, root, base, width, height, locale, theme):
     after = api("archive/advice")
     assert after["missing"]["count"] == 2 and after["mobile"]["count"] == 0
     assert after["sequence"] == before["sequence"] and after["unavailable"] == before["unavailable"]
-    assert [path for path, _ in writes] == ["/api/archive/preview"] * 2 + ["/api/jobs/archive"]
+    assert [path for path, _ in writes] == ["/api/archive/preview"] * 2 + ["/api/jobs/archive"], [p for p,b in writes]
     for _, body in writes[:2]:
         assert body["repair_group"] == "advice_mobile"
         assert body["repair_source_id"] == before["actions"][0]["source_id"]

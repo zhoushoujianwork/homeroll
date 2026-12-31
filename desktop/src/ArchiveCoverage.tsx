@@ -207,11 +207,11 @@ export function ArchiveCoverage({ visible, chooseExisting, online, config, curre
       </div>
       {repairable && count > 0 &&
         <button type="button" className="mini-btn" disabled={blocked}
-          aria-label={tr("预览补备份 · {0}", tr(label))} data-repair-group={group}
+          aria-label={tr("按来源预览 · {0}", tr(label))} data-repair-group={group}
           onClick={event => config && setReview({
             scope: { repair_source_id: source.source_id, repair_group: group },
             config, label, name: source.name, opener: event.currentTarget,
-          })}>{tr("预览补备份")}</button>}
+          })}>{tr("按来源预览")}</button>}
     </div>;
   }
 
@@ -226,7 +226,7 @@ export function ArchiveCoverage({ visible, chooseExisting, online, config, curre
       }} />}
     <section className="group-section archive-coverage" aria-labelledby="coverage-title">
     <div className="group-header-row">
-      <strong id="coverage-title">{tr("归档覆盖")}</strong>
+      <strong id="coverage-title">{tr("来源明细 · 按文件统计")}</strong>
       {source && <select className="apple-input" aria-label={tr("接入来源")} value={source.source_id}
         title={source.name} onChange={e => setSelected(e.currentTarget.value)}>
         {sources.map(item => <option key={item.source_id} value={item.source_id}>{item.name}</option>)}
