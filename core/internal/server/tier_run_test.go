@@ -79,7 +79,7 @@ func TestTierRunThroughHTTP(t *testing.T) {
 	post("apply", map[string]any{"preview_id": preview.ID, "confirm": true}, 200, &state)
 	req := map[string]string{"revision": state.Revision, "action": "copy"}
 	post("run/preview", req, 200, &preview)
-	if len(preview.Items) != 1 || len(preview.Items[0].Targets) != 3 || preview.ID == "" {
+	if preview.Safety != nil || len(preview.Items) != 1 || len(preview.Items[0].Targets) != 3 || preview.ID == "" {
 		t.Fatalf("%+v", preview)
 	}
 	paths := preview.Items[0].Targets
@@ -118,7 +118,24 @@ func TestTierRunThroughHTTP(t *testing.T) {
 	if len(preview.Items) != 0 || len(preview.Warnings) == 0 {
 		t.Fatal("two folders on one filesystem cannot prove independent backup")
 	}
+	if preview.Safety == nil || preview.Safety.Unverified != (tierSafetyTotal{1, 8}) || preview.Safety.Verified.Count != 0 || preview.ID != "" {
+		t.Fatalf("non-independent peer: %+v", preview.Safety)
+	}
 	if err = os.Remove(paths[2]); err != nil {
+		t.Fatal(err)
+	}
+	post("run/preview", req, 200, &preview)
+	if preview.Safety == nil || preview.Safety.Missing != (tierSafetyTotal{1, 8}) || preview.Safety.Unverified.Count != 0 || preview.ID != "" ||
+		len(preview.Safety.Examples) != 1 || preview.Safety.Examples[0] != (tierSafetyExample{file, "missing"}) {
+		t.Fatalf("missing peer: %+v", preview.Safety)
+	}
+	// A disconnected destination invalidates the entire preview.
+	offline := filepath.Join(tmp, "detached")
+	if err := os.Rename(filepath.Join(tmp, "b"), offline); err != nil {
+		t.Fatal(err)
+	}
+	post("run/preview", req, 409, nil)
+	if err := os.Rename(offline, filepath.Join(tmp, "b")); err != nil {
 		t.Fatal(err)
 	}
 	req["action"] = "copy"
@@ -227,5 +244,57 @@ func TestTierDefaultDirectoryCompatibility(t *testing.T) {
 	}
 	if ledger.IsTierOriginalPath(filepath.Join(root, "RollMori-Originals-copy", "photo.jpg")) {
 		t.Fatal("similar directory was mistaken for managed originals")
+	}
+}
+
+// Use only a disposable directory on another filesystem, never a real library.
+func TestTierSafetyAcrossVolumes(t *testing.T) {
+	root := os.Getenv("HOMEROLL_TEST_SECOND_VOLUME")
+	if root == "" {
+		t.Skip("requires disposable second filesystem")
+	}
+	peer, err := os.MkdirTemp(root, "tier-safety-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(peer)
+	f := newAutoFixture(t, 3)
+	if err := os.Mkdir(f.cfg.TargetLocation, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.loadTierState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Layout.Release[state.Layout.Levels[0][0]] = "after"
+	state.Nodes = append(state.Nodes, tierNode{ID: "peer", Kind: "local", Location: peer, CanTarget: true, Online: true})
+	state.Layout.Levels[1] = append(state.Layout.Levels[1], "peer")
+	cp, err := f.planTierRun(t.Context(), state, "copy")
+	if err != nil || len(cp.Items) != 3 || cp.Safety != nil {
+		t.Fatal(cp, err)
+	}
+	for _, item := range cp.Items {
+		if err := f.executeTierItem(t.Context(), item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(cp.Items[1].Targets[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cp.Items[2].Targets[1], []byte("different!"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.planTierRun(t.Context(), state, "release")
+	if err != nil || b.ID == "" || len(b.Items) != 1 || b.Items[0].Source != cp.Items[0].Source || b.Safety == nil {
+		t.Fatal(b, err)
+	}
+	want := tierSafetyTotal{1, 10}
+	if b.Safety.Verified != want || b.Safety.Unverified != want || b.Safety.Missing != want || b.Safety.PendingCloud.Count != 0 || len(b.Safety.Examples) != 2 {
+		t.Fatal(b.Safety)
+	}
+	for _, item := range cp.Items {
+		if hash, err := media.HashFileSHA256(item.Source); err != nil || hash != item.op.SHA256 {
+			t.Fatal("preview changed original", err)
+		}
 	}
 }

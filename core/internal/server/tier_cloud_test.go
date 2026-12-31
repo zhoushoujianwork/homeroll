@@ -112,11 +112,30 @@ func TestTierCloudReleaseHTTP(t *testing.T) {
 	if e := f.db.UpsertArchivedRecord(rec); e != nil {
 		t.Fatal(e)
 	}
-	if b := plan("release"); b.Cloud.Blocked != 1 || len(b.Items) > 0 || b.ID != "" || heads.Load() != 1 || gets.Load() != 0 {
+	if b := plan("release"); b.Safety == nil || b.Safety.Unverified != (tierSafetyTotal{1, 10}) || b.Cloud.Blocked != 1 || len(b.Items) > 0 || b.ID != "" || heads.Load() != 1 || gets.Load() != 0 {
 		t.Fatal("frozen", b, heads.Load())
 	}
 	ready.Store(true)
+	// Same-size changes on either side must be caught before any cloud request.
+	for _, file := range []string{r.URI, cp.Items[0].Targets[0]} {
+		if err := os.WriteFile(file, []byte("different!"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		b := plan("release")
+		if b.ID != "" || len(b.Items) != 0 || b.Safety == nil || b.Safety.Unverified != (tierSafetyTotal{1, 10}) ||
+			b.Safety.PendingCloud.Count != 0 || b.Safety.Verified.Count != 0 || len(b.Safety.Examples) != 1 ||
+			b.Safety.Examples[0] != (tierSafetyExample{r.URI, "unverified"}) || heads.Load() != 1 || gets.Load() != 0 {
+			t.Fatal("changed file accepted", file, b)
+		}
+		if err := os.WriteFile(file, []byte("original 0"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	b := plan("release")
+	if b.Safety == nil || b.Safety.PendingCloud != (tierSafetyTotal{1, 10}) || b.Safety.Verified.Count != 0 ||
+		len(b.Safety.Examples) != 0 || b.Safety.Unverified.Count != 0 || gets.Load() != 0 {
+		t.Fatal("conditional read counted as verified", b)
+	}
 	if len(b.Items) != 1 || b.Cloud.DownloadBytes != 10 || b.Cloud.Ready != 1 || b.Items[0].RestoreExpires == "" || b.Items[0].CloudURI != rec.DestAbsPath {
 		t.Fatal(b)
 	}
@@ -178,6 +197,9 @@ func TestTierCloudBlockedPagination(t *testing.T) {
 	st.Layout.Release[st.Layout.Levels[0][0]] = "after"
 	for offset, want := range map[int]int{0: 20, 20: 1} {
 		b, e := f.planTierPage(t.Context(), st, "release", offset)
+		if b.Safety == nil || b.Safety.Missing.Count != want || len(b.Safety.Examples) != min(want, 5) || b.Safety.Unverified.Count != 0 {
+			t.Fatal("wrong page totals", b.Safety)
+		}
 		if e != nil || b.Cloud == nil || b.Cloud.LocalMissing != want || len(b.Items) != 0 || (offset == 0) != (b.NextOffset == 20) {
 			t.Fatal(b, e)
 		}
