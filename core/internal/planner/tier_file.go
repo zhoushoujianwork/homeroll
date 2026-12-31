@@ -118,14 +118,34 @@ func (op TierFile) validate(release bool) error {
 	return nil
 }
 
-// CheckTierTargets checks local peers only. It never runs a cloud request
-// and cannot authorize release. ApplyTierFile repeats all checks under lock.
+// CheckTierTargets verifies the source and every local peer without any
+// cloud request. ApplyTierFile repeats all checks under lock.
 func CheckTierTargets(op TierFile) error {
+	return CheckTierTargetsContext(context.Background(), op)
+}
+
+func CheckTierTargetsContext(ctx context.Context, op TierFile) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := op.validate(true); err != nil {
 		return err
 	}
-	_, err := op.verifyPeers(context.Background())
-	return err
+	// Reject same-volume peers before spending time hashing the original.
+	peers, err := op.verifyPeers(ctx)
+	if err != nil {
+		return err
+	}
+	source, err := media.VerifyLocalCopy(ctx, op.Source, op.Size, op.SHA256)
+	if err != nil {
+		return err
+	}
+	for i, p := range op.Targets {
+		if os.SameFile(source, peers[i]) || tierPath(op.Roots[i], p, false) != nil || !stillVerified(p, peers[i]) {
+			return media.ErrCopyChanged
+		}
+	}
+	return ctx.Err()
 }
 
 func (op TierFile) verifyPeers(ctx context.Context) ([]os.FileInfo, error) {

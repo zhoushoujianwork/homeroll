@@ -42,6 +42,7 @@ type tierBatch struct {
 	revision   string
 	expires    time.Time
 	roots      map[string]os.FileInfo
+	Safety     *tierSafety       `json:"safety,omitempty"`
 	Cloud      *tierCloudSummary `json:"cloud,omitempty"`
 	NextOffset int               `json:"next_offset,omitempty"`
 }
@@ -83,6 +84,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		return b, errors.New("请先设置接入层和最终归档层")
 	}
 	release := action == "release"
+	if release {
+		b.Safety = &tierSafety{Examples: []tierSafetyExample{}}
+	}
 	nodes := map[string]tierNode{}
 	for _, n := range state.Nodes {
 		nodes[n.ID] = n
@@ -223,6 +227,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	}
 	eligible := 0
 	seen := map[string]bool{}
+	seenSources := map[string]bool{}
 	skipped := 0
 	for _, rep := range reps {
 		if err := ctx.Err(); err != nil {
@@ -234,7 +239,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		if !known || node.Kind != "local" || (peer && release) || !node.Online {
 			continue
 		}
-		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] || rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || ledger.IsTierOriginalPath(rep.URI) {
+		if rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || ledger.IsTierOriginalPath(rep.URI) {
 			continue
 		}
 		if _, err := hex.DecodeString(rep.SHA256); err != nil {
@@ -246,6 +251,19 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		policy := state.Layout.Release[node.ID]
 		if release && (!node.CanRelease || policy == "" || policy == "keep") {
 			continue
+		}
+		if blocked.Local[rep.AssetID] || blocked.Local[rep.SHA256] {
+			if release && route == nil && !seenSources[rep.URI] {
+				seenSources[rep.URI] = true
+				b.Safety.reject(rep.URI, rep.SizeBytes, false)
+			}
+			continue
+		}
+		if release {
+			if seenSources[rep.URI] {
+				continue
+			}
+			seenSources[rep.URI] = true
 		}
 		start := 0
 		if release || peer {
@@ -269,11 +287,14 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			}
 		}
 		if overlaps {
+			if release && route == nil {
+				b.Safety.reject(rep.URI, rep.SizeBytes, false)
+			}
 			skipped++
 			continue
 		}
 		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: destinations}
-		missing := false
+		missing, unavailable := false, false
 		for idx, root := range op.Roots {
 			dst := filepath.Join(defaultDirs[root], rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			// Transit copies are ordinary indexed source replicas, never backup
@@ -287,9 +308,15 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 				dst = record.DestAbsPath
 				if st, e := os.Lstat(dst); e != nil || !st.Mode().IsRegular() || st.Size() != rep.SizeBytes {
 					missing = true
+					if !os.IsNotExist(e) {
+						unavailable = true
+					}
 				}
 			} else {
 				missing = true
+				if ok {
+					unavailable = true
+				}
 			}
 			op.Targets = append(op.Targets, dst)
 		}
@@ -298,6 +325,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		}
 		info, e := os.Lstat(op.Source)
 		if e != nil || !info.Mode().IsRegular() || info.Size() != op.Size {
+			if release && route == nil {
+				b.Safety.reject(rep.URI, rep.SizeBytes, false)
+			}
 			skipped++
 			continue
 		}
@@ -314,35 +344,41 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 					b.NextOffset = offset + 20
 					break
 				}
-				if missing {
-					b.Cloud.LocalMissing++
-					continue
-				}
 				// Planning cannot authorize a read, even if passed to the executor.
 				op.CloudCheck = func(context.Context) error { return errors.New("请确认下载核验") }
-			} else if missing {
-				skipped++
-				continue
 			}
-			if e = planner.CheckTierTargets(op); e != nil {
+			if missing || planner.CheckTierTargetsContext(ctx, op) != nil {
+				if err := ctx.Err(); err != nil {
+					return b, err
+				}
+				b.Safety.reject(rep.URI, rep.SizeBytes, missing && !unavailable)
 				if route != nil {
 					b.Cloud.LocalMissing++
-					continue
+				} else {
+					skipped++
 				}
-				skipped++
 				continue
 			}
 		}
 		seen[rep.AssetID] = true
 		item := tierRunItem{Source: op.Source, Targets: op.Targets, Bytes: op.Size, op: op, asset: rep.AssetID, policy: policy, stages: stages[start:]}
 		if route != nil && !s.inspectTierItem(ctx, &b, route, &item, blocked.Cloud[item.asset] || blocked.Cloud[op.SHA256]) {
+			b.Safety.reject(rep.URI, rep.SizeBytes, false)
 			continue
+		}
+		if route != nil {
+			b.Safety.PendingCloud.add(rep.SizeBytes)
+		} else if release {
+			b.Safety.Verified.add(rep.SizeBytes)
 		}
 		b.Items = append(b.Items, item)
 		if route == nil && len(b.Items) == 20 {
 			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
 			break
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return b, err
 	}
 	if route != nil && eligible == 0 {
 		b.Warnings = append(b.Warnings, "尚无符合释放条件的上层文件，请检查保留策略、文件修改时间和来源连接。")

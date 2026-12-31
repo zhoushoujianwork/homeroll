@@ -43,6 +43,11 @@ func TestTierCloudConsentAndUndo(t *testing.T) {
 	if err = json.Unmarshal(raw, &decoded); err != nil || decoded.CloudCheck != nil {
 		t.Fatal("serialized cloud capability", err)
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err = CheckTierTargetsContext(ctx, op); !errors.Is(err, context.Canceled) {
+		t.Fatal("preview ignored cancellation", err)
+	}
 	if err = CheckTierTargets(op); err != nil {
 		t.Fatal(err)
 	}
