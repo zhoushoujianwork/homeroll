@@ -571,7 +571,13 @@ func TierDefaultDir(root, suffix string) string {
 // BuildLocalRepair applies the saved archive policies to a single input and
 // group. Prefer a usable replica from that input, once per logical asset.
 func BuildLocalRepair(ctx context.Context, db *ledger.DB, cfg domain.ArchiveConfig, sourceID, group string) ([]domain.SyncPlan, error) {
-	candidates, err := db.LocalRepairCandidates(ctx, cfg, sourceID, group)
+	var candidates []domain.Asset
+	var err error
+	if domain.IsAdviceGroup(group) {
+		_, candidates, err = ArchiveAdvice(ctx, db, &cfg, sourceID, group)
+	} else {
+		candidates, err = db.LocalRepairCandidates(ctx, cfg, sourceID, group)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +612,7 @@ func BuildLocalRepair(ctx context.Context, db *ledger.DB, cfg domain.ArchiveConf
 	plan, err := in.build(db, domain.SourceLocal, cfg.TargetLocation, false, PlanOptions{ScreenshotMode: cfg.ScreenshotMode, ScreenshotQuality: cfg.ScreenshotQuality, ScreenshotMaxEdge: cfg.ScreenshotMaxEdge, BurstMode: cfg.BurstMode})
 	// Use the same managed layout as the tier writer for new full originals.
 	// Keep compression, quarantine and ordinary repair policies intact.
-	if err == nil && group == "unregistered" && plan.CopyCount > 0 {
+	if err == nil && (group == "unregistered" || domain.IsAdviceGroup(group)) && plan.CopyCount > 0 {
 		dir := filepath.Base(TierDefaultDir(cfg.TargetLocation, "Originals"))
 		hashes := make(map[string]string, len(in.assets))
 		for _, a := range in.assets {

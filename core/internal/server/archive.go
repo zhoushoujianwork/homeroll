@@ -143,6 +143,18 @@ type archivePreview struct {
 
 func (s *Server) archiveRoutes() {
 	s.existingBackupRoutes()
+	s.mux.HandleFunc("GET /api/archive/advice", func(w http.ResponseWriter, r *http.Request) {
+		if !localAutoRequest(r) {
+			writeJSON(w, 403, map[string]string{"error": "local request required"})
+			return
+		}
+		advice, _, err := planner.ArchiveAdvice(r.Context(), s.db, nil, "", "")
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "archive advice unavailable"})
+			return
+		}
+		writeJSON(w, 200, advice)
+	})
 	s.mux.HandleFunc("GET /api/archive/coverage", func(w http.ResponseWriter, r *http.Request) {
 		if !localAutoRequest(r) {
 			writeJSON(w, 403, map[string]string{"error": "local request required"})
@@ -200,7 +212,7 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		if req.Trial || json.Unmarshal(req.RepairSourceID, &sourceID) != nil || strings.TrimSpace(sourceID) == "" ||
 			json.Unmarshal(req.RepairGroup, &group) != nil || !domain.ValidRepairGroup(group) ||
 			(cfg.TargetKind != domain.SourceLocal && cfg.TargetKind != domain.ArchiveBoth) || cfg.TargetLocation == "" {
-			writeJSON(w, 400, map[string]string{"error": "repair requires a local destination, source and missing, cloud_only or unregistered group"})
+			writeJSON(w, 400, map[string]string{"error": "repair requires a local destination, source and valid repair group"})
 			return
 		}
 	}
