@@ -163,6 +163,10 @@ assert.equal(activeRoute({status:"running"}), undefined);
   const plan = { target_kind: "local", target_location: destination, copy_count: 3, quarantine_count: 0 };
   const preview = { ...scope, preview_id: "local-only", plans: [plan] };
   assert.deepEqual(repairRequest(preview, scope, destination), { preview_id: "local-only", confirm: true });
+  const gaps = { ...scope, repair_group: "unregistered" };
+  assert.equal(repairRequest(preview, gaps, destination), null);
+  assert.equal(repairRequest({ ...preview, repair_group: "missing" }, gaps, destination), null);
+  assert.deepEqual(repairRequest({ ...preview, ...gaps }, gaps, destination), { preview_id: "local-only", confirm: true });
   for (const change of [
     { repair_source_id: undefined, repair_group: undefined }, // Old Core ignored both fields.
     { repair_source_id: "other" }, { repair_group: "missing" }, { plans: [] },

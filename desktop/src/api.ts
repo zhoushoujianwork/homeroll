@@ -350,7 +350,8 @@ export interface ArchivePull {
   matched_count: number;
 }
 
-export type RepairGroup = "missing" | "cloud_only";
+type CoverageGap = "missing" | "cloud_only";
+export type RepairGroup = CoverageGap | "unregistered";
 export interface ArchiveRepair {
   repair_source_id: string;
   repair_group: RepairGroup;
@@ -358,7 +359,7 @@ export interface ArchiveRepair {
 export interface ArchiveCoverageSource {
   source_id: string;
   name: string;
-  coverage: Record<RepairGroup | "local_only" | "both", { count: number; bytes: number }>;
+  coverage: Record<CoverageGap | "local_only" | "both", { count: number; bytes: number }>;
 }
 
 export interface ExistingBackup {

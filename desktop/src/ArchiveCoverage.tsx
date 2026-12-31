@@ -112,6 +112,9 @@ function RepairDialog({ review, disabled, close, onJob, renderPlan }: {
         disabled && !starting ? <div role="alert" className="archive-warning">{tr("预览已失效，请重新预览并确认。")}</div> :
         !preview ? <div role="status">{tr("正在计算预览，尚未写入")}</div> :
         <>
+          {scope.repair_group === "unregistered" && <div className="row-sub">
+            {tr("仅列出没有本地归档记录、也未登记旧备份的文件。登记不用于释放空间。")}
+          </div>}
           <div className="inset-list" data-copies-only={copiesOnly}>{renderPlan(preview.plans[0], config)}</div>
           {request ? <div className="row-sub">{tr("从此来源写入本地归档目录，保留源文件。不会上传、下载或解冻云端文件。")}</div>
             : <div role="status">{tr("本次没有需要写入的文件")}</div>}
@@ -240,6 +243,13 @@ export function ArchiveCoverage({ chooseExisting, online, config, current, busy,
     </>}
     {existing && <ExistingBackupDialog {...existing} choose={chooseExisting}
       disabled={busy || !!hint || source?.source_id !== existing.source.source_id}
+      onRepair={!blocked && pending && config && source.source_id === existing.source.source_id ? () => {
+        setExisting(null);
+        setReview({
+          scope: { repair_source_id: source.source_id, repair_group: "unregistered" },
+          config, label: "未登记项", name: source.name, opener: existing.opener,
+        });
+      } : undefined}
       close={() => setExisting(null)} />}
     {review && onJob && <RepairDialog review={review} renderPlan={renderPlan} onJob={onJob}
       disabled={blocked || key !== configKey(review.config) || source?.source_id !== review.scope.repair_source_id}

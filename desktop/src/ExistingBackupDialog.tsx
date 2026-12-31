@@ -37,9 +37,10 @@ interface Props {
   disabled: boolean;
   choose: () => Promise<string[]>;
   close: () => void;
+  onRepair?: () => void;
 }
 
-export function ExistingBackupDialog({ source, opener, disabled, choose, close }: Props) {
+export function ExistingBackupDialog({ source, opener, disabled, choose, close, onRepair }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
 
@@ -203,6 +204,7 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
   }
 
   const deferred = !task && !hasMatches ? preview?.deferred ?? remaining : 0;
+  const repair = !deferred && onRepair;
   const checkLarge = deferred > 0 && <button type="button" data-existing-next className="apple-btn primary"
     disabled={disabled || pending || loading} onClick={() => void control("start")}>
     {tr("核验大文件（{0}）", deferred)}
@@ -287,7 +289,10 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
           {hasMatches && <div className="review-note">{tr("登记不用于释放空间，也不会跳过自动归档。")}</div>}
         </details>
       </>}
-      {stage === "success" && <div className="review-note" role="status" data-existing-result>{result}</div>}
+      {stage === "success" && <div className="review-note" role="status" data-existing-result>
+        {result}
+        <div>{tr("登记不用于释放空间，也不会跳过自动归档。")}</div>
+      </div>}
       {error && <div role="alert" className="archive-warning">{error}</div>}
       {unavailable && <div role="alert">{tr("暂时无法读取后台任务，正在重试…")}</div>}
       {loading && !unavailable && stage === "setup" && <div role="status">{tr("正在读取后台任务…")}</div>}
@@ -301,8 +306,10 @@ export function ExistingBackupDialog({ source, opener, disabled, choose, close }
 
       {stage !== "saving" && <div className="existing-actions">
         {stage === "success" ? <>
-          <button type="button" className={deferred ? "apple-btn secondary" : "apple-btn primary"} data-existing-close onClick={dismiss}>{tr("完成")}</button>
+          <button type="button" className={deferred || repair ? "apple-btn secondary" : "apple-btn primary"} data-existing-close onClick={dismiss}>{tr("完成")}</button>
           {checkLarge}
+          {repair && <button type="button" className="apple-btn primary" data-existing-repair
+            disabled={disabled || pending || loading} onClick={repair}>{tr("预览未登记项")}</button>}
         </>
           : stage === "setup" ? <button type="button" data-existing-preview className="apple-btn primary"
             disabled={!path || disabled || locked} onClick={() => void review()}>{error ? tr("重新核验") : tr("核验备份")}</button>
