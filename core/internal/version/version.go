@@ -7,15 +7,15 @@ import (
 
 var (
 	Version  = "0.10.0"
-	Build    = "10" // string so -ldflags -X works easily; provide BuildNumber() int helper returning 9
+	Build    = "11" // string so -ldflags -X works easily; provide BuildNumber() int helper returning 9
 	Channel  = "release"
 	MinMacOS = "13.0"
 )
 
 var ReleaseNotes = []string{
-	"最终对齐归档盘支持默认勾选「自动保留一份源」，对齐后可 Dry-Run 预览并安全将其他本地冗余副本移入可恢复废纸篓",
-	"冗余清理、AI 参谋审图与 Vision 智能标签全面升级为低占用后台任务队列，支持磁盘/AI 双槽限流、进度追踪与随时取消",
-	"设置页升级支持全局检索、独立快捷键页签与主题/语言实时生效预览，支持 Google 风格快捷键（/、⌘K、G+键、J/K/I、⌘⇧D）及 Esc/⌘W 优先关闭前置窗口",
+	"在归档概览中识别已有备份，支持暂停和继续大文件核验，优先补齐未登记的文件。",
+	"拖动磁盘设置分层存储，底层磁盘各保留一份原件。释放前逐项核验，移入废纸篓后可批量恢复。",
+	"Mac 安装包内置照片引擎、苹果相册和图像识别助手。",
 }
 
 // Info describes the single-source version metadata compiled into homeroll-core.

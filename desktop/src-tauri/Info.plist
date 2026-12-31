@@ -5,7 +5,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.10.0</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>RollMori 需要只读访问你的苹果相册，以便将多设备照片聚合、去重与整理，不会修改或删除你的原图。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
