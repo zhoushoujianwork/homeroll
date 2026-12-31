@@ -1,9 +1,13 @@
 package builtin
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
@@ -169,5 +173,68 @@ func TestLibraryCannotBeScannedOrRediscovered(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "private" {
 		t.Fatal("library original mutated")
+	}
+}
+
+func TestRescanEqualLengthReplacement(t *testing.T) {
+	for _, keepTime := range []bool{false, true} {
+		if keepTime && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+			continue
+		}
+		t.Run(fmt.Sprintf("preserve-mtime=%t", keepTime), func(t *testing.T) {
+			root := t.TempDir()
+			db, err := ledger.Open(filepath.Join(root, "db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			catalog := scancatalog.Borrow(db)
+			album, backup := filepath.Join(root, "camera"), filepath.Join(root, "backup")
+			path := filepath.Join(album, "A.mp4")
+			writeTestPhoto(t, path, "alpha")
+			writeTestPhoto(t, filepath.Join(backup, "B.mp4"), "alpha")
+			stamp := time.Unix(1700000000, 0)
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			first, err := ScanDirectory(t.Context(), catalog, "Camera", domain.SourceLocal, album, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := ScanDirectory(t.Context(), catalog, "Backup", domain.SourceYiKeImport, backup, nil)
+			if err != nil || second.DuplicateHits != 1 {
+				t.Fatal(second, err)
+			}
+			old, err := catalog.Assets(10)
+			if err != nil || len(old) != 1 || old[0].CanonicalReplicaID == "" {
+				t.Fatal(old, err)
+			}
+			replacement := filepath.Join(root, "replacement")
+			writeTestPhoto(t, replacement, "bravo")
+			if !keepTime {
+				stamp = stamp.Add(time.Hour)
+			}
+			if err := os.Chtimes(replacement, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(replacement, path); err != nil {
+				t.Fatal(err)
+			}
+			report, err := RescanLocalSources(t.Context(), catalog, "")
+			if err != nil || len(report.Errors) > 0 || report.SkippedUnchanged != 1 || report.NewAssets != 1 {
+				t.Fatalf("replacement missed: %+v %v", report, err)
+			}
+			if _, hash, ok := db.GetReplicaQuickCheck(first.SourceID, path); !ok || hash != fmt.Sprintf("%x", sha256.Sum256([]byte("bravo"))) {
+				t.Fatalf("stale hash %q", hash)
+			}
+			assets, err := catalog.Assets(10)
+			if err != nil || len(assets) != 2 || assets[0].CanonicalReplicaID == "" || assets[1].CanonicalReplicaID == "" || assets[0].CanonicalReplicaID == assets[1].CanonicalReplicaID {
+				t.Fatalf("invalid masters %+v %v", assets, err)
+			}
+			retry, err := RescanLocalSources(t.Context(), catalog, "")
+			if err != nil || len(retry.Errors) > 0 || retry.SkippedUnchanged != 2 || retry.NewAssets != 0 {
+				t.Fatal(retry, err)
+			}
+		})
 	}
 }
