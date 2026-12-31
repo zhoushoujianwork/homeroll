@@ -58,6 +58,7 @@ def capture(sock, profile, bundle_id, out, tabs):
             if expected not in ("explore", "mobile"):  # capture_window navigates to Explore directly
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
+            print(f"Capturing {tab} {width}x{height}", flush=True)
             started = time.time_ns()
             result = call("capture_window", tab=tab, width=width, height=height, include_image=False)
             check_ui(expected)
@@ -93,12 +94,28 @@ def run(tmp, out):
                             HOMEROLL_CHANNEL="dev", HOMEROLL_FIXTURE_YIKE="remembered",
                             HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused"),
                        bundle)
+    def verify_tabs(tabs):
+        with QuietGuard(bid) as guard:
+            proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            try:
+                wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
+                capture(sock, Path(env["HOME"]), bid, out, tabs)
+            finally:
+                stop(proc)
+        print(json.dumps({"snapshots": str(out), "guard": guard.report}))
+
     core = subprocess.Popen([str(CORE), "serve", "--addr", base[7:], "--db", str(db),
                              "--mcp-socket", str(sock)], env=env, stdout=subprocess.DEVNULL)
     try:
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_SOURCES_ONLY") == "1":
+            from e2e_source_inventory import prepare_inventory
+            prepare_inventory(tmp, base)
+            verify_tabs(["overview", "sources_config"])
+            return
         photos = tmp / "Examples"
         photos.mkdir()
         make_scene_png(photos / "Landscape.png", 160)
@@ -173,17 +190,8 @@ def run(tmp, out):
                                  {"client_id": "fixture.invalid", "client_secret": "synthetic"})
         if code != 200 or status.get("client_source") != "custom" or status["connected"]:
             raise RuntimeError("Isolated Google fixture configuration unavailable")
-        with QuietGuard(bid) as guard:
-            proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            try:
-                wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
-                capture(sock, Path(env["HOME"]), bid, out,
-                        ["mobile", "overview", "sources_config", "yike_login", "google_login", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
+        verify_tabs(["mobile", "overview", "sources_config", "yike_login", "google_login", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"])
-            finally:
-                stop(proc)
-        print(json.dumps({"snapshots": str(out), "guard": guard.report}))
     finally:
         stop(core)
 
