@@ -50,7 +50,7 @@ func checkScanFile(ctx context.Context, path string, before fs.FileInfo) error {
 		return fmt.Errorf("recheck scanned file: %w", err)
 	}
 	if !after.Mode().IsRegular() || dataless(after) || !os.SameFile(before, after) ||
-		before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		before.Size() != after.Size() || localFileVersion(before) != localFileVersion(after) {
 		return fmt.Errorf("file changed during scan: %s", path)
 	}
 	return nil

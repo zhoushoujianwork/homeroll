@@ -202,7 +202,8 @@ func ScanLocalDirectoryWithProgress(
 		if !fInfo.Mode().IsRegular() || dataless(fInfo) {
 			return nil
 		}
-		if prevSize, prevSHA, ok := db.GetReplicaQuickCheck(src.ID, path); ok && prevSize == fInfo.Size() && prevSHA != "" {
+		version := localFileVersion(fInfo)
+		if db.LocalReplicaUnchanged(src.ID, path, fInfo.Size(), version) {
 			stats.MediaIndexed++
 			stats.SkippedUnchanged++
 			reportProgress(name, false)
@@ -244,6 +245,7 @@ func ScanLocalDirectoryWithProgress(
 			OriginDir:      relDir,
 			OriginalName:   name,
 			SizeBytes:      fInfo.Size(),
+			LocalVersion:   version,
 			SHA256:         hash,
 			PerceptualHash: fp.PerceptualHash,
 			Width:          fp.Width,
