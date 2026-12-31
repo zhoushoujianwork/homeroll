@@ -8,8 +8,9 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
 )
 
-// ExistingBackup is historical evidence only. Never use it as a managed
-// archive record, a reason to omit an archive write, or authority to release.
+// ExistingBackup is historical evidence. It may filter an explicitly requested
+// unregistered repair, but never counts as managed coverage, changes regular
+// archive plans, or authorizes release.
 type ExistingBackup struct {
 	AssetID    string `json:"asset_id"`
 	SourcePath string `json:"source_path"`

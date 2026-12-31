@@ -14,7 +14,7 @@ import (
 // Use the same snapshot and classification for the dashboard, mobile counts,
 // and repair candidates. EXISTS avoids multiplying an input by duplicate
 // records. When no target of a kind is selected, show historical records.
-func (db *DB) visitCoverage(ctx context.Context, cfg domain.ArchiveConfig, sourceID, deviceID, inboxDir string, visit func(domain.Asset, bool, bool)) error {
+func (db *DB) visitCoverage(ctx context.Context, cfg domain.ArchiveConfig, sourceID, deviceID, inboxDir string, excludeRegistered bool, visit func(domain.Asset, bool, bool)) error {
 	// Only the desktop selector needs to distinguish identically named phones.
 	// Keep the original name for repair plans and authenticated device queries.
 	name := "s.name"
@@ -33,7 +33,15 @@ func (db *DB) visitCoverage(ctx context.Context, cfg domain.ArchiveConfig, sourc
 		AND s.kind IN ('local','yike-import','google-photos')`
 	args := []any{cfg.TargetLocation, cfg.CloudLocation}
 	if sourceID != "" {
-		query += " AND r.source_id=? AND a.primary_sha256=r.sha256 ORDER BY a.id,r.id"
+		query += " AND r.source_id=? AND a.primary_sha256=r.sha256"
+		if excludeRegistered {
+			// Match only the exact replica from this source. A registration
+			// affects this opt-in filter, never the local coverage bit.
+			query += ` AND NOT EXISTS (SELECT 1 FROM existing_backup_evidence e
+				WHERE e.source_id=r.source_id AND e.asset_id=r.asset_id
+				AND e.source_path=r.uri AND e.size_bytes=r.size_bytes AND e.sha256=r.sha256)`
+		}
+		query += " ORDER BY a.id,r.id"
 		args = append(args, sourceID)
 	}
 	if deviceID != "" {
@@ -95,7 +103,7 @@ func (db *DB) SourceArchiveCoverage(ctx context.Context) ([]domain.SourceCoverag
 	}
 	idx := map[string]int{}
 	out := []domain.SourceCoverage{}
-	err = db.visitCoverage(ctx, cfg, "", "", "", func(a domain.Asset, local, cloud bool) {
+	err = db.visitCoverage(ctx, cfg, "", "", "", false, func(a domain.Asset, local, cloud bool) {
 		i, ok := idx[a.SourceID]
 		if !ok {
 			i = len(out)
@@ -118,7 +126,7 @@ func (db *DB) DeviceArchiveCoverage(cfg domain.ArchiveConfig, deviceID, inboxDir
 		return nil, errors.New("missing device scope")
 	}
 	var out domain.ArchiveCoverage
-	err := db.visitCoverage(context.Background(), cfg, "", deviceID, inboxDir, func(a domain.Asset, local, cloud bool) {
+	err := db.visitCoverage(context.Background(), cfg, "", deviceID, inboxDir, false, func(a domain.Asset, local, cloud bool) {
 		addCoverage(&out, a.SizeBytes, local, cloud)
 	})
 	if err != nil {
@@ -129,12 +137,13 @@ func (db *DB) DeviceArchiveCoverage(cfg domain.ArchiveConfig, deviceID, inboxDir
 
 // Never substitute a global master outside the selected source.
 func (db *DB) LocalRepairCandidates(ctx context.Context, cfg domain.ArchiveConfig, sourceID, group string) ([]domain.Asset, error) {
-	if strings.TrimSpace(sourceID) == "" || (group != "missing" && group != "cloud_only") {
+	if strings.TrimSpace(sourceID) == "" || !domain.ValidRepairGroup(group) {
 		return nil, errors.New("invalid repair scope")
 	}
 	var out []domain.Asset
-	err := db.visitCoverage(ctx, cfg, sourceID, "", "", func(a domain.Asset, local, cloud bool) {
-		if !local && cloud == (group == "cloud_only") {
+	unregistered := group == "unregistered"
+	err := db.visitCoverage(ctx, cfg, sourceID, "", "", unregistered, func(a domain.Asset, local, cloud bool) {
+		if !local && (unregistered || cloud == (group == "cloud_only")) {
 			out = append(out, a)
 		}
 	})
