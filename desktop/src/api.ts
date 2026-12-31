@@ -8,6 +8,13 @@ import {
 import type { Dimension, GroupResponse, PhotoMetadata } from "./explore";
 import { confirmedRun, readOllamaRun, type OllamaPlan, type OllamaProgress, type OllamaStatus } from "./ollama";
 
+export interface SourceHealth {
+  source_id: string;
+  state: "online" | "offline" | "denied" | "unknown" | "managed";
+  archived_bytes: number;
+  archived_assets: number;
+}
+
 export interface SourceStats {
   total_items: number;
   unique_assets: number;
@@ -1299,6 +1306,8 @@ export const api = {
   health: () => request<{ status: string; version: string; mcp_enabled?: boolean }>("/health"),
   connectors: () => request<{ connectors: ConnectorSpec[] }>("/api/connectors"),
   discoverLocal: () => request<{ count: number; candidates: LocalCandidate[] }>("/api/discover/local"),
+  sourceHealth: (signal: AbortSignal) =>
+    request<{ sources: SourceHealth[] }>("/api/sources/health", { signal, cache: "no-store" }),
   rescanSources: (sourceId = "") =>
     request<RescanReport>("/api/sources/rescan", {
       method: "POST",

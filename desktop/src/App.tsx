@@ -1282,6 +1282,10 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
+      if (hidden && target === "overview") {
+        return tab === "overview" && sourcesView === "board" &&
+          !!document.querySelector(".src-workspace[data-health-ready=true]");
+      }
       if (target === "restore_settings" || target === "restore_preview") {
         if (!hidden || tab !== "overview" || captureRestore !== target) return false;
         const section = document.querySelector(target === "restore_settings" ? "#restore-days" : ".restore-summary");
@@ -7233,6 +7237,8 @@ function Desktop({ native }: { native?: AppInfo }) {
                 setSelectedSourceId(sourceId);
                 navigateTab("timeline", true);
               }}
+              jobs={jobs}
+              onMobile={() => navigateTab("mobile")}
               runningScanJobs={runningScanJobs}
               onCancelJob={(jobId) => void handleCancelJob(jobId)}
               candidates={candidates}
