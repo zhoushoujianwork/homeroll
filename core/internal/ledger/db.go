@@ -343,6 +343,9 @@ CREATE INDEX IF NOT EXISTS idx_mobile_devices_token ON mobile_devices(token_hash
 	if err := db.migrateArchiveTargets(); err != nil {
 		return err
 	}
+	if err := db.migrateLocalVersions(); err != nil {
+		return err
+	}
 	return db.migratePhotoMetadata()
 }
 
@@ -552,6 +555,7 @@ func (db *DB) DeleteSource(sourceID string) (removedReplicas int, removedOrphanA
 }
 
 type IngestItem struct {
+	LocalVersion   string // Opaque filesystem version. Empty disables hash reuse.
 	Metadata       *domain.PhotoMetadata
 	SourceID       string
 	URI            string
@@ -674,11 +678,14 @@ func (s *ingestStmts) Close() {
 }
 
 const (
-	sqlFindExisting  = `SELECT COALESCE((SELECT id FROM replicas WHERE source_id = ? AND uri = ?), ''), COALESCE((SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?), '')`
-	sqlInsertAsset   = `INSERT INTO assets(id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable, pair_group, pair_role, burst_id, category, canonical_replica_id, primary_sha256, created_at, photo_metadata) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	sqlInsertReplica = `INSERT INTO replicas(id, asset_id, source_id, uri, origin_dir, original_name, size_bytes, sha256, md5, perceptual_hash, width, height, quality_score, status, storage_class, restore_status, discovered_at, metadata_indexed) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
-	sqlUpsertOrigin  = `INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END`
-	sqlInsertRuleTag = `INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at) VALUES(?, ?, 'rule', 0.9, ?)`
+	sqlFindExisting   = `SELECT COALESCE((SELECT id FROM replicas WHERE source_id = ? AND uri = ?), ''), COALESCE((SELECT id FROM assets WHERE family_id = ? AND primary_sha256 = ?), '')`
+	sqlInsertAsset    = `INSERT INTO assets(id, family_id, owner_member_id, media_type, capture_time, date_source, date_reliable, pair_group, pair_role, burst_id, category, canonical_replica_id, primary_sha256, created_at, photo_metadata) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	canonicalOrderSQL = librarySourceSQL + ` DESC, r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC`
+	sqlReplicaPrefix  = `INSERT INTO replicas(id, asset_id, source_id, uri, origin_dir, original_name, size_bytes, sha256, md5, perceptual_hash, width, height, quality_score, status, storage_class, restore_status, discovered_at, metadata_indexed, local_version) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, `
+	sqlInsertReplica  = sqlReplicaPrefix + `'')` // Managed originals have no scan version.
+	sqlIngestReplica  = sqlReplicaPrefix + `?)`
+	sqlUpsertOrigin   = `INSERT INTO asset_origins(id, asset_id, source_id, origin_dir, origin_name, discovered_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(asset_id, source_id, origin_dir) DO UPDATE SET origin_name = CASE WHEN excluded.origin_name <> '' THEN excluded.origin_name ELSE asset_origins.origin_name END`
+	sqlInsertRuleTag  = `INSERT OR IGNORE INTO asset_tags(asset_id, tag, source, confidence, created_at) VALUES(?, ?, 'rule', 0.9, ?)`
 )
 
 func (db *DB) prepareIngestStmts(familyID string) (*ingestStmts, error) {
@@ -703,7 +710,7 @@ func (db *DB) prepareIngestStmts(familyID string) (*ingestStmts, error) {
 		s.Close()
 		return nil, err
 	}
-	if s.insertReplica, err = db.sql.Prepare(sqlInsertReplica); err != nil {
+	if s.insertReplica, err = db.sql.Prepare(sqlIngestReplica); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -794,6 +801,17 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 			return "", "", false, err
 		}
 	}
+	// A trashed replica is still needed to undo cleanup. Do not attach it to
+	// a replacement file or create a new asset that cannot own the path.
+	if replicaID != "" && item.LocalVersion != "" {
+		var status string
+		if err := db.sql.QueryRow("SELECT status FROM replicas WHERE id=?", replicaID).Scan(&status); err != nil {
+			return "", "", false, err
+		}
+		if status != "active" {
+			return "", "", false, fmt.Errorf("路径仍有待恢复的清理记录，请先检查回收站：%s", item.URI)
+		}
+	}
 	newReplica := replicaID == ""
 	if newReplica {
 		replicaID = stmts.nextID("rep")
@@ -838,10 +856,10 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 	if newReplica {
 		if stmts != nil {
 			_, err = stmts.insertReplica.Exec(replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
-				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil)
+				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil, item.LocalVersion)
 		} else {
-			_, err = db.sql.Exec(sqlInsertReplica, replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
-				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil)
+			_, err = db.sql.Exec(sqlIngestReplica, replicaID, assetID, item.SourceID, item.URI, originDir, item.OriginalName, item.SizeBytes,
+				item.SHA256, md5Val, item.PerceptualHash, item.Width, item.Height, item.QualityScore, storageClass, restoreStatus, now, item.Metadata != nil, item.LocalVersion)
 		}
 		if err != nil {
 			return "", "", false, fmt.Errorf("insert replica: %w", err)
@@ -851,8 +869,8 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		}
 	} else {
 		_, err = db.sql.Exec(`
-			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?,
-				md5 = CASE WHEN ? <> '' OR uri LIKE 's3://%' THEN ? ELSE md5 END,
+			UPDATE replicas SET asset_id = ?, size_bytes = ?, sha256 = ?, local_version = ?,
+				md5 = CASE WHEN ? <> '' OR uri LIKE 's3://%' OR (? <> '' AND sha256 <> ?) THEN ? ELSE md5 END,
 				perceptual_hash = ?, width = ?, height = ?, quality_score = ?,
 				storage_class = CASE WHEN ? <> '' THEN ? ELSE storage_class END,
 				restore_status = CASE WHEN ? <> '' THEN ? ELSE restore_status END,
@@ -860,8 +878,8 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 				metadata_indexed = CASE WHEN ? THEN 1 WHEN asset_id <> ? OR size_bytes <> ? OR sha256 <> ? THEN 0 ELSE metadata_indexed END,
 				origin_dir = CASE WHEN ? <> '' THEN ? ELSE origin_dir END
 			WHERE id = ?
-		`, assetID, item.SizeBytes, item.SHA256,
-			md5Val, md5Val,
+		`, assetID, item.SizeBytes, item.SHA256, item.LocalVersion,
+			md5Val, item.LocalVersion, item.SHA256, md5Val,
 			item.PerceptualHash, item.Width, item.Height, item.QualityScore,
 			storageClass, storageClass,
 			restoreStatus, restoreStatus,
@@ -900,8 +918,7 @@ func (db *DB) upsertAssetReplica(item IngestItem, familyID, memberID string, stm
 		FROM replicas r
 		JOIN sources s ON s.id = r.source_id
 		WHERE r.asset_id = ? AND r.status = 'active'
-		ORDER BY `+librarySourceSQL+` DESC,
-		         r.quality_score DESC, s.priority DESC, r.size_bytes DESC, r.discovered_at ASC
+		ORDER BY `+canonicalOrderSQL+`
 		LIMIT 1
 	`, assetID).Scan(&bestReplicaID)
 		if err == nil && bestReplicaID != "" {
