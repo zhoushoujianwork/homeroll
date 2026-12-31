@@ -1,4 +1,4 @@
-import type { LedgerSummary, Source, SourceStats } from "./api";
+import type { LedgerSummary, ScanJob, Source, SourceHealth, SourceStats } from "./api";
 
 const MOBILE_PREFIX_RE = /^手机直传\s*·\s*/;
 const OSS_ARCHIVE_PREFIX_RE = /^阿里云\s*OSS\s*归档桶\s*·\s*/;
@@ -433,4 +433,23 @@ export function exactReviewState(summary: LedgerSummary | null, scanning: boolea
     kind: "review", groups: result.reclaimable_groups,
     copies: result.reclaimable_copies, bytes: result.reclaimable_bytes,
   } as const;
+}
+
+// A bulk failure does not identify a specific disconnected drive. Only attach
+// errors to a row when the job addressed its ID or exact kind and path.
+export function sourceActivity(source: Source, health: SourceHealth | undefined, jobs: ScanJob[]) {
+  const folder = ["local", "yike-import", "google-photos"].includes(source.kind)
+    && !!source.location && !source.location.includes("://") && health?.state !== "managed";
+  const inbox = source.name.trim().startsWith("手机直传")
+    || /\/(?:HomeRoll|RollMori) Mobile Inbox\//.test(source.location.replaceAll("\\", "/"));
+  const latest = jobs.filter(job => job.kind === "rescan"
+    ? job.location === source.id || (folder && job.location === "all-local" && job.status !== "failed")
+    : job.kind === source.kind && job.location === source.location)
+    .sort((a, b) => Number(b.status === "running") - Number(a.status === "running")
+      || Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+  const connection = health?.state ?? "unknown";
+  const blocked = connection === "offline" || connection === "denied";
+  const state = latest?.status === "running" ? "running" : blocked ? connection
+    : latest?.status === "failed" ? "failed" : connection;
+  return { folder, inbox, latest, blocked, state };
 }

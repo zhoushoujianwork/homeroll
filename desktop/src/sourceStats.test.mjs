@@ -318,3 +318,20 @@ const withLocal = { sources_count: 2, dedupe_breakdown: {
 }};
 assert.deepEqual(exactReviewState(withLocal, false), { kind: "review", groups: 1, copies: 2, bytes: 240 });
 assert.equal(exactReviewState(withLocal, true).kind, "scanning");
+
+const { sourceActivity } = await import("./sourceStats.ts");
+const disk = { id: "disk", name: "Travel", location: "/Volumes/Trip", kind: "local" };
+const failure = { kind: "rescan", location: disk.id, status: "failed", updated_at: "2026-12-12T12:00:00Z" };
+const bulk = { ...failure, location: "all-local", updated_at: "2026-12-12T13:00:00Z" };
+const online = { state: "online" };
+assert.equal(sourceActivity(disk, undefined, []).state, "unknown");
+assert.equal(sourceActivity(disk, online, [bulk]).state, "online");
+assert.equal(sourceActivity(disk, online, [failure]).state, "failed");
+assert.equal(sourceActivity(disk, { state: "offline" }, [failure]).state, "offline");
+assert.equal(sourceActivity(disk, { state: "denied" }, []).blocked, true);
+assert.equal(sourceActivity(disk, online, [failure, { ...bulk, status: "completed" }]).state, "online");
+assert.equal(sourceActivity(disk, online, [{ ...bulk, status: "running" }]).state, "running");
+assert.equal(sourceActivity({ ...disk, kind: "s3-oss" }, {state:"managed"}, [{ ...bulk, status: "running" }]).state, "managed");
+assert.equal(sourceActivity({ ...disk, name: "手机直传 · iPhone" }, online, []).inbox, true);
+assert.equal(sourceActivity({ ...disk, location: "/Users/test/Pictures/RollMori Mobile Inbox/phone" }, online, []).inbox, true);
+assert.equal(sourceActivity({ ...disk, kind:"google-photos", location:"google-photos://photos" }, undefined, []).folder, false);
