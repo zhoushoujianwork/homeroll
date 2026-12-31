@@ -122,13 +122,16 @@ export function useArchive({ jobs, editing, defaultFolder, onFolder, onJob, onSa
   }, []);
 
   // Older background GETs cannot replace a freshly saved destination.
-  async function reload(countsOnly = false) {
-    if (countsOnly && !savedRef.current) return;
+  async function reload(mode: boolean | "fixture" = false) {
+    if (mode === true && !savedRef.current) return;
+    // A hidden fixture needs the initial config, but must not enumerate host
+    // volumes or access credentials.
+    const configOnly = mode === true || mode === "fixture";
     const id = ++readId.current;
     const [cfg, detected] = await Promise.all([
       api.getArchiveConfig().catch(() => null),
-      countsOnly ? null : api.storageVolumes().catch(() => null),
-      countsOnly ? null : refreshS3Vault(),
+      configOnly ? null : api.storageVolumes().catch(() => null),
+      configOnly ? null : refreshS3Vault(),
     ]);
     if (id !== readId.current) return null;
     if (cfg) receive(cfg, detected?.volumes ?? []);

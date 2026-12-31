@@ -1804,7 +1804,10 @@ function Desktop({ native }: { native?: AppInfo }) {
     void api.cleanupLogs().then(res => {
       if (extrasRead.current === id) setCleanupLogs(res.logs ?? []);
     }).catch(() => {});
-    if (hidden) return;
+    if (hidden) {
+      void archive.reload("fixture");
+      return;
+    }
     void api.harnesses(false).then(report => {
       if (extrasRead.current === id && report) setHarnessReport(report);
     }).catch(() => {});
