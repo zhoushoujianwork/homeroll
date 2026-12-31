@@ -132,7 +132,7 @@ def journey(browser, base, root, peer, width, height, out):
         assert not list(home.iterdir()) and not list(peer.iterdir())
         tiers = page.locator(".archive-tiers[data-ready=true]")
         title.click()
-        dialog.locator("[data-existing-history] summary").click()
+        dialog.locator("[data-existing-history] > summary").click()
         dialog.locator("[data-existing-repair]").click()
         expect(confirm).to_be_enabled()
         assert not list(home.iterdir())

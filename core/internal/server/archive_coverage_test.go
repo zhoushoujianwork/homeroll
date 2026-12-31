@@ -276,3 +276,33 @@ func TestUnregisteredRepairScope(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedRepairRejectsReplacedDirectory(t *testing.T) {
+	f := dualFixture(t, 1)
+	p := f.repair(f.coverage()[0].SourceID, "missing")
+	var job hruntime.ScanJob
+	func() {
+		f.ioSem <- struct{}{}
+		defer func() { <-f.ioSem }()
+		f.call("jobs/archive", autoBody{"preview_id": p.ID, "confirm": true}, 202, &job)
+		target := f.cfg.TargetLocation
+		if err := os.Rename(target, target+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(target, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	for deadline := time.Now().Add(5 * time.Second); job.Status == hruntime.JobRunning && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+		job = f.hub.ListJobs()[0]
+	}
+	if job.Status != hruntime.JobFailed || job.CopiedCount != 0 {
+		t.Fatal(job)
+	}
+	for _, dir := range []string{f.cfg.TargetLocation, f.cfg.TargetLocation + ".old"} {
+		if ls, err := os.ReadDir(dir); err != nil || len(ls) != 0 {
+			t.Fatal("unexpected repair write", ls, err)
+		}
+	}
+}

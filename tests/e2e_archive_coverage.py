@@ -57,6 +57,15 @@ def exercise(root, base, bucket):
     assert result["registered"] == 2 and not requests
     assert coverage() == rows
     # Recording the two matches may not silently alter either repair plan.
+    # A new directory at the same path cannot inherit the earlier approval.
+    target.mkdir(exist_ok=True)
+    stale = api("archive/preview", dict(config=cfg, repair_source_id=src, repair_group="missing"))
+    parked = target.rename(root / "previous-archive")
+    target.mkdir()
+    api("jobs/archive", dict(preview_id=stale["preview_id"], confirm=True), 409)
+    assert not list(target.iterdir()) and not list(parked.iterdir()) and not requests
+    target.rmdir()
+    parked.rename(target)
     stored = []
     for group, item, result in (("missing", fresh, "local_only"), ("cloud_only", cloud, "both")):
         scope = dict(repair_source_id=src, repair_group=group)

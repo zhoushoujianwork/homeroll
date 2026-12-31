@@ -129,6 +129,7 @@ func sameArchiveSettings(a, b domain.ArchiveConfig) bool {
 // The full plans stay here and cannot be edited by a client or individually
 // applied using legacy plan IDs. No credentials are retained with a preview.
 type archivePreview struct {
+	repairTarget   *planner.RepairTarget
 	RepairSourceID string       `json:"repair_source_id,omitempty"`
 	RepairGroup    string       `json:"repair_group,omitempty"`
 	Pull           *pullPreview `json:"pull,omitempty"`
@@ -244,6 +245,13 @@ func (s *Server) previewArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preview := &archivePreview{RepairSourceID: sourceID, RepairGroup: group, Pull: pull, ID: plans[0].ID, Plans: plans, settings: cfg, Trial: req.Trial}
+	if repair && eligible > 0 {
+		preview.repairTarget, err = planner.InspectRepairTarget(plans[0].TargetLocation)
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": "备份目录不可用，请重新选择后预览。"})
+			return
+		}
+	}
 	if eligible == 0 {
 		// An empty or fully skipped preview has no write authorization.
 		preview.ID = ""
@@ -317,7 +325,7 @@ func (s *Server) startArchive(w http.ResponseWriter, r *http.Request) {
 			cfg.TargetKind = domain.SourceLocal
 			_, err = s.reconcileArchive(r.Context(), cfg, plans)
 		}
-		if err != nil || !slices.Equal(plans[0].Items, preview.Plans[0].Items) {
+		if err != nil || len(plans) != 1 || !preview.repairTarget.Matches(plans[0].TargetLocation) || !slices.Equal(plans[0].Items, preview.Plans[0].Items) {
 			writeJSON(w, 409, map[string]string{"error": "repair scope changed; preview again"})
 			return
 		}
@@ -480,6 +488,11 @@ func (s *Server) executeArchive(ctx context.Context, id string, preview *archive
 			case domain.SourceLocal:
 				if online, _, _ := connector.VolumeSpaceForPath(p.TargetLocation); !online {
 					err = errors.New("local archive volume is offline")
+					break
+				}
+				// The destination can be replaced while waiting for the I/O slot.
+				if preview.RepairSourceID != "" && !preview.repairTarget.Matches(p.TargetLocation) {
+					err = errors.New("备份目录已变化，请重新预览。")
 					break
 				}
 				result, err = planner.ApplyLocalTarget(legCtx, s.db, p, true, func(v planner.ApplyProgress) {

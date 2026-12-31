@@ -236,6 +236,10 @@ def run(tmp, out):
                                  {"client_id": "fixture.invalid", "client_secret": "synthetic"})
         if code != 200 or status.get("client_source") != "custom" or status["connected"]:
             raise RuntimeError("Isolated Google fixture configuration unavailable")
+        if os.environ.get("HOMEROLL_VERIFY_ARCHIVE_ONLY") == "1":
+            verify_tabs(["overview", "plan", "plan_results", "plan_quicklook", "plan_disks",
+                         "plan_history", "plan_release", "dedupe"], reviews=True)
+            return
         if os.environ.get("HOMEROLL_VERIFY_TIERS_ONLY") == "1":
             # Navigate away after each review so the next viewport starts fresh.
             verify_tabs(["plan", "plan_release", "overview"])
