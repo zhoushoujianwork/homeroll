@@ -501,7 +501,7 @@ export function ArchivePanel({
         <ArchiveActivity key={job.id} job={job} online={online} cancel={cancel} />)}
       {showResult && last.archive_repair_source_id && last.status !== "completed" &&
         <ArchiveActivity job={last} online={online} cancel={cancel} />}
-      <ArchiveCoverage tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
+      <ArchiveCoverage visible={pane === "overview"} tierRevision={tierRevision} chooseExisting={chooseExisting} online={online} config={saved} current={current} busy={taskBusy || !!preview}
         activeId={activeId} lastId={last?.id} onJob={onJob} onRefresh={() => void state.reload(true)}
         renderPlan={(plan, config) => <PlanSummary plan={plan} config={config} />} />
       </div>
