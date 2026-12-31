@@ -180,3 +180,133 @@ func TestSourceBoundaries(t *testing.T) {
 		t.Fatal("rejected scan or import had side effects")
 	}
 }
+
+// The scanner must not turn a disconnected disk, a replaced file, or a
+// cancellation during final progress into a successful refresh.
+func TestInterruptedDirectoryScan(t *testing.T) {
+	for _, scenario := range []string{"disconnected", "replaced", "cancelled", "swapped-root"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, err := source.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			parent := t.TempDir()
+			root := filepath.Join(parent, "volume")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(root, "sample.mp4")
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var scanner source.Scanner = local.Directory{Path: root}
+			if scenario == "cancelled" {
+				scanner = yike.Directory{Path: root}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			offline := filepath.Join(parent, "offline")
+			late := scenario == "cancelled" || scenario == "swapped-root"
+			stats, err := scanner.Scan(ctx, c, func(p source.Progress) {
+				if (p.CurrentFile == "") != late {
+					return
+				}
+				switch scenario {
+				case "cancelled":
+					cancel()
+				case "replaced":
+					if err := os.WriteFile(path, []byte("different"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					if err := os.Rename(root, offline); err != nil {
+						t.Fatal(err)
+					}
+					if scenario == "swapped-root" {
+						if err := os.Mkdir(root, 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			})
+			if err == nil || (scenario == "cancelled" && !errors.Is(err, context.Canceled)) {
+				t.Fatalf("unexpected scan result: %+v, %v", stats, err)
+			}
+			if stats.ScannedFiles != 1 || (late && stats.MediaIndexed != 1) || (!late && stats.MediaIndexed != 0) {
+				t.Fatalf("incorrect partial results: %+v", stats)
+			}
+			sources, err := c.Sources()
+			if err != nil || len(sources) != 1 || sources[0].LastScanAt != nil {
+				t.Fatalf("interrupted scan marked successful: %+v, %v", sources, err)
+			}
+			if scenario == "swapped-root" {
+				if err := os.Remove(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "swapped-root" || scenario == "disconnected" {
+				if err := os.Rename(offline, root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			retry, err := scanner.Scan(t.Context(), c, nil)
+			if err != nil || retry.MediaIndexed != 1 || retry.SourceID != stats.SourceID {
+				t.Fatalf("retry failed: %+v, %v", retry, err)
+			}
+			sources, err = c.Sources()
+			if err != nil || len(sources) != 1 || sources[0].LastScanAt == nil {
+				t.Fatalf("retry not recorded: %+v, %v", sources, err)
+			}
+		})
+	}
+}
+
+func TestScanRejectsSymlinkRoot(t *testing.T) {
+	c, err := source.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(photoFolder(t), link); err != nil {
+		t.Skip(err)
+	}
+	for _, scanner := range []source.Scanner{local.Directory{Path: link}, googlephotos.Takeout{Path: link}} {
+		if _, err := scanner.Scan(t.Context(), c, nil); err == nil {
+			t.Errorf("%s treated a root symlink as an empty directory", scanner.Kind())
+		}
+	}
+	if sources, err := c.Sources(); err != nil || len(sources) != 0 {
+		t.Fatalf("invalid source registered: %+v, %v", sources, err)
+	}
+}
+
+func TestTakeoutUnreadableMedia(t *testing.T) {
+	c, err := source.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	root := t.TempDir()
+	path := filepath.Join(root, "unreadable.mp4")
+	if err := os.WriteFile(path, []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Skip(err)
+	}
+	defer os.Chmod(path, 0600)
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("test account can read files with mode 000")
+	}
+	stats, err := (googlephotos.Takeout{Path: root}).Scan(t.Context(), c, nil)
+	if !errors.Is(err, os.ErrPermission) || stats.ScannedFiles != 1 || stats.MediaIndexed != 0 {
+		t.Fatalf("unreadable file was not reported: %+v, %v", stats, err)
+	}
+	sources, err := c.Sources()
+	if err != nil || len(sources) != 1 || sources[0].LastScanAt != nil {
+		t.Fatalf("incomplete Takeout marked successful: %+v, %v", sources, err)
+	}
+}
