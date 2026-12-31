@@ -41,3 +41,14 @@ assert.deepEqual(tierConfirmation("release", mixedPlan, true),
   { preview_id: "mixed", confirm: true, confirm_downloads: true });
 assert.deepEqual(tierConfirmation("release", localPlan, true), { preview_id: "local", confirm: true });
 assert.deepEqual(tierConfirmation("copy", mixedPlan, true), { preview_id: "mixed", confirm: true });
+
+// Safety counts cannot create an approval, authorize a download or change the request.
+const safety = {
+  verified: { count: 1, bytes: 256 }, pending_cloud: { count: 1, bytes: 256 },
+  missing: { count: 2, bytes: 512 }, unverified: { count: 0, bytes: 0 },
+  examples: [{ source: "/fixture/retained.jpg", reason: "missing" }],
+};
+assert.equal(tierConfirmation("release", { ...empty, safety, preview_id: "none" }, true), undefined);
+assert.equal(tierConfirmation("release", { ...mixedPlan, safety }, false), undefined);
+assert.deepEqual(tierConfirmation("release", { ...mixedPlan, safety }, true),
+  { preview_id: "mixed", confirm: true, confirm_downloads: true });
