@@ -29,6 +29,39 @@ def mark(api, ready):
                                          sha256=row["sha256"], ready=ready))["ok"]
 
 
+def check_setup_and_restart(browser, root):
+    from e2e_coverage_ui import open_fixture
+    from playwright.sync_api import expect
+
+    with isolated_core(root) as base:
+        page, writes, errors = open_fixture(browser, base, 880, 620, "zh-CN", "light",
+                                            ["/api/archive/workspace"])
+        page.locator(".nav-item").filter(has_text="照片").first.click()
+        page.locator("[data-workspace-open]").click()
+        page.locator("[data-workspace-setup]").click()
+        expect(page.locator("[data-tier-workspace]")).to_be_visible()
+        assert not errors and not [p for p, _ in writes if p.startswith("/api/archive/")]
+        page.close()
+        roots, api = seed(root, base)
+        mark(api, True)
+        original = api("archive/workspace?ready=true")["items"]
+        before = snapshot(roots)
+
+    disconnected = root / "disconnected"
+    roots[2].rename(disconnected)
+    with isolated_core(root) as base:
+        api = partial(checked_api, base)
+        ready = api("archive/workspace?ready=true")
+        assert ready["items"] == original and len(original) == 1
+        api("archive/tiers/run/preview", dict(revision=ready["revision"], action="ready"), 409)
+        mark(api, False)
+        assert api("archive/workspace")["pending_count"] == 3
+        assert not roots[2].exists()
+        disconnected.rename(roots[2])
+        assert snapshot(roots) == before
+    print("PASS unconfigured setup, restart, offline review and undo")
+
+
 def exercise(browser, root, base, width, height, locale, theme):
     from e2e_coverage_ui import open_fixture
     from playwright.sync_api import expect
@@ -108,6 +141,8 @@ if __name__ == "__main__":
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            check_setup_and_restart(browser, Path(tmp).resolve())
         for args in [(880, 620, "zh-CN", "light"), (1040, 680, "en-US", "dark")]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
