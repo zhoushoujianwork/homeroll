@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
@@ -115,15 +116,23 @@ func (s *Server) markWorkspace(w http.ResponseWriter, r *http.Request, state tie
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// Never fall through to a cloud fetch or a converter. Read a bounded local
-// snapshot through os.Root and send only the bytes matching the catalog hash.
+// Work exclusively with an open local replica. Original image bytes require a
+// full hash check. A poster is a display aid and never backup evidence.
 func (s *Server) workspaceImage(w http.ResponseWriter, r *http.Request, rep domain.Replica) {
 	const limit = 16 << 20
-	if !localAutoRequest(r) || rep.Status != "active" || rep.SourceID != r.URL.Query().Get("workspace") || rep.SizeBytes <= 0 || rep.SizeBytes > limit {
+	poster := r.URL.Query().Has("poster")
+	if !localAutoRequest(r) || rep.Status != "active" || rep.SourceID != r.URL.Query().Get("workspace") || rep.SizeBytes <= 0 || (!poster && rep.SizeBytes > limit) {
 		http.NotFound(w, r)
 		return
 	}
 	mime := map[string]string{".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".avif": "image/avif", ".heif": "image/heif", ".heic": "image/heic"}[strings.ToLower(filepath.Ext(rep.URI))]
+	if poster {
+		if r.URL.Query().Get("poster") != "1" {
+			http.NotFound(w, r)
+			return
+		}
+		mime = "image/jpeg"
+	}
 	if mime == "" {
 		http.NotFound(w, r)
 		return
@@ -160,12 +169,22 @@ func (s *Server) workspaceImage(w http.ResponseWriter, r *http.Request, rep doma
 		http.NotFound(w, r)
 		return
 	}
-	data := make([]byte, rep.SizeBytes)
-	_, err = io.ReadFull(f, data)
-	hash := sha256.Sum256(data)
-	if err != nil || hex.EncodeToString(hash[:]) != rep.SHA256 {
-		http.NotFound(w, r)
-		return
+	var data []byte
+	if poster {
+		data, err = media.WorkspacePoster(r.Context(), f, filepath.Ext(rep.URI))
+		current, statErr := os.Lstat(rep.URI)
+		if err != nil || statErr != nil || !os.SameFile(current, info) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		data = make([]byte, rep.SizeBytes)
+		_, err = io.ReadFull(f, data)
+		hash := sha256.Sum256(data)
+		if err != nil || hex.EncodeToString(hash[:]) != rep.SHA256 {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, no-store")
