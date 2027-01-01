@@ -207,9 +207,10 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
     {notice && <div role="status">{notice}</div>}
     {!page && !error && <div role="status">{tr("读取中…")}</div>}
     {page && (!page.workspace ? <>
-      <p>{tr("在分层存储中选择 SSD 文件夹，查看待处理素材。")}</p>
-      <footer><button className="apple-btn primary" data-workspace-setup
-        onClick={() => { close(); onSetup(); }}>{tr("设置工作层")}</button></footer>
+      <p>{page.workspace_disabled ? tr("工作层已关闭。可在分层存储中重新启用。")
+        : tr("尚未匹配到工作层。Mac 会自动识别已接入的外接 SSD。")}</p>
+      <footer><button className="apple-btn secondary" data-workspace-setup
+        onClick={() => { close(); onSetup(); }}>{tr("查看分层存储")}</button></footer>
     </> : frame ? <>
       <p>{frame.original_name || frame.source} · {formatBytes(frame.bytes)}</p>
       {frameState === "loading" && <p role="status">{tr("读取中…")}</p>}

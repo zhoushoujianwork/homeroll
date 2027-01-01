@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { accepts, editStage, moveTier, setWorkspace, tierConfirmation, tierDownloadBytes } from "./tierLayout.ts";
+import { accepts, editStage, moveTier, setWorkspace, workspaceSelection, tierConfirmation, tierDownloadBytes } from "./tierLayout.ts";
 
 const input = { id: "mac", kind: "local", can_target: true, can_release: true };
 const drive = { ...input, id: "drive", can_release: false };
@@ -71,6 +71,16 @@ assert.deepEqual(setWorkspace(workspace), { levels: [["library", "mac"], ["drive
 assert.deepEqual(moveTier(workspace, input, 2), editStage(peer, 1, true));
 const ssd = { ...input, id: "ssd" };
 const extra = { ...workspace, levels: [["library", "ssd"], ["mac"], ["drive", "oss"]] };
+const automatic = { layout: extra, workspace_auto: true };
+assert.equal(workspaceSelection(automatic, extra), "auto");
+assert.equal(workspaceSelection(automatic, moveTier(extra, ssd, 2)), "auto");
+assert.equal(workspaceSelection(automatic, setWorkspace(extra, ssd)), "manual");
+assert.equal(workspaceSelection(automatic, setWorkspace(extra)), "off");
+assert.equal(workspaceSelection({ layout: extra }, extra), "manual");
+assert.equal(workspaceSelection({ ...automatic, workspace_auto: false }, extra), "manual");
+assert.equal(workspaceSelection({ layout: initial }, initial), "unmatched");
+assert.equal(workspaceSelection({ layout: initial, workspace_disabled: true }, initial), "off");
+assert.equal(workspaceSelection({ layout: initial, workspace_disabled: true }, workspace), "manual");
 assert.deepEqual(moveTier(extra, ssd, 1), {
   workspace: "ssd", levels: [["library", "mac"], ["ssd"], ["drive", "oss"]], release: { mac: "keep", ssd: "keep" },
 });

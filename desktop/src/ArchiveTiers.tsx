@@ -5,7 +5,7 @@ import { api, type ArchiveResultsPage } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
 import { tr } from "./i18n";
-import { accepts, editStage, moveTier, setWorkspace, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierSafety, type TierState } from "./tierLayout";
+import { accepts, editStage, moveTier, setWorkspace, workspaceSelection, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierSafety, type TierState } from "./tierLayout";
 import "./archiveTiers.css";
 
 interface Props {
@@ -29,7 +29,8 @@ function retentionLabel(value: Retention = "keep") {
   return tr("保留 {0} 天", value);
 }
 
-function LayoutEditor({ layout, nodes, disks, onEdit }: {
+function LayoutEditor({ layout, nodes, disks, selection, onEdit }: {
+  selection: ReturnType<typeof workspaceSelection>;
   disks: ArchiveResultsPage["disks"];
   layout: TierLayout;
   nodes: TierNode[];
@@ -107,13 +108,15 @@ function LayoutEditor({ layout, nodes, disks, onEdit }: {
   }
 
   const candidates = nodes.filter(node => accepts(node, 1, 3));
+  const selected = candidates.find(n => n.id === layout.workspace);
   const complex = count > 3 || (count === 3 && levels[1].length > 1);
   return <div className="tiers-board" ref={root}>
     <label className="tier-line tier-workspace">
       {tr("SSD 工作层")}
-      <select data-tier-workspace value={layout.workspace ?? ""} disabled={complex || !candidates.length}
+      {selection === "auto" && <small data-workspace-auto>{tr("已自动选择")}</small>}
+      <select data-tier-workspace title={selected?.location} value={layout.workspace ?? ""} disabled={complex || !candidates.length}
         onChange={e => onEdit(setWorkspace(layout, candidates.find(n => n.id === e.target.value)))}>
-        <option value="">{tr("不启用")}</option>
+        <option value="">{selection === "unmatched" ? tr("暂无匹配") : tr("不启用")}</option>
         {candidates.map(n => <option key={n.id} value={n.id}
           disabled={!layout.workspace && count === 3 && !!levels[1].length && !levels[1].includes(n.id)}>
           {n.name ? n.name + " · " : ""}{n.location}
@@ -121,9 +124,9 @@ function LayoutEditor({ layout, nodes, disks, onEdit }: {
       </select>
     </label>
     <small className="tier-help">{complex ? tr("使用工作层前，请先合并中转层，只保留一个中转位置。")
-      : !candidates.length ? tr("先接入 SSD 上的本地文件夹。")
       : layout.workspace ? tr("待处理项先复制到工作层，处理后勾选归档。工作副本不计入备份，常规归档不变。")
-      : tr("可选一个已接入的 SSD 文件夹，暂存待处理项。")}</small>
+      : selection === "off" ? tr("关闭后不会自动选盘。选择文件夹即可重新启用。")
+      : tr("Mac 首次设置时会自动识别已接入的外接 SSD，也可手动选择文件夹。")}</small>
     {levels.map((level, i) => <div key={i}>
       {i > 0 && <div className="tier-between">
         <span aria-hidden>↓</span>
@@ -398,7 +401,8 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
         {review ? <ReviewDetails key={review.plan.preview_id} review={review} stores={state.nodes}
           onSelect={selected => batch && setReview({ ...batch, selected })} /> : <>
           {!layout.workspace && <small>{tr("拖动存储卡片调整层级。底层各保留一份原件。")}</small>}
-          <LayoutEditor disks={disks} layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
+          <LayoutEditor disks={disks} layout={layout} nodes={state.nodes ?? []}
+            selection={workspaceSelection(state, layout)} onEdit={edit} />
           {Object.values(layout.release ?? {}).some(value => value !== "keep") &&
             <small>{tr("保留期从文件修改日算起。每次释放前都需要确认。")}</small>}
           {state.nodes.some(n => n.kind === "s3-oss") &&

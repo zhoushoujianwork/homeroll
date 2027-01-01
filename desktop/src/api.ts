@@ -1347,6 +1347,7 @@ export interface WorkspaceItem {
 export interface WorkspacePage {
   revision: string;
   workspace: string;
+  workspace_disabled?: boolean;
   pending_count: number;
   ready_count: number;
   items: WorkspaceItem[];
