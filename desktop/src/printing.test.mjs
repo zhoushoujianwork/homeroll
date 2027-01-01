@@ -25,7 +25,7 @@ console.log("Print selection, expiry and duplicate submission checks passed");
 
 const poster = { ...blankDesign, ...lettering("poster"), ...coolTrial };
 assert.equal(poster.title, "TOUCH");
-assert.equal(poster.subtitle, "NES SHOWS\nHAVE A GODD DAY");
+assert.equal(poster.subtitle, "NES SHOWS\nHAVE A GOOD DAY");
 assert.equal(poster.footer, "LOOKING");
 assert.equal(poster.credit, "newshows");
 assert.equal(lettering("birthday").title, "Happy Birthday");

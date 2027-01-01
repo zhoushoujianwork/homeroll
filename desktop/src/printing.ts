@@ -67,7 +67,7 @@ export const paperOptions = ["jpn_hagaki_100x148mm", "om_dsc-photo_89x119mm", "o
 export function lettering(template: PrintDesign["template"]) {
   const plain = { template, title: "", subtitle: "", footer: "", credit: "", date: "" };
   if (template === "poster") return {
-    ...plain, title: "TOUCH", subtitle: "NES SHOWS\nHAVE A GODD DAY", footer: "LOOKING", credit: "newshows",
+    ...plain, title: "TOUCH", subtitle: "NES SHOWS\nHAVE A GOOD DAY", footer: "LOOKING", credit: "newshows",
   };
   if (template === "birthday") return { ...plain, title: "Happy Birthday" };
   return plain;

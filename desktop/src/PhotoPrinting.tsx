@@ -41,7 +41,8 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     setPage(0);
     setPhoto(undefined);
     setChoosing(true);
-    reset();
+    // Keep the last submission result visible when returning to this tab.
+    resetProof();
     if (controller.current && busy !== "submit") controller.current.abort();
   }, [active, query]);
 
@@ -76,9 +77,13 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   }, [approval]);
 
   function reset() {
-    setApproval(undefined);
     setError("");
     setJob("");
+    resetProof();
+  }
+
+  function resetProof() {
+    setApproval(undefined);
     setCompare(false);
     setProofError(false);
     setDraft("");
