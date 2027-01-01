@@ -385,3 +385,17 @@
   accent-color: var(--accent);
   cursor: pointer;
 }
+
+@media (max-height: 650px) {
+  .tiers-board:has([data-workspace-id]) .tier-zone {
+    padding-block: 6px;
+  }
+
+  .tiers-board:has([data-workspace-id]) .tier-grid {
+    margin-top: 4px;
+  }
+
+  .tiers-board:has([data-workspace-id]) .tier-between {
+    min-height: 20px;
+  }
+}
