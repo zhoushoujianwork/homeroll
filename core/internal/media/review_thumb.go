@@ -44,19 +44,7 @@ func ReviewThumbnailContext(ctx context.Context, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	orientation := 1
-	if format, ok := exifFormats[strings.ToLower(filepath.Ext(path))]; ok {
-		_, _ = imagemeta.Decode(imagemeta.Options{
-			R:           &exifReader{io.NewSectionReader(f, 0, info.Size()), 4 << 20},
-			ImageFormat: format, Sources: imagemeta.EXIF, LimitNumTags: 2048, LimitTagSize: 512,
-			ShouldHandleTag: func(t imagemeta.TagInfo) bool { return t.Tag == "Orientation" && t.Namespace == "IFD0" },
-			HandleTag: func(t imagemeta.TagInfo) error {
-				orientation = int(tagNumber(t.Value))
-				return imagemeta.ErrStopWalking
-			},
-			Warnf: func(string, ...any) {},
-		})
-	}
+	orientation := exifOrientation(io.NewSectionReader(f, 0, info.Size()), filepath.Ext(path))
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -68,6 +56,50 @@ func ReviewThumbnailContext(ctx context.Context, path string) ([]byte, error) {
 	if w != cfg.Width || h != cfg.Height {
 		thumb = resizeBilinearRGBA(thumb, w, h)
 	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, oriented(thumb, orientation), &jpeg.Options{Quality: 82}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+type thumbnailReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r thumbnailReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(buf)
+}
+
+// OrientJPEG uses the original EXIF even when the working pixels have been
+// normalized by ColorSync. Both decoders return zero-origin images.
+func OrientJPEG(data []byte, src image.Image) image.Image {
+	return oriented(src, exifOrientation(io.NewSectionReader(bytes.NewReader(data), 0, int64(len(data))), ".jpg"))
+}
+
+func exifOrientation(r *io.SectionReader, ext string) int {
+	orientation := 1
+	if format, ok := exifFormats[strings.ToLower(ext)]; ok {
+		_, _ = imagemeta.Decode(imagemeta.Options{
+			R:           &exifReader{r, 4 << 20},
+			ImageFormat: format, Sources: imagemeta.EXIF, LimitNumTags: 2048, LimitTagSize: 512,
+			ShouldHandleTag: func(t imagemeta.TagInfo) bool { return t.Tag == "Orientation" && t.Namespace == "IFD0" },
+			HandleTag: func(t imagemeta.TagInfo) error {
+				orientation = int(tagNumber(t.Value))
+				return imagemeta.ErrStopWalking
+			},
+			Warnf: func(string, ...any) {},
+		})
+	}
+	return orientation
+}
+
+func oriented(src image.Image, orientation int) image.Image {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
 	if orientation >= 2 && orientation <= 8 {
 		dw, dh := w, h
 		if orientation >= 5 {
@@ -86,26 +118,10 @@ func ReviewThumbnailContext(ctx context.Context, path string) ([]byte, error) {
 				if orientation == 3 || orientation == 4 || orientation == 7 || orientation == 8 {
 					dy = dh - 1 - dy
 				}
-				dst.SetRGBA(dx, dy, thumb.RGBAAt(x, y))
+				dst.Set(dx, dy, src.At(x, y))
 			}
 		}
-		thumb = dst
+		return dst
 	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, thumb, &jpeg.Options{Quality: 82}); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
-}
-
-type thumbnailReader struct {
-	ctx context.Context
-	src io.Reader
-}
-
-func (r thumbnailReader) Read(buf []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.src.Read(buf)
+	return src
 }

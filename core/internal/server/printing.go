@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhoushoujianwork/rollmori/core/internal/media"
+	"github.com/zhoushoujianwork/rollmori/core/internal/printstudio"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/photoprint"
 	"github.com/zhoushoujianwork/rollmori/core/pkg/photoprint/selphy"
 )
@@ -30,6 +33,7 @@ type printTarget struct {
 type printApproval struct {
 	printTarget
 	asset, digest, paper, token string
+	rendered                    []byte
 	until                       time.Time
 }
 
@@ -60,7 +64,11 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.mu.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	timeout := 60 * time.Second
+	if r.PathValue("action") == "submit" {
+		timeout = 180 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	decode := func(dst any) bool {
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
@@ -78,28 +86,64 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		p.pending = nil
 		p.discover(ctx, w)
-	case "preview":
+	case "profiles":
+		if decode(&struct{}{}) {
+			writeJSON(w, 200, map[string]any{"profiles": printstudio.Profiles()})
+		}
+	case "preview", "render":
 		var req struct {
-			Asset  string `json:"asset_id"`
-			Device string `json:"device_id"`
-			Media  string `json:"media"`
+			Asset  string              `json:"asset_id"`
+			Device string              `json:"device_id"`
+			Media  string              `json:"media"`
+			Design *printstudio.Design `json:"design"`
 		}
 		p.pending = nil
 		if !decode(&req) {
 			return
 		}
+		offline := r.PathValue("action") == "render"
 		t, ok := p.targets[req.Device]
-		if !ok || req.Media == "" || !slices.Contains(t.device.Media, req.Media) {
+		if offline && req.Design == nil {
+			fail(400, "请提供排版设置")
+			return
+		}
+		if !offline && (!ok || req.Media == "" || !slices.Contains(t.device.Media, req.Media)) {
 			fail(400, "请重新搜索打印机并选择可用相纸")
 			return
 		}
-		_, digest, err := p.server.printJPEG(ctx, req.Asset, "")
+		data, digest, err := p.server.printJPEG(ctx, req.Asset, "")
 		if err != nil {
 			fail(422, err.Error())
 			return
 		}
-		p.pending = &printApproval{printTarget: t, asset: req.Asset, digest: digest, paper: req.Media, token: rand.Text(), until: time.Now().Add(2 * time.Minute)}
-		writeJSON(w, 200, map[string]any{"token": p.pending.token, "expires_in": 120})
+		result := map[string]any{}
+		var job []byte
+		if req.Design != nil {
+			var proof []byte
+			job, proof, err = renderPrint(ctx, data, req.Media, *req.Design)
+			if err != nil {
+				fail(422, err.Error())
+				return
+			}
+			result["image"] = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(proof)
+		}
+		if !offline {
+			// Use the approved bytes verbatim, even if fonts or profiles change.
+			p.pending = &printApproval{printTarget: t, asset: req.Asset, digest: digest, paper: req.Media, token: rand.Text(), until: time.Now().Add(2 * time.Minute), rendered: job}
+			token := p.pending.token
+			// Drop the approved photo even if the user closes the preview
+			// without submitting. Only retain the token in the timer.
+			time.AfterFunc(time.Until(p.pending.until), func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if p.pending != nil && p.pending.token == token {
+					p.pending = nil
+				}
+			})
+			result["token"] = token
+			result["expires_in"] = 120
+		}
+		writeJSON(w, 200, result)
 	case "submit":
 		var req struct {
 			Token   string `json:"token"`
@@ -119,6 +163,9 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			fail(422, err.Error())
 			return
+		}
+		if a.rendered != nil {
+			data = a.rendered
 		}
 		job, err := a.plugin.Print(ctx, a.device, a.paper, data)
 		if err != nil || job == "" {
@@ -208,4 +255,16 @@ func (s *Server) printJPEG(ctx context.Context, id, want string) ([]byte, string
 		return data, trace.SHA256, nil
 	}
 	return nil, "", invalid
+}
+
+func renderPrint(ctx context.Context, data []byte, paper string, d printstudio.Design) ([]byte, []byte, error) {
+	src, err := printstudio.Source(ctx, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	layout, err := printstudio.Render(ctx, media.OrientJPEG(data, src), paper, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	return printstudio.Output(ctx, layout, d.Profile)
 }

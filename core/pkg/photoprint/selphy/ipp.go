@@ -82,7 +82,8 @@ func request(ctx context.Context, uri, script, media string, photo []byte) (attr
 		if err := os.WriteFile(path, photo, 0600); err != nil {
 			return nil, err
 		}
-		args[3] = "30"
+		// The CP1500 can keep Print-Job open through the full dye cycle.
+		args[3] = "120"
 		args = append(args, "-d", "media="+media, "-f", path)
 	}
 	data, err := run(ctx, "ipptool", append(args, uri, test)...)

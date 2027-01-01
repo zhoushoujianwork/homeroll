@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { jpegCandidate, paperSize, verifiedPrint } from "./printing.ts";
+import { blankDesign, calibrationKey, colorSettings, coolTrial, jpegCandidate, lettering, paperSize, photoDetails, restoreColor, verifiedPrint } from "./printing.ts";
 
 assert(jpegCandidate({ original_name: "photo.JPG" }));
 assert(jpegCandidate({ canonical_uri: "/local/photo.jpeg" }));
@@ -22,3 +22,37 @@ const approval = verifiedPrint(selected, preview, 0);
 assert.deepEqual(approval.consume(selected, 9999), { token: "one-use", confirm: true });
 assert.equal(approval.consume(selected, 9999), undefined);
 console.log("Print selection, expiry and duplicate submission checks passed");
+
+const poster = { ...blankDesign, ...lettering("poster"), ...coolTrial };
+assert.equal(poster.title, "TOUCH");
+assert.equal(poster.subtitle, "NES SHOWS\nHAVE A GODD DAY");
+assert.equal(poster.footer, "LOOKING");
+assert.equal(poster.credit, "newshows");
+assert.equal(lettering("birthday").title, "Happy Birthday");
+assert.deepEqual({ ...blankDesign, ...poster, ...lettering("plain") }, { ...blankDesign, ...coolTrial });
+assert.equal(blankDesign.fit, "fit");
+assert.equal(photoDetails({ width: 3648, height: 5472, size_bytes: 7600000 }), "3648 × 5472 · 7.60 MB");
+assert.deepEqual(colorSettings(poster), { temperature: -8, red: -6, brightness: 0, contrast: 0, saturation: 0, profile: "" });
+
+const device = { id: "a", calibration_id: "stable" };
+assert.equal(calibrationKey(undefined, "card"), "");
+assert.equal(calibrationKey(device, ""), "");
+assert.equal(calibrationKey(device, "card"), calibrationKey({ ...device, id: "b" }, "card"));
+assert.notEqual(calibrationKey(device, "card"), calibrationKey(device, "postcard"));
+assert.notEqual(calibrationKey({ id: "a" }, "card"), calibrationKey({ id: "b" }, "card"));
+const saved = JSON.stringify({ ...poster, profile: "profile-id" });
+assert.deepEqual(restoreColor(saved, [{ id: "profile-id" }]), { ...coolTrial, profile: "profile-id" });
+assert.equal(restoreColor(saved, []), undefined);
+for (const raw of ["{", "null", null, "{}", ...[101, -101, "10", 1.3].map(red => JSON.stringify({ ...coolTrial, red }))]) {
+  assert.equal(restoreColor(raw, []), undefined);
+}
+const designed = { ...selected, design: poster };
+const checked = verifiedPrint(designed, { ...preview, image: "proof" }, 0);
+assert.equal(checked.image, "proof");
+for (const change of [{ red: 5 }, { profile: "other" }, { footer: "changed" }, { border: 4 }, { fit: "fill" }]) {
+  assert.equal(checked.consume({ ...designed, design: { ...poster, ...change } }, 1), undefined);
+}
+assert.equal(checked.consume(selected, 1), undefined);
+assert.deepEqual(checked.consume(designed, 1), { token: "one-use", confirm: true });
+assert.equal(checked.consume(designed, 2), undefined);
+console.log("Print design, profiles and approval binding passed");
