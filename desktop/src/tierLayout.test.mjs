@@ -78,7 +78,7 @@ const complex = { ...initial, levels: [["library"], ["mac", "ssd"], ["drive", "o
 assert.equal(setWorkspace(complex, input), complex);
 assert.equal(setWorkspace(editStage(draft, 1, false), input).workspace, undefined);
 
-for (const action of ["stage", "finish", "ready"]) {
+for (const action of ["stage", "finish", "ready", "workspace_release"]) {
   const batch = { preview_id: "page1", items: [original, original, original], next_offset: 20 };
   for (const invalid of [undefined, [], [-1], [3], [1, 1], [0.5], [NaN], ["0"]]) {
     assert.equal(tierConfirmation(action, batch, false, invalid), undefined);
@@ -93,3 +93,10 @@ for (const action of ["stage", "finish", "ready"]) {
 for (const action of ["copy", "release"]) {
   assert.deepEqual(tierConfirmation(action, localPlan, false, [0]), { preview_id: "local", confirm: true });
 }
+
+assert.equal(tierConfirmation("workspace_release", mixedPlan, true), undefined);
+assert.equal(tierConfirmation("workspace_release", mixedPlan, false, [1]), undefined);
+assert.equal(tierDownloadBytes("workspace_release", mixedPlan), 256);
+assert.deepEqual(tierConfirmation("workspace_release", mixedPlan, true, [1]), {
+  preview_id: "mixed", selected_indices: [1], confirm: true, confirm_downloads: true,
+});

@@ -1,4 +1,4 @@
-import type { TierState, TierLayout, TierBatch, TierAction, TierConfirmation } from "./tierLayout";
+import type { TierState, TierLayout, TierBatch, TierRunAction, TierConfirmation } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
 import {
@@ -1393,7 +1393,7 @@ export const api = {
   previewTiers: (revision: string, layout: TierLayout) =>
     tierRequest<TierState & { preview_id: string }>("preview", { revision, layout }),
   applyTiers: (preview_id: string) => tierRequest<TierState>("apply", { preview_id, confirm: true }),
-  previewTierBatch: (revision: string, action: TierAction | "ready", offset?: number) =>
+  previewTierBatch: (revision: string, action: TierRunAction, offset?: number) =>
     tierRequest<TierBatch>("run/preview", { revision, action, offset }),
   applyTierBatch: (confirmation: TierConfirmation) =>
     tierRequest<{ completed: number; warnings: string[] }>("run/apply", confirmation),

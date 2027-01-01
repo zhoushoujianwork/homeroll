@@ -22,6 +22,7 @@ export interface TierState {
   warnings: string[];
 }
 export type TierAction = "copy" | "stage" | "finish" | "release";
+export type TierRunAction = TierAction | "ready" | "workspace_release";
 type SafetyCount = { count: number; bytes: number };
 export interface TierSafety {
   verified: SafetyCount;
@@ -63,17 +64,17 @@ export interface TierConfirmation {
 }
 
 // Only the items in this release preview can request a billable read.
-export function tierDownloadBytes(action: TierAction | "ready", plan: TierBatch): number | undefined {
-  if (action !== "release") return undefined;
+export function tierDownloadBytes(action: TierRunAction, plan: TierBatch): number | undefined {
+  if (action !== "release" && action !== "workspace_release") return undefined;
   const cloudItems = plan.items?.filter(item => item.cloud_uri);
   if (!cloudItems?.length) return undefined;
   return plan.cloud?.download_bytes || cloudItems.reduce((sum, item) => sum + item.bytes, 0);
 }
 
-export function tierConfirmation(action: TierAction | "ready", plan: TierBatch, consent: boolean, selected?: number[]): TierConfirmation | undefined {
+export function tierConfirmation(action: TierRunAction, plan: TierBatch, consent: boolean, selected?: number[]): TierConfirmation | undefined {
   if (!plan.preview_id || !plan.items?.length) return;
   const body: TierConfirmation = { preview_id: plan.preview_id, confirm: true };
-  if (action === "stage" || action === "finish" || action === "ready") {
+  if (action === "stage" || action === "finish" || action === "ready" || action === "workspace_release") {
     if (!selected?.length || new Set(selected).size !== selected.length ||
         selected.some(i => !Number.isInteger(i) || i < 0 || i >= plan.items.length)) return;
     body.selected_indices = [...selected].sort((a, b) => a - b);

@@ -4,7 +4,7 @@ import { api, type WorkspaceItem, type WorkspacePage } from "./api";
 import { formatBytes } from "./archive";
 import { IconDrive } from "./icons";
 import { tr } from "./i18n";
-import { tierConfirmation, type TierBatch } from "./tierLayout";
+import { tierConfirmation, tierDownloadBytes, type TierBatch } from "./tierLayout";
 import "./workspaceAlbum.css";
 
 type Props = { busy: boolean; onSetup: () => void; onArchived: () => void };
@@ -37,13 +37,24 @@ function Thumbnail({ item, workspace }: { item: WorkspaceItem; workspace: string
   return <span aria-hidden="true">{ext.length <= 6 ? ext.toUpperCase() : "FILE"}</span>;
 }
 
+type Review = { action: "ready" | "workspace_release"; plan: TierBatch };
+
 function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { opener: HTMLButtonElement; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [ready, setReady] = useState(false);
   const [offset, setOffset] = useState(0);
   const [revision, reload] = useState(0);
   const [page, setPage] = useState<WorkspacePage>();
-  const [plan, setPlan] = useState<TierBatch>();
+  const [review, setReview] = useState<Review>();
+  const plan = review?.plan;
+  const release = review?.action === "workspace_release";
+  const [consent, setConsent] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [poster, setPoster] = useState<number>();
+  const [frameState, setFrameState] = useState<"loading" | "ready" | "failed">("loading");
+  const frame = poster === undefined ? undefined : page?.items[poster];
+  const stop = useRef(false);
+  const [marking, setMarking] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
@@ -81,7 +92,7 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
     (root.querySelector<HTMLElement>(pendingFocus.current) ??
       root.querySelector<HTMLElement>('[aria-pressed="true"], [data-workspace-close]'))?.focus();
     pendingFocus.current = "";
-  }, [page, plan, error, working]);
+  }, [page, plan, error, working, poster]);
 
   function refresh(nextReady = ready, nextOffset = offset, message = "") {
     setPage(undefined);
@@ -89,58 +100,80 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
     setOffset(nextOffset);
     setError("");
     setNotice(message);
-    setPlan(undefined);
+    setReview(undefined);
+    setPicked([]);
     reload(n => n + 1);
   }
   function back() {
-    pendingFocus.current = "[data-workspace-preview]";
-    setPlan(undefined);
+    if (poster !== undefined) {
+      pendingFocus.current = '[data-workspace-poster="' + poster + '"]';
+      setPoster(undefined);
+      return;
+    }
+    pendingFocus.current = release ? "[data-workspace-release]" : "[data-workspace-preview]";
+    setReview(undefined);
     setError("");
   }
-  async function toggle(item: WorkspaceItem) {
-    if (!page || locked) return;
-    setWorking(tr("正在核对文件…"));
+
+  async function toggle(items: WorkspaceItem[]) {
+    if (!page || locked || !items.length) return;
     setError("");
     setNotice("");
+    stop.current = false;
+    setMarking(items.length > 1);
+    let done = 0;
+    let failed = false;
     try {
-      await api.setWorkspaceReady(page.revision, item, !ready);
-      pendingFocus.current = '[aria-pressed="true"]';
-      refresh();
+      for (const item of items) {
+        if (stop.current) break;
+        setWorking(tr("正在更新标记 · {0}/{1}", done + 1, items.length));
+        await api.setWorkspaceReady(page.revision, item, !ready);
+        done++;
+      }
     } catch {
-      setError(tr("无法更新标记，请重新扫描工作层并重试。"));
+      failed = true;
     } finally {
+      pendingFocus.current = '[aria-pressed="true"]';
+      refresh(ready, offset, items.length > 1 ? tr("已更新 {0}/{1} 项", done, items.length) : "");
+      if (failed) setError(tr("无法更新标记，请重新扫描工作层并重试。"));
+      setMarking(false);
       setWorking("");
     }
   }
-  async function preview() {
-    if (!page || !ready || locked) return;
+
+  async function preview(action: Review["action"], start: number) {
+    if (!page || (action === "ready" && !ready) || locked) return;
     setWorking(tr("读取中…"));
     setError("");
     setNotice("");
+    setSelected([]);
+    setConsent(false);
     try {
-      const batch = await api.previewTierBatch(page.revision, "ready", offset);
-      if (!batch.preview_id || !batch.items?.length) {
+      const batch = await api.previewTierBatch(page.revision, action, start);
+      if (action === "ready" && (!batch.preview_id || !batch.items?.length)) {
         setError(tr("没有可归档的项目，请刷新。"));
         return;
       }
-      setSelected([]);
-      pendingFocus.current = "[data-workspace-select]";
-      setPlan(batch);
+      pendingFocus.current = batch.items?.length ? "[data-workspace-select]" : "[data-workspace-back]";
+      setReview({ action, plan: batch });
     } catch {
+      setReview(undefined);
       setError(tr("请检查归档目标并重新预览。"));
     } finally {
       setWorking("");
     }
   }
-  const approval = plan && tierConfirmation("ready", plan, false, selected);
-  async function archive() {
+  const approval = review && tierConfirmation(review.action, review.plan, consent, selected);
+  const download = review && tierDownloadBytes(review.action, review.plan);
+  async function apply() {
     if (!approval || locked) return;
     setWorking(tr("处理中…"));
     try {
       const result = await api.applyTierBatch(approval);
-      const receipt = tr("已归档 {0} 项，工作副本已保留。", result.completed);
+      const receipt = release ? tr("已移入废纸篓 {0} 项", result.completed)
+        : tr("已归档 {0} 项，工作副本已保留。", result.completed);
       pendingFocus.current = '[aria-pressed="true"]';
-      refresh(true, offset, [receipt, ...(result.warnings ?? []).map(w => tr(w))].join(" "));
+      refresh(ready, offset, [receipt, ...(result.warnings ?? []).map(w => tr(w))].join(" "));
       onArchived();
     } catch {
       back();
@@ -153,7 +186,7 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
   return <dialog ref={dialog} className="trace-dialog workspace-album" data-workspace-album
     aria-labelledby="workspace-title" onCancel={event => {
       event.preventDefault();
-      if (!working) plan ? back() : close();
+      if (!working) plan || frame ? back() : close();
     }} onKeyDown={event => {
       if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "w") {
         event.preventDefault();
@@ -161,12 +194,15 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
       }
     }}>
     <header>
-      <h2 id="workspace-title">{plan ? tr("归档预览") : tr("SSD 工作层")}</h2>
-      {!plan && <button className="mini-btn" disabled={!!working || (!page && !error)}
+      <h2 id="workspace-title">{frame ? tr("画面预览") : release ? tr("回收暂存副本") : plan ? tr("归档预览") : tr("SSD 工作层")}</h2>
+      {!plan && !frame && page?.workspace && <button className="mini-btn" data-workspace-release
+        disabled={locked} onClick={() => preview("workspace_release", 0)}>{tr("预览回收")}</button>}
+      {!plan && !frame && <button className="mini-btn" disabled={!!working || (!page && !error)}
         onClick={() => refresh()}>{tr("刷新")}</button>}
       <button data-workspace-close className="mini-btn" disabled={!!working} onClick={close}>{tr("关闭")}</button>
     </header>
-    {working && <div role="status">{working}</div>}
+    {working && <div role="status">{working} {marking &&
+      <button className="mini-btn" onClick={() => { stop.current = true; setWorking(tr("正在停止")); }}>{tr("停止")}</button>}</div>}
     {error && <div role="alert">{error}</div>}
     {notice && <div role="status">{notice}</div>}
     {!page && !error && <div role="status">{tr("读取中…")}</div>}
@@ -174,29 +210,52 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
       <p>{tr("在分层存储中选择 SSD 文件夹，查看待处理素材。")}</p>
       <footer><button className="apple-btn primary" data-workspace-setup
         onClick={() => { close(); onSetup(); }}>{tr("设置工作层")}</button></footer>
+    </> : frame ? <>
+      <p>{frame.original_name || frame.source} · {formatBytes(frame.bytes)}</p>
+      {frameState === "loading" && <p role="status">{tr("读取中…")}</p>}
+      {frameState === "failed" ? <p role="alert">{tr("无法生成预览。请检查文件和本机解码工具。")}</p> :
+        <img data-workspace-frame alt={tr("画面预览")} hidden={frameState !== "ready"}
+          src={api.mediaFileURL(frame.replica_id) + "&workspace=" + encodeURIComponent(page.workspace) + "&poster=1"}
+          onError={() => setFrameState("failed")} onLoad={() => setFrameState("ready")} />}
+      <footer><button className="apple-btn secondary" data-workspace-back onClick={back}>{tr("返回")}</button></footer>
     </> : plan ? <>
-      <p>{tr("仅复制勾选项到本地归档盘，保留工作副本。")}</p>
-      <ul className="workspace-list">
+      <p>{release ? tr("仅回收已完成的暂存副本。核验通过后移入废纸篓，空间可能不会立即释放。")
+        : tr("仅复制勾选项到本地归档盘，保留工作副本。")}</p>
+      {!!plan.items?.length && <ul key={plan.preview_id} className="workspace-list">
         {plan.items.map((item, i) => {
           const name = item.original_name || item.source.split(/[\\/]/).pop() || item.source;
           return <li key={item.source}>
             <input type="checkbox" data-workspace-select={i} aria-label={tr("选择 {0}", name)}
               disabled={locked} checked={selected.includes(i)}
-              onChange={e => setSelected(e.target.checked ? [...selected, i] : selected.filter(n => n !== i))} />
+              onChange={e => {
+                setConsent(false);
+                setSelected(e.target.checked ? [...selected, i] : selected.filter(n => n !== i));
+              }} />
             <details>
-              <summary>{name} · {formatBytes(item.bytes)} → {item.targets.map(targetName).join(" · ")}</summary>
-              <div>{tr("来源")} · {item.source}</div>
-              {item.targets.map(path => <div key={path}>{tr("写入位置")} · {path}</div>)}
+              <summary>{name} · {formatBytes(item.bytes)}
+                {release ? " · " + tr("保留副本") + " · " : " → "}{item.targets.map(targetName).join(" · ")}</summary>
+              <div>{release ? tr("移入废纸篓") : tr("来源")} · {item.source}</div>
+              {item.targets.map(path => <div key={path}>{release ? tr("保留副本") : tr("写入位置")} · {path}</div>)}
+              {item.cloud_uri && <div>{tr("云端原件")} · {item.cloud_uri} {item.storage_class}</div>}
             </details>
           </li>;
         })}
-      </ul>
+      </ul>}
       {plan.warnings?.map((w, i) => <p key={i}>{tr(w)}</p>)}
+      {download !== undefined && <label className="workspace-consent">
+        <input type="checkbox" data-workspace-consent disabled={locked || !selected.length} checked={consent}
+          onChange={e => setConsent(e.target.checked)} />
+        {tr("同意下载完整云端原件（预计 {0}）并校验 SHA-256，可能产生流量和取回费用。",
+          formatBytes(selected.length ? selected.reduce((sum, i) => sum + (plan.items[i].cloud_uri ? plan.items[i].bytes : 0), 0) : download))}
+      </label>}
       <footer>
         <span>{tr("已选 {0} 项 · {1}", selected.length, formatBytes(selected.reduce((sum, i) => sum + plan.items[i].bytes, 0)))}</span>
         <button className="apple-btn secondary" data-workspace-back disabled={!!working} onClick={back}>{tr("返回")}</button>
-        <button className="apple-btn primary" data-workspace-confirm disabled={!approval || locked}
-          onClick={archive}>{tr("归档所选项")}</button>
+        {release && !!plan.next_offset && <button className="apple-btn secondary" data-workspace-next
+          disabled={locked} onClick={() => preview("workspace_release", plan.next_offset!)}>{tr("查看下一批")}</button>}
+        {!!plan.items?.length && <button className={release ? "apple-btn danger" : "apple-btn primary"}
+          data-workspace-confirm disabled={!approval || locked} onClick={apply}>
+          {release ? tr("确认移入废纸篓") : tr("归档所选项")}</button>}
       </footer>
     </> : <>
       <div className="segmented" role="group" aria-label={tr("SSD 工作层")}>
@@ -208,16 +267,34 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
             refresh(value, 0);
           }}>{value ? tr("待归档") : tr("待处理")} · {value ? page.ready_count : page.pending_count}</button>)}
       </div>
-      {!ready && page.items.length > 0 && <p>{tr("标记完成后可在「待归档」中预览和归档。")}</p>}
+      {page.items.length > 0 && <div className="workspace-batch">
+        <label><input type="checkbox" data-workspace-all checked={picked.length === page.items.length}
+          ref={el => { if (el) el.indeterminate = !!picked.length && picked.length !== page.items.length; }}
+          disabled={locked} onChange={e => setPicked(e.target.checked ? page.items.map(item => item.replica_id) : [])} />
+          {tr("本页全选")}</label>
+        {picked.length > 0 && <button className="apple-btn primary" data-workspace-batch disabled={locked}
+          onClick={() => toggle(page.items.filter(item => picked.includes(item.replica_id)))}>
+          {ready ? tr("撤销完成 · {0}", picked.length) : tr("标记完成 · {0}", picked.length)}</button>}
+      </div>}
       {page.items.length ? <ul className="workspace-list">
-        {page.items.map(item => {
+        {page.items.map((item, index) => {
           const name = item.original_name || item.source.split(/[\\/]/).pop() || item.source;
           const label = ready ? tr("撤销完成") : tr("标记完成");
           return <li key={item.replica_id} data-workspace-item>
-            <div className="workspace-thumb"><Thumbnail item={item} workspace={page.workspace} /></div>
+            <input type="checkbox" data-workspace-pick={index} aria-label={tr("选择 {0}", name)} disabled={locked}
+              checked={picked.includes(item.replica_id)}
+              onChange={e => setPicked(e.target.checked ? [...picked, item.replica_id] : picked.filter(id => id !== item.replica_id))} />
+            {/\.(insv|mp4|mov|lrv|360|insp)$/i.test(item.source) ?
+              <button className="workspace-thumb" data-workspace-poster={index} disabled={locked}
+                aria-label={tr("预览画面 · {0}", name)} onClick={() => {
+                  setFrameState("loading");
+                  setPoster(index);
+                  pendingFocus.current = "[data-workspace-back]";
+                }}>{item.source.split(".").pop()?.toUpperCase()}<span>{tr("预览")}</span></button> :
+              <div className="workspace-thumb"><Thumbnail item={item} workspace={page.workspace} /></div>}
             <details><summary>{name} · {formatBytes(item.bytes)}</summary><div>{item.source}</div></details>
             <button className="apple-btn secondary" data-workspace-toggle aria-label={label + " · " + name}
-              disabled={locked} onClick={() => toggle(item)}>{label}</button>
+              disabled={locked || picked.length > 0} onClick={() => toggle([item])}>{label}</button>
           </li>;
         })}
       </ul> : <p>{ready ? tr("标记完成的素材会出现在这里。") : tr("工作层暂无待处理素材。")}</p>}
@@ -230,7 +307,7 @@ function AlbumDialog({ busy, onSetup, onArchived, opener, close }: Props & { ope
             onClick={() => refresh(ready, page.next_offset)}>{tr("下一页")}</button>
         </>}
         {ready && !!page.items.length && <button className="apple-btn primary" data-workspace-preview
-          disabled={locked} onClick={preview}>{tr("预览归档")}</button>}
+          disabled={locked || !!picked.length} onClick={() => preview("ready", offset)}>{tr("预览归档")}</button>}
       </footer>}
     </>)}
   </dialog>;
