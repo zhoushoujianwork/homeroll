@@ -24,7 +24,7 @@ export function PrintStatusPanel({ deviceId, expectedJob }: { deviceId?: string;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + 3 * 60_000;
-    async function read() {
+    async function read(retried = false) {
       setReading(true);
       try {
         const next = await api.printStatus(deviceId, abort.signal);
@@ -36,11 +36,19 @@ export function PrintStatusPanel({ deviceId, expectedJob }: { deviceId?: string;
         setFailed(false);
         setStatus(next);
         if (!deviceId && printOutcome(next) === "active" && Date.now() < deadline) {
-          timer = setTimeout(read, 3000);
+          timer = setTimeout(() => read(), 3000);
         }
       } catch (error) {
         if (abort.signal.aborted) return;
-        const missing = !deviceId && !expectedJob && (error as { status?: number })?.status === 404;
+        const code = (error as { status?: number })?.status;
+        const recent = !deviceId && !expectedJob;
+        // A previous status read can still be finishing when the tab reopens.
+        // Retry only the read, never discovery, preview or submission.
+        if (recent && code === 409 && !retried) {
+          timer = setTimeout(() => read(true), 250);
+          return;
+        }
+        const missing = recent && code === 404;
         setFailed(!missing);
         if (missing) setStatus(undefined);
       } finally {
