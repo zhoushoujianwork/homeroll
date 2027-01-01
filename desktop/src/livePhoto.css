@@ -1,0 +1,57 @@
+.live-hover-host,
+.live-hover-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.live-hover-host {
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.live-hover-video {
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+.live-hover-video.is-playing { opacity: 1; }
+
+.live-photo-badge {
+  z-index: 1;
+  padding: 2px;
+  box-shadow: 0 1px 4px #0002;
+}
+
+.live-photo-toggle {
+  min-height: 32px;
+  padding: 5px 11px 5px 8px;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.live-photo-toggle[aria-pressed="true"] svg { color: #ffda65; }
+.live-photo-toggle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #0009;
+}
+
+.live-photo-stage .live-photo-message {
+  z-index: 2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-hover-host { display: none; }
+}
+
+/* Keep tile commands visible above the late-mounted motion layer. */
+.photo-frame:has(.live-hover-host) :is(.tile-action, .tile-tag-pills) {
+  z-index: 1;
+}
