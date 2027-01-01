@@ -314,6 +314,8 @@ func (s *Server) tierRoutes() {
 		})
 	}
 	s.archiveResultThumbRoutes()
+	handle("GET /api/archive/workspace", s.workspaceAlbum)
+	handle("POST /api/archive/workspace", s.markWorkspace)
 	handle("GET /api/archive/results", s.archiveResults)
 	handle("GET /api/archive/tiers", func(w http.ResponseWriter, r *http.Request, state tierState) { writeJSON(w, 200, state) })
 	handle("POST /api/archive/tiers/preview", func(w http.ResponseWriter, r *http.Request, state tierState) {

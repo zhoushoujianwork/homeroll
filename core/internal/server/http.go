@@ -1395,6 +1395,10 @@ func (s *Server) routes() {
 			http.NotFound(w, r)
 			return
 		}
+		if r.URL.Query().Has("workspace") {
+			s.workspaceImage(w, r, rep)
+			return
+		}
 		if strings.HasPrefix(rep.URI, "s3://") {
 			s.serveS3MediaPreview(w, r, rep)
 			return
