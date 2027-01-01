@@ -1310,6 +1310,9 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
+      if (target === "timeline_pending" || target === "timeline_ready" || target === "timeline_review") {
+        return hidden && tab === "timeline" && !!document.querySelector("[data-workspace-open]");
+      }
       if (target === "dedupe_batch") return hidden && tab === "dedupe" && dedupeSubView === "history";
       if (target === "dedupe_compare" || target === "dedupe_similar") {
         if (tab !== "dedupe" || dedupeSubView !== "similar") return false;
@@ -3263,6 +3266,9 @@ function Desktop({ native }: { native?: AppInfo }) {
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
                 handleDedupeSubViewChange(nextTab === "dedupe_cloud" ? "insights" : "similar");
                 navigateTab("dedupe", true);
+              } else if (previewTarget === "timeline_pending" || previewTarget === "timeline_ready" || previewTarget === "timeline_review") {
+                setTimelineFilter("all");
+                navigateTab("timeline", true);
               } else if (timeView) {
                 navigateTab("timeline", true);
                 setTimelineFilter("all");

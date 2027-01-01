@@ -44,11 +44,12 @@ export async function waitForCapture(
   throw new Error("Timed out waiting for a fresh RollMori view at the requested size");
 }
 
-export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "plan_workspace" | "plan_stage" | "plan_finish" | "dedupe_batch";
+export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "plan_workspace" | "plan_stage" | "plan_finish" | "timeline_pending" | "timeline_ready" | "timeline_review" | "dedupe_batch";
 
 export function fixturePreview(target: string | undefined, hidden: boolean): PreviewTarget | undefined {
   if (target !== "plan_coverage" && target !== "plan_repair" && target !== "plan_existing" &&
-      target !== "plan_workspace" && target !== "plan_stage" && target !== "plan_finish" && target !== "dedupe_batch") return;
+      target !== "plan_workspace" && target !== "plan_stage" && target !== "plan_finish" && target !== "dedupe_batch" &&
+      target !== "timeline_pending" && target !== "timeline_ready" && target !== "timeline_review") return;
   if (!hidden) throw new Error("Preview capture requires a hidden fixture");
   return target;
 }
@@ -60,6 +61,7 @@ export function dismissFixturePreview() {
   document.querySelector<HTMLButtonElement>("dialog.existing-backup[open] [data-existing-close]")?.click();
   document.querySelector<HTMLButtonElement>("dialog.batch-restore[open] [data-batch-cancel]")?.click();
   document.querySelector<HTMLButtonElement>("button[data-tier-back]")?.click();
+  document.querySelector<HTMLButtonElement>("dialog[open] [data-workspace-close]")?.click();
 }
 
 export function existingFixtureDirectory(target: string) {
@@ -75,6 +77,29 @@ export async function prepareFixturePreview(
   const wait = (selector: string) => waitForCapture(
     () => ready() && !!document.querySelector(selector), deadline, width, height,
   );
+  if (target === "timeline_pending" || target === "timeline_ready" || target === "timeline_review") {
+    const click = async (selector: string) => {
+      await wait(selector + ":enabled");
+      document.querySelector<HTMLButtonElement>(selector)!.click();
+    };
+    await click("[data-workspace-open]");
+    await wait("dialog[open] [data-workspace-item]");
+    if (target !== "timeline_pending") {
+      await click("[data-workspace-tab=ready]");
+      await wait("[data-workspace-preview]:enabled");
+    }
+    if (target === "timeline_review") {
+      await click("[data-workspace-preview]");
+      await click('[data-workspace-select="0"]');
+      await wait("[data-workspace-confirm]:enabled");
+    } else {
+      await waitForCapture(() => {
+        const images = [...document.querySelectorAll<HTMLImageElement>("[data-workspace-item] img")];
+        return ready() && images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0);
+      }, deadline, width, height);
+    }
+    return;
+  }
   if (target === "dedupe_batch") {
     const first = ".dd-batches button[data-batch-preview]:enabled";
     await wait(first);
