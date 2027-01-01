@@ -199,3 +199,30 @@ func ValidTierArchivePath(root, sha, rel, path string) bool {
 	}
 	return false
 }
+
+// TierArchivedKeys filters the inbox using recorded local or cloud archives
+// only. A file found during a scan of a final peer is not an archive event.
+func (db *DB) TierArchivedKeys(ctx context.Context, roots []string) (map[string]bool, error) {
+	targets, err := json.Marshal(roots)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.sql.QueryContext(ctx, `SELECT asset_id,primary_sha256 FROM archived_records
+ WHERE target_location IN (SELECT value FROM json_each(?)) AND target_kind IN ('local','s3-oss')`, string(targets))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make(map[string]bool)
+	for rows.Next() {
+		var id, sha string
+		if err := rows.Scan(&id, &sha); err != nil {
+			return nil, err
+		}
+		keys[id] = true
+		if sha != "" {
+			keys[sha] = true
+		}
+	}
+	return keys, rows.Err()
+}

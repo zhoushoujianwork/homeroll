@@ -80,20 +80,20 @@ func TestTierLayoutGuard(t *testing.T) {
 	nodes := []tierNode{{ID: "source", Kind: "local", CanRelease: true, CanTarget: true}, {ID: "cloud", Kind: "s3-oss", CanTarget: true}, {ID: "photos", Kind: "apple-photos"}}
 	good := [][]string{{"photos"}, {"source"}, {"cloud"}}
 	for _, policy := range []string{"after", "30", "90", "365", "keep"} {
-		if err := validateTierLayout(nodes, tierLayout{good, map[string]string{"source": policy}}); err != nil {
+		if err := validateTierLayout(nodes, tierLayout{Levels: good, Release: map[string]string{"source": policy}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, bad := range []tierLayout{
-		{[][]string{{"source", "photos"}, {}}, nil},
-		{[][]string{{"source"}, {"cloud"}}, nil},
-		{[][]string{{"source", "photos"}, {"cloud", "source"}}, nil},
-		{[][]string{{"photos"}, {"cloud"}, {"source"}}, nil},
-		{[][]string{{"source"}, {"cloud", "photos"}}, nil},
-		{good, map[string]string{"source": "1"}},
-		{good, map[string]string{"photos": "after"}},
-		{good, map[string]string{"ghost": "keep"}},
-		{[][]string{{"photos", "cloud"}, {"source"}}, map[string]string{"source": "after"}},
+		{Levels: [][]string{{"source", "photos"}, {}}},
+		{Levels: [][]string{{"source"}, {"cloud"}}},
+		{Levels: [][]string{{"source", "photos"}, {"cloud", "source"}}},
+		{Levels: [][]string{{"photos"}, {"cloud"}, {"source"}}},
+		{Levels: [][]string{{"source"}, {"cloud", "photos"}}},
+		{Levels: good, Release: map[string]string{"source": "1"}},
+		{Levels: good, Release: map[string]string{"photos": "after"}},
+		{Levels: good, Release: map[string]string{"ghost": "keep"}},
+		{Levels: [][]string{{"photos", "cloud"}, {"source"}}, Release: map[string]string{"source": "after"}},
 	} {
 		if validateTierLayout(nodes, bad) == nil {
 			t.Fatal("accepted", bad)
