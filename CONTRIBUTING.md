@@ -1,10 +1,19 @@
 # Contributing to RollMori
 
-Start with the [documentation index](docs/README.md) and [architecture](docs/ARCHITECTURE.md). To try the catalog without installing anything, run the [read-only example](README.md#quickstart). Agents must also follow [AGENTS.md](AGENTS.md).
+Start with the [documentation index](docs/README.md), [architecture](docs/ARCHITECTURE.md), and [Code of Conduct](CODE_OF_CONDUCT.md). To try the catalog without installing anything, run the [read-only example](README.md#quickstart-60-second-read-only-scan). For open-ended questions, architecture ideas, or plugin brainstorming, start in [GitHub Discussions](https://github.com/zhoushoujianwork/rollmori/discussions). For security issues, follow [SECURITY.md](SECURITY.md). Agents must also follow [AGENTS.md](AGENTS.md).
+
+## Plugin and extension paths
+
+| What you want to build | Where it lives | Guide & proposal template |
+| --- | --- | --- |
+| **Photo source connector** (drive, NAS, cloud, export) | `core/pkg/source/<provider>` | [Source packages](docs/SOURCE_PACKAGES.md) · [Connector template](.github/ISSUE_TEMPLATE/new_connector.md) |
+| **Photo printer device plugin** | `core/pkg/photoprint/<vendor>` | [Photo printing guide](docs/PHOTO_PRINTING.md) · [Printer template](.github/ISSUE_TEMPLATE/new_printer.md) |
+| **AI agent / MCP workflow** | `plugins/homeroll/` & `core/internal/mcp/` | [Plugin README](plugins/homeroll/README.md) |
+| **Mobile companion client** | External repository implementing `homeroll-pair://v1/lan` | [Mobile protocol](docs/MOBILE_PROTOCOL.md) |
 
 ## Before you start
 
-1. Check existing issues and state the user task, platform, expected behavior and how to reproduce it with synthetic media. For a new provider, use the [connector request](.github/ISSUE_TEMPLATE/new_connector.md).
+1. Check existing issues and [GitHub Discussions](https://github.com/zhoushoujianwork/rollmori/discussions). State the user task, platform, expected behavior and how to reproduce it with synthetic media. Use the [connector request](.github/ISSUE_TEMPLATE/new_connector.md) for a new photo source or the [printer proposal](.github/ISSUE_TEMPLATE/new_printer.md) for a photo printer plugin.
 2. Base your branch on `dev`. Open pull requests against `dev`. Reserve `main` for releases. Use a separate worktree for each parallel change and stage only the intended files.
 3. Identify which contract will change. Keep the existing `homeroll-core` CLI, MCP tool names, pairing URI, data directory and persisted source kinds compatible. Document migration and recovery for any necessary format change.
 

@@ -60,6 +60,10 @@ def check(root):
             yield f"{name}:1: expected relative symlink to {expected}"
     for name in ("README.md", "CONTRIBUTING.md", "AGENTS.md"):
         yield from check_document(root, root / name)
+    for name in ("README.zh-CN.md", "SECURITY.md", "CODE_OF_CONDUCT.md"):
+        optional = root / name
+        if optional.exists():
+            yield from check_document(root, optional)
     index = root / "docs/README.md"
     linked = set()
     yield from check_document(root, index, linked=linked)

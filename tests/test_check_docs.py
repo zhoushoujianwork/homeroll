@@ -67,6 +67,12 @@ class CheckDocsTest(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertTrue(all("machine-specific" in e and "/Users/" not in e for e in errors))
 
+    def test_optional_root_docs_checked_when_present(self):
+        (self.root / "README.zh-CN.md").write_text("[broken](nope.md)\n", encoding="utf-8")
+        (self.root / "SECURITY.md").write_text("[ok](docs/guide.md)\n", encoding="utf-8")
+        errors = list(check(self.root))
+        self.assertEqual(errors, ["README.zh-CN.md:1: missing link target nope.md"])
+
     def test_symlinks_are_exact_and_live(self):
         alias = self.root / "CLAUDE.md"
         alias.unlink()

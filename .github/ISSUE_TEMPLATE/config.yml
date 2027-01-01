@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Q&A, Ideas & Show and Tell)
+    url: https://github.com/zhoushoujianwork/rollmori/discussions
+    about: Ask usage questions, share your BYOS backup setup, or brainstorm new photo sources and printer plugins.
+  - name: Security Vulnerability Report
+    url: https://github.com/zhoushoujianwork/rollmori/security/advisories/new
+    about: Report a security issue privately instead of opening a public issue.

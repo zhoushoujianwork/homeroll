@@ -1,6 +1,6 @@
 # RollMori 开源文档
 
-首次使用可先运行[只读扫描示例](../README.md#quickstart)。示例仅在内存建立台账。已有 HomeRoll 用户请保留 `~/.homeroll`，无需迁移照片。
+首次使用可先查看[中文项目主页](../README.zh-CN.md)（[English README](../README.md)）并运行[只读扫描示例](../README.zh-CN.md#60-秒只读快速体验)。示例仅在内存建立台账。已有 HomeRoll 用户请保留 `~/.homeroll`，无需迁移照片。
 
 ## 按任务查找
 
@@ -14,7 +14,7 @@
 | 打印照片、贡献设备插件 | [照片打印与设备插件](PHOTO_PRINTING.md) | 先搜索设备，再确认发送一张本地 JPEG 原件 |
 | 在 Go 项目中接入数据源 | [公共包指南](SOURCE_PACKAGES.md) · [示例代码](../core/examples/source/main.go) | 无需运行桌面端。外部项目使用自己的台账 |
 | 编写手机端或自动化工具 | [移动协议](MOBILE_PROTOCOL.md) · [MCP 插件](../plugins/homeroll/README.md) | 局域网端口与桌面管理接口分离。不要向公网暴露局域网 HTTP 服务 |
-| 理解核心、增加数据源、提交修改 | [架构](ARCHITECTURE.md) · [贡献指南](../CONTRIBUTING.md) · [Agent 说明](../AGENTS.md) | 从 `dev` 开发，保留现有 CLI、协议和数据目录兼容性 |
+| 理解核心、增加数据源、提交修改 | [架构](ARCHITECTURE.md) · [贡献指南](../CONTRIBUTING.md) · [安全策略](../SECURITY.md) · [Agent 说明](../AGENTS.md) | 从 `dev` 开发，保留现有 CLI、协议和数据目录兼容性 |
 | 构建和发布 | [CI](../.github/workflows/ci.yml) · [发布与签名](RELEASE_SIGNING.md) | 日常验证用 dev。明确指定版本后才可从 main 创建附注标签并发版 |
 
 ## 当前方案与历史资料
