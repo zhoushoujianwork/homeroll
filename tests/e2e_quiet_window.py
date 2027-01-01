@@ -32,7 +32,7 @@ def stop(proc):
             proc.wait()
 
 
-def capture(sock, profile, bundle_id, out, tabs):
+def capture(sock, profile, bundle_id, out, tabs, *, gallery=None):
     def call(tool, **args):
         reply = mcp_unix_call(str(sock), dict(jsonrpc="2.0", id=1, method="tools/call",
                               params=dict(name="homeroll_" + tool, arguments=args)), timeout=16)
@@ -51,6 +51,7 @@ def capture(sock, profile, bundle_id, out, tabs):
     for width, height in [(880, 620), (1040, 680)]:
         for tab in tabs:
             check_ui()
+            asset_id = gallery.get(tab) if gallery else None
             expected = "dedupe" if tab.startswith("dedupe_") else tab
             if tab in ("timeline_year", "timeline_month", "timeline_day", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle"):
                 expected = "timeline"
@@ -59,12 +60,22 @@ def capture(sock, profile, bundle_id, out, tabs):
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             # Let the hidden-only actions dismiss the previous preview before navigating.
-            if expected not in ("explore", "mobile", "printing") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"):
+            if asset_id:
+                expected = "timeline"
+                state = call("trigger_app_action", action="navigate_timeline", asset_id=asset_id)
+                if state.get("selected_asset_id") != asset_id:
+                    raise RuntimeError("Gallery selection did not reach Core")
+                # waitForCapture already waits for visible images, but not media decoding.
+                if tab == "video":
+                    time.sleep(0.75)
+            elif expected not in ("explore", "mobile", "printing") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             print(f"Capturing {tab} {width}x{height}", flush=True)
             started = time.time_ns()
-            result = call("capture_window", tab=tab, width=width, height=height, include_image=False)
+            # Preview names are local output labels. Capture the current view without navigating.
+            target = {} if asset_id else {"tab": tab}
+            result = call("capture_window", width=width, height=height, include_image=False, **target)
             check_ui(expected)
             path = Path(result["path"]).resolve(strict=True)
             if path.parent != profile or path.stat().st_mtime_ns < started or path in seen:
@@ -137,26 +148,36 @@ def run(tmp, out):
                             HOMEROLL_CHANNEL="dev", HOMEROLL_FIXTURE_YIKE="remembered",
                             HOMEROLL_UPDATE_FEED_URL="http://127.0.0.1:1/unused"),
                        bundle)
-    def verify_tabs(tabs, *, reviews=False):
+    def verify_tabs(tabs, *, reviews=False, gallery=None):
         with QuietGuard(bid) as guard:
             proc = subprocess.Popen([str(bundle / "Contents/MacOS" / name)], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             try:
                 wait_ui_version(base, meta["version"], int(meta["build"]), sock_path=str(sock), bundle_id=bid)
                 capture_views = partial(capture, sock, Path(env["HOME"]), bid, out)
-                capture_views(tabs)
+                capture_views(tabs, gallery=gallery)
                 if reviews:
                     review_previews(tmp, base, capture_views)
             finally:
                 stop(proc)
         print(json.dumps({"snapshots": str(out), "guard": guard.report}))
 
+    gallery_only = os.environ.get("HOMEROLL_VERIFY_GALLERY_ONLY") == "1"
+    if gallery_only:
+        env["HOMEROLL_APPLE_PHOTOS_BIN"] = str(ROOT / "helpers/apple-photos/.build/homeroll-apple-photos")
     core = subprocess.Popen([str(CORE), "serve", "--addr", base[7:], "--db", str(db),
                              "--mcp-socket", str(sock)], env=env, stdout=subprocess.DEVNULL)
     try:
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if gallery_only:
+            from gallery_fixture import seed_gallery
+            # Switching to Explore dismisses the video before any subsequent date views.
+            verify_tabs(["timeline", "photo", "live", "video", "explore",
+                         "timeline_year", "timeline_month", "timeline_day"],
+                        gallery=seed_gallery(tmp, base))
+            return
         if os.environ.get("HOMEROLL_VERIFY_PRINT_ONLY") == "1":
             from PIL import ImageDraw
             photos = tmp / "Samples"
