@@ -59,7 +59,7 @@ def capture(sock, profile, bundle_id, out, tabs):
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             # Let the hidden-only actions dismiss the previous preview before navigating.
-            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"):
+            if expected not in ("explore", "mobile", "printing") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             print(f"Capturing {tab} {width}x{height}", flush=True)
