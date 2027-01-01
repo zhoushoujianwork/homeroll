@@ -14,7 +14,7 @@ export const library: Record<string, string> = {
   "选择已装入的相纸": "Select the loaded paper size",
   "未发现兼容的打印机": "No compatible printer found",
   "请将打印机与电脑接入同一局域网。CP1500 请在 Wi-Fi 设置中选择“连接设置 → 其他 → 通过无线路由器”。": "Connect your printer and computer to the same network. On the CP1500, go to Wi-Fi settings → Connection settings → Other → Via Wireless Router.",
-  "已核验原件和设备。将发送含 EXIF 信息的原图，消耗 1 张相纸。缩略图不代表实际裁切。": "Original and printer verified. Printing sends the original with its EXIF data and uses one sheet. The print may be cropped differently from the thumbnail.",
+  "已核验原图。确认后会复查设备，发送可能含位置信息的原图并使用 1 张相纸。实际裁切可能不同。": "Original verified. Confirming rechecks the printer and sends the original, which may include location data. Uses one sheet. Cropping may vary.",
   "确认打印 1 张": "Print one copy",
   "任务 {0} 已提交，请在打印机上查看结果。": "Job {0} submitted. Check the printer for the result.",
   "正在核验…": "Verifying…",

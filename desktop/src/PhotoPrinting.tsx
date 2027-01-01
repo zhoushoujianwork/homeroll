@@ -156,7 +156,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
       </>}
       {approval ? <>
         <strong>{device?.name} · {paperSize(media)}</strong>
-        <p role="status">{tr("已核验原件和设备。将发送含 EXIF 信息的原图，消耗 1 张相纸。缩略图不代表实际裁切。")}</p>
+        <p role="status">{tr("已核验原图。确认后会复查设备，发送可能含位置信息的原图并使用 1 张相纸。实际裁切可能不同。")}</p>
         <div className="print-actions">
           <button className="apple-btn secondary" autoFocus onClick={reset}>{tr("取消")}</button>
           <button className="apple-btn primary" onClick={() => act("submit")}>{tr("确认打印 1 张")}</button>
