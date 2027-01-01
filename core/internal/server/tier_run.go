@@ -68,6 +68,20 @@ func tierUnder(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// A manual release is limited to the exact content-addressed paths written
+// by staging. Never interpret an ordinary workspace file as a scratch copy.
+func workspaceTransitPath(root, path, sha string) bool {
+	if len(sha) != 64 {
+		return false
+	}
+	for _, dir := range []string{"RollMori-Transit", "HomeRoll-Transit"} {
+		if path == filepath.Join(root, dir, sha[:2], sha+filepath.Ext(path)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) planTierRun(ctx context.Context, state tierState, action string) (tierBatch, error) {
 	return s.planTierPage(ctx, state, action, 0)
 }
@@ -81,9 +95,10 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
 	levels := state.Layout.Levels
 	stage, finish := action == "stage", action == "finish" || action == "ready"
-	work := stage || finish
+	workspaceRelease := action == "workspace_release"
+	work := stage || finish || workspaceRelease
 	var ready map[string]string
-	if action == "ready" {
+	if action == "ready" || workspaceRelease {
 		var err error
 		ready, err = s.db.WorkspaceReady(ctx, state.Layout.Workspace)
 		if err != nil {
@@ -95,7 +110,11 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 			return b, errors.New("请先设置工作层")
 		}
 		b.workAction, b.offset = action, offset
-		action = "copy"
+		if workspaceRelease {
+			action = "release"
+		} else {
+			action = "copy"
+		}
 	} else if action == "copy" && state.Layout.Workspace != "" {
 		return b, errors.New("请先暂存到工作层，再选择已处理的项目归档")
 	}
@@ -239,6 +258,11 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 	// Existing indexed originals on a peer already cover that device.
 	// Treat them as possible keep paths, subject to the same full checks at release.
 	for _, r := range reps {
+		// Manual workspace release additionally requires explicit archive
+		// records. An unrelated scan of an identical file is insufficient.
+		if workspaceRelease {
+			break
+		}
 		if positions[r.SourceID] != len(levels)-1 || media.IsPhotoLibraryPath(r.URI) || media.IsSequenceFrame(r.URI) {
 			continue
 		}
@@ -292,7 +316,8 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 		if stage && (pos != 0 || staged[rep.AssetID] || staged[rep.SHA256]) ||
 			finish && (rep.SourceID != state.Layout.Workspace || !tierUnder(node.Location, rep.URI)) ||
 			ready != nil && ready[rep.AssetID] != rep.SHA256 ||
-			release && rep.SourceID == state.Layout.Workspace {
+			workspaceRelease && (rep.SourceID != state.Layout.Workspace || !workspaceTransitPath(node.Location, rep.URI, rep.SHA256)) ||
+			release && !workspaceRelease && rep.SourceID == state.Layout.Workspace {
 			continue
 		}
 		if rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || ledger.IsTierOriginalPath(rep.URI) {
@@ -305,6 +330,10 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 			continue
 		}
 		policy := state.Layout.Release[node.ID]
+		if workspaceRelease {
+			// This one-shot action never changes the saved workspace keep policy.
+			policy = "after"
+		}
 		if release && (!node.CanRelease || policy == "" || policy == "keep") {
 			continue
 		}
@@ -394,7 +423,7 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 			if !tierDue(policy, info.ModTime(), time.Now()) {
 				continue
 			}
-			if route != nil {
+			if route != nil || workspaceRelease {
 				eligible++
 				if eligible <= offset {
 					continue
@@ -403,6 +432,8 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 					b.NextOffset = offset + 20
 					break
 				}
+			}
+			if route != nil {
 				// Planning cannot authorize a read, even if passed to the executor.
 				op.CloudCheck = func(context.Context) error { return errors.New("请确认下载核验") }
 			}
@@ -433,7 +464,7 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 			}
 			continue
 		}
-		if work {
+		if work && !workspaceRelease {
 			eligible++
 			if eligible <= offset {
 				continue
@@ -472,7 +503,9 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 	if err := ctx.Err(); err != nil {
 		return b, err
 	}
-	if route != nil && eligible == 0 {
+	if workspaceRelease && len(b.Items) == 0 {
+		b.Warnings = append(b.Warnings, "本批没有可回收的工作副本。仅检查已标记完成并通过归档核验的暂存文件。")
+	} else if route != nil && eligible == 0 {
 		b.Warnings = append(b.Warnings, "尚无符合释放条件的上层文件，请检查保留策略、文件修改时间和来源连接。")
 	}
 	if skipped > 0 {
@@ -623,6 +656,10 @@ func (s *Server) tierRunRoutes() {
 					}
 					if i >= len(fresh.Items) || fresh.Items[i].op.ReplicaID != item.op.ReplicaID || fresh.Items[i].op.SHA256 != item.op.SHA256 || fresh.Items[i].Source != item.Source || !slices.Equal(fresh.Items[i].Targets, item.Targets) {
 						fail(409, "待处理项目已变化，请重新预览")
+						return
+					}
+					if item.proof != nil && (fresh.Items[i].proof == nil || *item.proof != *fresh.Items[i].proof || item.CloudURI != fresh.Items[i].CloudURI) {
+						fail(409, "云端归档记录已变化，请重新预览")
 						return
 					}
 					chosen = append(chosen, item)
