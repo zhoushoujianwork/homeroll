@@ -28,7 +28,7 @@
 .print-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  max-height: max(200px, 100vh - 270px);
+  max-height: max(168px, 100vh - 320px);
   overflow: auto;
   overscroll-behavior: contain;
   gap: 3px;
@@ -48,9 +48,36 @@
 .print-list small { display: block; }
 .print-tile, .print-preview { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); place-items: center; overflow: hidden; position: relative; }
 .print-tile { width: 44px; height: 44px; border-radius: 5px; }
-.print-preview { height: clamp(122px, 24vh, 270px); border-radius: 10px; background: var(--surface); }
 .print-tile img, .print-preview img { width: 100%; height: 100%; object-fit: cover; }
 .print-preview img { object-fit: contain; }
 .print-pages, .print-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .print-settings { padding: 14px; background: var(--surface); border-radius: 12px; border: 1px solid var(--sep-strong); }
 .photo-print .print-error { color: var(--orange); }
+
+.print-photos { position: sticky; top: 0; }
+.photo-print small { display: block; }
+.print-preview { border-radius: 10px; height: clamp(200px, 100vh - 344px, 530px); padding: 10px; background: var(--bg-subtle); border: 1px solid var(--sep-strong); }
+.print-preview > img { min-width: 0; min-height: 0; filter: drop-shadow(0 2px 4px #0002); }
+.print-modes, .print-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.print-modes { background: var(--bg-subtle); padding: 3px; border-radius: 10px; }
+.print-modes .apple-btn { min-width: 0; }
+.print-modes .apple-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.print-design, .print-tones { display: grid; gap: 11px; padding: 12px 0 0; margin: 0; min-width: 0; border: none; border-top: 1px solid var(--sep-strong); }
+.print-settings label { display: grid; min-width: 0; gap: 4px; }
+.print-settings input, .print-settings textarea { min-width: 0; width: 100%; font: inherit; color: inherit; }
+.print-settings input[type="text"], .print-settings textarea {
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--sep-strong);
+  resize: vertical;
+  user-select: text;
+}
+.print-settings input[type="range"] { margin: 0; height: 24px; accent-color: var(--accent); }
+.print-settings .print-tone { grid-template-columns: 28% minmax(0, 1fr) 4ch; align-items: center; gap: 8px; }
+.print-tone span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.photo-print :is(button, select, input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .photo-print { grid-template-columns: minmax(0, 1fr); }
+  .print-photos { position: static; }
+}
