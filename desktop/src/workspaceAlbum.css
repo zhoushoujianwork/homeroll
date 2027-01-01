@@ -33,8 +33,9 @@
   color: var(--text-secondary);
   margin: 0;
 }
-.workspace-album footer > .primary { margin-inline-start: auto; }
+.workspace-album footer { justify-content: flex-end; }
 .workspace-album footer > span:first-child { margin-inline-end: auto; }
+.workspace-album footer > .apple-btn { transition: none; }
 .workspace-album :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .workspace-list {
