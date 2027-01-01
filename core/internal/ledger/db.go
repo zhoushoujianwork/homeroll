@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS assets (
 	UNIQUE(family_id, primary_sha256)
 );
 
+CREATE TABLE IF NOT EXISTS workspace_ready (
+    source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (source_id, asset_id)
+);
+
 CREATE TABLE IF NOT EXISTS replicas (
 	id TEXT PRIMARY KEY,
 	asset_id TEXT NOT NULL REFERENCES assets(id),

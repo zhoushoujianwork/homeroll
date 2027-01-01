@@ -119,6 +119,21 @@ func (op TierFile) validate(release bool) error {
 	return nil
 }
 
+// WorkspacePath validates the indexed source hierarchy before listing or opening it.
+func WorkspacePath(root, path string) error {
+	return tierPath(root, path, false)
+}
+
+// VerifyWorkspaceSource checks an indexed work copy without requiring the
+// archive disks to be mounted. A mark never authorizes a later copy.
+func VerifyWorkspaceSource(ctx context.Context, op TierFile) error {
+	if err := tierPath(op.SourceRoot, op.Source, false); err != nil {
+		return err
+	}
+	_, err := media.VerifyLocalCopy(ctx, op.Source, op.Size, op.SHA256)
+	return err
+}
+
 // CheckTierTargets verifies the source and every local peer without any
 // cloud request. ApplyTierFile repeats all checks under lock.
 func CheckTierTargets(op TierFile) error {

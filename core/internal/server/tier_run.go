@@ -72,10 +72,24 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 	return s.planTierPage(ctx, state, action, 0)
 }
 func (s *Server) planTierPage(ctx context.Context, state tierState, action string, offset int) (tierBatch, error) {
+	return s.planTierCandidates(ctx, state, action, offset, nil)
+}
+
+// An album observer sees the same deduplicated finish candidates but cannot
+// mint a preview or execute operations. Offline peers use the catalog only.
+func (s *Server) planTierCandidates(ctx context.Context, state tierState, action string, offset int, observe func(string, string, planner.TierFile) bool) (tierBatch, error) {
 	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
 	levels := state.Layout.Levels
-	stage, finish := action == "stage", action == "finish"
+	stage, finish := action == "stage", action == "finish" || action == "ready"
 	work := stage || finish
+	var ready map[string]string
+	if action == "ready" {
+		var err error
+		ready, err = s.db.WorkspaceReady(ctx, state.Layout.Workspace)
+		if err != nil {
+			return b, err
+		}
+	}
 	if work {
 		if state.Layout.Workspace == "" || validateTierLayout(state.Nodes, state.Layout) != nil {
 			return b, errors.New("请先设置工作层")
@@ -98,6 +112,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	}
 	positions := map[string]int{}
 	var roots, stages []string
+	offline := map[string]bool{}
 	var bottom int
 	cloud := ""
 	for i, level := range levels {
@@ -123,6 +138,13 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 				cloud = n.Location
 				continue
 			}
+			if observe != nil && i == len(levels)-1 && n.Kind == "local" {
+				if fi, err := os.Stat(n.Location); !n.Online || err != nil || !fi.IsDir() {
+					offline[n.Location] = true
+					roots = append(roots, n.Location)
+					continue
+				}
+			}
 			if n.Kind != "local" || !n.CanTarget || !n.Online {
 				return b, fmt.Errorf("请先连接可写的本地目标 %s", n.Name)
 			}
@@ -131,7 +153,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 				return b, errors.New("目标目录不可用")
 			}
 			for _, other := range roots {
-				if tierUnder(other, n.Location) || tierUnder(n.Location, other) || os.SameFile(fi, b.roots[other]) {
+				if tierUnder(other, n.Location) || tierUnder(n.Location, other) || (!offline[other] && os.SameFile(fi, b.roots[other])) {
 					return b, errors.New("目标目录重复或相互包含，请选择独立的存储位置")
 				}
 			}
@@ -165,7 +187,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			b.Warnings = append(b.Warnings, "本批仅补齐本地层。云端写入请使用下方云归档功能。")
 		}
 	}
-	if (!stage && len(roots) == bottom) || (release && route == nil && len(roots)-bottom < 2) {
+	if (observe == nil && !stage && len(roots) == bottom) || (release && route == nil && len(roots)-bottom < 2) {
 		b.Warnings = append(b.Warnings, "至少需要一个在线本地归档目标。释放还需另一份独立本地备份或经读回核验的云端原件。")
 		return b, nil
 	}
@@ -176,7 +198,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			defaultDirs[root] = planner.TierDefaultDir(root, "Transit")
 			continue
 		}
-		defaultDirs[root] = planner.TierDefaultDir(root, "Originals")
+		if !offline[root] {
+			defaultDirs[root] = planner.TierDefaultDir(root, "Originals")
+		}
 		m, _, err := s.db.ListArchivedAssetIDsForTarget(root)
 		if err != nil {
 			return b, err
@@ -219,7 +243,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			continue
 		}
 		root := nodes[r.SourceID].Location
-		if m := records[root]; m != nil && tierUnder(root, r.URI) {
+		if m := records[root]; m != nil && !offline[root] && tierUnder(root, r.URI) {
 			if _, found := m[r.AssetID]; !found {
 				if fi, err := os.Lstat(r.URI); err == nil && fi.Mode().IsRegular() && fi.Size() == r.SizeBytes {
 					m[r.AssetID] = domain.ArchivedRecord{PrimarySHA256: r.SHA256, DestAbsPath: r.URI}
@@ -266,7 +290,8 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			continue
 		}
 		if stage && (pos != 0 || staged[rep.AssetID] || staged[rep.SHA256]) ||
-			finish && rep.SourceID != state.Layout.Workspace ||
+			finish && (rep.SourceID != state.Layout.Workspace || !tierUnder(node.Location, rep.URI)) ||
+			ready != nil && ready[rep.AssetID] != rep.SHA256 ||
 			release && rep.SourceID == state.Layout.Workspace {
 			continue
 		}
@@ -325,7 +350,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			continue
 		}
 		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: destinations}
-		missing, unavailable := stage, false
+		missing, unavailable := stage || (observe != nil && len(destinations) == 0), false
 		for idx, root := range op.Roots {
 			dst := filepath.Join(defaultDirs[root], rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			// Transit copies are ordinary indexed source replicas, never backup
@@ -336,6 +361,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			}
 			record, ok := records[root][rep.AssetID]
 			if ok && !record.Compressed && record.PrimarySHA256 == rep.SHA256 && tierUnder(root, record.DestAbsPath) {
+				if offline[root] {
+					continue
+				}
 				dst = record.DestAbsPath
 				if st, e := os.Lstat(dst); e != nil || !st.Mode().IsRegular() || st.Size() != rep.SizeBytes {
 					missing = true
@@ -391,7 +419,20 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 				continue
 			}
 		}
+		if (observe != nil || ready != nil) && planner.WorkspacePath(node.Location, rep.URI) != nil {
+			continue
+		}
 		seen[rep.AssetID] = true
+		if observe != nil {
+			name := rep.OriginalName
+			if name == "" {
+				name = rep.URI
+			}
+			if !observe(rep.AssetID, filepath.Base(name), op) {
+				break
+			}
+			continue
+		}
 		if work {
 			eligible++
 			if eligible <= offset {
