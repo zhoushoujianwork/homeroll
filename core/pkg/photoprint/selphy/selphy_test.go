@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os/exec"
 	"slices"
 	"strings"
@@ -47,11 +48,11 @@ func TestEndpoint(t *testing.T) {
 		"ipp://192.168.1.7:9200/ipp/print",
 		"ipp://192.168.1.7/admin",
 	} {
-		if endpoint(ctx, s) != "" {
+		if endpoint(ctx, s, nil) != "" {
 			t.Errorf("accepted %s", s)
 		}
 	}
-	if endpoint(ctx, address) != address {
+	if endpoint(ctx, address, nil) != address {
 		t.Fatal("LAN endpoint rejected")
 	}
 }
@@ -215,5 +216,32 @@ func TestPreferIPPSAndNeverChangeTransportAfterPreview(t *testing.T) {
 	uris = []string{plain}
 	if _, err := d.Print(t.Context(), devices[0], paper, []byte("photo")); err == nil {
 		t.Fatal("accepted new endpoint")
+	}
+}
+
+func TestBonjourLookupPerDiscovery(t *testing.T) {
+	var calls []string
+	lookup := func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		calls = append(calls, network)
+		if host == "v6.local." {
+			if network == "ip4" {
+				return nil, errors.New("no A record")
+			}
+			return []netip.Addr{netip.MustParseAddr("fd00::1")}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("192.168.1.7")}, nil
+	}
+	resolve := discoveryLookup(lookup)
+	if endpoint(t.Context(), "ipps://CP1500.local.:443/ipp/print", resolve) != "ipps://192.168.1.7:443/ipp/print" ||
+		endpoint(t.Context(), "ipp://cp1500.local/ipp/print", resolve) != address ||
+		!slices.Equal(calls, []string{"ip4"}) {
+		t.Fatal(calls)
+	}
+	if endpoint(t.Context(), "ipp://v6.local/ipp/print", resolve) != "ipp://[fd00::1]:631/ipp/print" ||
+		!slices.Equal(calls, []string{"ip4", "ip4", "ip6"}) {
+		t.Fatal(calls)
+	}
+	if endpoint(t.Context(), "ipp://cp1500.local/ipp/print", discoveryLookup(lookup)) != address || len(calls) != 4 {
+		t.Fatal("stale resolution")
 	}
 }

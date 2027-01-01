@@ -61,7 +61,26 @@ func browse(ctx context.Context) ([]string, error) {
 
 // Resolve once and use a literal LAN address on both requests. Neither the
 // browser nor the public plugin caller can supply a destination to Print.
-func endpoint(ctx context.Context, raw string) string {
+type lookupFunc func(context.Context, string, string) ([]netip.Addr, error)
+
+// Keep answers local to one discovery. Resolving both record types together
+// can stall for five seconds on IPv4-only Bonjour printers on macOS.
+func discoveryLookup(lookup lookupFunc) func(context.Context, string) []netip.Addr {
+	cache := make(map[string][]netip.Addr)
+	return func(ctx context.Context, host string) []netip.Addr {
+		if ips, ok := cache[host]; ok {
+			return ips
+		}
+		ips, _ := lookup(ctx, "ip4", host)
+		if len(ips) == 0 && ctx.Err() == nil {
+			ips, _ = lookup(ctx, "ip6", host)
+		}
+		cache[host] = ips
+		return ips
+	}
+}
+
+func endpoint(ctx context.Context, raw string, resolve func(context.Context, string) []netip.Addr) string {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "ipp" && u.Scheme != "ipps") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return ""
@@ -77,7 +96,7 @@ func endpoint(ctx context.Context, raw string) string {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{addr}
 	} else if strings.HasSuffix(host, ".local") {
-		addrs, _ = net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
+		addrs = resolve(ctx, host+".")
 	}
 	for _, ip := range addrs {
 		ip = ip.Unmap()
@@ -161,11 +180,12 @@ func (d driver) find(ctx context.Context) ([]target, error) {
 	slices.Reverse(uris)
 	var found []target
 	seen := map[string]bool{}
+	resolve := discoveryLookup(net.DefaultResolver.LookupNetIP)
 	for _, raw := range uris[:min(len(uris), 16)] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		uri := endpoint(ctx, raw)
+		uri := endpoint(ctx, raw, resolve)
 		if uri == "" {
 			continue
 		}
