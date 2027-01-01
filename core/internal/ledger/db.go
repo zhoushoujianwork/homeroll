@@ -1603,3 +1603,16 @@ func (db *DB) SetSetting(key, value string) error {
 	`, key, value, now)
 	return err
 }
+
+// InitSetting remembers a default without overwriting a concurrent user choice.
+func (db *DB) InitSetting(key, value string) error {
+	_, err := db.sql.Exec(`INSERT INTO app_settings(key, value, updated_at)
+		VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING`, key, value, time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+// ReplaceSettingIfUnchanged migrates a legacy setting without racing a newer choice.
+func (db *DB) ReplaceSettingIfUnchanged(key, oldValue, value string) error {
+	_, err := db.sql.Exec(`UPDATE app_settings SET value=?,updated_at=? WHERE key=? AND value=?`, value, time.Now().UTC().Format(time.RFC3339), key, oldValue)
+	return err
+}

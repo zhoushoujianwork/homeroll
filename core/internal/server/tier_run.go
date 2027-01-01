@@ -93,6 +93,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 // mint a preview or execute operations. Offline peers use the catalog only.
 func (s *Server) planTierCandidates(ctx context.Context, state tierState, action string, offset int, observe func(string, string, planner.TierFile) bool) (tierBatch, error) {
 	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
+	if state.workspaceBlocked {
+		return b, errors.New(workspaceOffline)
+	}
 	levels := state.Layout.Levels
 	stage, finish := action == "stage", action == "finish" || action == "ready"
 	workspaceRelease := action == "workspace_release"
@@ -135,7 +138,7 @@ func (s *Server) planTierCandidates(ctx context.Context, state tierState, action
 	var bottom int
 	cloud := ""
 	for i, level := range levels {
-		if i > 0 && len(level) == 0 {
+		if i > 0 && len(level) == 0 && !(i == len(levels)-1 && (stage || observe != nil)) {
 			return b, errors.New("请先填充或移除空层")
 		}
 		if i == len(levels)-1 {

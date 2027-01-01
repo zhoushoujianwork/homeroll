@@ -78,6 +78,7 @@ type Server struct {
 	restorePreview       atomic.Pointer[restorePreview]
 	batchPreview         atomic.Pointer[batchPreview]
 	archiveScope         sync.RWMutex
+	workspaceProbe       func(string, bool) workspaceDisk
 	mobilePreviews       mobilePreviewJob
 	s3AlignPreview       atomic.Pointer[s3AlignPreviewState]
 	s3LifecyclePreview   atomic.Pointer[s3LifecyclePreviewState]

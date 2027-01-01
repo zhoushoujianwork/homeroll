@@ -41,13 +41,19 @@ type tierLayout struct {
 }
 
 type tierState struct {
-	Revision string     `json:"revision"`
-	Nodes    []tierNode `json:"nodes"`
-	Layout   tierLayout `json:"layout"`
-	Warnings []string   `json:"warnings"`
+	WorkspaceAuto     bool `json:"workspace_auto,omitempty"`
+	WorkspaceDisabled bool `json:"workspace_disabled,omitempty"`
+	binding           *workspaceBinding
+	workspaceBlocked  bool
+	Revision          string     `json:"revision"`
+	Nodes             []tierNode `json:"nodes"`
+	Layout            tierLayout `json:"layout"`
+	Warnings          []string   `json:"warnings"`
 }
 
 type savedTiers struct {
+	Default   bool              `json:",omitempty"`
+	Binding   *workspaceBinding `json:",omitempty"`
 	Inventory string
 	Layout    tierLayout
 }
@@ -172,19 +178,10 @@ func (s *Server) loadTierState() (tierState, error) {
 	// A removed peer or a repointed folder must never silently reduce protection.
 	// Invalidate previous release choices when storage identity changes.
 	inventory := tierInventory(state.Nodes)
-	value, ok, err := s.db.GetSetting(tierSetting)
-	if err != nil {
+	if err := s.resolveWorkspace(&state, inventory); err != nil {
 		return state, err
 	}
-	if ok {
-		var saved savedTiers
-		if json.Unmarshal([]byte(value), &saved) == nil && saved.Inventory == inventory && validateTierLayout(state.Nodes, saved.Layout) == nil {
-			state.Layout = saved.Layout
-		} else {
-			state.Warnings = append(state.Warnings, "存储列表已变化，请重新确认层级。所有来源暂时保留。")
-		}
-	}
-	state.Revision = tierDigest([]any{inventory, state.Layout})
+	state.Revision = tierDigest([]any{inventory, state.Layout, state.binding, state.workspaceBlocked, state.WorkspaceDisabled})
 	state.Warnings = append(state.Warnings, tierWarnings(state.Nodes, state.Layout)...)
 	return state, nil
 }
@@ -203,9 +200,14 @@ func validateTierLayout(nodes []tierNode, l tierLayout) error {
 	if len(l.Levels) < 2 || len(l.Levels) > 5 {
 		return errors.New("请设置 2 到 5 层存储")
 	}
+	// A new library may organise work before any archive is configured.
+	allowEmptyFinal := l.Workspace != "" || len(l.Levels) == 2
 	remaining := make(map[string]tierNode, len(nodes))
 	for _, n := range nodes {
 		remaining[n.ID] = n
+		if n.CanTarget && !n.CanRelease {
+			allowEmptyFinal = false
+		}
 	}
 	if l.Workspace != "" {
 		if len(l.Levels) != 3 || len(l.Levels[1]) != 1 || l.Levels[1][0] != l.Workspace || (l.Release[l.Workspace] != "" && l.Release[l.Workspace] != "keep") {
@@ -228,7 +230,7 @@ func validateTierLayout(nodes []tierNode, l tierLayout) error {
 		}
 	}
 	for i, level := range l.Levels {
-		if i > 0 && len(level) == 0 {
+		if i > 0 && len(level) == 0 && !(i == len(l.Levels)-1 && allowEmptyFinal) {
 			return errors.New("请填充或移除空层")
 		}
 		for _, id := range level {
@@ -295,6 +297,7 @@ func (s *Server) tierRoutes() {
 	var pending struct {
 		id, revision string
 		layout       tierLayout
+		binding      *workspaceBinding
 		expires      time.Time
 	}
 	handle := func(route string, fn func(http.ResponseWriter, *http.Request, tierState)) {
@@ -342,10 +345,18 @@ func (s *Server) tierRoutes() {
 				req.Layout.Release[n.ID] = "keep"
 			}
 		}
+		binding, err := s.previewWorkspace(state, req.Layout.Workspace)
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		pending.binding = binding
 		pending.id = "tiers_" + rand.Text()
 		pending.revision = state.Revision
 		pending.layout = req.Layout
 		pending.expires = time.Now().Add(5 * time.Minute)
+		state.WorkspaceAuto = binding != nil && binding.Auto
+		state.WorkspaceDisabled = req.Layout.Workspace == ""
 		state.Layout = req.Layout
 		state.Warnings = append([]string{}, tierWarnings(state.Nodes, state.Layout)...)
 		writeJSON(w, 200, struct {
@@ -374,8 +385,12 @@ func (s *Server) tierRoutes() {
 			return
 		}
 		defer s.archiveScope.Unlock()
+		if pending.binding != nil && pending.binding.Volume != "" && !s.workspaceMatches(pending.binding) {
+			writeJSON(w, 409, map[string]string{"error": workspaceOffline})
+			return
+		}
 		pending.id = ""
-		value, err := json.Marshal(savedTiers{Inventory: tierInventory(state.Nodes), Layout: pending.layout})
+		value, err := json.Marshal(savedTiers{Binding: pending.binding, Inventory: tierInventory(state.Nodes), Layout: pending.layout})
 		if err != nil || s.db.SetSetting(tierSetting, string(value)) != nil {
 			writeJSON(w, 500, map[string]string{"error": "无法保存存储层级"})
 			return
