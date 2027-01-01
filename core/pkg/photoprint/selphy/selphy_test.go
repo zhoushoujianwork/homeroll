@@ -245,3 +245,14 @@ func TestBonjourLookupPerDiscovery(t *testing.T) {
 		t.Fatal("stale resolution")
 	}
 }
+
+func TestCalibrationFollowsPrinterNotNetworkAddress(t *testing.T) {
+	a, _ := identify(address, ready())
+	b, _ := identify("ipps://192.168.1.9:443/ipp/print", ready())
+	other := ready()
+	other["printer-uuid"] = []string{"urn:uuid:11234567-89ab-cdef-0123-456789abcdef"}
+	c, _ := identify(address, other)
+	if a.device.CalibrationID == "" || a.device.CalibrationID != b.device.CalibrationID || a.device.ID == b.device.ID || a.device.CalibrationID == c.device.CalibrationID {
+		t.Fatal("calibration must bind physical printer while approval pins endpoint")
+	}
+}

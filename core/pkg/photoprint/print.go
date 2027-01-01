@@ -6,10 +6,13 @@ package photoprint
 import "context"
 
 type Device struct {
-	ID     string   `json:"id"`
-	Plugin string   `json:"plugin"`
-	Name   string   `json:"name"`
-	Media  []string `json:"media"`
+	// CalibrationID identifies a physical printer across DHCP changes. It
+	// never authorizes a job. ID still pins the exact discovered endpoint.
+	CalibrationID string   `json:"calibration_id,omitempty"`
+	ID            string   `json:"id"`
+	Plugin        string   `json:"plugin"`
+	Name          string   `json:"name"`
+	Media         []string `json:"media"`
 }
 
 // Plugin may be called concurrently. Discover is read-only and returns

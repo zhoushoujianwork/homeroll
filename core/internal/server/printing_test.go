@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -30,11 +31,11 @@ func (*testPrinter) ID() string   { return "demo" }
 func (*testPrinter) Name() string { return "Test printer" }
 func (f *testPrinter) Discover(context.Context) ([]photoprint.Device, error) {
 	f.searches++
-	return []photoprint.Device{{ID: "demo-1", Plugin: "demo", Name: "Printer", Media: []string{"postcard"}}}, nil
+	return []photoprint.Device{{ID: "demo-1", Plugin: "demo", Name: "Printer", Media: []string{"postcard", "jpn_hagaki_100x148mm"}}}, nil
 }
 func (f *testPrinter) Print(_ context.Context, d photoprint.Device, m string, data []byte) (string, error) {
 	f.calls++
-	if m != "postcard" || d.ID != "demo-1" {
+	if (m != "postcard" && m != "jpn_hagaki_100x148mm") || d.ID != "demo-1" {
 		return "", fmt.Errorf("wrong printer or media")
 	}
 	f.got = data
@@ -137,5 +138,28 @@ func TestPrintApproval(t *testing.T) {
 	post("submit", submit, 409)
 	if printer.calls != 1 || !bytes.Equal(printer.got, b.Bytes()) {
 		t.Fatal("expected exact original once")
+	}
+
+	design := `,"design":{"template":"poster","fit":"fit","title":"TOUCH","footer":"LOOKING","temperature":-8,"red":-6}}`
+	edited := strings.Replace(strings.TrimSuffix(body, "}"), "postcard", "jpn_hagaki_100x148mm", 1) + design
+	post("profiles", "{}", 200)
+	post("render", strings.Replace(edited, "-8", "-200", 1), 422)
+	post("render", strings.Replace(edited, `"title"`, `"profile":"../fake.icc","title"`, 1), 422)
+	var off, approved struct{ Token, Image string }
+	if json.Unmarshal([]byte(post("render", edited, 200)), &off) != nil || off.Token != "" || !strings.HasPrefix(off.Image, "data:image/jpeg;base64,") || service.pending != nil {
+		t.Fatal("offline render must never authorize printing")
+	}
+	if json.Unmarshal([]byte(post("preview", edited, 200)), &approved) != nil || approved.Token == "" || approved.Image != off.Image {
+		t.Fatal("approved proof mismatch")
+	}
+	jobData, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(approved.Image, "data:image/jpeg;base64,"))
+	if err != nil || bytes.Equal(jobData, b.Bytes()) {
+		t.Fatal("missing rendered job")
+	}
+	submit = fmt.Sprintf(`{"token":%q,"confirm":true}`, approved.Token)
+	post("submit", submit, 200)
+	post("submit", submit, 409)
+	if printer.calls != 2 || !bytes.Equal(jobData, printer.got) {
+		t.Fatal("approved composition must reach the printer exactly once")
 	}
 }
