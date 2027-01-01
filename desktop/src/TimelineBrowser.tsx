@@ -52,7 +52,7 @@ export function TimelineBrowser({ frame, entries, english, thumb, change, back, 
       </div>
     </div>
     {frame.view !== "all" && <div ref={grid} className="time-grid">
-      {buckets.map(({ key, count, cover },i) => <button key={key} type="button" data-time-bucket={key}
+      {buckets.map(({ key, count, cover, companions },i) => <button key={key} type="button" data-time-bucket={key}
         tabIndex={key === current ? 0 : -1} onFocus={() => setCursor(key)}
         onClick={() => change([drillInto(key)], key)} onKeyDown={e => {
           const host = grid.current!;
@@ -62,7 +62,9 @@ export function TimelineBrowser({ frame, entries, english, thumb, change, back, 
           e.preventDefault(); e.stopPropagation();
           (host.children[i + delta] as HTMLElement | undefined)?.focus();
         }}>
-        <span className="time-cover" aria-hidden="true">{thumb(cover)}</span>
+        <span className="time-cover" aria-hidden="true">
+          {[cover, ...companions].map(asset => <span key={asset.id}>{thumb(asset)}</span>)}
+        </span>
         <span className="time-caption"><b>{label(key)}</b>
           <span>{count.toLocaleString()} {english ? count === 1 ? "item" : "items" : "项"}</span>
         </span>

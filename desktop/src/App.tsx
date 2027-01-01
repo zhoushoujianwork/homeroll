@@ -9,7 +9,9 @@ import { changeFont } from "./fontZoom";
 import { clearOptions } from "./rememberedOptions";
 import { isVideoAsset } from "./mediaKind.ts";
 import { LivePhotoBadge, LivePhotoControls } from "./LivePhoto";
-import { PhotoLocations } from "./PhotoLocations";
+import { GalleryMeta, SourceMark } from "./GalleryMeta.tsx";
+import { VideoPlayer } from "./VideoPlayer";
+import { PhotoCanvas, ViewerAction, ViewerDialog } from "./PhotoViewer";
 import { CleanupPreviewList, CopyTraceDialog, type TraceSelection } from "./CopyTraceDialog";
 import { burstItem, exactPreview, selectedCopy, type PreviewRow } from "./duplicateReview";
 import { ArchivePanel, FamilyCloud, type ArchivePane } from "./ArchivePanel";
@@ -72,13 +74,11 @@ import {
 } from "./api";
 import {
   assetMatchesSource,
-  compactOriginDir,
   compactSourceLabel,
   distinctOrigins,
   extraOriginCount,
   formatOriginTooltip,
   primaryOrigin,
-  sourceIconKind,
 } from "./provenance";
 import { PhotoPrinting } from "./PhotoPrinting";
 import { WorkspaceAlbum } from "./WorkspaceAlbum";
@@ -500,7 +500,6 @@ const MIN_TILE_SIZE = 104;
 const MAX_TILE_SIZE = 280;
 
 const PRESET_QUICK_TAGS = ["收藏", "证件", "票据账单", "重要原片", "家人", "旅行"];
-const PRIORITY_CARD_TAGS = new Set(PRESET_QUICK_TAGS);
 
 function isClutterCategory(category?: string): boolean {
   return category === "screenshot" || category === "non_photo";
@@ -519,15 +518,6 @@ function tagGroupMeta(group: string): { label: string; tone: "warn" | "info" | "
     default:
       return { label: group || tr("标签"), tone: "subtle" };
   }
-}
-
-function pickCardDisplayTags(tags?: string[]): string[] {
-  if (!tags || tags.length === 0) return [];
-  const prioritized = [
-    ...tags.filter((t) => PRIORITY_CARD_TAGS.has(t)),
-    ...tags.filter((t) => !PRIORITY_CARD_TAGS.has(t)),
-  ];
-  return prioritized.slice(0, 2);
 }
 
 function mergeAssetsById(...lists: Asset[][]): Asset[] {
@@ -819,7 +809,6 @@ function LightboxVideoPlayer({
   onOpenExternal: (localPath?: string) => void;
   onResolvedPath?: (localPath?: string) => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const uri = asset.canonical_uri || "";
   const replicaId = asset.canonical_replica_id || "";
   const isApple = uri.startsWith("apple-photos://");
@@ -926,36 +915,6 @@ function LightboxVideoPlayer({
     };
   }, [asset.id, replicaId, uri, isApple, localIdentifier, appleAuthorized, retryToken]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space" && e.key !== " ") return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.tagName === "BUTTON" ||
-          target.tagName === "SUMMARY" ||
-          target.tagName === "A" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const video = videoRef.current;
-      if (!video) return;
-      e.preventDefault();
-      if (video.paused) {
-        void video.play().catch(() => {});
-      } else {
-        video.pause();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, []);
-
   if (loading) {
     return (
       <div className="video-loading-overlay">
@@ -1002,23 +961,12 @@ function LightboxVideoPlayer({
   }
 
   return (
-    <div className="lightbox-video-wrap">
-      <video
-        ref={videoRef}
-        key={streamUrl}
-        className="lightbox-video"
-        src={streamUrl}
-        poster={posterUrl || undefined}
-        controls
-        autoPlay
-        playsInline
-        preload="metadata"
+    <VideoPlayer key={streamUrl} src={streamUrl} poster={posterUrl || undefined}
         onError={() => {
           setPlaybackError(tr("当前视频编码暂不支持内置播放器解码（如 MKV/全景格式）"));
           setErrorDetail("");
         }}
-      />
-    </div>
+    />
   );
 }
 
@@ -1505,7 +1453,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const [singleKeyShortcuts, setSingleKeyShortcuts] = useState<boolean>(() =>
     loadSingleKeyShortcutsEnabled()
   );
-  const [showLightboxInfo, setShowLightboxInfo] = useState(true);
+  const [showLightboxInfo, setShowLightboxInfo] = useState(false);
   const pendingChordRef = useRef<{ key: string; timer: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -6541,7 +6489,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               onChange={id => { setSelectedSourceId(id); explorer.reset(); }} />
           )}
           {tab === "explore" && (
-            <PhotoExplorer state={explorer} onOpen={setLightboxAssetId}
+            <PhotoExplorer disableHover={!!lightboxAsset} state={explorer} onOpen={setLightboxAssetId}
               onOpenDirectVideo={handleOpenDirectExploreVideo} tileSize={tileSize}
               onCancel={handleCancelJob}
               thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
@@ -6567,7 +6515,6 @@ function Desktop({ native }: { native?: AppInfo }) {
                 {({ asset: a, burst }) => {
                   const isClutter = isClutterCategory(a.category);
                   const isSelected = !burst && selectedTimelineIds.has(a.id);
-                  const displayTags = burst ? [] : pickCardDisplayTags(a.tags);
                   const frameEl = (
                     <div
                       className={`photo-frame clickable ${burst ? "burst-stacked" : ""}`}
@@ -6585,6 +6532,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                           );
                           return;
                         }
+                        e.currentTarget.querySelector<HTMLElement>(".open-frame")?.focus({preventScroll: true});
                         if (burst) {
                           openBurstPicker(burst);
                         } else {
@@ -6592,6 +6540,8 @@ function Desktop({ native }: { native?: AppInfo }) {
                         }
                       }}
                     >
+                      <button type="button" className="open-frame"
+                        aria-label={a.original_name || a.id} />
                       <MediaThumb
                         replicaId={a.canonical_replica_id}
                         name={a.original_name}
@@ -6646,24 +6596,6 @@ function Desktop({ native }: { native?: AppInfo }) {
                         </>
                       ) : (
                         <>
-                          {displayTags.length > 0 && (
-                            <div className="tile-tag-pills">
-                              {displayTags.map((tag) => (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  className="tile-tag-pill"
-                                  title={tr("查看标签「{0}」全部照片", tag)}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openTagAlbum(tag);
-                                  }}
-                                >
-                                  {tag}
-                                </button>
-                              ))}
-                            </div>
-                          )}
                           <button
                             className="tile-action"
                             type="button"
@@ -6676,7 +6608,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                           </button>
                         </>
                       )}
-                      {!burst && a.live_video_id && <LivePhotoBadge />}
+                      {!burst && a.live_video_id && <LivePhotoBadge companionID={a.live_video_id} disabled={!!lightboxAsset || selectedTimelineIds.size > 0} />}
                       <span className="tile-date">
                         {photoDate(a)}
                       </span>
@@ -6705,90 +6637,12 @@ function Desktop({ native }: { native?: AppInfo }) {
                       ) : (
                         <div className="single-frame-shell">{frameEl}</div>
                       )}
-                      <div className="tile-caption">
-                        <span className="tile-name">
-                          {burst
-                            ? `${burst.reason} · ${a.original_name || ""}`
-                            : a.original_name || a.primary_sha256.slice(0, 10)}
-                        </span>
-                        <span className="tile-size">
-                          {burst
-                            ? tr("{0} 张", burst.count)
-                            : a.size_bytes
-                            ? formatBytes(a.size_bytes)
-                            : a.media_type}
-                        </span>
-                      </div>
-                      {(() => {
-                        const origin = primaryOrigin(a);
-                        const sourceLabel = origin ? compactSourceLabel(origin) : "";
-                        if (a.copy_locations && a.copy_locations.length > 1) {
-                          return <PhotoLocations
-                            locations={a.copy_locations}
-                            cover={Boolean(burst)}
-                            name={a.original_name || a.id}
-                            primary={origin}
-                            selectedSourceId={selectedSourceId}
-                            onSource={setSelectedSourceId}
-                            onInspect={() => setTraceSelection({
-                              assetId: a.id, name: a.original_name || a.id,
-                              replicaId: a.canonical_replica_id, uri: a.canonical_uri,
-                            })}
-                          />;
-                        }
-                        const rawDir = origin?.origin_dir || a.origin_dir || "";
-                        const dirLabel = compactOriginDir(rawDir);
-                        const tooltip =
-                          formatOriginTooltip(a) ||
-                          [origin?.source_name, rawDir].filter(Boolean).join(" · ");
-                        const iconKind = origin
-                          ? sourceIconKind(origin.source_kind, origin.is_mobile, origin.source_name)
-                          : "folder";
-                        const isSelectedSource = Boolean(
-                          selectedSourceId && origin?.source_id === selectedSourceId
-                        );
-                        if (!sourceLabel && !dirLabel) {
-                          return (
-                            <div className="tile-origin-row">
-                              <span className="tile-origin-empty" aria-hidden="true">—</span>
-                            </div>
-                          );
-                        }
-                        return (
-                          <div className="tile-origin-row">
-                            {sourceLabel &&
-                              (origin?.source_id ? (
-                                <button
-                                  type="button"
-                                  className={`tile-source-chip ${dirLabel ? "has-dir" : ""} ${
-                                    isSelectedSource ? "active" : ""
-                                  }`}
-                                  title={tooltip || origin.source_name}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedSourceId(origin.source_id);
-                                  }}
-                                >
-                                  <SourceKindIcon kind={iconKind} size={11} />
-                                  <span className="tile-source-label">{sourceLabel}</span>
-                                </button>
-                              ) : (
-                                <span
-                                  className={`tile-source-chip readonly ${dirLabel ? "has-dir" : ""}`}
-                                  title={tooltip || sourceLabel}
-                                >
-                                  <SourceKindIcon kind={iconKind} size={11} />
-                                  <span className="tile-source-label">{sourceLabel}</span>
-                                </span>
-                              ))}
-                            {dirLabel && (
-                              <span className="tile-origin-dir mono" title={rawDir}>
-                                {dirLabel}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      <GalleryMeta asset={a} burstCount={burst?.count} onTag={openTagAlbum}
+                        selectedSourceId={selectedSourceId} onSource={setSelectedSourceId}
+                        onLocations={() => setTraceSelection({
+                          assetId: a.id, name: a.original_name || a.id,
+                          replicaId: a.canonical_replica_id, uri: a.canonical_uri,
+                        })} />
                     </div>
                   );
                 }}
@@ -7739,7 +7593,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                             >
                               {tr("取消待清理")}
                             </button>
-                            {a.live_video_id && <LivePhotoBadge />}
+                            {a.live_video_id && <LivePhotoBadge companionID={a.live_video_id} disabled={!!lightboxAsset || selectedDiscardedIds.size > 0} />}
                             <span className="tile-date">{photoDate(a)}</span>
                           </div>
                         </div>
@@ -9721,187 +9575,208 @@ function Desktop({ native }: { native?: AppInfo }) {
           lightboxAsset.original_name,
           lightboxAsset.canonical_uri
         );
+        const favorite = currentTags.some(t => t === "收藏" || t === "favorite");
+        const en = locale === "en";
+        const name = lightboxAsset.original_name || lightboxAsset.id;
         return (
           <div className="lightbox-backdrop" inert={captureVideo} onClick={() => setLightboxAssetId(null)}>
-            <div className="lightbox-card capture-card" onClick={(e) => e.stopPropagation()}>
-              <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : lightboxAsset.live_video_id ? "live-photo-stage" : ""}`}>
-                {isLightboxVideo && canPlayOriginal ? (
-                  <LightboxVideoPlayer
-                    asset={lightboxAsset}
-                    appleAuthorized={isAppleAuthorized}
-                    onOpenExternal={(localPath) =>
-                      void handleOpenMediaExternal(lightboxAsset, localPath)
-                    }
-                    onResolvedPath={setLightboxVideoLocalPath}
-                  />
-                ) : (
-                  <MediaThumb
-                    replicaId={lightboxAsset.canonical_replica_id}
-                    name={lightboxAsset.original_name}
-                    uri={lightboxAsset.canonical_uri}
-                    mediaType={lightboxAsset.media_type}
-                    highRes
-                    appleAuthorized={isAppleAuthorized}
-                    storageClass={lightboxAsset.storage_class}
-                    restoreStatus={lightboxAsset.restore_status}
-                    previewCached={lightboxAsset.preview_cached}
-                    cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
-                    cloudPreviewRevision={cloudPreviewRevision}
-                    hasLocalCompanion={hasLocalCompanionOrigin(lightboxAsset)}
-                  />
-                )}
-                {!isLightboxVideo && lightboxAsset.live_video_id && (
-                  <LivePhotoControls key={lightboxAsset.id + ":" + lightboxAsset.live_video_id}
-                    companionID={lightboxAsset.live_video_id} />
-                )}
-              </div>
-
-              {coldCloud && (
-                <RestoreOriginalBar
-                  key={JSON.stringify([lightboxAsset.id, lightboxAsset.canonical_uri, lightboxAsset.storage_class,
-                    lightboxAsset.restore_status, restoreDays, restoreTier, captureVideo, coreOnline])}
-                  asset={lightboxAsset} isVideo={isLightboxVideo} online={coreOnline} capture={captureVideo}
-                  tier={restoreTier} days={restoreDays} keys={archive.familyKeys} vaultReady={archive.vaultMatchesSaved}
-                  openSource={() => { setLightboxAssetId(null); openSourceConfig("s3", archiveConfig?.cloud); }}
-                  openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }}
-                  notify={showToast} refresh={scheduleRefresh} />
-              )}
-
-              {showLightboxInfo && <CaptureInfo asset={lightboxAsset} />}
-              <div className="lightbox-tags-bar">
-                <div className="lightbox-tags-row">
-                  <span className="lightbox-tags-label">{tr("标签")}</span>
-                  {currentTags.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className="tag-chip active"
-                      disabled={tagSaving}
-                      title={tr("移除标签「{0}」", t)}
-                      onClick={() => void handleUpdateAssetTags(lightboxAsset, { remove: [t] })}
-                    >
-                      <span>{t}</span>
-                      <span className="tag-chip-x">✕</span>
-                    </button>
-                  ))}
-                  {suggestedTags.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className="tag-chip suggest"
-                      disabled={tagSaving}
-                      title={tr("快速添加「{0}」", tr(preset))}
-                      onClick={() => void handleUpdateAssetTags(lightboxAsset, { add: [preset] })}
-                    >
-                      + {tr(preset)}
-                    </button>
-                  ))}
-                  <form
-                    className="tag-inline-form"
-                    onSubmit={(e) => void handleAddCustomTag(e, lightboxAsset)}
-                  >
-                    <input
-                      className="tag-inline-input"
-                      value={customTagInput}
-                      onChange={(e) => setCustomTagInput(e.target.value)}
-                      placeholder={tr("+ 自定义标签，回车添加")}
-                      disabled={tagSaving}
-                    />
-                  </form>
-                </div>
-                {lightboxAsset.ocr_snippet && (
-                  <div className="lightbox-ocr-line" title={lightboxAsset.ocr_snippet}>
-                    {tr("识别文字：")}{lightboxAsset.ocr_snippet}
+            <ViewerDialog name={name}>
+              <header className="viewer-header">
+                <ViewerAction icon="close" label={tr("关闭 (Esc)")} onClick={() => setLightboxAssetId(null)} />
+                <ViewerAction icon="prev" label={en ? "Previous" : "上一项"} disabled={lightboxIndex <= 0}
+                  onClick={() => runCommand({type: "lightbox_prev"})} />
+                {lightboxIndex >= 0 && <small>{lightboxIndex + 1} / {previewAssets.length}</small>}
+                <ViewerAction icon="next" label={en ? "Next" : "下一项"} disabled={lightboxIndex < 0 || lightboxIndex >= previewAssets.length - 1}
+                  onClick={() => runCommand({type: "lightbox_next"})} />
+                <strong aria-live="polite" title={name}>{name}</strong>
+                <ViewerAction icon="heart" label={favorite ? tr("已收藏") : tr("收藏")} active={favorite} disabled={tagSaving}
+                  onClick={() => void handleUpdateAssetTags(lightboxAsset, favorite
+                    ? {remove: ["收藏", "favorite"]} : {add: ["收藏"], remove: ["待清理", "discard"]})} />
+                <ViewerAction icon="info" label={en ? "Info and tags" : "信息与标签"} active={showLightboxInfo}
+                  onClick={() => setShowLightboxInfo(v => !v)} />
+              </header>
+              <div className="viewer-body">
+                <div className="viewer-main">
+                  <div className={`lightbox-stage ${isLightboxVideo ? "video-stage" : lightboxAsset.live_video_id ? "live-photo-stage" : ""}`}>
+                    {isLightboxVideo && canPlayOriginal ? (
+                      <LightboxVideoPlayer key={lightboxAsset.id}
+                        asset={lightboxAsset}
+                        appleAuthorized={isAppleAuthorized}
+                        onOpenExternal={(localPath) =>
+                          void handleOpenMediaExternal(lightboxAsset, localPath)
+                        }
+                        onResolvedPath={setLightboxVideoLocalPath}
+                      />
+                    ) : (
+                      <PhotoCanvas key={lightboxAsset.id} enabled={!isLightboxVideo}>
+                        <MediaThumb
+                          replicaId={lightboxAsset.canonical_replica_id}
+                          name={lightboxAsset.original_name}
+                          uri={lightboxAsset.canonical_uri}
+                          mediaType={lightboxAsset.media_type}
+                          highRes
+                          appleAuthorized={isAppleAuthorized}
+                          storageClass={lightboxAsset.storage_class}
+                          restoreStatus={lightboxAsset.restore_status}
+                          previewCached={lightboxAsset.preview_cached}
+                          cloudPreviewEnabled={Boolean(cloudPreviewStatus?.enabled)}
+                          cloudPreviewRevision={cloudPreviewRevision}
+                          hasLocalCompanion={hasLocalCompanionOrigin(lightboxAsset)}
+                        />
+                      </PhotoCanvas>
+                    )}
+                    {!isLightboxVideo && lightboxAsset.live_video_id && (
+                      <LivePhotoControls key={lightboxAsset.id + ":" + lightboxAsset.live_video_id}
+                        companionID={lightboxAsset.live_video_id} />
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="lightbox-bar">
-                {(() => {
-                  const lbPrimary = primaryOrigin(lightboxAsset);
-                  const lbOrigins = distinctOrigins(lightboxAsset);
-                  const lbExtra = extraOriginCount(lightboxAsset);
-                  const lbOriginParts = lbOrigins
-                    .map((o) => {
-                      const name = (o.source_name || o.device_name || "").trim();
-                      const dir = (o.origin_dir || "").trim();
-                      if (name && dir) return `${name} · ${tr("原设备目录：{0}", dir)}`;
-                      if (dir) return tr("原设备目录：{0}", dir);
-                      return name;
-                    })
-                    .filter(Boolean);
-                  const showLbOriginLine =
-                    lbOriginParts.length > 0 &&
-                    (lbOrigins.some((o) => Boolean(o.origin_dir?.trim())) ||
-                      lbOrigins.length > 1 ||
-                      Boolean(lightboxAsset.origin_dir?.trim()));
-                  const lbOriginLine = showLbOriginLine
-                    ? tr("来源设备：{0}", lbOriginParts.join(tr("；")))
-                    : "";
-                  return (
-                    <div className="row-main">
-                      <div className="lightbox-title-row">
-                        <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
-                        {lbPrimary && lbPrimary.source_name && (
-                          <span
-                            className="pill subtle lightbox-source-pill"
-                            title={formatOriginTooltip(lightboxAsset) || lbPrimary.source_name}
-                          >
-                            <SourceKindIcon
-                              kind={sourceIconKind(
-                                lbPrimary.source_kind,
-                                lbPrimary.is_mobile,
-                                lbPrimary.source_name
-                              )}
-                              size={11}
-                            />
-                            <span className="lightbox-source-name">{lbPrimary.source_name}</span>
-                            {lbExtra > 0 && <span className="lightbox-source-extra">+{lbExtra}</span>}
-                          </span>
-                        )}
-                        {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
-                        {isS3URI(lightboxAsset.canonical_uri) && lightboxAsset.storage_class && (
-                          <span
-                            className={`pill ${
-                              isColdStorageClass(lightboxAsset.storage_class) ? "warn" : "subtle"
-                            }`}
-                          >
-                            {cloudTierShortLabel(lightboxAsset.storage_class)}
-                          </span>
-                        )}
-                        {lightboxAsset.metadata?.handled_by && (
-                          <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
-                            {lightboxAsset.metadata.handled_action
-                              ? `${lightboxAsset.metadata.handled_action} · ${lightboxAsset.metadata.handled_by}`
-                              : lightboxAsset.metadata.handled_by}
-                          </span>
-                        )}
-                      </div>
-                      <div className="row-sub mono">
-                        {photoDate(lightboxAsset)}
-                        {lightboxAsset.width && lightboxAsset.height
-                          ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
-                          : ""}
-                        {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
-                        {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
-                      </div>
-                      {lbOriginLine && (
-                        <div className="lightbox-origin-line" title={lbOriginLine}>
-                          {lbOriginLine}
-                        </div>
-                      )}
-                      {lightboxAsset.archived && lightboxAsset.archived_path && (
-                        <div
-                          className="lightbox-archived-line mono"
-                          title={lightboxAsset.archived_path}
+                  {coldCloud && (
+                    <RestoreOriginalBar
+                      key={JSON.stringify([lightboxAsset.id, lightboxAsset.canonical_uri, lightboxAsset.storage_class,
+                        lightboxAsset.restore_status, restoreDays, restoreTier, captureVideo, coreOnline])}
+                      asset={lightboxAsset} isVideo={isLightboxVideo} online={coreOnline} capture={captureVideo}
+                      tier={restoreTier} days={restoreDays} keys={archive.familyKeys} vaultReady={archive.vaultMatchesSaved}
+                      openSource={() => { setLightboxAssetId(null); openSourceConfig("s3", archiveConfig?.cloud); }}
+                      openArchive={() => { setLightboxAssetId(null); navigateTab("plan", true); }}
+                      notify={showToast} refresh={scheduleRefresh} />
+                  )}
+
+                </div>
+                {showLightboxInfo && <aside className="viewer-inspector">
+                  <CaptureInfo asset={lightboxAsset} />
+                  <div className="lightbox-tags-bar">
+                    <div className="lightbox-tags-row">
+                      <span className="lightbox-tags-label">{tr("标签")}</span>
+                      {currentTags.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          className="tag-chip active"
+                          disabled={tagSaving}
+                          title={tr("移除标签「{0}」", t)}
+                          onClick={() => void handleUpdateAssetTags(lightboxAsset, { remove: [t] })}
                         >
-                          {tr("已归档至：")}{lightboxAsset.archived_path}
-                        </div>
-                      )}
+                          <span>{t}</span>
+                          <span className="tag-chip-x">✕</span>
+                        </button>
+                      ))}
+                      {suggestedTags.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="tag-chip suggest"
+                          disabled={tagSaving}
+                          title={tr("快速添加「{0}」", tr(preset))}
+                          onClick={() => void handleUpdateAssetTags(lightboxAsset, { add: [preset] })}
+                        >
+                          + {tr(preset)}
+                        </button>
+                      ))}
+                      <form
+                        className="tag-inline-form"
+                        onSubmit={(e) => void handleAddCustomTag(e, lightboxAsset)}
+                      >
+                        <input
+                          className="tag-inline-input"
+                          value={customTagInput}
+                          onChange={(e) => setCustomTagInput(e.target.value)}
+                          placeholder={tr("+ 自定义标签，回车添加")}
+                          disabled={tagSaving}
+                        />
+                      </form>
                     </div>
-                  );
-                })()}
-                <div className="row-meta">
+                    {lightboxAsset.ocr_snippet && (
+                      <div className="lightbox-ocr-line" title={lightboxAsset.ocr_snippet}>
+                        {tr("识别文字：")}{lightboxAsset.ocr_snippet}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="lightbox-bar">
+                    {(() => {
+                      const lbPrimary = primaryOrigin(lightboxAsset);
+                      const lbOrigins = distinctOrigins(lightboxAsset);
+                      const lbExtra = extraOriginCount(lightboxAsset);
+                      const lbOriginParts = lbOrigins
+                        .map((o) => {
+                          const name = (o.source_name || o.device_name || "").trim();
+                          const dir = (o.origin_dir || "").trim();
+                          if (name && dir) return `${name} · ${tr("原设备目录：{0}", dir)}`;
+                          if (dir) return tr("原设备目录：{0}", dir);
+                          return name;
+                        })
+                        .filter(Boolean);
+                      const showLbOriginLine =
+                        lbOriginParts.length > 0 &&
+                        (lbOrigins.some((o) => Boolean(o.origin_dir?.trim())) ||
+                          lbOrigins.length > 1 ||
+                          Boolean(lightboxAsset.origin_dir?.trim()));
+                      const lbOriginLine = showLbOriginLine
+                        ? tr("来源设备：{0}", lbOriginParts.join(tr("；")))
+                        : "";
+                      return (
+                        <div className="row-main">
+                          <div className="lightbox-title-row">
+                            <div className="row-title">{lightboxAsset.original_name || lightboxAsset.id}</div>
+                            {lbPrimary && lbPrimary.source_name && (
+                              <span
+                                className="pill subtle lightbox-source-pill"
+                                title={formatOriginTooltip(lightboxAsset) || lbPrimary.source_name}
+                              >
+                                <SourceMark kind={lbPrimary.source_kind} mobile={lbPrimary.is_mobile} name={lbPrimary.source_name} />
+                                <span className="lightbox-source-name">{lbPrimary.source_name}</span>
+                                {lbExtra > 0 && <span className="lightbox-source-extra">+{lbExtra}</span>}
+                              </span>
+                            )}
+                            {lightboxAsset.archived && <span className="pill ok">{tr("已归档")}</span>}
+                            {isS3URI(lightboxAsset.canonical_uri) && lightboxAsset.storage_class && (
+                              <span
+                                className={`pill ${
+                                  isColdStorageClass(lightboxAsset.storage_class) ? "warn" : "subtle"
+                                }`}
+                              >
+                                {cloudTierShortLabel(lightboxAsset.storage_class)}
+                              </span>
+                            )}
+                            {lightboxAsset.metadata?.handled_by && (
+                              <span className="pill info" title={lightboxAsset.metadata.handled_at || undefined}>
+                                {lightboxAsset.metadata.handled_action
+                                  ? `${lightboxAsset.metadata.handled_action} · ${lightboxAsset.metadata.handled_by}`
+                                  : lightboxAsset.metadata.handled_by}
+                              </span>
+                            )}
+                          </div>
+                          <div className="row-sub mono">
+                            {photoDate(lightboxAsset)}
+                            {lightboxAsset.width && lightboxAsset.height
+                              ? ` · ${lightboxAsset.width}×${lightboxAsset.height}`
+                              : ""}
+                            {lightboxAsset.size_bytes ? ` · ${formatBytes(lightboxAsset.size_bytes)}` : ""}
+                            {lightboxAsset.canonical_uri ? ` · ${lightboxAsset.canonical_uri}` : ""}
+                          </div>
+                          {lbOriginLine && (
+                            <div className="lightbox-origin-line" title={lbOriginLine}>
+                              {lbOriginLine}
+                            </div>
+                          )}
+                          {lightboxAsset.archived && lightboxAsset.archived_path && (
+                            <div
+                              className="lightbox-archived-line mono"
+                              title={lightboxAsset.archived_path}
+                            >
+                              {tr("已归档至：")}{lightboxAsset.archived_path}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </aside>}
+              </div>
+              <footer className="viewer-footer">
+                <span>{[photoDate(lightboxAsset), primaryOrigin(lightboxAsset)?.source_name,
+                  lightboxAsset.archived && tr("已归档")].filter(Boolean).join(" · ")}</span>
                   <button type="button" className="apple-btn secondary" onClick={() => setTraceSelection({
                     assetId: lightboxAsset.id, name: lightboxAsset.original_name || lightboxAsset.id,
                     replicaId: lightboxAsset.canonical_replica_id, uri: lightboxAsset.canonical_uri,
@@ -9920,36 +9795,12 @@ function Desktop({ native }: { native?: AppInfo }) {
                   <button
                     className="apple-btn secondary"
                     type="button"
-                    disabled={tagSaving}
-                    onClick={() => {
-                      const isFav = currentTags.some((t) => t === "收藏" || t === "favorite");
-                      void handleUpdateAssetTags(
-                        lightboxAsset,
-                        isFav
-                          ? { remove: ["收藏", "favorite"] }
-                          : { add: ["收藏"], remove: ["待清理", "discard"] }
-                      );
-                    }}
-                  >
-                    {currentTags.some((t) => t === "收藏" || t === "favorite") ? tr("已收藏") : tr("收藏")}
-                  </button>
-                  <button
-                    className="apple-btn secondary"
-                    type="button"
                     onClick={() => void handleToggleCategory(lightboxAsset)}
                   >
                     {isClutterCategory(lightboxAsset.category) ? tr("移回照片") : tr("标为杂图")}
                   </button>
-                  <button
-                    className="apple-btn primary"
-                    type="button"
-                    onClick={() => setLightboxAssetId(null)}
-                  >
-                    {tr("关闭 (Esc)")}
-                  </button>
-                </div>
-              </div>
-            </div>
+              </footer>
+            </ViewerDialog>
           </div>
         );
       })()}

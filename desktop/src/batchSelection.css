@@ -72,13 +72,6 @@ body.is-marquee-dragging * {
   box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* Avoid colliding with top-left tag pills when checkbox appears */
-.photo-tile:hover .tile-tag-pills,
-.photo-tile.is-selected .tile-tag-pills,
-.selection-active .photo-tile .tile-tag-pills {
-  left: 34px;
-}
-
 /* Selected Photo Tile Highlight */
 .photo-tile.is-selected .photo-frame {
   border-color: var(--accent);

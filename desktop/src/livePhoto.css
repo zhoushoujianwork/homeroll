@@ -52,6 +52,6 @@
 }
 
 /* Keep tile commands visible above the late-mounted motion layer. */
-.photo-frame:has(.live-hover-host) :is(.tile-action, .tile-tag-pills) {
+.photo-frame:has(.live-hover-host) .tile-action {
   z-index: 1;
 }

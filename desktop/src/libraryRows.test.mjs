@@ -45,6 +45,11 @@ try {
   const years = group({ view: "year" });
   assert.deepEqual(years.map(g => [g.key, g.count]), [["2026", 2], ["2024", 1], ["unknown", 1]]);
   assert.equal(years[0].cover, entries[3].asset);
+  const collage = groupDates(["cloud", "one", "two", "three", "four"].map(id => ({asset: {...asset, id}})),
+    {view: "year"}, a => a.id !== "cloud")[0];
+  assert.equal(collage.cover.id, "one");
+  assert.deepEqual(collage.companions.map(a => a.id), ["two", "three"]);
+  assert.equal(collage.count, 5);
   assert.deepEqual(group(drillInto("2026")).map(g => g.key), ["2026-01"]);
   assert.deepEqual(group(drillInto("2026-01")).map(g => g.key), ["2026-01-01"]);
   for (const prefix of ["2026-01-01", "unknown"]) assert.deepEqual(drillInto(prefix), { view: "all", prefix });

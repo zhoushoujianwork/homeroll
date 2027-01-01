@@ -427,9 +427,10 @@ export function ExploreIcon() {
   );
 }
 
-export function PhotoExplorer({ state, thumb, onOpen, onOpenDirectVideo, onCancel, tileSize }: {
+export function PhotoExplorer({ disableHover, state, thumb, onOpen, onOpenDirectVideo, onCancel, tileSize }: {
   state: ReturnType<typeof useExplorer>;
   thumb: (asset: Partial<Asset>) => ReactNode;
+  disableHover?: boolean;
   onOpen: (id: string) => void;
   onOpenDirectVideo?: (group: PhotoGroup) => void;
   onCancel: (id: string) => void;
@@ -516,7 +517,7 @@ export function PhotoExplorer({ state, thumb, onOpen, onOpenDirectVideo, onCance
               <button type="button" className="photo-frame clickable" key={asset.id} title={asset.original_name}
                 onClick={() => onOpen(asset.id)}>
                 {thumb(asset)}
-                {asset.live_video_id && <LivePhotoBadge />}
+                {asset.live_video_id && <LivePhotoBadge companionID={asset.live_video_id} disabled={disableHover} />}
                 <span className="tile-date">{photoDate(asset)}</span>
                 {asset.archived && <span className="tile-archived-badge">{tr("已归档")}</span>}
               </button>

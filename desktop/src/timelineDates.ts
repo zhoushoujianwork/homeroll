@@ -2,7 +2,7 @@ import type { Asset } from "./api";
 
 export type TimeView = "year" | "month" | "day" | "all";
 export type TimeFrame = { view: TimeView; prefix?: string };
-export type TimeBucket = { key: string; cover: Asset; count: number };
+export type TimeBucket = { key: string; cover: Asset; companions: Asset[]; count: number };
 export const allPhotos: TimeFrame = { view: "all" };
 
 function validDay(stamp?: string) {
@@ -34,10 +34,15 @@ export function groupDates(entries: { asset: Asset }[], frame: TimeFrame, prefer
     if (frame.prefix && !date.startsWith(frame.prefix)) continue;
     const key = date === "unknown" ? date : date.slice(0, length);
     const bucket = groups.get(key);
-    if (!bucket) groups.set(key, { key, cover: asset, count: 1 });
+    if (!bucket) groups.set(key, { key, cover: asset, companions: [], count: 1 });
     else {
       bucket.count++;
-      if (!prefer(bucket.cover) && prefer(asset)) bucket.cover = asset;
+      if (bucket.companions.length < 2 && prefer(asset)) {
+        if (!prefer(bucket.cover)) bucket.cover = asset;
+        else if (asset.id !== bucket.cover.id && !bucket.companions.some(a => a.id === asset.id)) {
+          bucket.companions.push(asset);
+        }
+      }
     }
   }
   return [...groups.values()].sort((a, b) =>

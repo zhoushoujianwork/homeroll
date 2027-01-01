@@ -1,3 +1,6 @@
+import "./livePhoto.test.mjs";
+import "./galleryMeta.test.mjs";
+import "./videoPlayer.test.mjs";
 import "./printing.test.mjs";
 import "./explore.test.mjs";
 import "./photoReview.test.mjs";
