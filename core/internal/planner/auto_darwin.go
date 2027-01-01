@@ -46,7 +46,7 @@ func autoVolume(base, target string) (string, error) {
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, "/usr/sbin/diskutil", "info", "-plist", path).Output()
 	if err != nil {
-		return mountedVolumeUUID(path)
+		return MountedVolumeUUID(path)
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(raw))
 	var key string
@@ -75,7 +75,8 @@ func autoVolume(base, target string) (string, error) {
 
 // DiskManagement may be unavailable to a headless Core. Ask the mounted
 // filesystem for the same UUID. Never fall back to a reusable device number.
-func mountedVolumeUUID(path string) (string, error) {
+// MountedVolumeUUID reads the persistent volume identity without spawning diskutil.
+func MountedVolumeUUID(path string) (string, error) {
 	name, err := unix.BytePtrFromString(path)
 	if err != nil {
 		return "", ErrAutoOffline

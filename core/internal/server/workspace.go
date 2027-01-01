@@ -25,12 +25,14 @@ type workspaceItem struct {
 }
 
 type workspacePage struct {
-	Revision   string          `json:"revision"`
-	Workspace  string          `json:"workspace"`
-	Pending    int             `json:"pending_count"`
-	Ready      int             `json:"ready_count"`
-	Items      []workspaceItem `json:"items"`
-	NextOffset int             `json:"next_offset,omitempty"`
+	WorkspaceAuto     bool            `json:"workspace_auto,omitempty"`
+	WorkspaceDisabled bool            `json:"workspace_disabled,omitempty"`
+	Revision          string          `json:"revision"`
+	Workspace         string          `json:"workspace"`
+	Pending           int             `json:"pending_count"`
+	Ready             int             `json:"ready_count"`
+	Items             []workspaceItem `json:"items"`
+	NextOffset        int             `json:"next_offset,omitempty"`
 }
 
 func (s *Server) workspaceAlbum(w http.ResponseWriter, r *http.Request, state tierState) {
@@ -40,7 +42,7 @@ func (s *Server) workspaceAlbum(w http.ResponseWriter, r *http.Request, state ti
 		writeJSON(w, 400, map[string]string{"error": "无效的工作层筛选"})
 		return
 	}
-	page := workspacePage{Revision: state.Revision, Workspace: state.Layout.Workspace, Items: []workspaceItem{}}
+	page := workspacePage{WorkspaceAuto: state.WorkspaceAuto, WorkspaceDisabled: state.WorkspaceDisabled, Revision: state.Revision, Workspace: state.Layout.Workspace, Items: []workspaceItem{}}
 	if page.Workspace == "" {
 		writeJSON(w, 200, page)
 		return
