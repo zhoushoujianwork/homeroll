@@ -14,6 +14,10 @@ Use temporary catalogs, fake credentials and loopback servers. Never attach priv
 
 Use repository-relative links and runnable commands with a stated working directory. Describe prerequisites, permissions, expected results and recovery after an interrupted operation. Label historical behavior and proposals. Link a new page from [docs/README.md](docs/README.md). Run `make check-docs` on macOS or Linux, then verify external links, heading anchors and example behavior separately.
 
+## Add a photo printer
+
+Follow the [photo printing guide](docs/PHOTO_PRINTING.md). Implement the public Go plugin interface, register it in Core, and test discovery and single-copy submission against a simulated device. Keep printing separate from source scans.
+
 ## Add a source
 
 Follow the [source integration guide](docs/SOURCE_PACKAGES.md). Decide whether you need a read-only source, a confirmed download, an archive destination or a sync backend. Document each permission separately.

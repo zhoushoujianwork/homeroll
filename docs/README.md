@@ -10,6 +10,7 @@
 | 检查移动硬盘、手机暂存目录和归档状态 | [来源状态与重试](SOURCE_PACKAGES.md#来源状态与重试) | 连接检查只读取目录，重扫只更新索引。清理需单独确认 |
 | 接入 Google 相册或一刻相册 | [账号与选片](PHOTO_ACCOUNTS.md) | 登录、选片下载和扫描目录是独立步骤 |
 | 规划备份盘和云端目录 | [分层归档](ARCHIVE_TIERS.md) · [对象存储](OBJECT_STORAGE.md) | 核对副本和保留策略。冷存储取回可能收费 |
+| 打印照片、贡献设备插件 | [照片打印与设备插件](PHOTO_PRINTING.md) | 先搜索设备，再确认发送一张本地 JPEG 原件 |
 | 在 Go 项目中接入数据源 | [公共包指南](SOURCE_PACKAGES.md) · [示例代码](../core/examples/source/main.go) | 无需运行桌面端。外部项目使用自己的台账 |
 | 编写手机端或自动化工具 | [移动协议](MOBILE_PROTOCOL.md) · [MCP 插件](../plugins/homeroll/README.md) | 局域网端口与桌面管理接口分离。不要向公网暴露局域网 HTTP 服务 |
 | 理解核心、增加数据源、提交修改 | [架构](ARCHITECTURE.md) · [贡献指南](../CONTRIBUTING.md) · [Agent 说明](../AGENTS.md) | 从 `dev` 开发，保留现有 CLI、协议和数据目录兼容性 |

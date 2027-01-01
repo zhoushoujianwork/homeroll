@@ -293,7 +293,7 @@ def run(tmp, out):
             # Navigate away after each review so the next viewport starts fresh.
             verify_tabs(["plan", "plan_release", "overview"])
             return
-        verify_tabs(["mobile", "overview", "sources_config", "yike_login", "google_login", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
+        verify_tabs(["mobile", "overview", "sources_config", "yike_login", "google_login", "discover_sources", "timeline", "timeline_year", "timeline_month", "timeline_day", "explore", "printing", "dedupe_cloud", "dedupe_similar", "dedupe_compare", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "oss_wizard",
                          "restore_settings", "restore_preview"], reviews=True)
     finally:
         stop(core)
