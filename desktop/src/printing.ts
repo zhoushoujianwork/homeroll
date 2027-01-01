@@ -97,3 +97,34 @@ export function photoDetails(asset: Pick<Asset, "size_bytes" | "width" | "height
   return [asset.width && asset.height ? `${asset.width} × ${asset.height}` : "",
     asset.size_bytes ? (asset.size_bytes / 1_000_000).toFixed(2) + " MB" : ""].filter(Boolean).join(" · ");
 }
+
+export interface PrintStatus {
+  device_id: string;
+  printer_state: string;
+  reasons: string[];
+  accepting: boolean;
+  media_ready: string[];
+  queued?: number;
+  job_id?: string;
+  job_state?: string;
+  job_reasons?: string[];
+  impressions?: number;
+  updated_at: string;
+}
+
+// A printer may report one impression even for a canceled job. Only IPP job-state is authoritative.
+export function printOutcome(status: PrintStatus) {
+  switch (status.job_state) {
+    case "pending":
+    case "pending-held":
+    case "processing":
+    case "processing-stopped":
+      return "active";
+    case "canceled":
+    case "aborted":
+    case "completed":
+      return status.job_state;
+    default:
+      return "unknown";
+  }
+}

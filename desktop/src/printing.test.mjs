@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { blankDesign, calibrationKey, colorSettings, coolTrial, jpegCandidate, lettering, paperSize, photoDetails, restoreColor, verifiedPrint } from "./printing.ts";
+import { blankDesign, printOutcome, calibrationKey, colorSettings, coolTrial, jpegCandidate, lettering, paperSize, photoDetails, restoreColor, verifiedPrint } from "./printing.ts";
 
 assert(jpegCandidate({ original_name: "photo.JPG" }));
 assert(jpegCandidate({ canonical_uri: "/local/photo.jpeg" }));
@@ -56,3 +56,13 @@ assert.equal(checked.consume(selected, 1), undefined);
 assert.deepEqual(checked.consume(designed, 1), { token: "one-use", confirm: true });
 assert.equal(checked.consume(designed, 2), undefined);
 console.log("Print design, profiles and approval binding passed");
+
+const canceled = { printer_state: "idle", impressions: 1, job_state: "canceled", job_reasons: ["job-canceled-by-user"] };
+assert.equal(printOutcome(canceled), "canceled");
+for (const job_state of ["pending", "pending-held", "processing", "processing-stopped"]) {
+  assert.equal(printOutcome({ ...canceled, job_state }), "active");
+}
+for (const job_state of ["aborted", "completed", "unknown"]) {
+  assert.equal(printOutcome({ ...canceled, job_state }), job_state);
+}
+assert.equal(printOutcome({ impressions: 1, printer_state: "idle" }), "unknown");

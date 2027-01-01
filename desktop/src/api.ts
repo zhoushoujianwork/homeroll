@@ -1,4 +1,4 @@
-import type { PrintSelection, PrintDiscovery, PrintPreview, PrintProfile } from "./printing";
+import type { PrintSelection, PrintStatus, PrintDiscovery, PrintPreview, PrintProfile } from "./printing";
 import type { TierState, TierLayout, TierBatch, TierRunAction, TierConfirmation } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
@@ -1389,6 +1389,8 @@ export const api = {
     request<PrintDiscovery>("/api/printing/discover", { method: "POST", body: "{}", signal }),
   previewPrint: (selection: PrintSelection, signal: AbortSignal) =>
     request<PrintPreview>("/api/printing/preview", { method: "POST", body: JSON.stringify(selection), signal }),
+  printStatus: (device_id: string | undefined, signal: AbortSignal) =>
+    request<PrintStatus>("/api/printing/status", { method: "POST", body: JSON.stringify({ device_id }), signal }),
   submitPrint: (approval: { token: string; confirm: true }) =>
     request<{ job_id: string }>("/api/printing/submit", { method: "POST", body: JSON.stringify(approval) }),
   archiveResultURL: (recordId: string) =>

@@ -81,3 +81,7 @@
   .photo-print { grid-template-columns: minmax(0, 1fr); }
   .print-photos { position: static; }
 }
+
+.print-monitor { padding: 8px 10px; border-radius: 8px; background: var(--bg-subtle); }
+.print-monitor small { display: block; }
+.print-monitor summary { cursor: pointer; font-size: .82rem; }

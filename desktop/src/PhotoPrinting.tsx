@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Asset } from "./api";
 import { tr } from "./i18n";
+import { PrintStatusPanel } from "./PrintStatusPanel";
 import { PrintControls } from "./PrintControls";
 import { blankDesign, calibrationKey, jpegCandidate, neutral, paperOptions, paperSize, photoDetails, verifiedPrint, type PrintDesign, type PrintDiscovery } from "./printing";
 import "./printing.css";
@@ -27,7 +28,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   const [busy, setBusy] = useState<"discover" | "render" | "preview" | "submit">();
   const [approval, setApproval] = useState<ReturnType<typeof verifiedPrint>>();
   const [error, setError] = useState("");
-  const [job, setJob] = useState("");
+  const [job, setJob] = useState<{ id: string; device: string }>();
   const controller = useRef<AbortController | null>(null);
   const device = discovery?.devices.find(d => d.id === deviceId);
   const selection = { device_id: deviceId, asset_id: photo?.id || "", media, design: create ? design : undefined };
@@ -78,7 +79,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
 
   function reset() {
     setError("");
-    setJob("");
+    setJob(undefined);
     resetProof();
   }
 
@@ -130,7 +131,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
           return;
         }
         const result = await api.submitPrint(body);
-        setJob(result.job_id);
+        setJob({ id: result.job_id, device: deviceId });
       }
     } catch (e) {
       if (!abort.signal.aborted) setError(action === "submit"
@@ -205,6 +206,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
           <button className="apple-btn primary" disabled={!imageReady} onClick={() => act("submit")}>{tr("确认打印 1 张")}</button>
         </div>
       </> : <>
+        {!busy && (!device || job) && <PrintStatusPanel key={job?.id} expectedJob={job} />}
         <div className="print-modes" role="group" aria-label={tr("打印模式")}>
           <button className="apple-btn secondary" aria-pressed={create} disabled={!!busy} onClick={() => { if (!create) { setCreate(true); reset(); } }}>{tr("创作打印")}</button>
           <button className="apple-btn secondary" aria-pressed={!create} disabled={!!busy} onClick={() => { if (create) { setCreate(false); reset(); } }}>{tr("原件直印")}</button>
@@ -230,7 +232,8 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
             {(device?.media ?? paperOptions).map(m => <option key={m} value={m} title={m}>{paperSize(m)}</option>)}
           </select>
         </label>}
-        {job ? <p role="status">{tr("任务 {0} 已提交，请在打印机上查看结果。", job)}</p> :
+        {device && !job && !busy && <PrintStatusPanel key={deviceId} deviceId={deviceId} />}
+        {!job &&
           <button className="apple-btn primary" disabled={!photo || !device || !media || !!busy} onClick={() => act("preview")}>
             {busy === "preview" ? tr("正在核验…") : tr("核验照片和设备")}
           </button>}
