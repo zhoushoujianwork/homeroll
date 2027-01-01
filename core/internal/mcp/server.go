@@ -630,7 +630,7 @@ func (r *Router) registerBuiltins(photoBeta bool) {
 			}
 		},
 	})
-	captureTabs := []string{"timeline", "timeline_year", "timeline_month", "timeline_day", "timeline_bursts", "explore", "explore_places", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "family", "mobile", "settings", "sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview", "ai", "ai_models"}
+	captureTabs := []string{"timeline", "timeline_year", "timeline_month", "timeline_day", "timeline_bursts", "explore", "explore_places", "printing", "overview", "dedupe", "dedupe_similar", "dedupe_compare", "dedupe_cloud", "plan", "plan_results", "plan_quicklook", "plan_disks", "plan_history", "plan_release", "family", "mobile", "settings", "sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview", "ai", "ai_models"}
 	// Fixture views open previews. Do not expose them in normal desktop sessions.
 	fixtureTabs := []string{"plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"}
 	hiddenFixture := r.Updater().State().Channel == "dev" && os.Getenv("HOMEROLL_VERIFY_HIDDEN") == "1" &&
