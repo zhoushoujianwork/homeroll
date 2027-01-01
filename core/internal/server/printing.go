@@ -75,7 +75,15 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	if r.PathValue("action") == "status" {
+	// The print tab loads ICC profiles and job status concurrently. Listing
+	// installed profiles reads no printer state and must not block status.
+	switch r.PathValue("action") {
+	case "profiles":
+		if decode(&struct{}{}) {
+			writeJSON(w, 200, map[string]any{"profiles": printstudio.Profiles()})
+		}
+		return
+	case "status":
 		var req struct {
 			Device string `json:"device_id"`
 		}
@@ -97,10 +105,6 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		p.pending = nil
 		p.discover(ctx, w)
-	case "profiles":
-		if decode(&struct{}{}) {
-			writeJSON(w, 200, map[string]any{"profiles": printstudio.Profiles()})
-		}
 	case "preview", "render":
 		var req struct {
 			Asset  string              `json:"asset_id"`

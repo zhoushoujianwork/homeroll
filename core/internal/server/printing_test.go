@@ -50,6 +50,46 @@ func (f *testPrinter) Print(_ context.Context, d photoprint.Device, m string, da
 	return "42", nil
 }
 
+func printRequest(t *testing.T, service *printService) func(string, string, int, ...func(*http.Request)) string {
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/printing/{action}", service)
+	return func(action, body string, code int, modify ...func(*http.Request)) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", "http://127.0.0.1:1234/api/printing/"+action, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:5555"
+		r.Header.Set("Content-Type", "application/json")
+		for _, f := range modify {
+			f(r)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatalf("%s: got %d want %d: %s", action, w.Code, code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+}
+
+func TestPrintIdleStatusAndProfiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	service := &printService{}
+	post := printRequest(t, service)
+	// Opening the print tab requests profiles and the latest status together.
+	// Profile enumeration must not participate in the print transaction lock.
+	service.mu.Lock()
+	post("profiles", "{}", 200)
+	post("profiles", `{"extra":true}`, 400)
+	post("status", "{}", 409)
+	service.mu.Unlock()
+	post("status", "{}", 404)
+	service.latest = &trackedPrint{id: "42", device: photoprint.Device{
+		ReadStatus: func(context.Context, string) (photoprint.Status, error) {
+			return photoprint.Status{}, fmt.Errorf("printer offline")
+		},
+	}}
+	post("status", "{}", 502)
+}
+
 func TestPrintApproval(t *testing.T) {
 	root := t.TempDir()
 	db, err := ledger.Open(filepath.Join(root, "test.db"))
@@ -79,23 +119,7 @@ func TestPrintApproval(t *testing.T) {
 	}
 	printer := &testPrinter{}
 	service := &printService{server: &Server{db: db}, plugins: []photoprint.Plugin{printer}}
-	mux := http.NewServeMux()
-	mux.Handle("POST /api/printing/{action}", service)
-	post := func(action, body string, code int, modify ...func(*http.Request)) string {
-		t.Helper()
-		r := httptest.NewRequest("POST", "http://127.0.0.1:1234/api/printing/"+action, strings.NewReader(body))
-		r.RemoteAddr = "127.0.0.1:5555"
-		r.Header.Set("Content-Type", "application/json")
-		for _, f := range modify {
-			f(r)
-		}
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
-		if w.Code != code {
-			t.Fatalf("%s: got %d want %d: %s", action, w.Code, code, w.Body.String())
-		}
-		return w.Body.String()
-	}
+	post := printRequest(t, service)
 	post("discover", "{}", 403, func(r *http.Request) { r.RemoteAddr = "192.0.2.1:5555" })
 	post("discover", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "https://example.org") })
 	post("discover", "{}", 403, func(r *http.Request) { r.Host = "example.org" })
