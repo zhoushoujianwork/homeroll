@@ -150,7 +150,7 @@ jobs:
           make build-core build-swift
           mkdir -p desktop/src-tauri/binaries
           for file in core/bin/homeroll-core helpers/apple-photos/.build/homeroll-apple-photos helpers/vision-tagger/.build/homeroll-vision-tagger; do
-            lipo -verify_arch arm64 "$file"
+            lipo "$file" -verify_arch arm64
             install -m 755 "$file" "desktop/src-tauri/binaries/${file##*/}-$triple"
           done
 
@@ -212,7 +212,7 @@ jobs:
             component="$app/Contents/MacOS/$name"
             test -f "$component" && test -x "$component" || exit 1
             test ! -L "$component"
-            lipo -verify_arch arm64 "$component"
+            lipo "$component" -verify_arch arm64
             verify_signature "$component"
           done
           xcrun stapler validate "$app"
