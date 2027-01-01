@@ -3213,10 +3213,11 @@ function Desktop({ native }: { native?: AppInfo }) {
               if (timeView && !hidden) throw new Error("Time view capture requires a hidden fixture");
               const resultView = nextTab === "plan_results" || nextTab === "plan_quicklook" ? "gallery" : nextTab === "plan_disks" ? "disks" :
                 nextTab === "plan_history" ? "history" : null;
-              const archiveCapture = nextTab === "plan_release" || !!resultView ||
+              const workspaceCapture = previewTarget === "plan_workspace" || previewTarget === "plan_stage" || previewTarget === "plan_finish";
+              const archiveCapture = workspaceCapture || nextTab === "plan_release" || !!resultView ||
                 previewTarget === "plan_coverage" || previewTarget === "plan_repair" || previewTarget === "plan_existing";
               if (hidden && (archiveCapture || nextTab === "plan")) {
-                setArchivePane(nextTab === "plan_release" ? "tiers" : "overview");
+                setArchivePane(workspaceCapture || nextTab === "plan_release" ? "tiers" : "overview");
               }
               if (archiveCapture) {
                 if (!hidden) throw new Error("Archive capture requires a hidden fixture");

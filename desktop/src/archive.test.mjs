@@ -191,7 +191,7 @@ assert.equal(activeRoute({status:"running"}), undefined);
 
 // Synthetic review targets must fail before navigation or a resize in a regular app.
 import { fixturePreview, dismissFixturePreview, existingFixtureDirectory } from "./quietCapture.ts";
-for (const target of ["plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"]) {
+for (const target of ["plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "dedupe_batch"]) {
   assert.throws(() => fixturePreview(target, false), /hidden fixture/);
   assert.equal(fixturePreview(target, true), target);
 }
@@ -207,6 +207,7 @@ assert.deepEqual(actions, [
   "dialog.archive-repair[open] [data-repair-cancel]",
   "dialog.existing-backup[open] [data-existing-close]",
   "dialog.batch-restore[open] [data-batch-cancel]",
+  "button[data-tier-back]",
 ]);
 
 assert.equal(existingFixtureDirectory("/private/tmp/hr-hidden-123/Archive"), "/private/tmp/hr-hidden-123/Existing");

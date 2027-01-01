@@ -59,7 +59,7 @@ def capture(sock, profile, bundle_id, out, tabs):
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             # Let the hidden-only actions dismiss the previous preview before navigating.
-            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "dedupe_batch"):
+            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             print(f"Capturing {tab} {width}x{height}", flush=True)
@@ -157,6 +157,14 @@ def run(tmp, out):
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_WORKSPACE_ONLY") == "1":
+            from e2e_workspace import prepare, snapshot
+            roots, _ = prepare(tmp, base, save=True)
+            before = snapshot(roots)
+            verify_tabs(["plan_workspace", "plan_stage", "plan_finish"])
+            if before != snapshot(roots):
+                raise RuntimeError("Preview changed workspace files")
+            return
         if os.environ.get("HOMEROLL_VERIFY_ADVICE_ONLY") == "1":
             from e2e_archive_advice import prepare_advice
             _, _, target, before = prepare_advice(tmp, base)

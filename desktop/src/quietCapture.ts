@@ -44,10 +44,11 @@ export async function waitForCapture(
   throw new Error("Timed out waiting for a fresh RollMori view at the requested size");
 }
 
-export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "dedupe_batch";
+export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "plan_workspace" | "plan_stage" | "plan_finish" | "dedupe_batch";
 
 export function fixturePreview(target: string | undefined, hidden: boolean): PreviewTarget | undefined {
-  if (target !== "plan_coverage" && target !== "plan_repair" && target !== "plan_existing" && target !== "dedupe_batch") return;
+  if (target !== "plan_coverage" && target !== "plan_repair" && target !== "plan_existing" &&
+      target !== "plan_workspace" && target !== "plan_stage" && target !== "plan_finish" && target !== "dedupe_batch") return;
   if (!hidden) throw new Error("Preview capture requires a hidden fixture");
   return target;
 }
@@ -58,6 +59,7 @@ export function dismissFixturePreview() {
   document.querySelector<HTMLButtonElement>("dialog.archive-repair[open] [data-repair-cancel]")?.click();
   document.querySelector<HTMLButtonElement>("dialog.existing-backup[open] [data-existing-close]")?.click();
   document.querySelector<HTMLButtonElement>("dialog.batch-restore[open] [data-batch-cancel]")?.click();
+  document.querySelector<HTMLButtonElement>("button[data-tier-back]")?.click();
 }
 
 export function existingFixtureDirectory(target: string) {
@@ -78,6 +80,21 @@ export async function prepareFixturePreview(
     await wait(first);
     document.querySelector<HTMLButtonElement>(first)!.click();
     await wait("dialog.batch-restore[open] [data-batch-item]");
+    return;
+  }
+  if (target === "plan_workspace" || target === "plan_stage" || target === "plan_finish") {
+    let focus = '[data-tier-index="1"][data-workspace-id]';
+    await wait(focus);
+    if (target !== "plan_workspace") {
+      const button = target === "plan_stage" ? "[data-tier-preview=stage]:enabled" : "[data-tier-preview=finish]:enabled";
+      await wait(button);
+      document.querySelector<HTMLButtonElement>(button)!.click();
+      focus = "input[data-tier-select]:enabled";
+      await wait(focus);
+      document.querySelector<HTMLInputElement>(focus)!.click();
+      await wait("button[data-tier-confirm]:enabled");
+    }
+    document.querySelector(focus)!.scrollIntoView({ block: "center", behavior: "instant" });
     return;
   }
   await wait(".archive-coverage select option");
