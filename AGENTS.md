@@ -61,7 +61,8 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 ## 3. Git & Branch Conventions (`agent-conventions`)
 
-- `main`: released code only. Never develop directly on `main`. Release builds come only from a verified, pushed `main` commit when explicitly requested by the user.
+- Only a user request to publish a specific `X.Y.Z` authorizes a release. “Latest”, “install”, “preview” or “看效果” means verify the latest integrated `dev` locally. Keep version and build unchanged. Report Dev channel, version, build and short commit separately.
+- `main`: release only. Fast-forward to the verified pushed `dev` commit after explicit version authorization. Build from clean pushed `main`. Push a separate annotated `vX.Y.Z` tag matching both `version.json` and remote `main`. Verify published assets before reporting a release. Never auto-tag, bypass hooks or rewrite published tags. See [release policy](docs/RELEASE_SIGNING.md).
 - `dev`: integration branch (default branch). Every change lands on `dev` first.
 - `<type>/<task>` (`feat/`, `fix/`, `docs/`, `chore/`): one task = one branch = one worktree.
 - Stage named files explicitly. Never `git add -A` or `git add .`.
@@ -71,7 +72,7 @@ Every spawned agent must be assigned a clear scope with **non-overlapping file o
 
 Run commands from the repository root. Follow the [verification checklist](.agents/skills/homeroll-verify/SKILL.md) and [CI workflow](.github/workflows/ci.yml). Use [desktop interaction guidance](.agents/skills/rollmori-macos-interaction/SKILL.md) for keyboard, pointer, focus and accessibility changes.
 
-- Keep [version.json](version.json) authoritative. Use `make sync-version` only for an intended version change. Verify with `make check-version`.
+- Keep [version.json](version.json) authoritative. Use `make sync-version` only for an authorized version change. Increment Build, check the staged files, and run `make check-version check-release-policy`. Install local guards with `make install-release-hooks`. Never persist the version confirmation in shell settings or CI.
 - Check documentation with `make check-docs` and `git diff --check`. Keep the [documentation index](docs/README.md) current. Document changes to interfaces, permissions, defaults and failure recovery alongside the implementation.
 - Complete headless checks before launching a UI. The [DeskLoop spec](deskloop.reward.json) also lists individual commands. From the repository root, use the following sequence with desktop dependencies installed.
 

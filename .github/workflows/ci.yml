@@ -45,7 +45,7 @@ jobs:
         run: make check-docs
 
       - name: Check single-source version alignment
-        run: make check-version
+        run: make check-version check-release-policy
 
       - name: Setup Go
         uses: actions/setup-go@v5

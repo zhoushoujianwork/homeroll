@@ -14,7 +14,7 @@
 | 在 Go 项目中接入数据源 | [公共包指南](SOURCE_PACKAGES.md) · [示例代码](../core/examples/source/main.go) | 无需运行桌面端。外部项目使用自己的台账 |
 | 编写手机端或自动化工具 | [移动协议](MOBILE_PROTOCOL.md) · [MCP 插件](../plugins/homeroll/README.md) | 局域网端口与桌面管理接口分离。不要向公网暴露局域网 HTTP 服务 |
 | 理解核心、增加数据源、提交修改 | [架构](ARCHITECTURE.md) · [贡献指南](../CONTRIBUTING.md) · [Agent 说明](../AGENTS.md) | 从 `dev` 开发，保留现有 CLI、协议和数据目录兼容性 |
-| 构建和发布 | [CI](../.github/workflows/ci.yml) · [发布与签名](RELEASE_SIGNING.md) | 安装会替换本机程序。发布和签名仅供维护者按需操作 |
+| 构建和发布 | [CI](../.github/workflows/ci.yml) · [发布与签名](RELEASE_SIGNING.md) | 日常验证用 dev。明确指定版本后才可从 main 创建附注标签并发版 |
 
 ## 当前方案与历史资料
 

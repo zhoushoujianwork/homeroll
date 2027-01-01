@@ -8,6 +8,17 @@ check-docs:
 	python3 -B tests/test_check_docs.py
 	python3 -B scripts/check_docs.py
 
+.PHONY: install-release-hooks check-release-policy check-dev-delivery
+install-release-hooks:
+	python3 -B scripts/release_policy.py install
+
+check-release-policy:
+	python3 -B tests/test_release_policy.py
+	python3 -B tests/test_sync_version.py
+
+check-dev-delivery: check-version
+	python3 -B scripts/release_policy.py dev
+
 check-version:
 	python3 scripts/sync_version.py --check
 
@@ -93,10 +104,11 @@ test-yike-picker:
 check-tauri:
 	cd desktop/src-tauri && $(CARGO_ENV) cargo check
 
-build-dev-app: build-core build-swift
+build-dev-app: check-version build-core build-swift
 	cd desktop && $(CARGO_ENV) pnpm tauri build --config src-tauri/tauri.dev.conf.json --bundles app
 
-install-dev-app: build-dev-app
+install-dev-app: check-dev-delivery build-dev-app
+	python3 -B scripts/release_policy.py dev
 	./scripts/install-core.sh "core/bin/homeroll-core" "$$HOME/.local/bin/homeroll-core"
 	./install-plugin.sh --skip-build
 	@pkill -f "^/Applications/(HomeRoll|RollMori) Dev[.]app/Contents/MacOS/homeroll-desktop( |$$)" 2>/dev/null || true

@@ -4,9 +4,19 @@
 
 ---
 
-## 一、macOS Developer ID 签名与 Apple 公证（一次性配置）
+## 本地验证与正式发布
 
-仅维护者在明确发布时使用。普通开发和文档贡献无需证书。先核对[发布工作流](../.github/workflows/release.yml)、已推送的 `main` 提交和 [version.json](../version.json)。工作流由推送到 `main` 或手动触发，已有同版本 Release 时跳过发布。手动触发仅允许使用 main。
+默认在 `dev` 集成和本地验收。“最新版”“安装试试”“看效果”都按开发版处理。展示或交付时写明 Dev、版本、Build 和短提交号。同一版本可以有多次开发构建，提交号用于区分它们。不要为预览递增版本或构建号。
+
+每个克隆运行一次 `make install-release-hooks`。它把独立的提交和推送检查装入本仓库共用的 Git 钩子目录，适用于关联工作树。遇到已有不同钩子或自定义路径时会停止，请先检查并保留原有逻辑。其他克隆需要分别安装。钩子用于防止误操作，远端分支和标签权限仍由仓库维护者管理。
+
+- [version.json](../version.json) 是唯一版本来源。`version` 使用无前导零的 `X.Y.Z`，`build` 为递增正整数，`min_macos` 使用 `X.Y` 或 `X.Y.Z`，`release_notes` 记录用户可见变化。只在明确指定发布版本后修改版本号和 Build，用 `make sync-version` 同步，再执行 `make check-version check-release-policy`。
+- 本地交付前先同步 `origin/dev`。仅当用户要求安装时运行 `make install-dev-app`。它在构建前和替换应用前分别检查当前分支、工作区和远端提交，无法核对时停止。离线本地检查仍可运行 `make check-version`。
+- 仅当用户明确要求发布具体版本时，才可在对应的版本提交、主分支推送和标签推送命令前单次设置 `ROLLMORI_RELEASE_VERSION=X.Y.Z`。必须用本次指定的数字替换占位符。禁止设置为全局默认值或从文件自动填入。
+- 在 `dev` 验证并推送后，将干净的 `main` 快进到同一提交并推送。从已推送的干净 `main` 构建，随后单独创建并推送匹配的附注标签 `vX.Y.Z`。工作流只接受新建的版本标签，签名前和发布前均校验标签、版本文件和远端 `main`。仅推送 `main` 不会触发这份[发布工作流](../.github/workflows/release.yml)。
+- 失败时保留标签，修复凭据后可在同一提交重跑失败任务。代码需要修改时重新走开发和版本审批流程。发布后校验下载地址、安装包和更新归档的大小、校验和及签名，再报告已发布。
+
+## 一、macOS Developer ID 签名与 Apple 公证（一次性配置）
 
 本次桌面安装包面向 Apple Silicon 和 macOS 13 及以上系统。分发前用 tauri.release-macos.conf.json 将同一提交构建的 Core、Apple Photos 和 Vision 助手放入应用。安装后无需另装命令行组件。Windows 安装包待单独验收。
 

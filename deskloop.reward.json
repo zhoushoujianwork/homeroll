@@ -4,8 +4,8 @@
   "gates": [
     {
       "id": "version_single_source_check",
-      "description": "Verify all 8 version targets match single-source version.json",
-      "command": "make -s check-version"
+      "description": "Verify all 10 version targets match single-source version.json",
+      "command": "make -s check-version check-release-policy"
     },
     {
       "id": "go_core_tests",

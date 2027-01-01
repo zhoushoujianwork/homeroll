@@ -12,10 +12,10 @@ Run these verification stages in order before merging any task branch into `dev`
 ## 1. Single-Source Version Alignment (`version.json`)
 
 ```bash
-make check-version check-docs
+make check-version check-release-policy check-docs
 ```
 
-Verify that all 8 targets (`desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Info.plist`, 3 `plugins/homeroll/**` manifests, and `core/internal/version/version.go`) match `version.json`. Run `make sync-version` to propagate updates from `version.json`.
+Verify that all 10 targets (`desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `desktop/src-tauri/tauri.release-macos.conf.json`, `desktop/src-tauri/Info.plist`, 3 `plugins/homeroll/**` manifests, and `core/internal/version/version.go`) match `version.json`. Keep version and build fixed for Dev previews. Only after the user explicitly names the release version, run `make sync-version` to propagate the approved update. Follow the release policy in AGENTS.md.
 
 ## 2. Go Core Headless Tests & Cross-Platform Check
 
