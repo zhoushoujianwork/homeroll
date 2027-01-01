@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Asset } from "./api";
 import { tr } from "./i18n";
-import { jpegCandidate, paperSize, verifiedPrint, type PrintDiscovery } from "./printing";
+import { PrintControls } from "./PrintControls";
+import { blankDesign, calibrationKey, jpegCandidate, neutral, paperOptions, paperSize, photoDetails, verifiedPrint, type PrintDesign, type PrintDiscovery } from "./printing";
 import "./printing.css";
 
 const pageSize = 24;
@@ -15,19 +16,32 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   const [photo, setPhoto] = useState<Asset>();
   const [discovery, setDiscovery] = useState<PrintDiscovery>();
   const [deviceId, setDeviceId] = useState("");
-  const [media, setMedia] = useState("");
-  const [busy, setBusy] = useState<"discover" | "preview" | "submit">();
+  const [media, setMedia] = useState(paperOptions[0]);
+  const [design, setDesign] = useState(blankDesign);
+  const [create, setCreate] = useState(true);
+  const [draft, setDraft] = useState("");
+  const [compare, setCompare] = useState(false);
+  const [seen, setSeen] = useState("");
+  const [choosing, setChoosing] = useState(true);
+  const [proofError, setProofError] = useState(false);
+  const [busy, setBusy] = useState<"discover" | "render" | "preview" | "submit">();
   const [approval, setApproval] = useState<ReturnType<typeof verifiedPrint>>();
   const [error, setError] = useState("");
   const [job, setJob] = useState("");
   const controller = useRef<AbortController | null>(null);
   const device = discovery?.devices.find(d => d.id === deviceId);
-  const selection = { device_id: deviceId, asset_id: photo?.id || "", media };
+  const selection = { device_id: deviceId, asset_id: photo?.id || "", media, design: create ? design : undefined };
+  const locked = !!busy || !!approval;
+  const proof = approval?.image || draft;
+  const showProof = !!proof && !compare;
+  const storageKey = calibrationKey(device, media);
+  const imageReady = !create || (approval?.image && seen === approval.image && !proofError);
 
   useEffect(() => {
     setPage(0);
     setPhoto(undefined);
-    setApproval(undefined);
+    setChoosing(true);
+    reset();
     if (controller.current && busy !== "submit") controller.current.abort();
   }, [active, query]);
 
@@ -55,7 +69,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   useEffect(() => {
     if (!approval) return;
     const timer = setTimeout(() => {
-      setApproval(undefined);
+      reset();
       setError(tr("确认已过期，请重新核验。"));
     }, Math.max(0, approval.expires - Date.now()));
     return () => clearTimeout(timer);
@@ -65,10 +79,27 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     setApproval(undefined);
     setError("");
     setJob("");
+    setCompare(false);
+    setProofError(false);
+    setDraft("");
+    setSeen("");
   }
 
-  async function act(action: "discover" | "preview" | "submit") {
-    if (controller.current) return;
+  function patch(next: Partial<PrintDesign>) {
+    setDesign(prev => ({ ...prev, ...next }));
+    reset();
+  }
+
+  function target(id: string, paper: string) {
+    // An offline design can be taken to a printer. Never carry device corrections to another target.
+    if (storageKey && (id !== deviceId || paper !== media)) patch(neutral);
+    setDeviceId(id);
+    setMedia(paper);
+    reset();
+  }
+
+  async function act(action: "discover" | "render" | "preview" | "submit") {
+    if (controller.current || (action === "submit" && !imageReady)) return;
     const abort = new AbortController();
     controller.current = abort;
     setBusy(action);
@@ -76,13 +107,17 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     try {
       if (action === "discover") {
         setDiscovery(undefined);
-        setDeviceId("");
-        setMedia("");
+        target("", paperOptions.includes(media) ? media : paperOptions[0]);
         const found = await api.discoverPrinters(abort.signal);
         if (!abort.signal.aborted) setDiscovery(found);
+      } else if (action === "render") {
+        const result = await api.renderPrint({ asset_id: selection.asset_id, media, design }, abort.signal);
+        if (!result.image?.startsWith("data:image/jpeg;base64,")) throw new Error(tr("未能生成效果图。"));
+        if (!abort.signal.aborted) { setChoosing(false); setDraft(result.image); }
       } else if (action === "preview") {
         const preview = await api.previewPrint(selection, abort.signal);
-        if (!abort.signal.aborted) setApproval(verifiedPrint(selection, preview));
+        if (create && !preview.image?.startsWith("data:image/jpeg;base64,")) throw new Error(tr("未能生成效果图。"));
+        if (!abort.signal.aborted) { setChoosing(false); setApproval(verifiedPrint(selection, preview)); }
       } else {
         const body = approval?.consume(selection);
         if (!body) {
@@ -104,68 +139,102 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   if (!active) return null;
   return <section className="photo-print" aria-busy={loading} aria-label={tr("照片打印")}>
     <div className="print-photos">
-      <h2>{tr("选择照片")}</h2>
-      <p>{tr("选择本机可核验的 JPEG 原件（最大 64 MiB）。")}</p>
-      {loading ? <p role="status">{tr("正在读取照片…")}</p> : loadError ? <div role="alert">
-        {loadError} <button className="apple-btn secondary" onClick={() => setReload(n => n + 1)}>{tr("重试")}</button>
-      </div> : <>
-        <div className="print-list" role="radiogroup" aria-label={tr("选择照片")} key={page}>
-          {photos.slice(0, pageSize).map(asset => {
-            const selectable = jpegCandidate(asset);
-            return <label key={asset.id} aria-disabled={!selectable} title={asset.original_name}>
-              <input type="radio" name="printing-photo" checked={photo?.id === asset.id}
-                disabled={!selectable || !!busy || !!approval}
-                onChange={() => { setPhoto(asset); reset(); }} />
-              <span className="print-tile">{thumb(asset)}</span>
-              <span>{asset.original_name || asset.id}{!selectable && <small>{tr("非 JPEG 文件")}</small>}</span>
-            </label>;
-          })}
-          {!photos.length && <p>{tr("未找到照片。请更换搜索词或先添加数据源。")}</p>}
+      {error && <p className="print-error" role="alert">{error}</p>}
+      {choosing ? <>
+        <h2>{tr("选择照片")}</h2>
+        <p>{tr("选择本机可核验的 JPEG 原件（最大 64 MiB）。")}</p>
+        {loading ? <p role="status">{tr("正在读取照片…")}</p> : loadError ? <div role="alert">
+          {loadError} <button className="apple-btn secondary" onClick={() => setReload(n => n + 1)}>{tr("重试")}</button>
+        </div> : <>
+          <div className="print-list" role="radiogroup" aria-label={tr("选择照片")} key={page}>
+            {photos.slice(0, pageSize).map(asset => {
+              const selectable = jpegCandidate(asset);
+              return <label key={asset.id} aria-disabled={!selectable} title={asset.original_name}>
+                <input type="radio" name="printing-photo" checked={photo?.id === asset.id}
+                  disabled={!selectable || locked}
+                  onChange={() => { setPhoto(asset); patch({ date: "" }); }} />
+                <span className="print-tile">{thumb(asset)}</span>
+                <span>{asset.original_name || asset.id}<small>{selectable ? photoDetails(asset) : tr("非 JPEG 文件")} · {asset.id.slice(-6)}</small></span>
+              </label>;
+            })}
+            {!photos.length && <p>{tr("未找到照片。请更换搜索词或先添加数据源。")}</p>}
+          </div>
+          <div className="print-pages">
+            <button className="apple-btn secondary" disabled={!page || locked} onClick={() => { setPage(page - 1); setPhoto(undefined); reset(); }}>{tr("上一页")}</button>
+            <span>{tr("第 {0} 页", page + 1)}</span>
+            <button className="apple-btn secondary" disabled={photos.length <= pageSize || locked} onClick={() => { setPage(page + 1); setPhoto(undefined); reset(); }}>{tr("下一页")}</button>
+          </div>
+        </>}
+        {create && media
+          ? <button className="apple-btn primary" disabled={!photo || locked} onClick={() => act("render")}>
+            {busy === "render" ? tr("正在生成…") : tr("生成纸面预览")}</button>
+          : <button className="apple-btn primary" disabled={!photo || locked} onClick={() => setChoosing(false)}>{tr("查看所选照片")}</button>}
+      </> : <>
+        <div className="print-actions">
+          <h2>{approval ? tr("打印前确认") : showProof ? tr("纸面预览") : tr("原图缩略图")}</h2>
+          {!approval && <button className="apple-btn secondary" disabled={!!busy} onClick={() => setChoosing(true)}>{tr("更换照片")}</button>}
         </div>
-        <div className="print-pages">
-          <button className="apple-btn secondary" disabled={!page || !!busy || !!approval} onClick={() => { setPage(page - 1); setPhoto(undefined); reset(); }}>{tr("上一页")}</button>
-          <span>{tr("第 {0} 页", page + 1)}</span>
-          <button className="apple-btn secondary" disabled={photos.length <= pageSize || !!busy || !!approval} onClick={() => { setPage(page + 1); setPhoto(undefined); reset(); }}>{tr("下一页")}</button>
+        <div className="print-preview">
+          {showProof ? <img alt={tr("纸面预览")} src={proof}
+            onLoad={() => setSeen(proof)} onError={() => setProofError(true)} /> : photo && thumb(photo)}
         </div>
+        {photo && <div><strong>{photo.original_name || photo.id}</strong><small>{photoDetails(photo)} · {photo.id.slice(-6)}</small></div>}
+        {proofError && <p role="alert">{tr("无法显示效果图，请重新生成。")}</p>}
+        {!approval && create && <div className="print-actions">
+          <button className="apple-btn secondary" disabled={!proof || !!busy} aria-pressed={compare}
+            onClick={() => setCompare(!compare)}>{compare ? tr("查看效果图") : tr("对比原图")}</button>
+          <button className="apple-btn primary" disabled={!photo || !media || !!busy}
+            onClick={() => act("render")}>{busy === "render" ? tr("正在生成…") : tr("生成纸面预览")}</button>
+        </div>}
+        {create && <small>{tr("可离线预览。屏幕模拟效果与成片的颜色和边缘可能略有差异。")}</small>}
       </>}
     </div>
     <div className="print-settings">
-      <div className="print-preview" key={photo?.id}>{photo ? thumb(photo) : tr("选择照片以预览")}</div>
-      {photo && <strong>{photo.original_name || photo.id}</strong>}
-      <div className="print-actions">
-        <h3>{tr("打印机")}</h3>
-        <button className="apple-btn secondary" disabled={!!busy || !!approval} onClick={() => act("discover")}>
-          {busy === "discover" ? tr("正在查找…") : tr("查找打印机")}
-        </button>
-      </div>
-      {discovery?.plugins.map(p => <small key={p.id}>{tr("设备插件 · {0}", p.name)}{p.error && " · " + p.error}</small>)}
-      {discovery?.devices.length ? <>
-        <select aria-label={tr("打印机")} disabled={!!busy || !!approval}
-          value={deviceId} onChange={e => { setDeviceId(e.target.value); setMedia(""); reset(); }}>
-          <option value="">{tr("选择打印机")}</option>
-          {discovery.devices.map(d => <option key={d.id} value={d.id}>{d.name} · {d.id.slice(-6)}</option>)}
-        </select>
-        <select aria-label={tr("相纸尺寸")} disabled={!device || !!busy || !!approval}
-          value={media} onChange={e => { setMedia(e.target.value); reset(); }}>
-          <option value="">{tr("选择已装入的相纸")}</option>
-          {device?.media.map(m => <option key={m} value={m} title={m}>{paperSize(m)}</option>)}
-        </select>
-      </> : <>
-        {discovery && <strong>{tr("未发现兼容的打印机")}</strong>}
-        <p>{tr("请将打印机与电脑接入同一局域网。CP1500 请在 Wi-Fi 设置中选择“连接设置 → 其他 → 通过无线路由器”。")}</p>
-      </>}
-      {approval ? <>
+      {busy === "submit" ? <p role="status">{tr("正在提交…")}</p> : approval ? <>
+        <h2>{tr("请核对照片、文字和相纸")}</h2>
         <strong>{device?.name} · {paperSize(media)}</strong>
-        <p role="status">{tr("已核验原图。确认后会复查设备，发送可能含位置信息的原图并使用 1 张相纸。实际裁切可能不同。")}</p>
+        <p role="status">{create ? tr("将发送左侧预览对应的成片，消耗 1 张相纸。原件保持不变。")
+          : tr("已核验原图。确认后会复查设备，发送可能含位置信息的原图并使用 1 张相纸。实际裁切可能不同。")}</p>
         <div className="print-actions">
           <button className="apple-btn secondary" autoFocus onClick={reset}>{tr("取消")}</button>
-          <button className="apple-btn primary" onClick={() => act("submit")}>{tr("确认打印 1 张")}</button>
+          <button className="apple-btn primary" disabled={!imageReady} onClick={() => act("submit")}>{tr("确认打印 1 张")}</button>
         </div>
-      </> : job ? <p role="status">{tr("任务 {0} 已提交，请在打印机上查看结果。", job)}</p> :
-        <button className="apple-btn primary" disabled={!photo || !device || !media || !!busy} onClick={() => act("preview")}>
-          {busy === "preview" ? tr("正在核验…") : busy === "submit" ? tr("正在提交…") : tr("核验照片和设备")}
-        </button>}
-      {error && <p className="print-error" role="alert">{error}</p>}
+      </> : <>
+        <div className="print-modes" role="group" aria-label={tr("打印模式")}>
+          <button className="apple-btn secondary" aria-pressed={create} disabled={!!busy} onClick={() => { if (!create) { setCreate(true); reset(); } }}>{tr("创作打印")}</button>
+          <button className="apple-btn secondary" aria-pressed={!create} disabled={!!busy} onClick={() => { if (create) { setCreate(false); reset(); } }}>{tr("原件直印")}</button>
+        </div>
+        <div className="print-actions">
+          <h3>{tr("打印机")}</h3>
+          <button className="apple-btn secondary" disabled={!!busy} onClick={() => act("discover")}>
+            {busy === "discover" ? tr("正在查找…") : tr("查找打印机")}
+          </button>
+        </div>
+        {discovery?.plugins.map(p => <small key={p.id}>{tr("设备插件 · {0}", p.name)}{p.error && " · " + p.error}</small>)}
+        {discovery?.devices.length ? <select aria-label={tr("打印机")} disabled={!!busy}
+          value={deviceId} onChange={e => target(e.target.value, e.target.value ? "" : paperOptions[0])}>
+          <option value="">{tr("选择打印机")}</option>
+          {discovery.devices.map(d => <option key={d.id} value={d.id}>{d.name} · {d.id.slice(-6)}</option>)}
+        </select> : <>
+          {discovery && <strong>{tr("未发现兼容的打印机")}</strong>}
+          <small>{tr("请将打印机与电脑接入同一局域网。CP1500 请在 Wi-Fi 设置中选择“连接设置 → 其他 → 通过无线路由器”。")}</small>
+        </>}
+        {(device || create) && <label>{device ? tr("相纸尺寸") : tr("预览纸张")}
+          <select disabled={!!busy} value={media} onChange={e => target(deviceId, e.target.value)}>
+            {device && <option value="">{tr("选择已装入的相纸")}</option>}
+            {(device?.media ?? paperOptions).map(m => <option key={m} value={m} title={m}>{paperSize(m)}</option>)}
+          </select>
+        </label>}
+        {job ? <p role="status">{tr("任务 {0} 已提交，请在打印机上查看结果。", job)}</p> :
+          <button className="apple-btn primary" disabled={!photo || !device || !media || !!busy} onClick={() => act("preview")}>
+            {busy === "preview" ? tr("正在核验…") : tr("核验照片和设备")}
+          </button>}
+
+        {create ? <fieldset disabled={!!busy} className="print-design">
+          <PrintControls value={design} patch={patch} storageKey={storageKey}
+            captured={photo?.date_reliable ? (photo.metadata?.local_time || photo.capture_time)?.slice(0, 10) : undefined} />
+        </fieldset> : <small>{tr("原件直印不应用调色、文字或布局。裁切由打印机决定。")}</small>}
+      </>}
     </div>
   </section>;
 }

@@ -1,4 +1,4 @@
-import type { PrintSelection, PrintDiscovery, PrintPreview } from "./printing";
+import type { PrintSelection, PrintDiscovery, PrintPreview, PrintProfile } from "./printing";
 import type { TierState, TierLayout, TierBatch, TierRunAction, TierConfirmation } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
@@ -1381,6 +1381,10 @@ export interface ArchiveResultsPage {
 }
 
 export const api = {
+  printProfiles: (signal: AbortSignal) =>
+    request<{ profiles: PrintProfile[] }>("/api/printing/profiles", { method: "POST", body: "{}", signal }),
+  renderPrint: (draft: Omit<PrintSelection, "device_id">, signal: AbortSignal) =>
+    request<{ image: string }>("/api/printing/render", { method: "POST", body: JSON.stringify(draft), signal }),
   discoverPrinters: (signal: AbortSignal) =>
     request<PrintDiscovery>("/api/printing/discover", { method: "POST", body: "{}", signal }),
   previewPrint: (selection: PrintSelection, signal: AbortSignal) =>

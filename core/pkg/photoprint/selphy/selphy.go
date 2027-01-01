@@ -153,11 +153,13 @@ func identify(uri string, a attributes) (target, bool) {
 		return target{}, false
 	}
 	sum := sha256.Sum256([]byte(uuid + "\x00" + uri))
+	identity := sha256.Sum256([]byte(kind + "\x00" + uuid))
 	device := photoprint.Device{
-		ID:     fmt.Sprintf("%s-%x", kind, sum[:16]),
-		Plugin: kind,
-		Name:   model + " · " + u.Hostname() + " · " + strings.ToUpper(u.Scheme),
-		Media:  slices.Compact(media),
+		CalibrationID: fmt.Sprintf("%s-%x", kind, identity[:16]),
+		ID:            fmt.Sprintf("%s-%x", kind, sum[:16]),
+		Plugin:        kind,
+		Name:          model + " · " + u.Hostname() + " · " + strings.ToUpper(u.Scheme),
+		Media:         slices.Compact(media),
 	}
 	return target{device: device, uri: uri}, true
 }
@@ -231,7 +233,7 @@ func (d driver) Print(ctx context.Context, device photoprint.Device, media strin
 	}
 	for _, t := range targets {
 		if t.device.ID == device.ID && slices.Contains(t.device.Media, media) {
-			ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, 140*time.Second)
 			defer cancel()
 			return d.submit(ctx, t.uri, media, photo)
 		}

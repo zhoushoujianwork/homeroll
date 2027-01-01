@@ -1295,7 +1295,7 @@ function Desktop({ native }: { native?: AppInfo }) {
           first.click();
           return false;
         }
-        const preview = document.querySelector<HTMLImageElement>(".print-preview img");
+        const preview = document.querySelector<HTMLImageElement>(".print-list label:has(input:checked) img");
         return !!preview?.complete && preview.naturalWidth > 0;
       }
       if (hidden && target === "overview") {

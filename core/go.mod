@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/bep/imagemeta v0.17.3
+	golang.org/x/image v0.31.0
 	golang.org/x/sys v0.31.0
 	modernc.org/sqlite v1.37.0
 )
