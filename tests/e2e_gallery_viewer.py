@@ -39,7 +39,7 @@ def exercise(browser, tmp, width, height, theme):
         if url.path == "/api/assets":
             data["assets"] = assets
         elif url.path == "/api/assets/live/copies":
-            requests.append(url.path)
+            requests.append(url.query)
             data = dict(asset_id="live", copies=[dict(status="verified", replica_id="clip",
                                                       uri="/fixture/live.mov", source_kind="local")])
         elif url.path.startswith("/api/media/"):
@@ -60,11 +60,19 @@ def exercise(browser, tmp, width, height, theme):
     page.emulate_media(reduced_motion="reduce")
     live.hover()
     page.wait_for_timeout(450)
-    assert len(requests) == 1
+    assert requests == ["purpose=live"]
     live.click()
     expect(find(".viewer-inspector")).to_have_count(0)
+    page.keyboard.down("Space")
+    held = find(".live-photo-video.is-playing")
+    expect(held).to_have_js_property("muted", True)
+    expect(held).to_have_js_property("controls", False)
+    page.keyboard.up("Space")
+    expect(find(".live-photo-video")).to_have_count(0)
+    expect(find(".canvas-tools")).to_be_visible()
     find(".live-photo-toggle").click()
-    expect(find(".live-photo-video")).to_have_js_property("paused", False)
+    expect(find(".live-photo-video.is-playing")).to_have_js_property("paused", False)
+    assert requests == ["purpose=live"] * 3
     find(".live-photo-toggle").click()
     find(".canvas-image").dblclick()
     expect(find(".photo-canvas")).to_have_attribute("data-zoom", "2")

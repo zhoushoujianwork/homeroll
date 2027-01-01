@@ -3840,10 +3840,6 @@ body,
   pointer-events: none;
 }
 
-.photo-frame:hover .tile-action ~ .live-photo-badge {
-  visibility: hidden;
-}
-
 .live-photo-stage {
   position: relative;
 }
