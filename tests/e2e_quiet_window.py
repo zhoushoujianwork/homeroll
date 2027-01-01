@@ -157,6 +157,17 @@ def run(tmp, out):
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_AUTOSSD_ONLY") == "1":
+            from e2e_auto_ssd import seed
+            from e2e_workspace import snapshot
+            with tempfile.TemporaryDirectory(dir=os.environ["HOMEROLL_TEST_SECOND_VOLUME"]) as other:
+                api, roots, chosen = seed(tmp, Path(other).resolve(), base)
+                before = snapshot(roots)
+                verify_tabs(["plan_workspace", "timeline_pending"])
+                state = api("archive/tiers")
+                if before != snapshot(roots) or not state["workspace_auto"] or state["layout"]["workspace"] != chosen:
+                    raise RuntimeError("Automatic selection or album browsing changed the workspace")
+            return
         if os.environ.get("HOMEROLL_VERIFY_WORKFLOW_ONLY") == "1":
             from e2e_workspace import snapshot
             from e2e_workspace_flow import seed

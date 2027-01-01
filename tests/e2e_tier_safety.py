@@ -29,6 +29,11 @@ def check(tmp, other, base):
                                screenshot_mode="original", burst_mode="all"))
     state = api("archive/tiers")
     layout = state["layout"]
+    # The synthetic peer may itself live on an automatically selected SSD.
+    # Return it to the input row before explicitly assigning it to the bottom.
+    if state.get("workspace_auto"):
+        layout["levels"][0].extend(layout["levels"].pop(1))
+        layout.pop("workspace")
     layout["levels"][0].remove(peer)
     layout["levels"][-1].append(peer)
     layout["release"][origin] = "after"

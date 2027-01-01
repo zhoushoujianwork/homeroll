@@ -35,6 +35,11 @@ def prepare(tmp, base, *, save=False, other=None):
                                screenshot_mode="original", burst_mode="all"))
     state = api("archive/tiers")
     layout = state["layout"]
+    # The synthetic peer may itself live on an automatically selected SSD.
+    # Return it to the input row before explicitly assigning it to the bottom.
+    if state.get("workspace_auto"):
+        layout["levels"][0].extend(layout["levels"].pop(1))
+        layout.pop("workspace")
     if other:
         layout["levels"][0].remove(peer_id)
         layout["levels"][-1].append(peer_id)
