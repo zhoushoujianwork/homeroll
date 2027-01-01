@@ -3,12 +3,14 @@ package selphy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/xml"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const common = `
@@ -26,11 +28,14 @@ const query = `{
 
 const printJob = `{
  OPERATION Print-Job` + common + `
+ ATTR name requesting-user-name RollMori
+ ATTR name job-name $jobname
  ATTR mimeMediaType document-format image/jpeg
  ATTR boolean ipp-attribute-fidelity true
  GROUP job-attributes-tag
  ATTR integer copies 1
  ATTR keyword media $media
+ ATTR keyword print-scaling fit
  FILE $filename
  STATUS successful-ok
  EXPECT job-id OF-TYPE integer IN-GROUP job-attributes-tag
@@ -58,12 +63,49 @@ func probe(ctx context.Context, uri string) (attributes, error) {
 }
 
 func submit(ctx context.Context, uri, media string, photo []byte) (string, error) {
-	a, err := request(ctx, uri, printJob, media, photo)
-	id := a.one("job-id")
-	if num, parseErr := strconv.ParseInt(id, 10, 32); err != nil || parseErr != nil || num <= 0 {
-		return "", errors.New("未取得有效打印任务编号，请先核对打印机，避免重复打印")
+	name := "RollMori-" + rand.Text()
+	script := strings.Replace(printJob, "$jobname", name, 1)
+	a, err := request(ctx, uri, script, media, photo)
+	if id := a.one("job-id"); err == nil && validID(id) {
+		return id, nil
 	}
-	return id, nil
+	// Never repeat Print-Job. Closing a timed-out connection can leave a
+	// perfectly valid job processing on the printer.
+	return recoverJob(ctx, uri, name)
+}
+
+func validID(id string) bool {
+	n, err := strconv.ParseInt(id, 10, 32)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
+}
+
+const activeJobs = `{
+ OPERATION Get-Jobs` + common + `
+ ATTR keyword requested-attributes job-id
+}`
+
+const completedJobs = `{
+ OPERATION Get-Jobs` + common + `
+ ATTR keyword which-jobs completed
+ ATTR keyword requested-attributes job-id
+}`
+
+func recoverJob(ctx context.Context, uri, name string) (string, error) {
+	for _, list := range []string{activeJobs, completedJobs} {
+		hint, err := request(ctx, uri, list, "", nil)
+		id := hint.one("job-id")
+		if err != nil || !validID(id) {
+			continue
+		}
+		job, err := request(ctx, uri, jobQuery+id+`
+ ATTR keyword requested-attributes job-id,job-name
+ STATUS successful-ok
+}`, "", nil)
+		if err == nil && job.one("job-id") == id && job.one("job-name") == name {
+			return id, nil
+		}
+	}
+	return "", errors.New("未取得有效打印任务编号，请先核对打印机，避免重复打印")
 }
 
 func request(ctx context.Context, uri, script, media string, photo []byte) (attributes, error) {
@@ -82,15 +124,16 @@ func request(ctx context.Context, uri, script, media string, photo []byte) (attr
 		if err := os.WriteFile(path, photo, 0600); err != nil {
 			return nil, err
 		}
-		// The CP1500 can keep Print-Job open through the full dye cycle.
-		args[3] = "120"
+		// CP1500 IPPS: a longer wait led to canceled jobs around 62 s.
+		// This is the socket timeout, not a deadline for physical printing.
+		args[3] = "30"
 		args = append(args, "-d", "media="+media, "-f", path)
 	}
 	data, err := run(ctx, "ipptool", append(args, uri, test)...)
 	if err != nil {
 		return nil, err
 	}
-	return response(data)
+	return response(data, script == activeJobs || script == completedJobs)
 }
 
 type attributes map[string][]string
@@ -119,14 +162,20 @@ func (n node) get(key string) node {
 	return node{}
 }
 
-func response(data []byte) (attributes, error) {
+func response(data []byte, jobHint bool) (attributes, error) {
 	var plist node
 	invalid := errors.New("无效的 IPP 响应")
 	if xml.Unmarshal(data, &plist) != nil || len(plist.Items) != 1 {
 		return nil, invalid
 	}
 	tests := plist.Items[0].get("Tests").Items
-	if len(tests) != 1 || tests[0].get("Successful").XMLName.Local != "true" || tests[0].get("StatusCode").Text != "successful-ok" {
+	if len(tests) != 1 || tests[0].get("Successful").XMLName.Local != "true" {
+		return nil, invalid
+	}
+	// Some CP1500 firmware includes the last job ID in a Get-Jobs
+	// error. It is only a hint for a separate successful identity check.
+	code := tests[0].get("StatusCode").Text
+	if code != "successful-ok" && !(jobHint && (code == "client-error-not-found" || code == "client-error-not-possible")) {
 		return nil, invalid
 	}
 	groups := tests[0].get("ResponseAttributes").Items

@@ -167,6 +167,8 @@ func TestIPPCUPS(t *testing.T) {
 			if !bytes.HasSuffix(data, photo) ||
 				!bytes.Contains(data, []byte("copies\x00\x04\x00\x00\x00\x01")) ||
 				!bytes.Contains(data, []byte(paper)) ||
+				!bytes.Contains(data, []byte("print-scaling\x00\x03fit")) ||
+				!bytes.Contains(data, []byte("RollMori-")) ||
 				!bytes.Contains(data, []byte("ipp-attribute-fidelity\x00\x01\x01")) {
 				t.Error("incorrect print attributes")
 			}
@@ -200,7 +202,7 @@ func TestIPPCUPS(t *testing.T) {
 
 func TestRejectFailedResponses(t *testing.T) {
 	for _, data := range []string{"", "<plist/>", "<plist><dict><key>Tests</key><array><dict><key>Successful</key><false/></dict></array></dict></plist>"} {
-		if _, err := response([]byte(data)); err == nil {
+		if _, err := response([]byte(data), false); err == nil {
 			t.Error("invalid response accepted")
 		}
 	}
@@ -288,5 +290,18 @@ func TestStatusSnapshot(t *testing.T) {
 	}
 	if s := snapshot(a, "41", job); s.JobState != "unknown" || s.Impressions != nil {
 		t.Fatal(s)
+	}
+}
+
+func TestJobHintsAreNotAcknowledgements(t *testing.T) {
+	data := []byte(`<plist><dict><key>Tests</key><array><dict>
+ <key>Successful</key><true/><key>StatusCode</key><string>client-error-not-found</string>
+ <key>ResponseAttributes</key><array><dict/><dict><key>job-id</key><integer>2</integer></dict></array>
+ </dict></array></dict></plist>`)
+	if _, err := response(data, false); err == nil {
+		t.Fatal("error accepted as a job acknowledgement")
+	}
+	if hint, err := response(data, true); err != nil || hint.one("job-id") != "2" {
+		t.Fatal("missing lookup hint")
 	}
 }

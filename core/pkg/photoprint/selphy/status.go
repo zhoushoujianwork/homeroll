@@ -70,8 +70,7 @@ func monitor(uri, uuid string) func(context.Context, string) (photoprint.Status,
 		}
 		var job attributes
 		if id != "" {
-			n, err := strconv.ParseInt(id, 10, 32)
-			if err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
+			if !validID(id) {
 				return photoprint.Status{}, errUnavailable
 			}
 			// Expired job records do not imply success, even if the printer is idle.
