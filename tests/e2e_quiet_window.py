@@ -161,7 +161,7 @@ def run(tmp, out):
             from PIL import ImageDraw
             photos = tmp / "Samples"
             photos.mkdir()
-            for i, name in enumerate(("枫林", "山谷", "海湾", "晨光")):
+            for i, scene_name in enumerate(("枫林", "山谷", "海湾", "晨光")):
                 sky, hill, lake = (("#ffd7ad", "#bb503a", "#7a3642"),
                                    ("#cfe8dd", "#57978c", "#24485b"),
                                    ("#95d2ef", "#4874aa", "#15476c"),
@@ -176,7 +176,7 @@ def run(tmp, out):
                 for y in range(320, 416, 12):
                     width = (430-y)//2
                     draw.line((x-width, y, x+width, y), fill=sky, width=3)
-                scene.save(photos / (name + ".jpg"), quality=94)
+                scene.save(photos / (scene_name + ".jpg"), quality=94)
             checked_api(base, "scan/local", dict(source_name="Samples", kind="local", path=str(photos)))
             verify_tabs(["printing"])
             return
