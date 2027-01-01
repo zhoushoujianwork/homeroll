@@ -3,9 +3,14 @@
 // must never derive network addresses or file paths from user-supplied IDs.
 package photoprint
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Device struct {
+	// ReadStatus pins the discovered endpoint. Empty job ID requests preflight only.
+	ReadStatus func(context.Context, string) (Status, error) `json:"-"`
 	// CalibrationID identifies a physical printer across DHCP changes. It
 	// never authorizes a job. ID still pins the exact discovered endpoint.
 	CalibrationID string   `json:"calibration_id,omitempty"`
@@ -24,4 +29,19 @@ type Plugin interface {
 	Name() string
 	Discover(context.Context) ([]Device, error)
 	Print(ctx context.Context, device Device, media string, jpeg []byte) (string, error)
+}
+
+// Status is a read-only snapshot. Impressions never establish job success.
+type Status struct {
+	DeviceID     string    `json:"device_id"`
+	PrinterState string    `json:"printer_state"`
+	Reasons      []string  `json:"reasons"`
+	Accepting    bool      `json:"accepting"`
+	MediaReady   []string  `json:"media_ready"`
+	Queued       *int      `json:"queued,omitempty"`
+	JobID        string    `json:"job_id,omitempty"`
+	JobState     string    `json:"job_state,omitempty"`
+	JobReasons   []string  `json:"job_reasons,omitempty"`
+	Impressions  *int      `json:"impressions,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }

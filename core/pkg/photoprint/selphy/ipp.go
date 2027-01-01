@@ -20,7 +20,7 @@ const common = `
 
 const query = `{
  OPERATION Get-Printer-Attributes` + common + `
- ATTR keyword requested-attributes printer-make-and-model,printer-uuid,document-format-supported,media-supported,media-ready,printer-state,printer-is-accepting-jobs
+ ATTR keyword requested-attributes printer-make-and-model,printer-uuid,document-format-supported,media-supported,media-ready,printer-state-reasons,queued-job-count,printer-state,printer-is-accepting-jobs
  STATUS successful-ok
 }`
 

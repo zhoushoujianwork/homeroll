@@ -43,6 +43,8 @@ type printService struct {
 	mu      sync.Mutex
 	targets map[string]printTarget
 	pending *printApproval
+	latest  *trackedPrint
+	reading sync.Mutex
 }
 
 func (s *Server) printRoutes() {
@@ -58,12 +60,6 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(403, "仅限本机桌面操作")
 		return
 	}
-	// Serialize the entire preview/submit transition, including slow I/O.
-	if !p.mu.TryLock() {
-		fail(409, "打印服务正忙，请稍后再试")
-		return
-	}
-	defer p.mu.Unlock()
 	timeout := 60 * time.Second
 	if r.PathValue("action") == "submit" {
 		timeout = 180 * time.Second
@@ -79,6 +75,21 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
+	if r.PathValue("action") == "status" {
+		var req struct {
+			Device string `json:"device_id"`
+		}
+		if decode(&req) {
+			p.status(ctx, w, req.Device)
+		}
+		return
+	}
+	// Serialize the entire preview/submit transition, including slow I/O.
+	if !p.mu.TryLock() {
+		fail(409, "打印服务正忙，请稍后再试")
+		return
+	}
+	defer p.mu.Unlock()
 	switch r.PathValue("action") {
 	case "discover":
 		if !decode(&struct{}{}) {
@@ -167,11 +178,17 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.rendered != nil {
 			data = a.rendered
 		}
-		job, err := a.plugin.Print(ctx, a.device, a.paper, data)
+		// Never associate a failed/ambiguous new submission with an older success.
+		p.latest = nil
+		// Closing the preview must not interrupt an already confirmed transfer.
+		transfer, stop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer stop()
+		job, err := a.plugin.Print(transfer, a.device, a.paper, data)
 		if err != nil || job == "" {
 			fail(502, "未确认打印机接收任务，请先检查设备与队列，避免重复打印")
 			return
 		}
+		p.latest = &trackedPrint{device: a.device, id: job}
 		writeJSON(w, 200, map[string]string{"job_id": job})
 	default:
 		fail(404, "未知打印操作")
@@ -267,4 +284,63 @@ func renderPrint(ctx context.Context, data []byte, paper string, d printstudio.D
 		return nil, nil, err
 	}
 	return printstudio.Output(ctx, layout, d.Profile)
+}
+
+// Keep only the last job in this Core session. No photo, token or raw IPP dump.
+type trackedPrint struct {
+	device photoprint.Device
+	id     string
+	final  *photoprint.Status
+}
+
+func (p *printService) status(ctx context.Context, w http.ResponseWriter, deviceID string) {
+	fail := func(code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
+	if !p.reading.TryLock() {
+		fail(409, "正在读取打印状态")
+		return
+	}
+	defer p.reading.Unlock()
+	if !p.mu.TryLock() {
+		fail(409, "打印服务正忙，请稍后再试")
+		return
+	}
+	job := p.latest
+	device := p.targets[deviceID].device
+	p.mu.Unlock()
+	id := ""
+	if deviceID == "" {
+		if job == nil {
+			fail(404, "没有可查询的打印任务")
+			return
+		}
+		if job.final != nil {
+			writeJSON(w, 200, job.final)
+			return
+		}
+		device, id = job.device, job.id
+	} else if device.ID == "" {
+		fail(404, "请重新搜索打印机")
+		return
+	}
+	if device.ReadStatus == nil {
+		fail(501, "此插件不支持回读")
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+	s, err := device.ReadStatus(ctx, id)
+	if err != nil || s.JobID != id {
+		fail(502, "无法确认打印状态，请查看设备，避免重复打印")
+		return
+	}
+	s.DeviceID = device.ID
+	s.UpdatedAt = time.Now().UTC()
+	if id != "" {
+		switch s.JobState {
+		case "completed", "canceled", "aborted":
+			// Access serialized by reading. A later submit replaces the entire record.
+			job.final = &s
+		}
+	}
+	writeJSON(w, 200, s)
 }

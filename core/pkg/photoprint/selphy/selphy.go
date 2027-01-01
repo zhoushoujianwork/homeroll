@@ -120,16 +120,23 @@ type target struct {
 	uri    string
 }
 
-func identify(uri string, a attributes) (target, bool) {
+func identityUUID(a attributes) (string, bool) {
 	name := a.one("printer-make-and-model")
 	uuid := strings.ToLower(a.one("printer-uuid"))
 	// Some CP1500 firmware appends "HTTP" to printer-make-and-model.
 	switch strings.ToLower(name) {
 	case strings.ToLower(model), strings.ToLower(model + " series"), strings.ToLower(model + " HTTP"):
 	default:
-		return target{}, false
+		return "", false
 	}
-	if !uuidPattern.MatchString(uuid) ||
+	if !uuidPattern.MatchString(uuid) {
+		return "", false
+	}
+	return uuid, true
+}
+func identify(uri string, a attributes) (target, bool) {
+	uuid, ok := identityUUID(a)
+	if !ok ||
 		a.one("printer-state") != "3" || a.one("printer-is-accepting-jobs") != "true" ||
 		!slices.Contains(a["document-format-supported"], "image/jpeg") {
 		return target{}, false
@@ -155,6 +162,7 @@ func identify(uri string, a attributes) (target, bool) {
 	sum := sha256.Sum256([]byte(uuid + "\x00" + uri))
 	identity := sha256.Sum256([]byte(kind + "\x00" + uuid))
 	device := photoprint.Device{
+		ReadStatus:    monitor(uri, uuid),
 		CalibrationID: fmt.Sprintf("%s-%x", kind, identity[:16]),
 		ID:            fmt.Sprintf("%s-%x", kind, sum[:16]),
 		Plugin:        kind,

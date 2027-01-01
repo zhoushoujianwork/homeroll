@@ -31,7 +31,15 @@ func (*testPrinter) ID() string   { return "demo" }
 func (*testPrinter) Name() string { return "Test printer" }
 func (f *testPrinter) Discover(context.Context) ([]photoprint.Device, error) {
 	f.searches++
-	return []photoprint.Device{{ID: "demo-1", Plugin: "demo", Name: "Printer", Media: []string{"postcard", "jpn_hagaki_100x148mm"}}}, nil
+	return []photoprint.Device{{ReadStatus: func(_ context.Context, id string) (photoprint.Status, error) {
+		s := photoprint.Status{PrinterState: "idle", JobID: id, Accepting: true}
+		if id == "42" {
+			n := 1
+			s.JobState = "canceled"
+			s.Impressions = &n
+		}
+		return s, nil
+	}, ID: "demo-1", Plugin: "demo", Name: "Printer", Media: []string{"postcard", "jpn_hagaki_100x148mm"}}}, nil
 }
 func (f *testPrinter) Print(_ context.Context, d photoprint.Device, m string, data []byte) (string, error) {
 	f.calls++
@@ -96,6 +104,12 @@ func TestPrintApproval(t *testing.T) {
 		t.Fatal("unauthorized discovery")
 	}
 	post("discover", "{}", 200)
+	post("status", "{}", 404)
+	post("status", `{"device_id":"bad"}`, 404)
+	post("status", `{"job_id":"42"}`, 400)
+	if !strings.Contains(post("status", `{"device_id":"demo-1"}`, 200), `"printer_state":"idle"`) {
+		t.Fatal("missing printer status")
+	}
 	body := fmt.Sprintf(`{"device_id":"demo-1","media":"postcard","asset_id":%q}`, id)
 	post("preview", strings.Replace(body, "postcard", "a4", 1), 400)
 	post("preview", strings.Replace(body, "demo-1", "ipp://example.org", 1), 400)
@@ -135,6 +149,10 @@ func TestPrintApproval(t *testing.T) {
 	}
 	submit = preview()
 	post("submit", submit, 200)
+	result := post("status", "{}", 200)
+	if !strings.Contains(result, `"job_state":"canceled"`) || !strings.Contains(result, `"impressions":1`) || post("status", "{}", 200) != result {
+		t.Fatal(result)
+	}
 	post("submit", submit, 409)
 	if printer.calls != 1 || !bytes.Equal(printer.got, b.Bytes()) {
 		t.Fatal("expected exact original once")

@@ -154,6 +154,15 @@ func TestIPPCUPS(t *testing.T) {
 			attr(68, "", "custom_max_102x153mm")
 			attr(35, "printer-state", "\x00\x00\x00\x03")
 			attr(34, "printer-is-accepting-jobs", "\x01")
+		case 9:
+			if bytes.Contains(data, photo) || !bytes.Contains(data, []byte("job-id\x00\x04\x00\x00\x00\x26")) {
+				t.Error("unexpected job query")
+			}
+			resp.WriteByte(2)
+			attr(33, "job-id", "\x00\x00\x00\x26")
+			attr(35, "job-state", "\x00\x00\x00\x07")
+			attr(68, "job-state-reasons", "job-canceled-by-user")
+			attr(33, "job-impressions-completed", "\x00\x00\x00\x01")
 		case 2:
 			if !bytes.HasSuffix(data, photo) ||
 				!bytes.Contains(data, []byte("copies\x00\x04\x00\x00\x00\x01")) ||
@@ -179,6 +188,13 @@ func TestIPPCUPS(t *testing.T) {
 	id, err := submit(t.Context(), uri, paper, photo)
 	if err != nil || id != "38" || calls.Load() != 2 {
 		t.Fatalf("print: %v %q %d", err, id, calls.Load())
+	}
+	s, err := monitor(uri, uuid)(t.Context(), id)
+	if err != nil || s.JobState != "canceled" || !slices.Equal(s.JobReasons, []string{"job-canceled-by-user"}) || s.Impressions == nil || *s.Impressions != 1 || calls.Load() != 4 {
+		t.Fatalf("job readback: %+v %v", s, err)
+	}
+	if _, err := monitor(uri, "different")(t.Context(), id); err == nil || calls.Load() != 5 {
+		t.Fatal("queried a replacement printer")
 	}
 }
 
@@ -254,5 +270,23 @@ func TestCalibrationFollowsPrinterNotNetworkAddress(t *testing.T) {
 	c, _ := identify(address, other)
 	if a.device.CalibrationID == "" || a.device.CalibrationID != b.device.CalibrationID || a.device.ID == b.device.ID || a.device.CalibrationID == c.device.CalibrationID {
 		t.Fatal("calibration must bind physical printer while approval pins endpoint")
+	}
+}
+
+func TestStatusSnapshot(t *testing.T) {
+	a := ready()
+	a["printer-state"] = []string{"5"}
+	a["printer-state-reasons"] = []string{"media-empty", "bad/path"}
+	a["queued-job-count"] = []string{"0"}
+	job := attributes{"job-id": {"42"}, "job-impressions-completed": {"1"}, "job-state-reasons": {"job-canceled-by-user"}}
+	for code, want := range map[string]string{"3": "pending", "4": "pending-held", "5": "processing", "6": "processing-stopped", "7": "canceled", "8": "aborted", "9": "completed", "10": "unknown"} {
+		job["job-state"] = []string{code}
+		s := snapshot(a, "42", job)
+		if s.PrinterState != "stopped" || !slices.Equal(s.Reasons, []string{"media-empty"}) || s.JobState != want || *s.Impressions != 1 || *s.Queued != 0 {
+			t.Fatal(s)
+		}
+	}
+	if s := snapshot(a, "41", job); s.JobState != "unknown" || s.Impressions != nil {
+		t.Fatal(s)
 	}
 }
