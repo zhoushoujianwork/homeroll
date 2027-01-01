@@ -157,6 +157,29 @@ def run(tmp, out):
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_PRINT_ONLY") == "1":
+            from PIL import ImageDraw
+            photos = tmp / "Samples"
+            photos.mkdir()
+            for i, name in enumerate(("枫林", "山谷", "海湾", "晨光")):
+                sky, hill, lake = (("#ffd7ad", "#bb503a", "#7a3642"),
+                                   ("#cfe8dd", "#57978c", "#24485b"),
+                                   ("#95d2ef", "#4874aa", "#15476c"),
+                                   ("#ffc599", "#ab6681", "#454475"))[i]
+                scene = Image.new("RGB", (720, 480), sky)
+                draw = ImageDraw.Draw(scene)
+                x = 130 + i * 130
+                draw.ellipse((x-55, 67, x+55, 177), fill="#fff6d2")
+                draw.polygon([(0, 240), (190, 140), (396, 265), (580, 165),
+                              (720, 230), (720, 480), (0, 480)], fill=hill)
+                draw.rectangle((0, 308, 720, 480), fill=lake)
+                for y in range(320, 416, 12):
+                    width = (430-y)//2
+                    draw.line((x-width, y, x+width, y), fill=sky, width=3)
+                scene.save(photos / (name + ".jpg"), quality=94)
+            checked_api(base, "scan/local", dict(source_name="Samples", kind="local", path=str(photos)))
+            verify_tabs(["printing"])
+            return
         if os.environ.get("HOMEROLL_VERIFY_AUTOSSD_ONLY") == "1":
             from e2e_auto_ssd import seed
             from e2e_workspace import snapshot

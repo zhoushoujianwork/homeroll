@@ -1286,7 +1286,18 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
-      if (target === "printing") return tab === "printing" && !!document.querySelector('.photo-print[aria-busy="false"]');
+      if (target === "printing") {
+        if (tab !== "printing" || !document.querySelector('.photo-print[aria-busy="false"]')) return false;
+        if (!hidden) return true;
+        const first = document.querySelector<HTMLInputElement>('.print-list input:enabled');
+        if (!first) return true;
+        if (!document.querySelector(".print-list input:checked")) {
+          first.click();
+          return false;
+        }
+        const preview = document.querySelector<HTMLImageElement>(".print-preview img");
+        return !!preview?.complete && preview.naturalWidth > 0;
+      }
       if (hidden && target === "overview") {
         return tab === "overview" && sourcesView === "board" &&
           !!document.querySelector(".src-workspace[data-health-ready=true]");
