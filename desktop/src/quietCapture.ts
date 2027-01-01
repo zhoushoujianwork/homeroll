@@ -44,12 +44,17 @@ export async function waitForCapture(
   throw new Error("Timed out waiting for a fresh RollMori view at the requested size");
 }
 
-export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "plan_workspace" | "plan_stage" | "plan_finish" | "timeline_pending" | "timeline_ready" | "timeline_review" | "dedupe_batch";
+export type PreviewTarget = "plan_coverage" | "plan_repair" | "plan_existing" | "plan_workspace" | "plan_stage" | "plan_finish" | "timeline_pending" | "timeline_ready" | "timeline_review" | "timeline_batch" | "timeline_poster" | "timeline_recycle" | "dedupe_batch";
+
+export function isAlbumCapture(target?: string): target is Extract<PreviewTarget, `timeline_${string}`> {
+  return target === "timeline_pending" || target === "timeline_ready" || target === "timeline_review" ||
+    target === "timeline_batch" || target === "timeline_poster" || target === "timeline_recycle";
+}
 
 export function fixturePreview(target: string | undefined, hidden: boolean): PreviewTarget | undefined {
   if (target !== "plan_coverage" && target !== "plan_repair" && target !== "plan_existing" &&
       target !== "plan_workspace" && target !== "plan_stage" && target !== "plan_finish" && target !== "dedupe_batch" &&
-      target !== "timeline_pending" && target !== "timeline_ready" && target !== "timeline_review") return;
+      !isAlbumCapture(target)) return;
   if (!hidden) throw new Error("Preview capture requires a hidden fixture");
   return target;
 }
@@ -77,13 +82,33 @@ export async function prepareFixturePreview(
   const wait = (selector: string) => waitForCapture(
     () => ready() && !!document.querySelector(selector), deadline, width, height,
   );
-  if (target === "timeline_pending" || target === "timeline_ready" || target === "timeline_review") {
+  if (isAlbumCapture(target)) {
     const click = async (selector: string) => {
       await wait(selector + ":enabled");
       document.querySelector<HTMLButtonElement>(selector)!.click();
     };
     await click("[data-workspace-open]");
     await wait("dialog[open] [data-workspace-item]");
+    if (target === "timeline_batch") {
+      await click('[data-workspace-pick="0"]');
+      await click('[data-workspace-pick="1"]');
+      await wait("[data-workspace-batch]:enabled");
+      return;
+    }
+    if (target === "timeline_poster") {
+      await click("[data-workspace-poster]");
+      await waitForCapture(() => {
+        const frame = document.querySelector<HTMLImageElement>("img[data-workspace-frame]");
+        return ready() && !!frame && frame.complete && frame.naturalWidth > 0;
+      }, deadline, width, height);
+      return;
+    }
+    if (target === "timeline_recycle") {
+      await click("[data-workspace-release]");
+      await click('[data-workspace-select="0"]');
+      await wait("[data-workspace-confirm]:enabled");
+      return;
+    }
     if (target !== "timeline_pending") {
       await click("[data-workspace-tab=ready]");
       await wait("[data-workspace-preview]:enabled");

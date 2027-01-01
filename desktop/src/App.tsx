@@ -1,7 +1,7 @@
 import { version, build, min_macos } from "../../version.json";
 import { TimelineBrowser } from "./TimelineBrowser";
 import { allPhotos, captureDay, type TimeFrame } from "./timelineDates";
-import { dismissFixturePreview, fixturePreview, prepareFixturePreview, type PreviewTarget, validateFixture, waitForCapture } from "./quietCapture";
+import { dismissFixturePreview, fixturePreview, isAlbumCapture, prepareFixturePreview, type PreviewTarget, validateFixture, waitForCapture } from "./quietCapture";
 import { SimilarCompare } from "./SimilarCompare";
 import { SimilarPreferenceDialog, type PreferenceChoice } from "./similarPreference";
 import { CommandPalette } from "./CommandPalette";
@@ -1311,7 +1311,7 @@ function Desktop({ native }: { native?: AppInfo }) {
         section?.scrollIntoView({ block: "center", behavior: "instant" });
         return !!section;
       }
-      if (target === "timeline_pending" || target === "timeline_ready" || target === "timeline_review") {
+      if (isAlbumCapture(target)) {
         return hidden && tab === "timeline" && !!document.querySelector("[data-workspace-open]");
       }
       if (target === "dedupe_batch") return hidden && tab === "dedupe" && dedupeSubView === "history";
@@ -3267,7 +3267,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 setDedupeInsightCategory(nextTab === "dedupe_cloud" ? "cloud_intra_dup" : "");
                 handleDedupeSubViewChange(nextTab === "dedupe_cloud" ? "insights" : "similar");
                 navigateTab("dedupe", true);
-              } else if (previewTarget === "timeline_pending" || previewTarget === "timeline_ready" || previewTarget === "timeline_review") {
+              } else if (isAlbumCapture(previewTarget)) {
                 setTimelineFilter("all");
                 navigateTab("timeline", true);
               } else if (timeView) {

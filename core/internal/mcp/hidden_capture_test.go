@@ -30,7 +30,7 @@ func TestHiddenArchiveCapture(t *testing.T) {
 			r := NewRouterWithUpdater(db, nil, updater.NewManager(db, updater.Options{Channel: tc.channel}))
 			capture := r.toolByName["homeroll_capture_window"]
 			tabs := capture.Properties["tab"].(map[string]any)["enum"].([]string)
-			for _, tab := range []string{"plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "dedupe_batch"} {
+			for _, tab := range []string{"plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"} {
 				if slices.Contains(tabs, tab) != tc.enabled {
 					t.Fatalf("unexpected schema for %s", tab)
 				}

@@ -52,14 +52,14 @@ def capture(sock, profile, bundle_id, out, tabs):
         for tab in tabs:
             check_ui()
             expected = "dedupe" if tab.startswith("dedupe_") else tab
-            if tab in ("timeline_year", "timeline_month", "timeline_day", "timeline_pending", "timeline_ready", "timeline_review"):
+            if tab in ("timeline_year", "timeline_month", "timeline_day", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle"):
                 expected = "timeline"
             if tab.startswith("plan_"):
                 expected = "plan"
             if tab in ("sources_config", "yike_login", "google_login", "discover_sources", "oss_wizard", "restore_settings", "restore_preview"):
                 expected = "overview"
             # Let the hidden-only actions dismiss the previous preview before navigating.
-            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "dedupe_batch"):
+            if expected not in ("explore", "mobile") and tab not in ("plan_coverage", "plan_repair", "plan_existing", "plan_workspace", "plan_stage", "plan_finish", "timeline_pending", "timeline_ready", "timeline_review", "timeline_batch", "timeline_poster", "timeline_recycle", "dedupe_batch"):
                 call("trigger_app_action", action="navigate_" + expected)
                 check_ui(expected)
             print(f"Capturing {tab} {width}x{height}", flush=True)
@@ -157,6 +157,17 @@ def run(tmp, out):
         wait_core_healthy(base)
         if core.poll() is not None or not sock.is_socket():
             raise RuntimeError("Isolated Core did not bind its endpoints")
+        if os.environ.get("HOMEROLL_VERIFY_WORKFLOW_ONLY") == "1":
+            from e2e_workspace import snapshot
+            from e2e_workspace_flow import seed
+            with tempfile.TemporaryDirectory(dir=os.environ["HOMEROLL_TEST_SECOND_VOLUME"]) as other:
+                roots, api = seed(tmp, Path(other).resolve(), base, archived=True)
+                before = snapshot(roots)
+                state = api("archive/workspace")
+                verify_tabs(["timeline_pending", "timeline_batch", "timeline_poster", "timeline_recycle"])
+                if before != snapshot(roots) or state != api("archive/workspace") or pending(api):
+                    raise RuntimeError("Opening workspace previews changed the library")
+            return
         if os.environ.get("HOMEROLL_VERIFY_ALBUM_ONLY") == "1":
             from e2e_pending_album import seed, mark
             from e2e_workspace import snapshot
