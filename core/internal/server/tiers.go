@@ -35,8 +35,9 @@ type tierNode struct {
 }
 
 type tierLayout struct {
-	Levels  [][]string        `json:"levels"`
-	Release map[string]string `json:"release"`
+	Workspace string            `json:"workspace,omitempty"`
+	Levels    [][]string        `json:"levels"`
+	Release   map[string]string `json:"release"`
 }
 
 type tierState struct {
@@ -205,6 +206,21 @@ func validateTierLayout(nodes []tierNode, l tierLayout) error {
 	remaining := make(map[string]tierNode, len(nodes))
 	for _, n := range nodes {
 		remaining[n.ID] = n
+	}
+	if l.Workspace != "" {
+		if len(l.Levels) != 3 || len(l.Levels[1]) != 1 || l.Levels[1][0] != l.Workspace || (l.Release[l.Workspace] != "" && l.Release[l.Workspace] != "keep") {
+			return errors.New("工作层必须单独位于三层布局的中间，且始终保留")
+		}
+		root := strings.ToLower(remaining[l.Workspace].Location)
+		for _, n := range nodes {
+			if n.ID == l.Workspace || n.Kind != "local" {
+				continue
+			}
+			other := strings.ToLower(n.Location)
+			if tierUnder(root, other) || tierUnder(other, root) {
+				return errors.New("工作目录与其他存储不能重叠")
+			}
+		}
 	}
 	for id := range l.Release {
 		if _, ok := remaining[id]; !ok {

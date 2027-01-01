@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -19,9 +21,10 @@ import (
 	"github.com/zhoushoujianwork/rollmori/core/internal/planner"
 )
 
-// A run is bounded and single use. Only the opaque preview ID crosses back
+// A run is bounded and single use. Only the opaque preview ID and row indices cross back
 // from the UI. Source paths, destination paths and hashes stay server-owned.
 type tierRunItem struct {
+	OriginalName      string   `json:"original_name,omitempty"`
 	Source            string   `json:"source"`
 	Targets           []string `json:"targets"`
 	Bytes             int64    `json:"bytes"`
@@ -40,6 +43,8 @@ type tierBatch struct {
 	Items      []tierRunItem `json:"items"`
 	Warnings   []string      `json:"warnings"`
 	revision   string
+	workAction string
+	offset     int
 	expires    time.Time
 	roots      map[string]os.FileInfo
 	Safety     *tierSafety       `json:"safety,omitempty"`
@@ -69,6 +74,17 @@ func (s *Server) planTierRun(ctx context.Context, state tierState, action string
 func (s *Server) planTierPage(ctx context.Context, state tierState, action string, offset int) (tierBatch, error) {
 	b := tierBatch{revision: state.Revision, Items: []tierRunItem{}, Warnings: []string{}, roots: map[string]os.FileInfo{}}
 	levels := state.Layout.Levels
+	stage, finish := action == "stage", action == "finish"
+	work := stage || finish
+	if work {
+		if state.Layout.Workspace == "" || validateTierLayout(state.Nodes, state.Layout) != nil {
+			return b, errors.New("请先设置工作层")
+		}
+		b.workAction, b.offset = action, offset
+		action = "copy"
+	} else if action == "copy" && state.Layout.Workspace != "" {
+		return b, errors.New("请先暂存到工作层，再选择已处理的项目归档")
+	}
 	if len(levels) < 2 || (action != "copy" && action != "release") {
 		return b, errors.New("请先设置接入层和最终归档层")
 	}
@@ -97,7 +113,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 				return b, errors.New("存储已变化，请重新布局")
 			}
 			positions[id] = i
-			if i == 0 {
+			if i == 0 || stage && i == len(levels)-1 {
 				continue
 			}
 			if n.Kind == "s3-oss" && i == len(levels)-1 {
@@ -130,7 +146,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		}
 	}
 	var route *tierCloudRoute
-	if offset < 0 || offset > 0 && (!release || cloud == "") {
+	if offset < 0 || offset > 0 && !work && (!release || cloud == "") {
 		return b, errors.New("无效的预览页")
 	}
 	if cloud != "" {
@@ -149,7 +165,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			b.Warnings = append(b.Warnings, "本批仅补齐本地层。云端写入请使用下方云归档功能。")
 		}
 	}
-	if len(roots) == bottom || release && route == nil && len(roots)-bottom < 2 {
+	if (!stage && len(roots) == bottom) || (release && route == nil && len(roots)-bottom < 2) {
 		b.Warnings = append(b.Warnings, "至少需要一个在线本地归档目标。释放还需另一份独立本地备份或经读回核验的云端原件。")
 		return b, nil
 	}
@@ -158,9 +174,9 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	for i, root := range roots {
 		if i < bottom {
 			defaultDirs[root] = planner.TierDefaultDir(root, "Transit")
-		} else {
-			defaultDirs[root] = planner.TierDefaultDir(root, "Originals")
+			continue
 		}
+		defaultDirs[root] = planner.TierDefaultDir(root, "Originals")
 		m, _, err := s.db.ListArchivedAssetIDsForTarget(root)
 		if err != nil {
 			return b, err
@@ -174,6 +190,27 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	reps, err := s.db.ListActiveLocalReplicasForAlignment()
 	if err != nil {
 		return b, err
+	}
+	if work {
+		sort.Slice(reps, func(i, j int) bool { return reps[i].ID < reps[j].ID })
+	}
+	var staged map[string]bool
+	if stage {
+		var locations []string
+		for _, id := range levels[len(levels)-1] {
+			locations = append(locations, nodes[id].Location)
+		}
+		staged, err = s.db.TierArchivedKeys(ctx, locations)
+		if err != nil {
+			return b, err
+		}
+		for _, r := range reps {
+			if r.SourceID == state.Layout.Workspace && tierUnder(roots[0], r.URI) {
+				if info, e := os.Lstat(r.URI); e == nil && info.Mode().IsRegular() && info.Size() == r.SizeBytes {
+					staged[r.AssetID], staged[r.SHA256] = true, true
+				}
+			}
+		}
 	}
 	// Existing indexed originals on a peer already cover that device.
 	// Treat them as possible keep paths, subject to the same full checks at release.
@@ -192,7 +229,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 	}
 	// Keep cloud-aligned originals together so the same files can be
 	// completed locally before making any requests against cold storage.
-	if cloud != "" {
+	if cloud != "" && !work {
 		aligned := map[string]domain.ArchivedRecord{}
 		if route != nil {
 			aligned = route.records
@@ -226,6 +263,11 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 		node := nodes[rep.SourceID]
 		peer := pos == len(levels)-1
 		if !known || node.Kind != "local" || (peer && release) || !node.Online {
+			continue
+		}
+		if stage && (pos != 0 || staged[rep.AssetID] || staged[rep.SHA256]) ||
+			finish && rep.SourceID != state.Layout.Workspace ||
+			release && rep.SourceID == state.Layout.Workspace {
 			continue
 		}
 		if rep.SizeBytes <= 0 || len(rep.SHA256) != 64 || media.IsPhotoLibraryPath(rep.URI) || media.IsSequenceFrame(rep.URI) || media.IsSequenceFrame(rep.OriginalName) || ledger.IsTierOriginalPath(rep.URI) {
@@ -283,7 +325,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			continue
 		}
 		op := planner.TierFile{Action: action, ReplicaID: rep.ID, Source: rep.URI, SourceRoot: node.Location, SHA256: rep.SHA256, Size: rep.SizeBytes, Roots: destinations}
-		missing, unavailable := false, false
+		missing, unavailable := stage, false
 		for idx, root := range op.Roots {
 			dst := filepath.Join(defaultDirs[root], rep.SHA256[:2], rep.SHA256+filepath.Ext(rep.URI))
 			// Transit copies are ordinary indexed source replicas, never backup
@@ -350,7 +392,27 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			}
 		}
 		seen[rep.AssetID] = true
+		if work {
+			eligible++
+			if eligible <= offset {
+				continue
+			}
+			if len(b.Items) == 20 {
+				b.NextOffset = offset + 20
+				break
+			}
+			if _, ok := b.roots[node.Location]; !ok {
+				fi, e := os.Stat(node.Location)
+				if e != nil || !fi.IsDir() {
+					return b, errors.New("来源目录已变化")
+				}
+				b.roots[node.Location] = fi
+			}
+		}
 		item := tierRunItem{Source: op.Source, Targets: op.Targets, Bytes: op.Size, op: op, asset: rep.AssetID, policy: policy, stages: stages[start:]}
+		if work && rep.OriginalName != "" {
+			item.OriginalName = filepath.Base(rep.OriginalName)
+		}
 		if route != nil && !s.inspectTierItem(ctx, &b, route, &item, blocked.Cloud[item.asset] || blocked.Cloud[op.SHA256]) {
 			b.Safety.reject(rep.URI, rep.SizeBytes, false)
 			continue
@@ -361,7 +423,7 @@ func (s *Server) planTierPage(ctx context.Context, state tierState, action strin
 			b.Safety.Verified.add(rep.SizeBytes)
 		}
 		b.Items = append(b.Items, item)
-		if route == nil && len(b.Items) == 20 {
+		if !work && route == nil && len(b.Items) == 20 {
 			b.Warnings = append(b.Warnings, "每批最多 20 项，完成后可继续预览。")
 			break
 		}
@@ -409,7 +471,11 @@ func (s *Server) executeTierItem(ctx context.Context, item tierRunItem) error {
 	}
 	for i, root := range op.Roots {
 		if i < len(item.stages) {
-			_, _, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{SourceID: item.stages[i], URI: op.Targets[i], OriginalName: filepath.Base(op.Source), SizeBytes: op.Size, SHA256: op.SHA256})
+			name := item.OriginalName
+			if name == "" {
+				name = filepath.Base(op.Source)
+			}
+			_, _, _, err := s.db.UpsertAssetReplica(ledger.IngestItem{SourceID: item.stages[i], URI: op.Targets[i], OriginalName: name, SizeBytes: op.Size, SHA256: op.SHA256})
 			if err != nil {
 				return err
 			}
@@ -436,12 +502,13 @@ func (s *Server) tierRunRoutes() {
 				return
 			}
 			var req struct {
-				Revision  string `json:"revision"`
-				Action    string `json:"action"`
-				ID        string `json:"preview_id"`
-				Confirm   bool   `json:"confirm"`
-				Downloads bool   `json:"confirm_downloads"`
-				Offset    int    `json:"offset"`
+				Revision  string          `json:"revision"`
+				Action    string          `json:"action"`
+				ID        string          `json:"preview_id"`
+				Confirm   bool            `json:"confirm"`
+				Downloads bool            `json:"confirm_downloads"`
+				Offset    int             `json:"offset"`
+				Selection json.RawMessage `json:"selected_indices"`
 			}
 			if !decodeTierBody(w, r, &req) {
 				return
@@ -454,6 +521,10 @@ func (s *Server) tierRunRoutes() {
 			state, err := s.loadTierState()
 			if err != nil {
 				fail(409, err.Error())
+				return
+			}
+			if req.Selection != nil && stage == "preview" {
+				fail(400, "当前操作不支持指定项目")
 				return
 			}
 			if stage == "preview" {
@@ -474,11 +545,49 @@ func (s *Server) tierRunRoutes() {
 				fail(409, "需要重新预览并确认")
 				return
 			}
+			if pending.workAction == "" && req.Selection != nil {
+				fail(400, "当前操作不支持指定项目")
+				return
+			}
 			if pending.Cloud != nil && !req.Downloads {
 				fail(409, "请确认云端原件下载核验及可能产生的费用")
 				return
 			}
 			p := pending
+			if p.workAction != "" {
+				var indices []*int
+				if json.Unmarshal(req.Selection, &indices) != nil || len(indices) == 0 {
+					fail(400, "请勾选要处理的项目")
+					return
+				}
+				selected := make([]bool, len(p.Items))
+				for _, idx := range indices {
+					if idx == nil || *idx < 0 || *idx >= len(p.Items) || selected[*idx] {
+						fail(400, "无效或重复的项目")
+						return
+					}
+					selected[*idx] = true
+				}
+				// A scan or archive may have changed eligibility since preview. Bind
+				// selection to the original operations even when row order changes.
+				fresh, e := s.planTierPage(r.Context(), state, p.workAction, p.offset)
+				if e != nil {
+					fail(409, e.Error())
+					return
+				}
+				var chosen []tierRunItem
+				for i, item := range p.Items {
+					if !selected[i] {
+						continue
+					}
+					if i >= len(fresh.Items) || fresh.Items[i].op.ReplicaID != item.op.ReplicaID || fresh.Items[i].op.SHA256 != item.op.SHA256 || fresh.Items[i].Source != item.Source || !slices.Equal(fresh.Items[i].Targets, item.Targets) {
+						fail(409, "待处理项目已变化，请重新预览")
+						return
+					}
+					chosen = append(chosen, item)
+				}
+				p.Items = chosen
+			}
 			pending = tierBatch{}
 			blocked, err := s.db.ArchiveDeletionBlocks()
 			if err != nil {
