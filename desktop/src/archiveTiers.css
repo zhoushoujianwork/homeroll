@@ -351,6 +351,10 @@
   flex-wrap: wrap;
 }
 
+.tier-workspace [data-workspace-auto] {
+  color: var(--accent);
+}
+
 .tier-workspace select {
   min-width: 0;
   max-width: min(100%, 22rem);

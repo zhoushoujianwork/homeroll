@@ -17,6 +17,8 @@ export interface TierLayout {
 }
 export interface TierState {
   revision: string;
+  workspace_auto?: boolean;
+  workspace_disabled?: boolean;
   nodes: TierNode[];
   layout: TierLayout;
   warnings: string[];
@@ -88,6 +90,12 @@ export function tierConfirmation(action: TierRunAction, plan: TierBatch, consent
 
 export function accepts(node: TierNode, position: number, length: number) {
   return position === 0 || (node.can_target && (position === length - 1 || (node.kind === "local" && node.can_release)));
+}
+
+// Core owns detection. Keep the indication during unrelated edits only.
+export function workspaceSelection(state: TierState, layout: TierLayout) {
+  if (!layout.workspace) return state.workspace_disabled || state.layout.workspace ? "off" : "unmatched";
+  return state.workspace_auto && layout.workspace === state.layout.workspace ? "auto" : "manual";
 }
 
 // A workspace replaces only an empty middle tier or its sole existing member.
