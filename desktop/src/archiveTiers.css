@@ -345,3 +345,43 @@
   user-select: text;
   -webkit-user-select: text;
 }
+
+.tier-workspace {
+  font-weight: 550;
+  flex-wrap: wrap;
+}
+
+.tier-workspace select {
+  min-width: 0;
+  max-width: min(100%, 22rem);
+  border: 1px solid var(--sep-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  padding: 4px 6px;
+}
+
+.tier-help {
+  margin: 4px 0 8px;
+}
+
+.tier-zone[data-workspace-id] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.tier-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.tier-choice input {
+  width: 1rem;
+  height: 1rem;
+  margin: 11px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

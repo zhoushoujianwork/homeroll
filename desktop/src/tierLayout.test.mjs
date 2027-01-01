@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes } from "./tierLayout.ts";
+import { accepts, editStage, moveTier, setWorkspace, tierConfirmation, tierDownloadBytes } from "./tierLayout.ts";
 
 const input = { id: "mac", kind: "local", can_target: true, can_release: true };
 const drive = { ...input, id: "drive", can_release: false };
@@ -52,3 +52,44 @@ assert.equal(tierConfirmation("release", { ...empty, safety, preview_id: "none" 
 assert.equal(tierConfirmation("release", { ...mixedPlan, safety }, false), undefined);
 assert.deepEqual(tierConfirmation("release", { ...mixedPlan, safety }, true),
   { preview_id: "mixed", confirm: true, confirm_downloads: true });
+
+const workspace = setWorkspace(initial, input);
+assert.deepEqual(workspace, {
+  workspace: "mac", levels: [["library"], ["mac"], ["drive", "oss"]], release: { mac: "keep" },
+});
+assert.equal(initial.release.mac, "90");
+assert.deepEqual(setWorkspace(staged, input), workspace);
+assert.deepEqual(setWorkspace(draft, input), workspace);
+assert.equal(setWorkspace(initial, drive), initial);
+assert.equal(setWorkspace(initial, cloud), initial);
+assert.equal(setWorkspace(initial, { ...input, id: "unknown" }), initial);
+assert.equal(editStage(workspace, 1, false), workspace);
+assert.equal(moveTier(workspace, cloud, 1), workspace);
+assert.equal(moveTier(workspace, drive, 0).workspace, "mac");
+assert.deepEqual(moveTier(workspace, input, 0), setWorkspace(workspace));
+assert.deepEqual(setWorkspace(workspace), { levels: [["library", "mac"], ["drive", "oss"]], release: { mac: "keep" } });
+assert.deepEqual(moveTier(workspace, input, 2), editStage(peer, 1, true));
+const ssd = { ...input, id: "ssd" };
+const extra = { ...workspace, levels: [["library", "ssd"], ["mac"], ["drive", "oss"]] };
+assert.deepEqual(moveTier(extra, ssd, 1), {
+  workspace: "ssd", levels: [["library", "mac"], ["ssd"], ["drive", "oss"]], release: { mac: "keep", ssd: "keep" },
+});
+const complex = { ...initial, levels: [["library"], ["mac", "ssd"], ["drive", "oss"]] };
+assert.equal(setWorkspace(complex, input), complex);
+assert.equal(setWorkspace(editStage(draft, 1, false), input).workspace, undefined);
+
+for (const action of ["stage", "finish"]) {
+  const batch = { preview_id: "page1", items: [original, original, original], next_offset: 20 };
+  for (const invalid of [undefined, [], [-1], [3], [1, 1], [0.5], [NaN], ["0"]]) {
+    assert.equal(tierConfirmation(action, batch, false, invalid), undefined);
+  }
+  const selected = [2, 0];
+  assert.deepEqual(tierConfirmation(action, batch, false, selected), {
+    preview_id: "page1", confirm: true, selected_indices: [0, 2],
+  });
+  assert.deepEqual(selected, [2, 0]);
+  assert.equal(tierConfirmation(action, { ...batch, preview_id: "page2" }, false), undefined);
+}
+for (const action of ["copy", "release"]) {
+  assert.deepEqual(tierConfirmation(action, localPlan, false, [0]), { preview_id: "local", confirm: true });
+}

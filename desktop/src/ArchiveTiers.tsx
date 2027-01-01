@@ -5,7 +5,7 @@ import { api, type ArchiveResultsPage } from "./api";
 import { archiveMessage, formatBytes } from "./archive";
 import { IconApplePhotos, IconCloud, IconDrive } from "./icons";
 import { tr } from "./i18n";
-import { accepts, editStage, moveTier, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierSafety, type TierState } from "./tierLayout";
+import { accepts, editStage, moveTier, setWorkspace, tierConfirmation, tierDownloadBytes, type Retention, type TierAction, type TierBatch, type TierLayout, type TierNode, type TierSafety, type TierState } from "./tierLayout";
 import "./archiveTiers.css";
 
 interface Props {
@@ -18,10 +18,10 @@ interface Props {
   onOpenTrash?: () => void;
 }
 type Review = { action: "save"; plan: TierState & { preview_id: string } }
-  | { action: TierAction; plan: TierBatch; consent?: boolean };
+  | { action: TierAction; plan: TierBatch; consent?: boolean; selected?: number[] };
 
-function levelName(i: number, count: number) {
-  return i === 0 ? tr("接入层") : i === count - 1 ? tr("最终归档层") : tr("中转层 {0}", i);
+function levelName(i: number, count: number, workspace?: string) {
+  return i === 0 ? tr("接入层") : i === count - 1 ? tr("最终归档层") : workspace ? tr("SSD 工作层") : tr("中转层 {0}", i);
 }
 function retentionLabel(value: Retention = "keep") {
   if (value === "keep") return tr("始终保留");
@@ -88,7 +88,7 @@ function LayoutEditor({ layout, nodes, disks, onEdit }: {
         {movable && <label className="tier-menu" title={tr("移动到其他层")}>
           <span aria-hidden>⇅</span>
           <select value={i} aria-label={tr("移动 {0}", name)} onChange={e => move(Number(e.target.value))}>
-            {levels.map((_, j) => <option key={j} value={j} disabled={!accepts(node, j, count)}>{levelName(j, count)}</option>)}
+            {levels.map((_, j) => <option key={j} value={j} disabled={!accepts(node, j, count)}>{levelName(j, count, layout.workspace)}</option>)}
           </select>
         </label>}
       </div>
@@ -98,23 +98,40 @@ function LayoutEditor({ layout, nodes, disks, onEdit }: {
           : node.bytes > 0 ? tr("{0} 项 · {1}", node.count.toLocaleString(), formatBytes(node.bytes)) :
           node.count > 0 ? tr("{0} 项", node.count.toLocaleString()) : node.kind === "local" && node.online ? tr("本地文件夹") : node.location}
       </div>
-      {!bottom && (node.can_release ? <select className="tier-retain" aria-label={tr("{0} 的保留策略", name)}
-        value={release?.[id] ?? "keep"} onChange={e => onEdit({ levels, release: { ...release, [id]: e.target.value as Retention } })}>
+      {!bottom && (node.can_release && id !== layout.workspace ? <select className="tier-retain" aria-label={tr("{0} 的保留策略", name)}
+        value={release?.[id] ?? "keep"} onChange={e => onEdit({ ...layout, release: { ...release, [id]: e.target.value as Retention } })}>
         {(["keep", "after", "30", "90", "365"] as const).map(value =>
           <option key={value} value={value}>{retentionLabel(value)}</option>)}
       </select> : <small>{tr("仅保留")}</small>)}
     </div>;
   }
 
+  const candidates = nodes.filter(node => accepts(node, 1, 3));
+  const complex = count > 3 || (count === 3 && levels[1].length > 1);
   return <div className="tiers-board" ref={root}>
+    <label className="tier-line tier-workspace">
+      {tr("SSD 工作层")}
+      <select data-tier-workspace value={layout.workspace ?? ""} disabled={complex || !candidates.length}
+        onChange={e => onEdit(setWorkspace(layout, candidates.find(n => n.id === e.target.value)))}>
+        <option value="">{tr("不启用")}</option>
+        {candidates.map(n => <option key={n.id} value={n.id}
+          disabled={!layout.workspace && count === 3 && !!levels[1].length && !levels[1].includes(n.id)}>
+          {n.name ? n.name + " · " : ""}{n.location}
+        </option>)}
+      </select>
+    </label>
+    <small className="tier-help">{complex ? tr("使用工作层前，请先合并中转层，只保留一个中转位置。")
+      : !candidates.length ? tr("先接入 SSD 上的本地文件夹。")
+      : layout.workspace ? tr("待处理项先复制到工作层，处理后勾选归档。工作副本不计入备份，常规归档不变。")
+      : tr("可选一个已接入的 SSD 文件夹，暂存待处理项。")}</small>
     {levels.map((level, i) => <div key={i}>
       {i > 0 && <div className="tier-between">
         <span aria-hidden>↓</span>
-        {count < 5 && <button type="button" onClick={() => onEdit(editStage(layout, i, false))}>{tr("添加中转层")}</button>}
+        {!layout.workspace && count < 5 && <button type="button" onClick={() => onEdit(editStage(layout, i, false))}>{tr("添加中转层")}</button>}
       </div>}
-      <div className="tier-zone" data-tier-index={i} data-over={over === i} data-bottom={i === count - 1}>
+      <div className="tier-zone" data-tier-index={i} data-workspace-id={i === 1 ? layout.workspace : undefined} data-over={over === i} data-bottom={i === count - 1}>
         <div className="tier-line">
-          <b>{levelName(i, count)}</b>
+          <b>{levelName(i, count, layout.workspace)}</b>
           {i === count - 1 && <small>{tr("{0} 个对等目标", level.length)}</small>}
           {i > 0 && i < count - 1 && level.length === 0 &&
             <button type="button" className="mini-btn" onClick={() => onEdit(editStage(layout, i, true))}>{tr("移除空层")}</button>}
@@ -175,7 +192,7 @@ function tierWarning(message: string) {
   return skipped ? tr("{0} 项因路径重叠、文件变化或独立归档副本不足已跳过。", skipped[1]) : tr(message);
 }
 
-function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] }) {
+function ReviewDetails({ review, stores, onSelect }: { review: Review; stores: TierNode[]; onSelect: (selected: number[]) => void }) {
   const byRoot = stores.filter(n => n.location).sort((a, b) => b.location.length - a.location.length);
   function targetLabel(path: string) {
     const node = byRoot.find(n => path.startsWith(n.location + "/") || path.startsWith(n.location + "\\"));
@@ -187,7 +204,7 @@ function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] 
       <strong>{tr("确认分层设置")}</strong>
       <small>{tr("只保存本页布局和策略。不会搬动文件或更改常规归档任务。")}</small>
       {layout.levels.map((level, i) => <div className="tier-summary" key={i}>
-        <b>{levelName(i, layout.levels.length)}</b>
+        <b>{levelName(i, layout.levels.length, layout.workspace)}</b>
         {level.map(id => {
           const node = nodes.find(n => n.id === id);
           return <details key={id}>
@@ -200,36 +217,50 @@ function ReviewDetails({ review, stores }: { review: Review; stores: TierNode[] 
   }
   const release = review.action === "release";
   const items = review.plan.items ?? [];
+  const selectable = review.action === "stage" || review.action === "finish";
+  const selected = review.selected ?? [];
   const safety = release ? review.plan.safety : undefined;
   return <>
     {safety ? <SafetySummary safety={safety} /> :
-      <strong>{release ? tr("释放预览") : tr("分层归档预览")} · {tr("{0} 项 · {1}", items.length,
+      <strong>{review.action === "stage" ? tr("暂存待处理项") : review.action === "finish" ? tr("归档已处理项")
+        : release ? tr("释放预览") : tr("分层归档预览")} · {tr("{0} 项 · {1}", items.length,
         formatBytes(items.reduce((sum, item) => sum + item.bytes, 0)))}</strong>}
     {release && review.plan.cloud && <CloudSummary cloud={review.plan.cloud} />}
     {items.length ? <>
-      <small>{!release ? tr("仅复制下列文件到本地目标，保留上层原件。")
+      <small>{review.action === "stage" ? tr("勾选要复制到 SSD 工作层的文件。保留原件，工作副本不计入备份。")
+        : review.action === "finish" ? tr("只勾选已处理的文件。复制到最终归档层后，原件和工作副本均保留。")
+        : !release ? tr("仅复制下列文件到本地目标，保留上层原件。")
         : safety?.pending_cloud.count ? tr("确认下载后会逐项核验云端原件，只有通过核验的文件才会移入废纸篓。")
         : tr("仅将下列上层原件移入废纸篓。请核对每份保留副本。")}</small>
       <ol className="tier-paths">
-        {items.map((item, i) => <li key={i}>
-          <details>
-          <summary>
-            <span className="tier-file">{item.source.split(/[\\/]/).pop()}</span>
-            <span className="tier-route">{item.targets.map(targetLabel).join(" · ")}</span>
-            <span>{formatBytes(item.bytes)}</span>
-          </summary>
-          <b>{release ? tr("移入废纸篓") : tr("来源")}</b>
-          <div>{item.source}</div>
-          <b>{release ? tr("保留副本") : tr("写入位置")}</b>
-          {item.targets.map(path => <div key={path}>{path}</div>)}
-          {release && item.cloud_uri && <>
-            <b>{tr("云端原件")}{item.storage_class && " · " + item.storage_class}</b>
-            <div>{item.cloud_uri}</div>
-            {item.restore_expires_at && <small>{tr("解冻有效期至 {0}", new Date(item.restore_expires_at).toLocaleString())}</small>}
-          </>}
-          </details>
-        </li>)}
+        {items.map((item, i) => {
+          const name = item.original_name || item.source.split(/[\\/]/).pop() || item.source;
+          return <li key={i} className={selectable ? "tier-choice" : undefined}>
+            {selectable && <input type="checkbox" data-tier-select={i} aria-label={tr("选择 {0}", name)}
+              checked={selected.includes(i)} onChange={e => onSelect(e.target.checked
+                ? [...selected, i] : selected.filter(index => index !== i))} />}
+            <details>
+              <summary>
+                <span className="tier-file">{name}</span>
+                <span className="tier-route">{item.targets.map(targetLabel).join(" · ")}</span>
+                <span>{formatBytes(item.bytes)}</span>
+              </summary>
+              <b>{release ? tr("移入废纸篓") : tr("来源")}</b>
+              <div>{item.source}</div>
+              <b>{release ? tr("保留副本") : tr("写入位置")}</b>
+              {item.targets.map(path => <div key={path}>{path}</div>)}
+              {release && item.cloud_uri && <>
+                <b>{tr("云端原件")}{item.storage_class && " · " + item.storage_class}</b>
+                <div>{item.cloud_uri}</div>
+                {item.restore_expires_at && <small>{tr("解冻有效期至 {0}", new Date(item.restore_expires_at).toLocaleString())}</small>}
+              </>}
+            </details>
+          </li>;
+        })}
       </ol>
+      {selectable && <small role="status">{tr("已选 {0} 项 · {1}", selected.length,
+        formatBytes(selected.reduce((sum, i) => sum + items[i].bytes, 0)))}
+        {!!review.plan.next_offset && " · " + tr("翻页会清空选择")}</small>}
     </> : <small>{tr("本批没有可执行的文件。")}</small>}
   </>;
 }
@@ -286,7 +317,12 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
     setWorking(true);
     try {
       if (action === "save" && draft) {
-        setReview({ action, plan: await api.previewTiers(state.revision, draft) });
+        const plan = await api.previewTiers(state.revision, draft);
+        if ((plan.layout.workspace || "") !== (draft.workspace || "")) {
+          setError(tr("分层存储不可用，请更新 RollMori 核心。"));
+          return;
+        }
+        setReview({ action, plan });
       } else if (action !== "save" && !draft) {
         setReview({ action, plan: await api.previewTierBatch(state.revision, action, offset) });
       }
@@ -312,9 +348,10 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
       } else {
         if (!confirmation) return;
         const run = await api.applyTierBatch(confirmation);
-        setCopied(review.action === "copy" && run.completed > 0);
+        setCopied((review.action === "copy" || review.action === "finish") && run.completed > 0);
         setReleased(review.action === "release" && run.completed > 0);
         setResult([review.action === "release" ? tr("已移入废纸篓 {0} 项", run.completed) :
+          review.action === "stage" ? tr("已复制到工作层 {0} 项", run.completed) :
           tr("已完成分层归档 {0} 项", run.completed), ...(run.warnings ?? []).map(w => tr(w))]);
         setReload(n => n + 1);
         onRefresh?.();
@@ -330,7 +367,7 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
   const warnings = review ? review.plan.warnings : draft ? [] : state?.warnings;
   const batch = review && review.action !== "save" ? review : undefined;
   const download = batch && tierDownloadBytes(batch.action, batch.plan);
-  const confirmation = batch && tierConfirmation(batch.action, batch.plan, !!batch.consent);
+  const confirmation = batch && tierConfirmation(batch.action, batch.plan, !!batch.consent, batch.selected);
   const canConfirm = review?.action === "save" || !!confirmation;
   const runReady = review?.action === "save" || review?.plan.items?.length;
   return <>
@@ -358,8 +395,9 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
         {!online ? tr("等待连接") : !state && !error ? tr("读取中…") : working ? tr("处理中…") : null}
       </div>
       {state && layout && <fieldset disabled={working || busy || !online}>
-        {review ? <ReviewDetails key={review.plan.preview_id} review={review} stores={state.nodes} /> : <>
-          <small>{tr("拖动存储卡片调整层级。底层各保留一份原件。")}</small>
+        {review ? <ReviewDetails key={review.plan.preview_id} review={review} stores={state.nodes}
+          onSelect={selected => batch && setReview({ ...batch, selected })} /> : <>
+          {!layout.workspace && <small>{tr("拖动存储卡片调整层级。底层各保留一份原件。")}</small>}
           <LayoutEditor disks={disks} layout={layout} nodes={state.nodes ?? []} onEdit={edit} />
           {Object.values(layout.release ?? {}).some(value => value !== "keep") &&
             <small>{tr("保留期从文件修改日算起。每次释放前都需要确认。")}</small>}
@@ -377,18 +415,22 @@ export function ArchiveTiers({ lastJobId, pane, onPane, online, busy, onRefresh,
           </label>}
         <div className="tier-actions">
           {review ? <>
-            <button type="button" className="apple-btn secondary" onClick={() => setReview(undefined)}>{tr("返回")}</button>
+            <button type="button" className="apple-btn secondary" data-tier-back onClick={() => setReview(undefined)}>{tr("返回")}</button>
             {batch && (batch.plan.next_offset ?? 0) > 0 && <button type="button" className="apple-btn secondary"
-              onClick={() => void preview(batch.action, batch.plan.next_offset)}>{tr("查看下一批")}</button>}
-            {!!runReady && review.plan.preview_id && <button type="button" disabled={!canConfirm} className={"apple-btn " +
+              data-tier-next onClick={() => void preview(batch.action, batch.plan.next_offset)}>{tr("查看下一批")}</button>}
+            {!!runReady && review.plan.preview_id && <button type="button" data-tier-confirm disabled={!canConfirm} className={"apple-btn " +
               (review.action === "release" ? "danger" : "primary")} onClick={() => void apply()}>
               {review.action === "save" ? tr("确认保存布局") : review.action === "release" ?
-                tr("确认移入废纸篓") : tr("确认复制")}</button>}
+                tr("确认移入废纸篓") : review.action === "stage" ? tr("复制到工作层") :
+                review.action === "finish" ? tr("归档所选项") : tr("确认复制")}</button>}
           </> : draft ?
-            <button type="button" className="apple-btn primary" onClick={() => void preview("save")}>{tr("预览分层设置")}</button> :
+            <button type="button" className="apple-btn primary" data-tier-preview="save" onClick={() => void preview("save")}>{tr("预览分层设置")}</button> :
             <>
               <button type="button" className="apple-btn secondary" data-tier-preview="release" onClick={() => void preview("release")}>{tr("预览释放")}</button>
-              <button type="button" className="apple-btn primary" onClick={() => void preview("copy")}>{tr("预览分层归档")}</button>
+              {layout.workspace ? <>
+                <button type="button" className="apple-btn secondary" data-tier-preview="finish" onClick={() => void preview("finish")}>{tr("归档已处理项")}</button>
+                <button type="button" className="apple-btn primary" data-tier-preview="stage" onClick={() => void preview("stage")}>{tr("暂存待处理项")}</button>
+              </> : <button type="button" className="apple-btn primary" onClick={() => void preview("copy")}>{tr("预览分层归档")}</button>}
             </>}
         </div>
       </fieldset>}
