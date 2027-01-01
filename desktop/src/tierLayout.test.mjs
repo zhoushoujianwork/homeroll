@@ -78,7 +78,7 @@ const complex = { ...initial, levels: [["library"], ["mac", "ssd"], ["drive", "o
 assert.equal(setWorkspace(complex, input), complex);
 assert.equal(setWorkspace(editStage(draft, 1, false), input).workspace, undefined);
 
-for (const action of ["stage", "finish"]) {
+for (const action of ["stage", "finish", "ready"]) {
   const batch = { preview_id: "page1", items: [original, original, original], next_offset: 20 };
   for (const invalid of [undefined, [], [-1], [3], [1, 1], [0.5], [NaN], ["0"]]) {
     assert.equal(tierConfirmation(action, batch, false, invalid), undefined);

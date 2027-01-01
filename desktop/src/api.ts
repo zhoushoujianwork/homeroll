@@ -1336,6 +1336,23 @@ function tierRequest<T>(path: string, body: object) {
   return request<T>("/api/archive/tiers/" + path, { method: "POST", body: JSON.stringify(body) });
 }
 
+export interface WorkspaceItem {
+  asset_id: string;
+  replica_id: string;
+  sha256: string;
+  source: string;
+  original_name: string;
+  bytes: number;
+}
+export interface WorkspacePage {
+  revision: string;
+  workspace: string;
+  pending_count: number;
+  ready_count: number;
+  items: WorkspaceItem[];
+  next_offset?: number;
+}
+
 export interface ArchiveResultItem {
   record_id?: string;
   asset_id: string;
@@ -1366,11 +1383,17 @@ export const api = {
     `${runtimeCoreBase}/api/archive/results/thumb?record_id=${encodeURIComponent(recordId)}`,
   archiveResults: (offset: number, limit: number, signal: AbortSignal) =>
     request<ArchiveResultsPage>(`/api/archive/results?offset=${offset}&limit=${limit}`, { signal, cache: "no-store" }),
+  workspace: (ready: boolean, offset: number, signal: AbortSignal) =>
+    request<WorkspacePage>(`/api/archive/workspace?ready=${ready}&offset=${offset}`, { signal, cache: "no-store" }),
+  setWorkspaceReady: (revision: string, { asset_id, sha256 }: WorkspaceItem, ready: boolean) =>
+    request<{ ok: boolean }>("/api/archive/workspace", {
+      method: "POST", body: JSON.stringify({ revision, asset_id, sha256, ready }),
+    }),
   archiveTiers: (signal?: AbortSignal) => request<TierState>("/api/archive/tiers", { signal, cache: "no-store" }),
   previewTiers: (revision: string, layout: TierLayout) =>
     tierRequest<TierState & { preview_id: string }>("preview", { revision, layout }),
   applyTiers: (preview_id: string) => tierRequest<TierState>("apply", { preview_id, confirm: true }),
-  previewTierBatch: (revision: string, action: TierAction, offset?: number) =>
+  previewTierBatch: (revision: string, action: TierAction | "ready", offset?: number) =>
     tierRequest<TierBatch>("run/preview", { revision, action, offset }),
   applyTierBatch: (confirmation: TierConfirmation) =>
     tierRequest<{ completed: number; warnings: string[] }>("run/apply", confirmation),

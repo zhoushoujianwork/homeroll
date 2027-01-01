@@ -11,7 +11,8 @@ export function scopeLabel(value: string) {
   return item ? tr(item[1]) : value;
 }
 
-export function SourceScope({ value, sources, onChange, bursts }: {
+export function SourceScope({ value, sources, onChange, bursts, children }: {
+  children?: React.ReactNode;
   value: string; sources: Source[]; onChange: (id: string) => void; bursts?: boolean;
 }) {
   const current = sources.find(s => s.id === value);
@@ -33,6 +34,7 @@ export function SourceScope({ value, sources, onChange, bursts }: {
           </option>)}
         </select>
       )}
+      {children}
     </div>
   );
 }

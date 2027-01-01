@@ -80,6 +80,7 @@ import {
   primaryOrigin,
   sourceIconKind,
 } from "./provenance";
+import { WorkspaceAlbum } from "./WorkspaceAlbum";
 import { SourceScope, scopeLabel } from "./SourceScope";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
 import { DedupeWorkspace, type DedupeSubView } from "./DedupeWorkspace";
@@ -4573,7 +4574,7 @@ function Desktop({ native }: { native?: AppInfo }) {
       else changeFont(type);
     }
     function capture(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open], [data-workspace-album][open]")) return;
       const type = globalCommand(event);
       if (!type) return;
       event.preventDefault();
@@ -4582,7 +4583,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     }
     window.addEventListener("keydown", capture, true);
     const subscription = isTauriRuntime() && listen<string>("homeroll-command", ({ payload }) => {
-      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open], [data-workspace-album][open]")) return;
       if (payload === "zoom_in" || payload === "zoom_out" || payload === "zoom_reset" || payload === "command_palette") dispatch(payload);
     });
     return () => {
@@ -4601,7 +4602,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open]")) return;
+      if (e.defaultPrevented || paletteOpen || e.isComposing || document.querySelector(".phone-prompt[open], .similar-compare[open], .similar-preference[open], .archive-quicklook[open], .archive-repair[open], .existing-backup[open], .cleanup-restore[open], .source-dialog[open], [data-workspace-album][open]")) return;
       if (traceSelection) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
           e.preventDefault();
@@ -7032,7 +7033,11 @@ function Desktop({ native }: { native?: AppInfo }) {
                 ) : (
                   <>
                     <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
-                      bursts={timelineFilter === "bursts"} onChange={setSelectedSourceId} />
+                      bursts={timelineFilter === "bursts"} onChange={setSelectedSourceId}>
+                      <WorkspaceAlbum busy={busy || runningCleanupJobs.length > 0}
+                        onSetup={() => { setArchivePane("tiers"); navigateTab("plan", true); }}
+                        onArchived={() => void refreshAll()} />
+                    </SourceScope>
 
                     {selectedSourceObj?.kind === "s3-oss" && (
                       <CloudPreviewBar
