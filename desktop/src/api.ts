@@ -1,3 +1,4 @@
+import type { PrintSelection, PrintDiscovery, PrintPreview } from "./printing";
 import type { TierState, TierLayout, TierBatch, TierRunAction, TierConfirmation } from "./tierLayout";
 import { tr } from "./i18n";
 import { readPhotoReview, type ReviewBatch, type ReviewEvent, type ReviewProgress } from "./photoReview";
@@ -1379,6 +1380,12 @@ export interface ArchiveResultsPage {
 }
 
 export const api = {
+  discoverPrinters: (signal: AbortSignal) =>
+    request<PrintDiscovery>("/api/printing/discover", { method: "POST", body: "{}", signal }),
+  previewPrint: (selection: PrintSelection, signal: AbortSignal) =>
+    request<PrintPreview>("/api/printing/preview", { method: "POST", body: JSON.stringify(selection), signal }),
+  submitPrint: (approval: { token: string; confirm: true }) =>
+    request<{ job_id: string }>("/api/printing/submit", { method: "POST", body: JSON.stringify(approval) }),
   archiveResultURL: (recordId: string) =>
     `${runtimeCoreBase}/api/archive/results/thumb?record_id=${encodeURIComponent(recordId)}`,
   archiveResults: (offset: number, limit: number, signal: AbortSignal) =>
