@@ -1,0 +1,55 @@
+/* Keep captions inside the fixed virtual row budget, even at the smallest tile size. */
+.gallery-meta {
+  container-type: inline-size;
+  min-width: 0;
+  padding-top: 4px;
+  height: 41px;
+  color: var(--text-secondary);
+  font-size: .6875rem;
+}
+.gallery-heading, .gallery-provenance, .gallery-tags, .gallery-source, .gallery-locations {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+.gallery-heading { height: 17px; line-height: 17px; }
+.gallery-provenance { height: 18px; line-height: 18px; margin-top: 2px; }
+.gallery-meta button {
+  appearance: none;
+  min-width: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.gallery-meta button:hover, .gallery-meta button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.gallery-meta button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.gallery-meta svg { flex: none; vertical-align: middle; }
+.gallery-meta span, .gallery-tags button {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gallery-name { flex: 1; color: var(--text); font-size: .75rem; font-weight: 500; }
+.gallery-tags { max-width: 52%; }
+.gallery-tags button { background: var(--hover); padding: 0 4px; }
+.gallery-tags button:has(svg) { color: #e34461; background: transparent; flex: none; }
+.gallery-locations { margin-left: auto; flex: none; max-width: 65%; font-variant-numeric: tabular-nums; }
+.gallery-extra { color: var(--accent); }
+.gallery-count-short { display: none; }
+@container (max-width: 190px) {
+  .gallery-count { display: none; }
+  .gallery-count-short { display: inline; }
+}
+@container (max-width: 145px) {
+  .gallery-tags button + button, .gallery-extra:has(+ svg + span) { display: none; }
+  .gallery-locations { gap: 1px; }
+}
