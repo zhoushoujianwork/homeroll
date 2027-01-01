@@ -2,7 +2,7 @@
 """Single-source version checker & synchronizer for RollMori.
 
 Reads version.json at repository root and verifies (--check) or updates (--write)
-all 8 version-bearing targets across Desktop, Tauri, macOS Info.plist, Plugins,
+all 10 version-bearing targets across Desktop, Tauri, macOS Info.plist, Plugins,
 and Go Core.
 """
 
@@ -25,9 +25,16 @@ JSON_VERSION_TARGETS = [
     "plugins/homeroll/.codex-plugin/plugin.json",
 ]
 
+RELEASE_CONFIG = "desktop/src-tauri/tauri.release-macos.conf.json"
+CARGO_LOCK_TARGET = "desktop/src-tauri/Cargo.lock"
 CARGO_TOML_TARGET = "desktop/src-tauri/Cargo.toml"
 INFO_PLIST_TARGET = "desktop/src-tauri/Info.plist"
 GO_VERSION_TARGET = "core/internal/version/version.go"
+
+
+NUMBER = r"(?:0|[1-9][0-9]*)"
+VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}")
+MACOS_VERSION = re.compile(rf"{NUMBER}\.{NUMBER}(?:\.{NUMBER})?")
 
 
 def load_version_manifest(root: pathlib.Path) -> dict[str, Any]:
@@ -35,15 +42,17 @@ def load_version_manifest(root: pathlib.Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"missing single-source version manifest: {manifest_path}")
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("version.json must contain an object")
     for key in ("version", "build", "min_macos", "release_notes"):
         if key not in data:
             raise ValueError(f"version.json missing required key: {key}")
-    if not isinstance(data["version"], str) or not data["version"].strip():
-        raise ValueError("version.json 'version' must be a non-empty string")
-    if not isinstance(data["build"], int) or data["build"] < 1:
+    if not isinstance(data["version"], str) or not VERSION.fullmatch(data["version"]):
+        raise ValueError("version.json 'version' must be X.Y.Z with no leading zeros")
+    if type(data["build"]) is not int or data["build"] < 1:
         raise ValueError("version.json 'build' must be a positive integer")
-    if not isinstance(data["min_macos"], str) or not data["min_macos"].strip():
-        raise ValueError("version.json 'min_macos' must be a non-empty string")
+    if not isinstance(data["min_macos"], str) or not MACOS_VERSION.fullmatch(data["min_macos"]):
+        raise ValueError("version.json 'min_macos' must be X.Y or X.Y.Z with no leading zeros")
     if not isinstance(data["release_notes"], list) or not all(
         isinstance(item, str) for item in data["release_notes"]
     ):
@@ -52,20 +61,29 @@ def load_version_manifest(root: pathlib.Path) -> dict[str, Any]:
 
 
 def handle_json_target(
-    root: pathlib.Path, rel_path: str, expected_version: str, write: bool
+    root: pathlib.Path, rel_path: str, expected_version: str, write: bool,
+    field: str = "version",
 ) -> tuple[bool, list[str]]:
     path = root / rel_path
     if not path.is_file():
         return False, [f"{rel_path}: file not found"]
     data = json.loads(path.read_text(encoding="utf-8"))
-    actual = data.get("version")
+    *parents, key = field.split(".")
+    obj = data
+    for parent in parents:
+        if not isinstance(obj, dict) or parent not in obj:
+            return False, [f"{rel_path}: missing parent for {field}"]
+        obj = obj[parent]
+    if not isinstance(obj, dict):
+        return False, [f"{rel_path}: invalid parent for {field}"]
+    actual = obj.get(key)
     if actual == expected_version:
         return True, []
     if write:
-        data["version"] = expected_version
+        obj[key] = expected_version
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        return True, [f"{rel_path}: updated version {actual!r} -> {expected_version!r}"]
-    return False, [f"{rel_path}: version={actual!r}, expected {expected_version!r}"]
+        return True, [f"{rel_path}: updated {field} {actual!r} -> {expected_version!r}"]
+    return False, [f"{rel_path}: {field}={actual!r}, expected {expected_version!r}"]
 
 
 def _find_cargo_package_version(text: str) -> tuple[re.Match[str] | None, int, int]:
@@ -103,6 +121,31 @@ def handle_cargo_toml(
         path.write_text(text[:section_start] + updated_body + text[section_end:], encoding="utf-8")
         return True, [f"{CARGO_TOML_TARGET}: updated [package] version {actual!r} -> {expected_version!r}"]
     return False, [f"{CARGO_TOML_TARGET}: [package] version={actual!r}, expected {expected_version!r}"]
+
+
+def handle_cargo_lock(
+    root: pathlib.Path, expected_version: str, write: bool
+) -> tuple[bool, list[str]]:
+    path = root / CARGO_LOCK_TARGET
+    if not path.is_file():
+        return False, [f"{CARGO_LOCK_TARGET}: file not found"]
+    text = path.read_text(encoding="utf-8")
+    # Cargo emits these fields in order. Refuse ambiguous entries rather than
+    # rewriting another crate that happens to have the same version.
+    entries = list(re.finditer(
+        r'(?m)^\[\[package\]\]\nname = "homeroll-desktop"\nversion = "([^"\n]*)"$', text
+    ))
+    if len(entries) != 1:
+        return False, [f"{CARGO_LOCK_TARGET}: expected one homeroll-desktop package"]
+    match = entries[0]
+    actual = match.group(1)
+    if actual == expected_version:
+        return True, []
+    if write:
+        updated = text[:match.start(1)] + expected_version + text[match.end(1):]
+        path.write_text(updated, encoding="utf-8")
+        return True, [f"{CARGO_LOCK_TARGET}: updated homeroll-desktop to {expected_version}"]
+    return False, [f"{CARGO_LOCK_TARGET}: homeroll-desktop={actual!r}, expected {expected_version!r}"]
 
 
 def handle_info_plist(
@@ -267,6 +310,14 @@ def sync_all(root: pathlib.Path, write: bool) -> tuple[bool, list[str]]:
         all_ok = all_ok and ok
         messages.extend(msgs)
 
+    ok, msgs = handle_json_target(root, RELEASE_CONFIG, min_macos, write, "bundle.macOS.minimumSystemVersion")
+    all_ok = all_ok and ok
+    messages.extend(msgs)
+
+    ok, msgs = handle_cargo_lock(root, version, write)
+    all_ok = all_ok and ok
+    messages.extend(msgs)
+
     ok, msgs = handle_cargo_toml(root, version, write)
     all_ok = all_ok and ok
     messages.extend(msgs)
@@ -290,12 +341,12 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument(
         "--check",
         action="store_true",
-        help="Verify all 8 targets match version.json (exit 1 on mismatch)",
+        help="Verify all 10 targets match version.json (exit 1 on mismatch)",
     )
     mode.add_argument(
         "--write",
         action="store_true",
-        help="Update all 8 targets from version.json",
+        help="Update all 10 targets from version.json",
     )
     parser.add_argument(
         "--root",
@@ -316,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         if ok:
             print(
-                f"OK: all 8 version targets match version.json "
+                f"OK: all 10 version targets match version.json "
                 f"(v{manifest['version']} build {manifest['build']}, min_macos {manifest['min_macos']})"
             )
             return 0
@@ -336,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         for msg in messages:
             print(f"  - {msg}")
     else:
-        print("All 8 version targets are already up to date with version.json.")
+        print("All 10 version targets are already up to date with version.json.")
     return 0
 
 
