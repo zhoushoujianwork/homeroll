@@ -1058,6 +1058,7 @@ func (s *Server) routes() {
 	})
 
 	s.photoRoutes()
+	s.printRoutes()
 
 	s.mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
 		exclRaw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("exclude_clutter")))

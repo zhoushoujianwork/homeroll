@@ -80,6 +80,7 @@ import {
   primaryOrigin,
   sourceIconKind,
 } from "./provenance";
+import { PhotoPrinting } from "./PhotoPrinting";
 import { WorkspaceAlbum } from "./WorkspaceAlbum";
 import { SourceScope, scopeLabel } from "./SourceScope";
 import { SourcesWorkspace, type SourcesSubView } from "./SourcesWorkspace";
@@ -109,6 +110,7 @@ import {
   IconDrive,
   IconExternalLink,
   IconPhotos,
+  IconPrinter,
   IconPlay,
   IconPlus,
   IconRefresh,
@@ -150,7 +152,7 @@ import {
   shouldConfirmBeforeQuit,
 } from "./updater";
 
-type Tab = "timeline" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "ai_search" | "settings";
+type Tab = "timeline" | "printing" | "explore" | "dedupe" | "overview" | "plan" | "family" | "mobile" | "ai" | "ai_search" | "settings";
 const QuickPhotoSearch = React.lazy(() => import("./QuickPhotoSearch").then(m => ({ default: m.QuickPhotoSearch })));
 const showsAIBeta = (info: AppInfo) => info.channel === "dev" || info.channel === "beta";
 
@@ -1284,6 +1286,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     compareReady.current = groups.similar.ready ? similarClusters[0] : undefined;
     captureView.current = target => {
       if (!coreOnline || !summary) return false;
+      if (target === "printing") return tab === "printing" && !!document.querySelector('.photo-print[aria-busy="false"]');
       if (hidden && target === "overview") {
         return tab === "overview" && sourcesView === "board" &&
           !!document.querySelector(".src-workspace[data-health-ready=true]");
@@ -3164,6 +3167,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 }
               }
             } else if (
+              nextTab === "printing" ||
               nextTab === "overview" ||
               nextTab === "timeline" ||
               nextTab === "explore" ||
@@ -3282,6 +3286,7 @@ function Desktop({ native }: { native?: AppInfo }) {
               } else if (nextTab === "ai_models") {
                 openAIModels();
               } else if (
+                nextTab === "printing" ||
                 nextTab === "overview" ||
                 nextTab === "timeline" ||
                 nextTab === "dedupe" ||
@@ -4414,7 +4419,7 @@ function Desktop({ native }: { native?: AppInfo }) {
     if (settingsRef.current) closeSettings();
     switch (actionId) {
       case "focus_search":
-        if (tab !== "timeline" && tab !== "explore") {
+        if (tab !== "timeline" && tab !== "explore" && tab !== "printing") {
           navigateTab("timeline", true);
         }
         window.setTimeout(() => {
@@ -5390,6 +5395,7 @@ function Desktop({ native }: { native?: AppInfo }) {
   const pageTitle: Record<Exclude<Tab, "settings">, string> = {
     timeline: tr("照片"),
     explore: tr("探索"),
+    printing: tr("照片打印"),
     dedupe: tr("去重清理"),
     overview: tr("输入源"),
     plan: tr("归档同步"),
@@ -6157,6 +6163,14 @@ function Desktop({ native }: { native?: AppInfo }) {
             <span className="nav-icon"><ExploreIcon /></span>
             <span className="nav-label">{tr("探索")}</span>
           </button>
+          <button
+            className={`nav-item ${tab === "printing" ? "active" : ""}`}
+            aria-current={tab === "printing" ? "page" : undefined}
+            onClick={() => navigateTab("printing")}
+          >
+            <span className="nav-icon"><IconPrinter /></span>
+            <span className="nav-label">{tr("照片打印")}</span>
+          </button>
         </div>
 
         <div className="sidebar-section">
@@ -6413,7 +6427,7 @@ function Desktop({ native }: { native?: AppInfo }) {
                 placeholder={tr("搜索")}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.nativeEvent.isComposing || !searchQuery.trim()) return;
-                  if (tab !== "explore" && tab !== "overview" && tab !== "timeline") {
+                  if (tab !== "explore" && tab !== "overview" && tab !== "timeline" && tab !== "printing") {
                     setTimelineFilter("all");
                     setActiveTag(null);
                     setSelectedSourceId("");
@@ -6506,6 +6520,11 @@ function Desktop({ native }: { native?: AppInfo }) {
         )}
 
         <main className={`mac-scroll${hasBatchBar ? " has-batch-bar" : ""}`} ref={scrollMainRef}>
+          <PhotoPrinting active={tab === "printing"} query={searchQuery}
+            thumb={a => <MediaThumb replicaId={a.canonical_replica_id} name={a.original_name}
+              uri={a.canonical_uri} mediaType={a.media_type} appleAuthorized={isAppleAuthorized}
+              storageClass={a.storage_class} restoreStatus={a.restore_status} previewCached={a.preview_cached} />}
+          />
           {tab === "explore" && (
             <SourceScope sources={externalSummary?.sources ?? []} value={selectedSourceId}
               onChange={id => { setSelectedSourceId(id); explorer.reset(); }} />
