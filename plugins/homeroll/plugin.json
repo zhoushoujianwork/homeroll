@@ -1,7 +1,7 @@
 {
   "name": "homeroll",
   "displayName": "RollMori",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "AI-Native family photo aggregation & deduplication plugin powered by RollMori MCP: scan multiple sources read-only, resolve cross-source duplicates, classify screenshots, and preview safe Dry-Run archive plans.",
   "logo": "assets/logo.svg",
   "author": {

@@ -6,16 +6,17 @@ import (
 )
 
 var (
-	Version  = "0.10.0"
+	Version  = "0.11.0"
 	Build    = "11" // string so -ldflags -X works easily; provide BuildNumber() int helper returning 9
 	Channel  = "release"
 	MinMacOS = "13.0"
 )
 
 var ReleaseNotes = []string{
-	"在归档概览中识别已有备份，支持暂停和继续大文件核验，优先补齐未登记的文件。",
-	"拖动磁盘设置分层存储，底层磁盘各保留一份原件。释放前逐项核验，移入废纸篓后可批量恢复。",
-	"Mac 安装包内置照片引擎、苹果相册和图像识别助手。",
+	"新增照片打印，可搜索 Canon SELPHY CP1500、核对相纸并在确认后打印一张本地 JPEG。",
+	"改善同时广播 IPP 和 IPPS 的打印机发现，优先使用可连接的 IPv4 地址。",
+	"待处理照片优先使用自动识别的外置 SSD，可手动更换或关闭。",
+	"macOS 桌面版内置本地引擎、照片访问和智能标签组件。",
 }
 
 // Info describes the single-source version metadata compiled into homeroll-core.
