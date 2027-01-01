@@ -92,12 +92,17 @@ def exercise(browser, root, base, width, height, locale, theme):
     opener.click()
     expect(rows).to_have_count(3)
     check_layout()
+    page.wait_for_function('''() => {
+        const images = [...document.querySelectorAll("[data-workspace-item] img")];
+        return images.length === 3 && images.every(image => image.naturalWidth > 0);
+    }''')
     toggle.first.focus()
     page.keyboard.press("Enter")
     expect(rows).to_have_count(2)
     dialog.locator("[data-workspace-tab=ready]").click()
     expect(rows).to_have_count(1)
     toggle.first.click()
+    expect(dialog.locator("[data-workspace-tab=ready]")).to_contain_text("0")
     expect(rows).to_have_count(0)
     assert api("archive/workspace")["pending_count"] == 3
     dialog.locator("[data-workspace-tab=pending]").click()
