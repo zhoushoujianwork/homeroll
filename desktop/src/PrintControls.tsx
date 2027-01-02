@@ -8,9 +8,18 @@ interface Props {
   patch: (next: Partial<PrintDesign>) => void;
   storageKey: string;
   captured?: string;
+  allowColorProfiles?: boolean;
+  allowBorderless?: boolean;
 }
 
-export function PrintControls({ value, patch, storageKey, captured }: Props) {
+export function PrintControls({
+  value,
+  patch,
+  storageKey,
+  captured,
+  allowColorProfiles = true,
+  allowBorderless = true,
+}: Props) {
   const [profiles, setProfiles] = useState<PrintProfile[]>([]);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState("");
@@ -19,13 +28,20 @@ export function PrintControls({ value, patch, storageKey, captured }: Props) {
     contrast: tr("对比度"), saturation: tr("饱和度"),
   };
   useEffect(() => {
+    if (!allowColorProfiles) return;
     const abort = new AbortController();
     api.printProfiles(abort.signal).then(({ profiles }) => {
       if (!abort.signal.aborted) setProfiles(profiles ?? []);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     return () => abort.abort();
-  }, []);
+  }, [allowColorProfiles]);
   useEffect(() => setNotice(""), [storageKey]);
+  useEffect(() => {
+    if (!allowBorderless && value.border < 2) patch({ border: 2 });
+  }, [allowBorderless, value.border]);
+  useEffect(() => {
+    if (!allowColorProfiles && value.profile) patch({ profile: "" });
+  }, [allowColorProfiles, value.profile]);
 
   function remember(save: boolean) {
     if (!storageKey) return;
@@ -34,8 +50,8 @@ export function PrintControls({ value, patch, storageKey, captured }: Props) {
         localStorage.setItem(storageKey, JSON.stringify(colorSettings(value)));
         setNotice(tr("已保存到本机。"));
       } else {
-        const restored = restoreColor(localStorage.getItem(storageKey), profiles);
-        if (restored) patch(restored);
+        const restored = restoreColor(localStorage.getItem(storageKey), allowColorProfiles ? profiles : []);
+        if (restored) patch(allowColorProfiles ? restored : { ...restored, profile: "" });
         setNotice(restored ? tr("已恢复调色。") : tr("未保存调色或对应的 ICC 文件不可用。"));
       }
     } catch { setNotice(tr("无法访问本机偏好设置。")); }
@@ -50,10 +66,11 @@ export function PrintControls({ value, patch, storageKey, captured }: Props) {
         </select>
       </label>
       <label>{tr("白边 · {0} mm", value.border)}
-        <input type="range" min={0} max={10} step={1} value={value.border}
+        <input type="range" min={allowBorderless ? 0 : 2} max={10} step={1} value={allowBorderless ? value.border : Math.max(2, value.border)}
           onChange={e => patch({ border: e.target.valueAsNumber })} />
       </label>
     </div>
+    {!allowBorderless && <small>{tr("当前打印机插件不支持无边距，至少保留白边。")}</small>}
     <label>{tr("艺术字模板")}
       <select value={value.template} onChange={e => patch(lettering(e.target.value as PrintDesign["template"]))}>
         <option value="plain">{tr("简约 · 默认无字")}</option>
@@ -92,16 +109,18 @@ export function PrintControls({ value, patch, storageKey, captured }: Props) {
           onChange={e => { setNotice(""); patch({ [key]: e.target.valueAsNumber }); }} />
         <span>{value[key] > 0 ? "+" : ""}{value[key]}</span>
       </label>)}
-      <label>{tr("输出色彩配置")}
-        <select value={value.profile} onChange={e => { setNotice(""); patch({ profile: e.target.value }); }}>
-          <option value="">sRGB</option>
-          {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          {value.profile && !profiles.some(p => p.id === value.profile) && <option disabled value={value.profile}>{tr("请核对 ICC 文件")}</option>}
-        </select>
-      </label>
-      <small>{failed ? tr("无法读取 ICC 列表，请使用 sRGB。") : value.profile
-        ? tr("仅使用匹配打印机与相纸的 RGB ICC。设备再次校色可能产生偏色。")
-        : tr("macOS 可选已安装的打印机 RGB ICC 文件。")}</small>
+      {allowColorProfiles ? <>
+        <label>{tr("输出色彩配置")}
+          <select value={value.profile} onChange={e => { setNotice(""); patch({ profile: e.target.value }); }}>
+            <option value="">sRGB</option>
+            {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {value.profile && !profiles.some(p => p.id === value.profile) && <option disabled value={value.profile}>{tr("请核对 ICC 文件")}</option>}
+          </select>
+        </label>
+        <small>{failed ? tr("无法读取 ICC 列表，请使用 sRGB。") : value.profile
+          ? tr("仅使用匹配打印机与相纸的 RGB ICC。设备再次校色可能产生偏色。")
+          : tr("macOS 可选已安装的打印机 RGB ICC 文件。")}</small>
+      </> : <small>{tr("当前打印机插件使用默认 sRGB 色彩，无需选择 ICC 文件。")}</small>}
       <div className="print-actions">
         <button className="apple-btn secondary" disabled={!storageKey} onClick={() => remember(true)}>{tr("保存调色")}</button>
         <button className="apple-btn secondary" disabled={!storageKey} onClick={() => remember(false)}>{tr("恢复调色")}</button>
