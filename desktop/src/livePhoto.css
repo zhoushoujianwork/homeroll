@@ -62,7 +62,7 @@
   color: #ffda65;
   background: rgb(15 15 18 / .72);
 }
-.photo-frame:has(.live-hover-video.is-playing) .tile-date { opacity: 0; }
+.photo-frame:has(.live-hover-video.is-playing) .tile-date { visibility: hidden; }
 .live-photo-stage .live-photo-video { opacity: 0; transition: opacity 100ms ease-out; }
 .live-photo-stage .live-photo-video.is-playing { opacity: 1; }
 .live-photo-stage:has(.live-photo-toggle[aria-pressed=false]) .live-photo-video { opacity: 0; }

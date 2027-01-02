@@ -55,6 +55,8 @@ def exercise(browser, tmp, width, height, theme):
     live.hover()
     clip = find(".live-hover-video.is-playing")
     expect(clip).to_have_js_property("muted", True)
+    expect(live.locator(".tile-date")).to_be_hidden()
+    expect(live.locator(".live-photo-badge")).to_be_visible()
     page.mouse.move(1, 1)
     expect(clip).to_have_count(0)
     page.emulate_media(reduced_motion="reduce")
