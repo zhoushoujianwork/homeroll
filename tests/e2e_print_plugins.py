@@ -174,7 +174,8 @@ MOCK_PLUGINS = [
 
 
 def exercise_live_catalog(browser, base):
-    page, writes, errors = open_fixture(browser, base, 1040, 680, "zh-CN", "dark")
+    page, writes, errors = open_fixture(browser, base, 1040, 680, "zh-CN", "dark",
+                                        extra_routes=("/api/printing/plugins",))
     printing = page.locator(".nav-item").filter(has_text="照片打印")
     with page.expect_response(lambda r: r.url.endswith("/printing/plugins") and r.status == 200):
         printing.click()
@@ -289,7 +290,7 @@ def exercise_multi_plugin(browser, base, width, height, locale, theme):
     expect(toggle).to_have_attribute("aria-expanded", "false")
     # Status readback must NOT be queried for a plugin with status_readback=false.
     assert not any(c.get("device_id") == "fujifilm-instax-wide-aabbcc" for c in status_calls), status_calls
-    direct_btn = page.get_by_role("button", name="原件直印" if locale == "zh-CN" else "Direct Print")
+    direct_btn = page.get_by_role("button", name="原件直印" if locale == "zh-CN" else "Print original")
     expect(direct_btn).to_be_disabled()
 
     # Switch to Epson (status_readback=true, direct_print=true)
