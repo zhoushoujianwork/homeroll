@@ -35,14 +35,28 @@ Core 仅在内存保留最近一笔任务及已读到的最终结果。新提交
 
 只选与设备和耗材匹配的配置。选择 ICC 后会转换为设备 RGB，预览再将成片转换回 sRGB，模拟可显示的颜色。打印机可能再次自动校色，出现二次校色时改回默认 sRGB。屏幕不能准确预测纸白、环境光或打印机内部处理。没有随应用提供厂商配置。
 
-## 贡献设备
+## 贡献设备与 `photoprint/v1` 插件格式
 
-采用随应用编译的 Go 插件。社区通过面向 `dev` 的 PR 提交驱动和测试，维护者审查后随 Core 分发。没有运行时加载第三方二进制或从网络安装插件的入口。
+采用随应用编译的 Go 插件。社区通过面向 `dev` 的 PR 提交驱动和测试，维护者审查后随 Core 分发。没有运行时加载第三方二进制或从网络安装插件的入口。桌面端完全按统一的 **`photoprint/v1`** 插件格式动态渲染兼容打印机目录、能力徽章、纸张列表、连接指引和已发现设备卡片，未来无论接入多少品牌和型号都无需手写前端专用分支。
 
-- 在 [photoprint](../core/pkg/photoprint/) 下新建独立包，参考 [SELPHY 实现](../core/pkg/photoprint/selphy/)。实现 `photoprint.Plugin`，在 [printRoutes](../core/internal/server/printing.go) 的插件列表注册构造器。通用选片和确认界面按发现结果渲染。
-- `ID` 保持稳定且全局唯一，`Name` 提供显示名。`Discover(ctx)` 只做只读探测，返回已核验的设备和可选介质。设备 ID 必须绑定插件、物理设备和地址。可选的 calibration_id 用于按设备保存颜色，不能用于提交授权。限制探测范围和时间，响应取消。不得接受前端传入的文件路径、任意打印地址或命令。
+### 插件接口与清单约定（`photoprint/v1`）
+
+- 在 [photoprint](../core/pkg/photoprint/) 下新建独立包，参考 [SELPHY 实现](../core/pkg/photoprint/selphy/)。实现 `photoprint.DescribedPlugin`（包含 `photoprint.Plugin` 与 `Spec() photoprint.Spec`），并在 [printRoutes](../core/internal/server/printing.go) 的插件列表注册构造器。
+- `Spec()` 必须通过 `photoprint.ValidateSpec` 校验（定义见 [spec.go](../core/pkg/photoprint/spec.go)）：
+  - **标识与元数据**：`schema_version` 固定为 `"photoprint/v1"`；`id` 为全局唯一 kebab-case（`^[a-z0-9][a-z0-9-]{1,62}$`）且与 `ID()` 一致；声明 `name`、`vendor`、`models`、`version`、`status`（`ready` | `experimental` | `community`）、`transport`（`ipp-bonjour` | `usb` | `spooler` | `bluetooth` | `other`）、`platforms`（`macos`/`linux`/`windows` 子集）及可选的本机依赖 `requirements` 与 `https://` 文档链接 `doc_url`。
+  - **双语展示文案**：`summary` 与 `setup_hint` 使用 `{zh, en}` 双语对象。桌面端直接按当前界面语言展示连接指引，不在前端硬编码任何单一机型说明。
+  - **能力矩阵（`capabilities`）**：声明 `creative_print`、`direct_print`、`status_readback`、`color_profiles`、`borderless`。桌面端自动按能力开关对应模式、ICC 选项、无边距范围与设备自检面板；服务端在 `preview` 阶段同样校验 `creative_print` / `direct_print`。
+  - **输入限制（`limits`）**：声明 `formats`（如 `["image/jpeg"]`）、`max_bytes` 和 `max_pixels`。
+  - **相纸规格（`media`）**：声明 `MediaSpec` 数组（`id`、双语 `name`、`width_mm` ∈ `[25, 320]`、`height_mm` ∈ `[25, 460]`、`dpi` ∈ `[72, 600]`、可选 `default`）。离线预览和实时排版会自动读取插件声明的毫米尺寸与 DPI，无需修改 `printstudio` 核心代码。
+- `Discover(ctx)` 只做只读探测，返回已核验的 `Device`（可附带脱敏的 `transport` 与 `address_hint` 显示标签）和可选介质。设备 ID 必须绑定插件、物理设备和地址。可选的 `calibration_id` 用于按设备保存颜色，不能用于提交授权。限制探测范围和时间，响应取消。不得接受前端传入的文件路径、任意打印地址或命令。
 - `Print(ctx, device, media, jpeg)` 重新核验设备身份和介质，提交一次并返回任务号。不得回退到默认队列、自动重试或记录照片内容。错误信息不得包含凭据、本机路径或原始设备响应。
-- 在仓库根目录运行 `(cd core && go test -race ./pkg/photoprint/... ./internal/server)`。用合成图像和模拟设备测试取消、设备替换、介质失效、拒绝和重复提交。PR 注明平台依赖、传输协议和实机验收范围，避免附上私人照片或网络信息。
+- 在仓库根目录运行 `(cd core && go test -race ./pkg/photoprint/... ./internal/printstudio/... ./internal/server)`。用合成图像和模拟设备测试 `photoprint.ValidateSpec`、取消、设备替换、介质失效、拒绝和重复提交。PR 注明平台依赖、传输协议和实机验收范围，避免附上私人照片或网络信息。
+
+### 桌面端统一展示约定
+
+- 打开「照片打印」时，桌面端并发请求只读清单 `POST /api/printing/plugins`（不触发网络探测，不占用打印锁）。
+- 插件列表按统一卡片样式展示品牌、名称、状态、传输方式、型号、能力徽章、纸张与连接步骤；当已注册插件超过 3 个时，自动显示搜索框与按品牌筛选胶囊，支持快速定位任意插件。
+- 点击插件卡片可将其切换为离线预览上下文，立即使用该插件声明的纸张列表进行离线排版预览；发现多台物理打印机时，以统一单选设备卡片展示并按插件能力动态渲染控件。
 
 ## 本机接口
 
@@ -50,10 +64,11 @@ Core 仅在内存保留最近一笔任务及已读到的最终结果。新提交
 
 | 路径 | 请求 | 结果 |
 | --- | --- | --- |
-| `/api/printing/discover` | `{}` | `plugins` 含插件名称和错误，`devices` 含设备 ID、插件 ID、名称和介质 |
+| `/api/printing/plugins` | `{}` | 返回 `schema_version`（`photoprint/v1`）与全部已注册插件的 `Spec` 清单，不占用打印锁、不触发探测 |
+| `/api/printing/discover` | `{}` | 返回 `schema_version`、包含完整 `Spec` + `device_count` + `error` 的 `plugins` 数组，以及已核验的 `devices` 列表 |
 | `/api/printing/profiles` | `{}` | 返回本机配置的 ID 和名称，不接受文件路径 |
-| `/api/printing/render` | `asset_id`、`media` 和 `design` | 仅返回 JPEG 预览数据 URL `image`，无需设备，不签发打印凭据 |
-| `/api/printing/preview` | `{"asset_id":"…","device_id":"…","media":"…"}` | 校验本地副本，返回 `token` 和有效秒数 `expires_in` |
+| `/api/printing/render` | `asset_id`、`media` 和 `design` | 仅返回 JPEG 预览数据 URL `image`，按插件或 PWG 相纸规格排版，无需设备，不签发打印凭据 |
+| `/api/printing/preview` | `{"asset_id":"…","device_id":"…","media":"…"}` | 校验本地副本、插件能力与相纸，返回 `token` 和有效秒数 `expires_in` |
 | `/api/printing/submit` | `{"token":"…","confirm":true}` | 重新校验原件摘要和设备，成功时返回 `job_id` |
 | `/api/printing/status` | `{"device_id":"…"}` 或 `{}` | 指定已发现设备时回读当前状态，空对象查询最近任务，无记录返回 404 |
 
