@@ -105,6 +105,10 @@ func textMask(s string, f *opentype.Font, size int, tracking float64, maxWidth, 
 }
 
 func lettering(dst *image.RGBA, frame image.Rectangle, d Design) error {
+	return letteringAtDPI(dst, frame, defaultDPI, d)
+}
+
+func letteringAtDPI(dst *image.RGBA, frame image.Rectangle, dpi int, d Design) error {
 	if d.Title+d.Subtitle+d.Date+d.Footer+d.Credit == "" {
 		return nil
 	}
@@ -122,7 +126,10 @@ func lettering(dst *image.RGBA, frame image.Rectangle, d Design) error {
 	}
 	// Place all lettering inside the paper before handing it to the printer.
 	// Positions are relative to the inset frame for every supported orientation.
-	safe := frame.Inset(pixels(4) + 2)
+	safe := frame.Inset(pixelsFor(4, dpi) + 2)
+	if safe.Empty() {
+		return errors.New("文字无法放入相纸安全区，请缩短文字或减小边框")
+	}
 	w, h := safe.Dx(), safe.Dy()
 	line := func(s string, f *opentype.Font, centerY, height, width, spacing float64, right bool) error {
 		s = strings.TrimSpace(s)

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/zhoushoujianwork/rollmori/core/pkg/photoprint"
 )
 
 const (
@@ -303,5 +305,43 @@ func TestJobHintsAreNotAcknowledgements(t *testing.T) {
 	}
 	if hint, err := response(data, true); err != nil || hint.one("job-id") != "2" {
 		t.Fatal("missing lookup hint")
+	}
+}
+
+func TestSpecAndDeviceHints(t *testing.T) {
+	p := New()
+	if _, ok := p.(photoprint.DescribedPlugin); !ok {
+		t.Fatal("selphy plugin must implement photoprint.DescribedPlugin")
+	}
+	spec := photoprint.Describe(p)
+	if err := photoprint.ValidateSpec(spec); err != nil {
+		t.Fatalf("selphy spec invalid: %v", err)
+	}
+	if spec.SchemaVersion != photoprint.SchemaVersion || spec.ID != kind || spec.Name != model ||
+		spec.Vendor != "Canon" || spec.Status != "experimental" || spec.Transport != "ipp-bonjour" ||
+		!slices.Equal(spec.Models, []string{"SELPHY CP1500"}) ||
+		!slices.Equal(spec.Platforms, []string{"macos", "linux"}) ||
+		!slices.Equal(spec.Requirements, []string{"ippfind", "ipptool"}) ||
+		!spec.Capabilities.CreativePrint || !spec.Capabilities.DirectPrint ||
+		!spec.Capabilities.StatusReadback || !spec.Capabilities.ColorProfiles || !spec.Capabilities.Borderless ||
+		len(spec.Media) != 3 || spec.Media[0].ID != paper || !spec.Media[0].Default {
+		t.Fatalf("unexpected selphy spec: %+v", spec)
+	}
+
+	plain, ok := identify(address, ready())
+	if !ok {
+		t.Fatal("identify failed for IPP")
+	}
+	if plain.device.Transport != "IPP" || plain.device.AddressHint != "192.168.1.7" ||
+		plain.device.Name != model+" · 192.168.1.7 · IPP" {
+		t.Fatalf("unexpected IPP device hints: %+v", plain.device)
+	}
+	secure, ok := identify("ipps://192.168.1.9:443/ipp/print", ready())
+	if !ok {
+		t.Fatal("identify failed for IPPS")
+	}
+	if secure.device.Transport != "IPPS" || secure.device.AddressHint != "192.168.1.9" ||
+		secure.device.Name != model+" · 192.168.1.9 · IPPS" {
+		t.Fatalf("unexpected IPPS device hints: %+v", secure.device)
 	}
 }

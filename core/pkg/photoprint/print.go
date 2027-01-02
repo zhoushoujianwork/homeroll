@@ -17,6 +17,8 @@ type Device struct {
 	ID            string   `json:"id"`
 	Plugin        string   `json:"plugin"`
 	Name          string   `json:"name"`
+	Transport     string   `json:"transport,omitempty"`
+	AddressHint   string   `json:"address_hint,omitempty"`
 	Media         []string `json:"media"`
 }
 

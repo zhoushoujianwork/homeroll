@@ -75,9 +75,22 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	// The print tab loads ICC profiles and job status concurrently. Listing
-	// installed profiles reads no printer state and must not block status.
+	// The print tab loads plugin metadata, ICC profiles and job status
+	// concurrently. Listing plugins or installed profiles reads no printer
+	// state and must not block status or active print jobs.
 	switch r.PathValue("action") {
+	case "plugins":
+		if decode(&struct{}{}) {
+			specs := make([]photoprint.Spec, 0, len(p.plugins))
+			for _, plugin := range p.plugins {
+				specs = append(specs, photoprint.Describe(plugin))
+			}
+			writeJSON(w, 200, map[string]any{
+				"schema_version": photoprint.SchemaVersion,
+				"plugins":        specs,
+			})
+		}
+		return
 	case "profiles":
 		if decode(&struct{}{}) {
 			writeJSON(w, 200, map[string]any{"profiles": printstudio.Profiles()})
@@ -126,6 +139,19 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(400, "请重新搜索打印机并选择可用相纸")
 			return
 		}
+		if !offline {
+			if dp, described := t.plugin.(photoprint.DescribedPlugin); described {
+				caps := dp.Spec().Capabilities
+				if req.Design != nil && !caps.CreativePrint {
+					fail(400, "当前打印机插件不支持创意排版打印")
+					return
+				}
+				if req.Design == nil && !caps.DirectPrint {
+					fail(400, "当前打印机插件不支持原图直出打印")
+					return
+				}
+			}
+		}
 		data, digest, err := p.server.printJPEG(ctx, req.Asset, "")
 		if err != nil {
 			fail(422, err.Error())
@@ -135,7 +161,15 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var job []byte
 		if req.Design != nil {
 			var proof []byte
-			job, proof, err = renderPrint(ctx, data, req.Media, *req.Design)
+			var target *printTarget
+			if ok {
+				target = &t
+			}
+			if paper, matched := p.resolvePaper(target, req.Media, offline); matched {
+				job, proof, err = renderPrintPaper(ctx, data, paper, *req.Design)
+			} else {
+				job, proof, err = renderPrint(ctx, data, req.Media, *req.Design)
+			}
 			if err != nil {
 				fail(422, err.Error())
 				return
@@ -201,21 +235,22 @@ func (p *printService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (p *printService) discover(ctx context.Context, w http.ResponseWriter) {
 	type info struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Error string `json:"error,omitempty"`
+		photoprint.Spec
+		DeviceCount int    `json:"device_count"`
+		Error       string `json:"error,omitempty"`
 	}
-	plugins := []info{}
+	plugins := make([]info, 0, len(p.plugins))
 	devices := []photoprint.Device{}
 	p.targets = map[string]printTarget{}
 	for _, plugin := range p.plugins {
-		meta := info{ID: plugin.ID(), Name: plugin.Name()}
+		spec := photoprint.Describe(plugin)
+		meta := info{Spec: spec}
 		list, err := plugin.Discover(ctx)
 		if err != nil {
 			meta.Error = err.Error()
 		} else {
 			for _, d := range list {
-				if d.ID == "" || d.Plugin != meta.ID || len(d.Media) == 0 {
+				if d.ID == "" || d.Plugin != plugin.ID() || len(d.Media) == 0 {
 					continue
 				}
 				if _, exists := p.targets[d.ID]; exists {
@@ -223,11 +258,48 @@ func (p *printService) discover(ctx context.Context, w http.ResponseWriter) {
 				}
 				p.targets[d.ID] = printTarget{plugin, d}
 				devices = append(devices, d)
+				meta.DeviceCount++
 			}
 		}
 		plugins = append(plugins, meta)
 	}
-	writeJSON(w, 200, map[string]any{"plugins": plugins, "devices": devices})
+	writeJSON(w, 200, map[string]any{
+		"schema_version": photoprint.SchemaVersion,
+		"plugins":        plugins,
+		"devices":        devices,
+	})
+}
+
+func findMediaPaper(plugin photoprint.Plugin, mediaID string) (printstudio.Paper, bool) {
+	if plugin == nil || mediaID == "" {
+		return printstudio.Paper{}, false
+	}
+	for _, m := range photoprint.Describe(plugin).Media {
+		if m.ID == mediaID {
+			return printstudio.Paper{WidthMM: m.WidthMM, HeightMM: m.HeightMM, DPI: m.DPI}, true
+		}
+	}
+	return printstudio.Paper{}, false
+}
+
+func (p *printService) resolvePaper(target *printTarget, mediaID string, searchAll bool) (printstudio.Paper, bool) {
+	if target != nil {
+		if paper, ok := findMediaPaper(target.plugin, mediaID); ok {
+			return paper, true
+		}
+		if !searchAll {
+			return printstudio.Paper{}, false
+		}
+	}
+	if !searchAll {
+		return printstudio.Paper{}, false
+	}
+	for _, plugin := range p.plugins {
+		if paper, ok := findMediaPaper(plugin, mediaID); ok {
+			return paper, true
+		}
+	}
+	return printstudio.Paper{}, false
 }
 
 // Resolve only catalog originals. Hash the exact bytes handed to the plugin,
@@ -284,6 +356,18 @@ func renderPrint(ctx context.Context, data []byte, paper string, d printstudio.D
 		return nil, nil, err
 	}
 	layout, err := printstudio.Render(ctx, media.OrientJPEG(data, src), paper, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	return printstudio.Output(ctx, layout, d.Profile)
+}
+
+func renderPrintPaper(ctx context.Context, data []byte, paper printstudio.Paper, d printstudio.Design) ([]byte, []byte, error) {
+	src, err := printstudio.Source(ctx, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	layout, err := printstudio.RenderPaper(ctx, media.OrientJPEG(data, src), paper, d)
 	if err != nil {
 		return nil, nil, err
 	}

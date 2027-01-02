@@ -35,6 +35,77 @@ func New() photoprint.Plugin { return driver{browse, probe, submit} }
 func (driver) ID() string    { return kind }
 func (driver) Name() string  { return model }
 
+var _ photoprint.DescribedPlugin = driver{}
+
+func (driver) Spec() photoprint.Spec {
+	return photoprint.Spec{
+		SchemaVersion: photoprint.SchemaVersion,
+		ID:            kind,
+		Name:          model,
+		Vendor:        "Canon",
+		Models:        []string{"SELPHY CP1500"},
+		Version:       "1.0.0",
+		Status:        "experimental",
+		Transport:     "ipp-bonjour",
+		Platforms:     []string{"macos", "linux"},
+		Requirements:  []string{"ippfind", "ipptool"},
+		Summary: photoprint.LocalizedText{
+			ZH: "通过局域网 Bonjour 与 IPP/IPPS 直连佳能炫飞 CP1500 热升华照片打印机，支持单张核验与任务状态回读。",
+			EN: "Connects to Canon SELPHY CP1500 dye-sub photo printers over LAN Bonjour/IPP(S) with verified single-copy submission and job status readback.",
+		},
+		SetupHint: photoprint.LocalizedText{
+			ZH: "将 CP1500 与电脑接入同一局域网：在打印机进入「Wi-Fi 设置 → 连接设置 → 其他 → 通过无线路由器」。",
+			EN: "Connect CP1500 and this computer to the same LAN: on the printer open Wi-Fi Settings → Connection Settings → Other → Via Wireless Router.",
+		},
+		DocURL: "https://cam.start.canon/zh/P001/manual/html/UG-04_Print_PC_0010.html",
+		Capabilities: photoprint.Capabilities{
+			CreativePrint:  true,
+			DirectPrint:    true,
+			StatusReadback: true,
+			ColorProfiles:  true,
+			Borderless:     true,
+		},
+		Limits: photoprint.Limits{
+			Formats:   []string{"image/jpeg"},
+			MaxBytes:  64 << 20,
+			MaxPixels: 64_000_000,
+		},
+		Media: []photoprint.MediaSpec{
+			{
+				ID: "jpn_hagaki_100x148mm",
+				Name: photoprint.LocalizedText{
+					ZH: "明信片 (P) · 100 × 148 mm",
+					EN: "Postcard (P) · 100 × 148 mm",
+				},
+				WidthMM:  100,
+				HeightMM: 148,
+				DPI:      300,
+				Default:  true,
+			},
+			{
+				ID: "om_dsc-photo_89x119mm",
+				Name: photoprint.LocalizedText{
+					ZH: "L 尺寸 · 89 × 119 mm",
+					EN: "L Size · 89 × 119 mm",
+				},
+				WidthMM:  89,
+				HeightMM: 119,
+				DPI:      300,
+			},
+			{
+				ID: "om_card_54x86mm",
+				Name: photoprint.LocalizedText{
+					ZH: "卡片 (C) · 54 × 86 mm",
+					EN: "Card (C) · 54 × 86 mm",
+				},
+				WidthMM:  54,
+				HeightMM: 86,
+				DPI:      300,
+			},
+		},
+	}
+}
+
 var (
 	uuidPattern    = regexp.MustCompile(`(?i)^urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 	paperPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$`)
@@ -161,12 +232,16 @@ func identify(uri string, a attributes) (target, bool) {
 	}
 	sum := sha256.Sum256([]byte(uuid + "\x00" + uri))
 	identity := sha256.Sum256([]byte(kind + "\x00" + uuid))
+	transport := strings.ToUpper(u.Scheme)
+	addressHint := u.Hostname()
 	device := photoprint.Device{
 		ReadStatus:    monitor(uri, uuid),
 		CalibrationID: fmt.Sprintf("%s-%x", kind, identity[:16]),
 		ID:            fmt.Sprintf("%s-%x", kind, sum[:16]),
 		Plugin:        kind,
-		Name:          model + " · " + u.Hostname() + " · " + strings.ToUpper(u.Scheme),
+		Name:          model + " · " + addressHint + " · " + transport,
+		Transport:     transport,
+		AddressHint:   addressHint,
 		Media:         slices.Compact(media),
 	}
 	return target{device: device, uri: uri}, true

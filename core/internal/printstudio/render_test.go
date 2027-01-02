@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"strings"
 	"testing"
 )
@@ -149,5 +150,55 @@ func TestRejectInvalidDesign(t *testing.T) {
 	cancel()
 	if _, e := Render(ctx, src, postcard, d); !errors.Is(e, context.Canceled) {
 		t.Fatal("cancel ignored")
+	}
+}
+
+func TestCustomPWGMediaAndRenderPaper(t *testing.T) {
+	portraitSrc := image.NewGray(image.Rect(0, 0, 80, 120))
+	landscapeSrc := image.NewGray(image.Rect(0, 0, 120, 80))
+	d := Design{Template: "plain", Fit: "fill", Border: 2}
+
+	got4x6Portrait, err := Render(t.Context(), portraitSrc, "na_index-4x6_4x6in", d)
+	if err != nil {
+		t.Fatalf("Render 4x6 portrait failed: %v", err)
+	}
+	if got4x6Portrait.Bounds().Size() != image.Pt(1200, 1800) {
+		t.Fatalf("got %v want 1200x1800", got4x6Portrait.Bounds().Size())
+	}
+
+	got4x6Landscape, err := Render(t.Context(), landscapeSrc, "na_index-4x6_4x6in", d)
+	if err != nil {
+		t.Fatalf("Render 4x6 landscape failed: %v", err)
+	}
+	if got4x6Landscape.Bounds().Size() != image.Pt(1800, 1200) {
+		t.Fatalf("got %v want 1800x1200", got4x6Landscape.Bounds().Size())
+	}
+
+	// Default DPI (0 -> 300) and explicit 600 DPI via RenderPaper.
+	gotDefaultDPI, err := RenderPaper(t.Context(), portraitSrc, Paper{WidthMM: 100, HeightMM: 148}, d)
+	if err != nil || gotDefaultDPI.Bounds().Size() != image.Pt(1181, 1748) {
+		t.Fatalf("default DPI RenderPaper: %v %v", gotDefaultDPI, err)
+	}
+
+	poster := Design{Template: "poster", Fit: "fill", Title: "HELLO", Footer: "WORLD", Date: "2026.05.01", Border: 2}
+	got600, err := RenderPaper(t.Context(), portraitSrc, Paper{WidthMM: 100, HeightMM: 148, DPI: 600}, poster)
+	if err != nil || got600.Bounds().Size() != image.Pt(2362, 3496) {
+		t.Fatalf("600 DPI RenderPaper: %v %v", got600, err)
+	}
+
+	// Out-of-bounds paper sizes and DPI must be rejected.
+	for _, bad := range []Paper{
+		{WidthMM: 24, HeightMM: 100, DPI: 300},
+		{WidthMM: 321, HeightMM: 100, DPI: 300},
+		{WidthMM: 100, HeightMM: 24, DPI: 300},
+		{WidthMM: 100, HeightMM: 461, DPI: 300},
+		{WidthMM: 100, HeightMM: 148, DPI: 71},
+		{WidthMM: 100, HeightMM: 148, DPI: 601},
+		{WidthMM: math.NaN(), HeightMM: 148, DPI: 300},
+		{WidthMM: 100, HeightMM: math.Inf(1), DPI: 300},
+	} {
+		if _, err := RenderPaper(t.Context(), portraitSrc, bad, d); err == nil {
+			t.Errorf("RenderPaper unexpectedly accepted %+v", bad)
+		}
 	}
 }

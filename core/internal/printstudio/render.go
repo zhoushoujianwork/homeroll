@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zhoushoujianwork/rollmori/core/pkg/photoprint"
 	"golang.org/x/image/draw"
 )
 
@@ -61,25 +62,64 @@ func (d Design) validate() error {
 	return nil
 }
 
-// CP1500 prints at 300 dpi. Round just once when converting units.
-func pixels(mm int) int { return (mm*3000 + 127) / 254 }
+const defaultDPI = 300
 
-func paperRect(media string, landscape bool) (image.Rectangle, error) {
-	var w, h int
+// Paper describes physical media dimensions and target print resolution.
+type Paper struct {
+	WidthMM  float64
+	HeightMM float64
+	DPI      int
+}
+
+func pixelsFor(mm float64, dpi int) int {
+	return int(math.Round(mm * float64(dpi) / 25.4))
+}
+
+// Default 300 dpi conversion helper.
+func pixels(mm int) int { return pixelsFor(float64(mm), defaultDPI) }
+
+func paperForMedia(media string) (Paper, error) {
 	switch media {
 	case "jpn_hagaki_100x148mm":
-		w, h = 100, 148
+		return Paper{WidthMM: 100, HeightMM: 148, DPI: defaultDPI}, nil
 	case "om_dsc-photo_89x119mm":
-		w, h = 89, 119
+		return Paper{WidthMM: 89, HeightMM: 119, DPI: defaultDPI}, nil
 	case "om_card_54x86mm":
-		w, h = 54, 86
-	default:
-		return image.Rectangle{}, errors.New("暂不支持在该尺寸的相纸上排版")
+		return Paper{WidthMM: 54, HeightMM: 86, DPI: defaultDPI}, nil
+	}
+	if w, h, ok := photoprint.ParsePWGMediaSize(media); ok {
+		return Paper{WidthMM: w, HeightMM: h, DPI: defaultDPI}, nil
+	}
+	return Paper{}, errors.New("暂不支持在该尺寸的相纸上排版")
+}
+
+func paperRectForPaper(p Paper, landscape bool) (image.Rectangle, int, error) {
+	dpi := p.DPI
+	if dpi == 0 {
+		dpi = defaultDPI
+	}
+	if math.IsNaN(p.WidthMM) || math.IsInf(p.WidthMM, 0) || p.WidthMM < 25 || p.WidthMM > 320 ||
+		math.IsNaN(p.HeightMM) || math.IsInf(p.HeightMM, 0) || p.HeightMM < 25 || p.HeightMM > 460 ||
+		dpi < 72 || dpi > 600 {
+		return image.Rectangle{}, 0, errors.New("暂不支持在该尺寸的相纸上排版")
+	}
+	w, h := p.WidthMM, p.HeightMM
+	if w > h {
+		w, h = h, w
 	}
 	if landscape {
 		w, h = h, w
 	}
-	return image.Rect(0, 0, pixels(w), pixels(h)), nil
+	return image.Rect(0, 0, pixelsFor(w, dpi), pixelsFor(h, dpi)), dpi, nil
+}
+
+func paperRect(media string, landscape bool) (image.Rectangle, error) {
+	p, err := paperForMedia(media)
+	if err != nil {
+		return image.Rectangle{}, err
+	}
+	rect, _, err := paperRectForPaper(p, landscape)
+	return rect, err
 }
 
 // centeredFit returns the largest centered rectangle with aspect's proportions.
@@ -102,14 +142,35 @@ func Render(ctx context.Context, src image.Image, media string, d Design) (image
 	if src == nil || src.Bounds().Empty() {
 		return nil, errors.New("缺少照片")
 	}
+	paper, err := paperForMedia(media)
+	if err != nil {
+		return nil, err
+	}
+	return RenderPaper(ctx, src, paper, d)
+}
+
+// RenderPaper composes a print using explicit physical paper dimensions and DPI.
+func RenderPaper(ctx context.Context, src image.Image, paper Paper, d Design) (image.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	if src == nil || src.Bounds().Empty() {
+		return nil, errors.New("缺少照片")
+	}
 	from := src.Bounds()
-	sheet, err := paperRect(media, from.Dx() > from.Dy())
+	sheet, dpi, err := paperRectForPaper(paper, from.Dx() > from.Dy())
 	if err != nil {
 		return nil, err
 	}
 	out := image.NewRGBA(sheet)
 	draw.Draw(out, sheet, image.White, image.Point{}, draw.Src)
-	frame := sheet.Inset(pixels(d.Border))
+	frame := sheet.Inset(pixelsFor(float64(d.Border), dpi))
+	if frame.Empty() {
+		return nil, errors.New("边框过大，无法放入照片")
+	}
 	to := frame
 	if d.Fit == "fill" {
 		from = centeredFit(from, to)
@@ -129,7 +190,7 @@ func Render(ctx context.Context, src image.Image, media string, d Design) (image
 	if err := adjust(ctx, out, to, d); err != nil {
 		return nil, err
 	}
-	if err := lettering(out, frame, d); err != nil {
+	if err := letteringAtDPI(out, frame, dpi, d); err != nil {
 		return nil, err
 	}
 	return out, ctx.Err()
