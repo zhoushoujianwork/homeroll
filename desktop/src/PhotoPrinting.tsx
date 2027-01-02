@@ -1,20 +1,42 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, type Asset } from "./api";
+import { getAppearance, subscribeAppearance } from "./appearance";
 import { tr } from "./i18n";
 import { PrintStatusPanel } from "./PrintStatusPanel";
 import { PrintControls } from "./PrintControls";
-import { blankDesign, calibrationKey, jpegCandidate, neutral, paperOptions, paperSize, photoDetails, verifiedPrint, type PrintDesign, type PrintDiscovery } from "./printing";
+import { PrintPluginCatalog } from "./PrintPluginCatalog";
+import {
+  blankDesign,
+  calibrationKey,
+  jpegCandidate,
+  mediaLabel,
+  mergePluginCatalog,
+  neutral,
+  offlineMediaOptions,
+  paperOptions,
+  paperSize,
+  photoDetails,
+  pluginCapabilities,
+  pluginText,
+  verifiedPrint,
+  type PrintDesign,
+  type PrintDiscovery,
+  type PrintPluginSpec,
+} from "./printing";
 import "./printing.css";
 
 const pageSize = 24;
 
 export function PhotoPrinting({ active, query, thumb }: { active: boolean; query: string; thumb: (asset: Asset) => ReactNode }) {
+  const { locale } = useSyncExternalStore(subscribeAppearance, getAppearance);
   const [page, setPage] = useState(0);
   const [photos, setPhotos] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
   const [photo, setPhoto] = useState<Asset>();
+  const [catalog, setCatalog] = useState<PrintPluginSpec[]>([]);
+  const [selectedPluginId, setSelectedPluginId] = useState("");
   const [discovery, setDiscovery] = useState<PrintDiscovery>();
   const [deviceId, setDeviceId] = useState("");
   const [media, setMedia] = useState(paperOptions[0]);
@@ -30,7 +52,11 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
   const [error, setError] = useState("");
   const [job, setJob] = useState<{ id: string; device: string }>();
   const controller = useRef<AbortController | null>(null);
+  const plugins = mergePluginCatalog(catalog, discovery);
   const device = discovery?.devices.find(d => d.id === deviceId);
+  const activePluginId = device?.plugin || selectedPluginId || (plugins.length === 1 ? plugins[0].id : undefined);
+  const activeCapabilities = pluginCapabilities(plugins, activePluginId);
+  const offlineMedia = offlineMediaOptions(plugins, selectedPluginId);
   const selection = { device_id: deviceId, asset_id: photo?.id || "", media, design: create ? design : undefined };
   const locked = !!busy || !!approval;
   const proof = approval?.image || draft;
@@ -46,6 +72,35 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     resetProof();
     if (controller.current && busy !== "submit") controller.current.abort();
   }, [active, query]);
+
+  useEffect(() => {
+    if (!active) return;
+    const abort = new AbortController();
+    api.printPlugins(abort.signal).then(result => {
+      if (!abort.signal.aborted) setCatalog(result.plugins ?? []);
+    }).catch(() => {
+      // Older Core servers may return 404 for /api/printing/plugins.
+    });
+    return () => abort.abort();
+  }, [active]);
+
+  useEffect(() => {
+    if (device || !offlineMedia.length) return;
+    if (!offlineMedia.some(item => item.id === media)) {
+      const preferred = (offlineMedia.find(item => item.default) || offlineMedia[0]).id;
+      setMedia(preferred);
+    }
+  }, [device, offlineMedia, media]);
+
+  useEffect(() => {
+    if (create && !activeCapabilities.creative_print && activeCapabilities.direct_print) {
+      setCreate(false);
+      resetProof();
+    } else if (!create && !activeCapabilities.direct_print && activeCapabilities.creative_print) {
+      setCreate(true);
+      resetProof();
+    }
+  }, [create, activeCapabilities.creative_print, activeCapabilities.direct_print]);
 
   useEffect(() => {
     if (!active) return;
@@ -104,6 +159,30 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     reset();
   }
 
+  function selectPlugin(id: string) {
+    setSelectedPluginId(id);
+    if (!device) {
+      const nextMedia = offlineMediaOptions(plugins, id);
+      if (nextMedia.length && !nextMedia.some(item => item.id === media)) {
+        const preferred = (nextMedia.find(item => item.default) || nextMedia[0]).id;
+        target("", preferred);
+      }
+    }
+  }
+
+  function selectDevice(id: string) {
+    if (id) {
+      const nextDevice = discovery?.devices.find(d => d.id === id);
+      if (nextDevice?.plugin) setSelectedPluginId(nextDevice.plugin);
+      target(id, "");
+    } else {
+      const preferred = offlineMedia.some(item => item.id === media)
+        ? media
+        : (offlineMedia.find(item => item.default) || offlineMedia[0])?.id || paperOptions[0];
+      target("", preferred);
+    }
+  }
+
   async function act(action: "discover" | "render" | "preview" | "submit") {
     if (controller.current || (action === "submit" && !imageReady)) return;
     const abort = new AbortController();
@@ -113,7 +192,10 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     try {
       if (action === "discover") {
         setDiscovery(undefined);
-        target("", paperOptions.includes(media) ? media : paperOptions[0]);
+        const preferred = offlineMedia.some(item => item.id === media)
+          ? media
+          : (offlineMedia.find(item => item.default) || offlineMedia[0])?.id || paperOptions[0];
+        target("", preferred);
         const found = await api.discoverPrinters(abort.signal);
         if (!abort.signal.aborted) setDiscovery(found);
       } else if (action === "render") {
@@ -198,7 +280,7 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
     <div className="print-settings">
       {busy === "submit" ? <p role="status">{tr("正在提交…")}</p> : approval ? <>
         <h2>{tr("请核对照片、文字和相纸")}</h2>
-        <strong>{device?.name} · {paperSize(media)}</strong>
+        <strong>{device?.name} · {mediaLabel(media, plugins, locale, device?.plugin)}</strong>
         <p role="status">{create ? tr("将发送左侧预览对应的成片，消耗 1 张相纸。原件保持不变。")
           : tr("已核验原图。确认后会复查设备，发送可能含位置信息的原图并使用 1 张相纸。实际裁切可能不同。")}</p>
         <div className="print-actions">
@@ -208,8 +290,12 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
       </> : <>
         {!busy && (!device || job) && <PrintStatusPanel key={job?.id} expectedJob={job} />}
         <div className="print-modes" role="group" aria-label={tr("打印模式")}>
-          <button className="apple-btn secondary" aria-pressed={create} disabled={!!busy} onClick={() => { if (!create) { setCreate(true); reset(); } }}>{tr("创作打印")}</button>
-          <button className="apple-btn secondary" aria-pressed={!create} disabled={!!busy} onClick={() => { if (create) { setCreate(false); reset(); } }}>{tr("原件直印")}</button>
+          <button className="apple-btn secondary" aria-pressed={create}
+            disabled={!!busy || !activeCapabilities.creative_print}
+            onClick={() => { if (!create) { setCreate(true); reset(); } }}>{tr("创作打印")}</button>
+          <button className="apple-btn secondary" aria-pressed={!create}
+            disabled={!!busy || !activeCapabilities.direct_print}
+            onClick={() => { if (create) { setCreate(false); reset(); } }}>{tr("原件直印")}</button>
         </div>
         <div className="print-actions">
           <h3>{tr("打印机")}</h3>
@@ -217,30 +303,39 @@ export function PhotoPrinting({ active, query, thumb }: { active: boolean; query
             {busy === "discover" ? tr("正在查找…") : tr("查找打印机")}
           </button>
         </div>
-        {discovery?.plugins.map(p => <small key={p.id}>{tr("设备插件 · {0}", p.name)}{p.error && " · " + p.error}</small>)}
-        {discovery?.devices.length ? <select aria-label={tr("打印机")} disabled={!!busy}
-          value={deviceId} onChange={e => target(e.target.value, e.target.value ? "" : paperOptions[0])}>
-          <option value="">{tr("选择打印机")}</option>
-          {discovery.devices.map(d => <option key={d.id} value={d.id}>{d.name} · {d.id.slice(-6)}</option>)}
-        </select> : <>
-          {discovery && <strong>{tr("未发现兼容的打印机")}</strong>}
-          <small>{tr("请将打印机与电脑接入同一局域网。CP1500 请在 Wi-Fi 设置中选择“连接设置 → 其他 → 通过无线路由器”。")}</small>
-        </>}
+        <PrintPluginCatalog
+          plugins={plugins}
+          discovery={discovery}
+          selectedPluginId={selectedPluginId}
+          onSelectPlugin={selectPlugin}
+          deviceId={deviceId}
+          onSelectDevice={selectDevice}
+          busy={!!busy}
+          locale={locale}
+        />
         {(device || create) && <label>{device ? tr("相纸尺寸") : tr("预览纸张")}
           <select disabled={!!busy} value={media} onChange={e => target(deviceId, e.target.value)}>
             {device && <option value="">{tr("选择已装入的相纸")}</option>}
-            {(device?.media ?? paperOptions).map(m => <option key={m} value={m} title={m}>{paperSize(m)}</option>)}
+            {device
+              ? device.media.map(m => <option key={m} value={m} title={m}>{mediaLabel(m, plugins, locale, device.plugin)}</option>)
+              : offlineMedia.map(m => <option key={m.id} value={m.id} title={m.id}>{pluginText(m.name, locale, paperSize(m.id))}</option>)}
           </select>
         </label>}
-        {device && !job && !busy && <PrintStatusPanel key={deviceId} deviceId={deviceId} />}
+        {device && !job && !busy && activeCapabilities.status_readback && <PrintStatusPanel key={deviceId} deviceId={deviceId} />}
         {!job &&
           <button className="apple-btn primary" disabled={!photo || !device || !media || !!busy} onClick={() => act("preview")}>
             {busy === "preview" ? tr("正在核验…") : tr("核验照片和设备")}
           </button>}
 
         {create ? <fieldset disabled={!!busy} className="print-design">
-          <PrintControls value={design} patch={patch} storageKey={storageKey}
-            captured={photo?.date_reliable ? (photo.metadata?.local_time || photo.capture_time)?.slice(0, 10) : undefined} />
+          <PrintControls
+            value={design}
+            patch={patch}
+            storageKey={storageKey}
+            captured={photo?.date_reliable ? (photo.metadata?.local_time || photo.capture_time)?.slice(0, 10) : undefined}
+            allowColorProfiles={activeCapabilities.color_profiles}
+            allowBorderless={activeCapabilities.borderless}
+          />
         </fieldset> : <small>{tr("原件直印不应用调色、文字或布局。裁切由打印机决定。")}</small>}
       </>}
     </div>
