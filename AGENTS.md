@@ -88,6 +88,12 @@ make test-yike-picker e2e-functional
 make e2e-updater UPDATER_E2E_ARGS=--feed-only
 ```
 
+### Performance acceptance
+
+Treat responsiveness and resource use as product requirements. For changes to frequent interactions or media processing, define the user action, start and end events, representative fixture, latency budget and resource limits before measuring. Compare the baseline and candidate under the same conditions. Record sample count, P50, P95, unnecessary requests, concurrency and resource release when applicable. Include regressions and blocked checks in the handoff. Keep synthetic timings separate from native and real-library results.
+
+For Live Photo changes run `make test-live-performance` and the isolated dual-size gallery checks in [Photo viewing](docs/PHOTO_VIEWING.md). A build, a shorter timer or a screenshot alone cannot establish playback performance.
+
 ### Native UI and installation
 
 - Every UI change requires hidden-window verification on integrated, clean `dev`. Use `make verify-hidden` in a disposable clone under `/tmp`. Cover every affected tab with `homeroll_capture_window` at **1040×680** and **880×620** and visually inspect both PNGs. For updater changes include the toolbar badge, long versions, download progress, both ready actions and error recovery.

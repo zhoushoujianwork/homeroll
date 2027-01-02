@@ -1707,6 +1707,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload ?? { mode: "smart", limit: 300 }),
     }),
+  liveCopy: (assetId: string, signal: AbortSignal) =>
+    request<CopyTrace>(`/api/assets/${encodeURIComponent(assetId)}/copies?purpose=live`, { signal }),
   copies: (assetId: string, signal: AbortSignal) =>
     request<CopyTrace>(`/api/assets/${encodeURIComponent(assetId)}/copies`, { signal }),
   duplicates: (signal?: AbortSignal) => request<{ clusters: DedupeCluster[] }>("/api/duplicates", { signal }),

@@ -36,6 +36,16 @@ type CopyTrace struct {
 // CopyLocations returns only locations for this exact asset, never neighbors
 // from a similarity group. Release the SQLite connection before any disk I/O.
 func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, error) {
+	return db.copyLocations(ctx, assetID, false)
+}
+
+// LiveCopyCandidates reads only exact replica candidates, canonical first.
+// The caller must still verify local bytes before offering playback.
+func (db *DB) LiveCopyCandidates(ctx context.Context, assetID string) (CopyTrace, error) {
+	return db.copyLocations(ctx, assetID, true)
+}
+
+func (db *DB) copyLocations(ctx context.Context, assetID string, liveOnly bool) (CopyTrace, error) {
 	out := CopyTrace{AssetID: assetID, Copies: []CopyLocation{}, Archives: []ArchiveLocation{}}
 	tx, err := db.sql.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -79,6 +89,10 @@ func (db *DB) CopyLocations(ctx context.Context, assetID string) (CopyTrace, err
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
+	}
+
+	if liveOnly {
+		return out, tx.Commit()
 	}
 
 	archives, err := tx.QueryContext(ctx, `

@@ -146,3 +146,9 @@ verify-hidden:
 	@test "$$(git branch --show-current)" = dev && test -z "$$(git status --porcelain)"
 	$(MAKE) build-dev-app
 	HOMEROLL_VERIFY_APP="$(CURDIR)/desktop/src-tauri/target/release/bundle/macos/RollMori Dev.app" python3 -B tests/e2e_quiet_window.py
+
+.PHONY: test-live-performance
+test-live-performance: build-core test-desktop
+	python3 -B tests/e2e_live_copies.py
+	python3 -B tests/e2e_gallery_viewer.py
+	python3 -B tests/e2e_live_performance.py

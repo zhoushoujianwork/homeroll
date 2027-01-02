@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hoverDelay, scheduleLiveHover } from "./liveHover.ts";
+import { hoverDelay, reveal, scheduleLiveHover } from "./liveHover.ts";
 
 test("Live Photo hover waits, cancels stale reads and plays only a verified companion", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -31,4 +31,37 @@ test("Live Photo hover waits, cancels stale reads and plays only a verified comp
   assert.deepEqual(plays, ["r1"]);
   begin("next").abort();
   assert.ok(playing.signal.aborted);
+});
+
+test("a rapid pass cannot start verification, even across 100 tiles", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reads = 0;
+  assert.ok(hoverDelay >= 120 && hoverDelay <= 200);
+  for (let i = 0; i < 100; i++) {
+    const scheduled = scheduleLiveHover(String(i), () => { reads++; }, assert.fail);
+    t.mock.timers.tick(100);
+    scheduled.abort();
+  }
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 0);
+});
+
+test("show only after the first decoded frame, never after cancellation", () => {
+  const shown = [];
+  const callbacks = [];
+  const canceled = [];
+  const video = {
+    classList: { add: token => shown.push(token) },
+    requestVideoFrameCallback: cb => callbacks.push(cb),
+    cancelVideoFrameCallback: id => canceled.push(id),
+  };
+  const stale = new AbortController();
+  reveal(video, stale.signal);
+  stale.abort();
+  callbacks[0]();
+  assert.deepEqual(canceled, [1]);
+  reveal(video, new AbortController().signal);
+  assert.deepEqual(shown, []);
+  callbacks[1]();
+  assert.deepEqual(shown, ["is-playing"]);
 });

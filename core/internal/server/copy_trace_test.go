@@ -65,9 +65,9 @@ func TestAssetCopyTraceVerifiesOnlyMatchingLocations(t *testing.T) {
 		}
 	}
 	handler := server.New(db, nil).Handler()
-	get := func(key string, origin string, code int) ledger.CopyTrace {
+	get := func(key string, origin string, code int, purpose string) ledger.CopyTrace {
 		t.Helper()
-		req := httptest.NewRequest("GET", "/api/assets/"+key+"/copies", nil)
+		req := httptest.NewRequest("GET", "/api/assets/"+key+"/copies"+purpose, nil)
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -85,9 +85,10 @@ func TestAssetCopyTraceVerifiesOnlyMatchingLocations(t *testing.T) {
 		}
 		return out
 	}
-	get("missing", "", 404)
-	get(id, "https://other.invalid", 403)
-	out := get(id, "tauri://localhost", 200)
+	get("missing", "", 404, "")
+	get(id, "https://other.invalid", 403, "")
+	get(id, "https://other.invalid", 403, "?purpose=live")
+	out := get(id, "tauri://localhost", 200, "")
 	if out.AssetID != id || len(out.Copies) != 4 || len(out.Archives) != 3 {
 		t.Fatalf("%+v", out)
 	}
@@ -103,8 +104,25 @@ func TestAssetCopyTraceVerifiesOnlyMatchingLocations(t *testing.T) {
 			t.Fatalf("wrong archive %+v", a)
 		}
 	}
+	live := func(want string) {
+		t.Helper()
+		got := get(id, "tauri://localhost", 200, "?purpose=live")
+		if got.AssetID != id || got.Copies == nil || got.Archives == nil || len(got.Archives) != 0 || len(got.Origins) != 0 {
+			t.Fatalf("unexpected live trace %+v", got)
+		}
+		if want == "" {
+			if len(got.Copies) != 0 {
+				t.Fatalf("unexpected fallback to an unverified or archived copy %+v", got)
+			}
+		} else if len(got.Copies) != 1 || got.Copies[0].URI != want || got.Copies[0].Status != "verified" {
+			t.Fatalf("wanted only %q, got %+v", want, got)
+		}
+	}
+	live(first)
 	file("one.jpg", "replaced")
-	for _, c := range get(id, "", 200).Copies {
+	live("")
+	live(file("two.jpg", "original"))
+	for _, c := range get(id, "", 200, "").Copies {
 		if c.URI == first && c.Status != "changed" {
 			t.Fatal("stale verification")
 		}

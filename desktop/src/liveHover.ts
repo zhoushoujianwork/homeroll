@@ -1,7 +1,7 @@
 import type { CopyTrace } from "./api";
 import { localLiveReplica } from "./mediaKind.ts";
 
-export const hoverDelay = 320;
+export const hoverDelay = 165;
 let current: AbortController | undefined;
 
 // One pending lookup or playing preview across the entire grid, including recycled tiles.
@@ -31,4 +31,17 @@ export function scheduleLiveHover(
     if (current === controller) current = undefined;
   }, { once: true });
   return controller;
+}
+
+// Keep the still underneath until a decoded frame actually reaches the compositor.
+export function reveal(video: HTMLVideoElement, signal: AbortSignal) {
+  const show = () => {
+    if (!signal.aborted) video.classList.add("is-playing");
+  };
+  if (typeof video.requestVideoFrameCallback === "function") {
+    const id = video.requestVideoFrameCallback(show);
+    signal.addEventListener("abort", () => video.cancelVideoFrameCallback(id), { once: true });
+  } else {
+    video.addEventListener("playing", show, { signal, once: true });
+  }
 }

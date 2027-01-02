@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/zhoushoujianwork/rollmori/core/internal/domain"
+	"github.com/zhoushoujianwork/rollmori/core/internal/ledger"
 	"github.com/zhoushoujianwork/rollmori/core/internal/media"
 )
 
@@ -47,6 +50,24 @@ func locationStatus(ctx context.Context, path string, size int64, sha string, co
 	}
 }
 
+// Preview needs one verified stream, not a full integrity report. Never
+// reuse a previous verification or wake a second disk after success.
+func firstLiveCopy(ctx context.Context, copies []ledger.CopyLocation, verify func(ledger.CopyLocation) bool) []ledger.CopyLocation {
+	for _, loc := range copies {
+		if ctx.Err() != nil {
+			break
+		}
+		if loc.ReplicaID == "" || loc.SourceKind == domain.SourceS3OSS || !filepath.IsAbs(loc.URI) || strings.Contains(loc.URI, "://") {
+			continue
+		}
+		if verify(loc) {
+			loc.Status = "verified"
+			return []ledger.CopyLocation{loc}
+		}
+	}
+	return []ledger.CopyLocation{}
+}
+
 func (s *Server) assetCopies(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !allowedOrigin(r.Header.Get("Origin")) {
@@ -54,13 +75,27 @@ func (s *Server) assetCopies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	trace, err := s.db.CopyLocations(ctx, r.PathValue("asset_id"))
+	live := r.URL.Query().Get("purpose") == "live"
+	lookup := s.db.CopyLocations
+	if live {
+		lookup = s.db.LiveCopyCandidates
+	}
+	trace, err := lookup(ctx, r.PathValue("asset_id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到这项照片或视频"})
 		return
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法读取文件位置"})
+		return
+	}
+	if live {
+		trace.Copies = firstLiveCopy(ctx, trace.Copies, func(loc ledger.CopyLocation) bool {
+			return locationStatus(ctx, loc.URI, loc.SizeBytes, trace.SHA256, false) == "verified"
+		})
+		if ctx.Err() == nil {
+			writeJSON(w, http.StatusOK, trace)
+		}
 		return
 	}
 	for i := range trace.Copies {
